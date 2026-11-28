@@ -133,8 +133,9 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
         {currentDefault && currentDefaultKey !== collectionDefaultKey && !TEMPLATE_CATALOG.some(({ id }) => id === currentDefault.template.id) && <option value={currentDefaultKey}>{currentDefault.template.name}</option>}
         {TEMPLATE_CATALOG.map(({ id }) => {
           const template = getBuiltinTemplate(id);
-          const key = template && `${template.id}@${template.version}`;
-          return template && key !== collectionDefaultKey ? <option key={id} value={key}>{template.name}</option> : null;
+          if (!template) return null;
+          const key = `${template.id}@${template.version}`;
+          return key !== collectionDefaultKey ? <option key={id} value={key}>{template.name}</option> : null;
         })}
       </select></label>}
       {editable && defaultChoice !== null && defaultChoice !== currentDefaultKey && <><button disabled={busy || saving || Boolean(defaultError)} onClick={() => void keepDefault()}>{saving ? "Saving…" : "Keep default"}</button><button disabled={saving} onClick={() => setDefaultChoice(null)}>Cancel default</button></>}
