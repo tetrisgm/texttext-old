@@ -285,7 +285,9 @@ sudo -n mv -Tf "$backup_unit_new" "$backup_unit"
 sudo -n systemctl daemon-reload
 sudo -n cmp --silent "$backup_unit_rendered" "$backup_unit"
 sudo -n systemctl cat texttext-backup.service >/dev/null
-sudo -n systemctl reset-failed texttext-backup.service
+if sudo -n systemctl is-failed --quiet texttext-backup.service; then
+  sudo -n systemctl reset-failed texttext-backup.service
+fi
 trap - EXIT
 backup_unit_replaced=0
 if [ "$backup_unit_had_previous" = 1 ]; then

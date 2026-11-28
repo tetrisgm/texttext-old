@@ -56,6 +56,8 @@ test("only the deployment transient service enables preservation", () => {
   assert.match(deploy, /--unit=texttext-deploy-backup\.service[\s\S]*\/usr\/bin\/env TEXTTEXT_BACKUP_PRESERVE_EXISTING=1 \/usr\/bin\/node "\$release\/release\/oracle\/backup\.mjs"/);
   assert.doesNotMatch(readFileSync(new URL("./texttext-backup.service", import.meta.url), "utf8"), /TEXTTEXT_BACKUP_PRESERVE_EXISTING/);
   const success = deploy.slice(deploy.indexOf("trap - EXIT"));
+  assert.match(deploy, /if sudo -n systemctl is-failed --quiet texttext-backup\.service; then\s+sudo -n systemctl reset-failed texttext-backup\.service\s+fi/,
+    "an inactive backup unit on a new host must not roll back a healthy release");
   assert.match(success, /echo "The previous backup unit is retained at \$backup_unit_previous\."/);
   assert.doesNotMatch(success, /\brm\b[^\n]*\$backup_unit_previous/);
 });
