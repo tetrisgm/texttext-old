@@ -30,6 +30,15 @@ final class LocalVaultImportTests: XCTestCase {
         try run(root, LocalVaultDocumentStore(root: vault))
     }
 
+    func testFolderViewLookupDoesNotCreateAnUnwrittenNotebook() throws {
+        try fixture { root, store in
+            let folder = "Projects/New notebook"
+            XCTAssertTrue(try store.folderViews(folder: folder).isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Vault/Projects").path))
+            XCTAssertThrowsError(try store.folderViews(folder: "../Outside"))
+        }
+    }
+
     func testFolderViewDiscoveryUsesExplicitMarkerAndImmediateFolderOnly() throws {
         try fixture { root, store in
             let snapshot = try BuiltinTextPackDocument.create(title: "Folder view", body: "Definition", kind: "note")

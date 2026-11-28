@@ -15,6 +15,13 @@ final class DocumentCreationTests: XCTestCase {
         XCTAssertEqual(left.lastPathComponent, "Untitled \(id).textpack")
         XCTAssertTrue(file.contents.markdown.contains("title: \"Untitled\""))
     }
+    func testReplicaCreationAllowsFirstNoteToStartUntitled() throws {
+        let file = try store.create(title: "", folder: "Notes", distributedFilename: true)
+        let saved = try LocalVaultDocumentStore(root: root).read(path: store.relativePath(of: file))
+        XCTAssertTrue(file.lastPathComponent.hasPrefix("Untitled "))
+        XCTAssertTrue(saved.contents.markdown.contains("title: \"\""))
+    }
+
     private var root: URL!
     private var store: DocumentStore!
 

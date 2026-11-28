@@ -389,8 +389,14 @@ public struct LocalVaultDocumentStore: Sendable {
     public func folderViews(folder: String) throws -> [[String: String]] {
         let sentinel = try url(for: (folder.isEmpty ? "" : folder + "/") + "Folder view.textpack")
         let directory = sentinel.deletingLastPathComponent()
-        let children = try FileManager.default.contentsOfDirectory(at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: [.skipsHiddenFiles])
+        let children: [URL]
+        do {
+            children = try FileManager.default.contentsOfDirectory(at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: [.skipsHiddenFiles])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // A new notebook has no folder view until its first note creates the directory.
+            return []
+        }
         let candidates = children.filter { $0.pathExtension.lowercased() == "textpack" }
         var returnedBytes = 0, result: [[String: String]] = []
         for child in candidates.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {

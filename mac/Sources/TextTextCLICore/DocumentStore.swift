@@ -3,7 +3,7 @@ import Darwin
 import TextTextWorkspaceCore
 import TextTextFileProviderKit
 
-public enum TextTextCLIError: Error, CustomStringConvertible, Equatable {
+public enum TextTextCLIError: LocalizedError, CustomStringConvertible, Equatable {
     case workspaceNotFound
     case workspaceUnavailable(String)
     case folderNotFound(String)
@@ -12,6 +12,8 @@ public enum TextTextCLIError: Error, CustomStringConvertible, Equatable {
     case sectionNotFound(String, available: [String])
     case invalidDocument(String)
     case documentChanged(String)
+
+    public var errorDescription: String? { description }
 
     public var description: String {
         switch self {
@@ -422,11 +424,14 @@ public struct DocumentStore: Sendable {
             try synchronizeCreationDirectory(preparedOutput.deletingLastPathComponent())
             return url
         }
+        let expectedPath = url.standardizedFileURL.resolvingSymlinksInPath().path
         var coordinationError: NSError?
         var published: Result<Void, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { target in
             published = Result {
-                guard contains(target), target.standardizedFileURL == url.standardizedFileURL else {
+                let coordinatedPath = target.standardizedFileURL.resolvingSymlinksInPath().path
+                // The coordinator may return an equivalent URL with a different representation.
+                guard contains(target), coordinatedPath == expectedPath else {
                     throw TextTextCLIError.invalidDocument("the creation target changed outside the workspace")
                 }
                 if let folderDefault {
