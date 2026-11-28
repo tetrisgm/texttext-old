@@ -4,7 +4,9 @@ Execute the [TextText reboot](plans/texttext-reboot.md). Start with cross-agent 
 
 ## Current state
 
-November 28: project-memory guidance and folder-scoped search are on main. Fresh Claude Code capture and fresh Codex recall passed against one local disposable notebook with a supplied project mapping. See the [acceptance receipt](verification/2026-11-28-agent-memory.md). The cross-machine hosted acceptance is waiting for an authorized reachable test workspace. Automatic project provisioning, multiplayer and editable page milestones remain open.
+November 28: account opt-in, first-save provisioning, private inbox correction, guarded automatic writes, editable task and decision views, and portable folder designs are on main. See the [MCP and page readback receipt](verification/2026-11-28-project-memory-mcp.md) and [local agent trial](verification/2026-11-28-agent-memory.md). The required hosted Claude/Codex Cloud round trip still needs a reachable authorized workspace.
+
+Three Chromium tabs passed [concurrent editing, offline reload, reconnect and permission downgrade](verification/2026-11-28-browser-collaboration.md). Two independent editing clients passed [local HTTP convergence, replay and revocation](verification/2026-11-28-vault-collaboration-http.md). The [external replacement checks](verification/2026-11-28-direct-file-replacement.md) cover the vault server and the stale native watcher read. The [offline import rehearsal](verification/2026-11-28-vault-import-rehearsal.md) preserved source copies, assets and pending work. Installed-native and live-host results remain open.
 
 The November 27 baseline is recorded in the [delivery receipt](verification/2026-11-27-repo-delivery-state.md). The last recorded Oracle deployment is `c774fcd6` from October 25, documented in [its delivery receipt](verification/2026-10-25-web-c774fcd6.md). A November 27 request to the public version endpoint could not complete because the host did not resolve/reply, so current live delivery is unverified.
 

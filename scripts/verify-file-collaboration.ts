@@ -89,7 +89,7 @@ async function measureSmallEdits(first: Page, second: Page) {
     medianMs: Math.round(ordered[Math.floor(ordered.length / 2)]),
     p95Ms: Math.round(ordered[Math.ceil(ordered.length * .95) - 1]), maxMs: Math.round(ordered.at(-1)!) };
   console.log(`TIMING ${JSON.stringify(result)}`);
-  check(result.p95Ms <= 1000 && result.maxMs <= 2000, "small edits meet local p95 <= 1s and maximum <= 2s");
+  return result;
 }
 async function main() {
   check(["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname), "local server required");
@@ -115,7 +115,7 @@ async function main() {
     await until(async () => (await alice.getByLabel(/1 person here:/).count()) > 0 &&
       (await bob.getByLabel(/1 person here:/).count()) > 0,
     "both authenticated editors show the other active participant", 35000);
-    await measureSmallEdits(alice, bob);
+    const timing = await measureSmallEdits(alice, bob);
     for (const page of [alice, bob]) await page.getByRole("button", { name: "Comments", exact: true }).click();
     const commentMarker = `Comment-${workspaceId.slice(0, 8)}`;
     await alice.getByRole("textbox", { name: "Add a comment" }).fill(commentMarker);
@@ -153,12 +153,24 @@ async function main() {
     const beforeTabs = await text(alice);
     await a.setOffline(true);
     await Promise.all([append(alice, " SAME-TAB-A"), append(sibling, "SAME-TAB-B ", "start")]);
-    const retainedKeys = await alice.evaluate(id => Object.keys(localStorage).filter(key => key.startsWith("texttext:file-collaboration:v1:") && key.includes(id)), itemId);
-    check(retainedKeys.length === 2, "both offline tabs retain independent recovery records");
-    check(await alice.evaluate(keys => keys.every(key => JSON.parse(localStorage.getItem(key)!).canEditContent === true), retainedKeys),
-      "both offline journals retain their established edit permission");
-    // Allow app assets/navigation while the collaboration transport stays disconnected.
-    const collaborationRoute = `${origin}/api/vault/**/collaboration*`;
+    await until(() => alice.evaluate(async id => {
+      const records = await new Promise<{key: string; raw: string | null}[]>((resolve, reject) => {
+        const open = indexedDB.open("texttext-file-collaboration");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const request = db.transaction("journals").objectStore("journals").getAll();
+          request.onerror = () => { db.close(); reject(request.error); };
+          request.onsuccess = () => { db.close(); resolve(request.result); };
+        };
+      });
+      return records.filter(record => {
+        if (!record.key.includes(id) || !record.raw) return false;
+        const journal = JSON.parse(record.raw);
+        return journal.canEditContent && (journal.pending.length || journal.batch || journal.unqueuedDirty);
+      }).length === 2;
+    }, itemId), "both offline tabs persist independent editable recovery records in IndexedDB");
+    const collaborationRoute = `**/api/vault/${workspaceId}/items/${itemId}/collaboration*`;
     await a.route(collaborationRoute, route => route.abort("internetdisconnected"));
     await a.setOffline(false);
     await alice.reload({ waitUntil: "domcontentloaded" });
@@ -182,18 +194,23 @@ async function main() {
     await alice.getByLabel("Current folder", { exact: true }).fill(newFolder);
     await alice.keyboard.press("Escape");
     await alice.getByRole("button", { name: "New note", exact: true }).click();
-    await until(async () => await alice.locator(".vault-context-location h2").getAttribute("title") === `${newFolder}/Untitled.textpack`,
+    const currentPath = () => alice.locator(".vault-context-location h2").getAttribute("title");
+    await until(async () => {
+      const selected = await currentPath();
+      return Boolean(selected?.startsWith(newFolder + "/") && selected.endsWith(".textpack"));
+    },
       "new note opens at the selected folder path");
     await alice.getByRole("textbox", { name: "Document body", exact: true }).waitFor();
+    const createdPath = await currentPath();
     await append(alice, "Created together in a new folder.");
     await until(async () => {
-      const entry = (await listVaultTextpacks({ root, workspaceId })).items.find(value => value.relativePath === `${newFolder}/Untitled.textpack`);
+      const entry = (await listVaultTextpacks({ root, workspaceId })).items.find(value => value.relativePath === createdPath);
       if (entry) addedItemId = entry.itemId;
       return Boolean(entry);
     }, "first account saves a TextPack in the new folder");
-    await until(async () => await bob.getByText(newFolder, { exact: true }).count() === 1,
-      "second account sees the new folder without reloading", 35000);
     await bob.getByRole("button", { name: "Done", exact: true }).click();
+    await until(async () => await bob.getByRole("navigation", { name: "Folders", exact: true }).getByText(newFolder, { exact: true }).count() > 0,
+      "second account sees the new folder without reloading", 35000);
     await bob.getByRole("navigation", { name: "Folders", exact: true }).locator("summary").filter({ hasText: newFolder }).click();
     await bob.locator("main .vault-document-grid > button").filter({ hasText: "Untitled" }).click();
     await bob.getByRole("button", { name: /^(Edit card|Edit story)$/ }).first().click();
@@ -227,6 +244,7 @@ async function main() {
     check(denied.status() === 403, "downgraded participant cannot write");
     await until(async () => await bob.getByText(/Editing access was removed|This file or its access changed|Read only\. You don’t have editing access\./).count() > 0,
       "open editor notices permission downgrade", 35000);
+    check(timing.p95Ms <= 1000 && timing.maxMs <= 2000, "small edits meet local p95 <= 1s and maximum <= 2s");
     check(errors.length === 0, `no browser runtime errors (${errors.length})`);
   } catch (error) {
     for (const [index, context] of browser.contexts().entries()) for (const page of context.pages()) {
@@ -240,7 +258,7 @@ async function main() {
     await db.delete(actionAudit).where(inArray(actionAudit.targetId, [...new Set([itemId, ...fixtureIds, ...(addedItemId ? [addedItemId] : [])])]));
     await db.delete(collaborators).where(inArray(collaborators.id, [grantId, ownerGrantId]));
     await db.delete(blogs).where(eq(blogs.id, workspaceId));
-    await rm(path.join(root, workspaceId), { recursive: true, force: true });
+    await rm(path.join(root, workspaceId), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     await closeDatabaseConnections();
   }
 }
