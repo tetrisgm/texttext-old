@@ -267,6 +267,8 @@ try {
   await page.getByRole("button", { name: "Close assistant" }).click();
   await page.setViewportSize(editorViewport);
   await page.emulateMedia({ colorScheme: "light" });
+  const showFolders = page.getByRole("button", { name: "Show folders", exact: true });
+  if (await showFolders.isVisible()) await showFolders.click();
   await body.fill("Edited through the web");
   await page.waitForFunction(() => !localStorage.getItem("texttext:vault-draft:vault:workspace:Notes/Web.textpack"));
   await waitFor(() => strFromU8(unzipSync(files.get(id).bytes)[prefix + "text.md"]).includes("Edited through the web"));
