@@ -37,6 +37,12 @@ run_installer() {
 
 mkdir -p "$FIXTURE/Applications" "$FIXTURE/Home/Applications" "$FIXTURE/Source" "$FIXTURE/Trash"
 make_app "$FIXTURE/Source/TextText.app" app.texttext.mac 0.181 185
+# A first install has no canonical app or duplicate to stage. An empty Bash
+# array must contribute zero paths, including with the system's Bash 3.2.
+run_installer >/dev/null
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$FIXTURE/Applications/TextText.app/Contents/Info.plist")" == "185" ]]
+mkdir -p "$FIXTURE/FirstInstall"
+mv "$FIXTURE/Applications/TextText.app" "$FIXTURE/FirstInstall/TextText.app"
 make_app "$FIXTURE/Applications/TextText.app" app.texttext.mac 0.181 184
 make_app "$FIXTURE/Applications/TextText 2.app" app.texttext.mac 0.180 183
 make_app "$FIXTURE/Home/Applications/TextText.app" app.texttext.mac 0.179 182

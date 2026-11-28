@@ -152,7 +152,7 @@ candidate_apps=()
 add_candidate() {
   local candidate="$1" existing
   [[ -e "$candidate" ]] || return 0
-  for existing in "${candidate_apps[@]-}"; do
+  for existing in ${candidate_apps[@]+"${candidate_apps[@]}"}; do
     [[ "$existing" != "$candidate" ]] || return 0
   done
   candidate_apps+=("$candidate")
@@ -178,7 +178,7 @@ if [[ -n "${TEXTTEXT_ADDITIONAL_APPLICATIONS_DIRS:-}" ]]; then
 fi
 
 verified_apps=()
-for candidate in "${candidate_apps[@]-}"; do
+for candidate in ${candidate_apps[@]+"${candidate_apps[@]}"}; do
   candidate_id="$(bundle_id "$candidate")"
   if [[ "$candidate" == "$APP" && "$candidate_id" != "$BUNDLE_ID" ]]; then
     cleanup_install_artifacts "$STAGE"
@@ -269,7 +269,7 @@ cleanup_destinations=()
 INSTALL_WAS_RUNNING=0
 SWAP_ACTIVE=0
 HAD_CANONICAL=0
-if [[ "$SKIP_LAUNCH" != "1" ]] && apps_are_running "${verified_apps[@]-}"; then
+if [[ "$SKIP_LAUNCH" != "1" ]] && apps_are_running ${verified_apps[@]+"${verified_apps[@]}"}; then
   INSTALL_WAS_RUNNING=1
 fi
 
@@ -342,7 +342,7 @@ abort_install() {
 }
 trap abort_install EXIT INT TERM HUP
 
-if ! stop_apps "${verified_apps[@]-}"; then
+if ! stop_apps ${verified_apps[@]+"${verified_apps[@]}"}; then
   cleanup_install_artifacts "$STAGE"
   echo "TextText did not quit. Nothing was replaced." >&2
   exit 1
@@ -354,7 +354,7 @@ if [[ -e "$APP" ]]; then
   mv "$APP" "$OLD"
 fi
 duplicate_index=0
-for candidate in "${verified_apps[@]-}"; do
+for candidate in ${verified_apps[@]+"${verified_apps[@]}"}; do
   [[ "$candidate" != "$APP" ]] || continue
   duplicate_index=$((duplicate_index + 1))
   duplicate_hold="$(dirname "$candidate")/.TextText.duplicate.$$.${duplicate_index}.app"

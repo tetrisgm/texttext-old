@@ -6,6 +6,8 @@ November 28 scope change: connector distribution is an initial-release gate (pla
 
 The [November 28 reachability check](verification/2026-11-28-connector-parity-reachability.md) found the public MCP discovery endpoint and Oracle SSH unreachable from this Mac. Local Claude/Codex plugin paths exist; hosted parity awaits a reachable authorized workspace and real cross-machine acceptance.
 
+The current signed Mac candidate is 0.205 (1300). Its first-install attempt exposed an empty-array installer bug; the [focused fix and receipt](verification/2026-11-28-mac-first-install.md) are ready. The stopped user-state backup is preserved. Retry installation with runtime health enabled, then perform real save/quit/reopen acceptance.
+
 ## Current state
 
 November 28: account opt-in, first-save provisioning, private inbox correction, guarded automatic writes, editable task and decision views, and portable folder designs are on main. See the [MCP and page readback receipt](verification/2026-11-28-project-memory-mcp.md) and [local agent trial](verification/2026-11-28-agent-memory.md). Resume the hosted Claude/Codex Cloud round trip when the owner selects a reachable workspace.

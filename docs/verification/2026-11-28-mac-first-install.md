@@ -1,0 +1,5 @@
+# Mac first-install path · November 28
+
+The local Developer ID candidate built successfully as TextText 0.205 (1300), arm64, with three extensions and strict signature verification. The owner's `mac/Package.resolved` SHA256 remained `eea669ec76b68673014c10c95b90e721c14d67c99de5756f5c8071c968306edb`. Before installation, a stopped copy of the app-support and two TextText group containers was saved at `~/Library/Application Support/TextTextPreinstallBackups/20261128-before-1151-c0055d36` (56 MB, 3,872 files).
+
+The real installer failed on a machine with no installed TextText app: Bash 3.2 expanded an empty `verified_apps` array to one empty argument and attempted to move an empty duplicate path. The app was not installed. `mac/scripts/install-local.sh` now expands empty arrays to zero arguments, and `mac/scripts/test-install-local.sh` covers first install before its existing replacement and rollback cases. The focused installer script passed. Real installation and open/save/quit/reopen remain to be checked.
