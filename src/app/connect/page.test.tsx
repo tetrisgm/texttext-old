@@ -1,0 +1,78 @@
+import { Children, isValidElement, type ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const fixture = vi.hoisted(() => ({
+  current: { sub: "first-user" } as { sub: string } | null,
+  accountId: null as string | null,
+  enabled: false,
+  provision: vi.fn(async (user: { sub: string }) => { fixture.accountId ??= user.sub + "-id"; }),
+  setPreference: vi.fn(async (_id: string, enabled: boolean) => { fixture.enabled = enabled; }),
+  revalidate: vi.fn(),
+}));
+
+vi.mock("next/cache", () => ({ revalidatePath: fixture.revalidate }));
+vi.mock("@/lib/session", () => ({ getCurrentUser: async () => fixture.current }));
+vi.mock("@/lib/store", () => ({
+  AccountLinkRequiredError: class extends Error {},
+  ensureOwnerBlog: fixture.provision,
+  getUserIdBySub: async () => fixture.accountId,
+  getAccountProjectMemory: async () => fixture.enabled,
+  setAccountProjectMemory: fixture.setPreference,
+}));
+vi.mock("@/app/editor/token-actions", () => ({ listApiTokensAction: async () => [] }));
+vi.mock("@/components/ConnectPanel", () => ({ ConnectPanel: () => null, ProjectMemoryInstruction: () => null }));
+
+import ConnectPage from "./page";
+
+function descendants(node: ReactNode): ReactNode[] {
+  return [node, ...Children.toArray(isValidElement<{ children?: ReactNode }>(node) ? node.props.children : undefined).flatMap(descendants)];
+}
+async function formAndLabels() {
+  const nodes = descendants(await ConnectPage());
+  const form = nodes.find(node => isValidElement<{ action?: unknown }>(node)
+    && node.type === "form" && typeof node.props.action === "function");
+  if (!isValidElement<{ action: () => Promise<void> }>(form)) throw new Error("Project memory form is missing");
+  return { action: form.props.action, labels: nodes.filter(node => typeof node === "string") };
+}
+
+describe("project memory from Connect", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fixture.current = { sub: "first-user" };
+    fixture.accountId = null;
+    fixture.enabled = false;
+  });
+
+  it("shows the first-run choice and provisions only when the signed-in owner enables memory", async () => {
+    const page = await formAndLabels();
+    expect(page.labels).toContain("Enable project memory");
+    expect(fixture.provision).not.toHaveBeenCalled();
+    expect(fixture.setPreference).not.toHaveBeenCalled();
+    await page.action();
+    expect(fixture.provision).toHaveBeenCalledExactlyOnceWith({ sub: "first-user" });
+    expect(fixture.setPreference).toHaveBeenCalledExactlyOnceWith("first-user-id", true);
+    expect(fixture.revalidate).toHaveBeenCalledExactlyOnceWith("/connect");
+    const enabled = await formAndLabels();
+    expect(enabled.labels).toContain("Turn off project memory");
+    await enabled.action();
+    expect(fixture.provision).toHaveBeenCalledTimes(1);
+    expect(fixture.setPreference).toHaveBeenLastCalledWith("first-user-id", false);
+  });
+
+  it.each([null, { sub: "another-user" }])("refuses a first-run form after its session changes to %j", async current => {
+    const { action } = await formAndLabels();
+    fixture.current = current;
+    await expect(action()).rejects.toThrow(/same account/);
+    expect(fixture.provision).not.toHaveBeenCalled();
+    expect(fixture.setPreference).not.toHaveBeenCalled();
+  });
+
+  it("refuses an existing form if its subject now points to a different account", async () => {
+    fixture.accountId = "original-account";
+    const { action } = await formAndLabels();
+    fixture.accountId = "different-account";
+    await expect(action()).rejects.toThrow(/same account/);
+    expect(fixture.provision).not.toHaveBeenCalled();
+    expect(fixture.setPreference).not.toHaveBeenCalled();
+  });
+});

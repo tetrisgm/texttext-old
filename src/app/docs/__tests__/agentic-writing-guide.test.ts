@@ -63,7 +63,6 @@ const proofAssets = [
   "../../../../public/docs/agentic-writing/folder-to-draft-result.jpg",
   "../../../../public/docs/agentic-writing/rewrite-proposal.jpg",
   "../../../../public/docs/agentic-writing/rewrite-undo.jpg",
-  "../../../../public/docs/agentic-writing/connection-ready.jpg",
 ] as const;
 
 describe("the agentic writing guide", () => {
@@ -106,19 +105,15 @@ describe("the agentic writing guide", () => {
     expect(recipesSource).toContain("folder-to-draft-result.jpg");
     expect(recipesSource).toContain("rewrite-proposal.jpg");
     expect(recipesSource).toContain("rewrite-undo.jpg");
-    expect(aiSource).toContain("connection-ready.jpg");
   });
 
-  it("separates the local plugin from bearer-authenticated remote MCP", () => {
-    expect(compactAiSource).toContain("TextText plugin and bundled CLI");
-    expect(compactAiSource).toContain(
-      "does not need a workspace token",
-    );
+  it("separates the signed-in local CLI from hosted MCP and explains connection options", () => {
+    expect(compactAiSource).toContain("installed TextText CLI and your signed-in session");
+    expect(compactAiSource).toContain("Local CLI work needs no workspace token or loopback server");
     expect(compactAiSource).toContain("supports bearer-authenticated MCP");
-    expect(compactAiSource).toContain("does not offer a bearer-token field");
-    expect(aiSource).not.toContain(
-      "Claude, Codex, ChatGPT, or another MCP client",
-    );
+    expect(connectPanelSource).toContain("codex mcp login texttext");
+    expect(connectPanelSource).toContain("claude mcp login texttext");
+    expect(connectPageSource).toContain("ProjectMemoryInstruction");
   });
 
   it("keeps edition-specific setup out of unsupported builds", () => {
@@ -152,17 +147,15 @@ describe("the agentic writing guide", () => {
     expect(compactGettingStartedSource).toContain(
       "keeps Undo beside the result",
     );
-    expect(featuresSource).toContain("selection quick actions");
-    expect(featuresSource).toContain("API-key in-app assistant");
-    expect(featuresSource).toContain(
-      "standalone native assistant and hosted MCP",
-    );
+    expect(featuresSource).toContain("Items stay private by default");
+    expect(featuresSource).toContain("Notes and bookmarks are never listed publicly");
+    expect(recipesSource).toContain("ask for confirmation before publishing it");
     expect(recipesSource).not.toContain(
       '"Use the in-app assistant or hosted MCP, open a finished article',
     );
   });
 
-  it("qualifies every local plugin and consumer subscription path by edition", () => {
+  it("qualifies local plugin and CLI paths by edition", () => {
     expect(docsIndexSource).toContain("In the standalone Mac edition");
     expect(gettingStartedSource).toContain(
       "In the standalone Mac edition, a connected Claude or Codex agent",
@@ -174,13 +167,13 @@ describe("the agentic writing guide", () => {
       "In the standalone Mac edition, local Claude and Codex plugins",
     );
     expect(featuresSource).toContain(
-      "In the standalone Mac edition, Claude and Codex on this Mac",
+      "In the standalone Mac edition, Claude and Codex can also use the installed TextText plugin and CLI",
     );
     expect(recipesSource).toContain("In the standalone Mac edition");
     expect(aiSource).toContain(
-      "From your AI app in the standalone Mac edition",
+      "In the standalone Mac edition, local Claude and Codex integrations",
     );
-    expect(aiSource).toContain("The standalone Mac plugin does not use");
+    expect(aiSource).toContain("Local CLI work needs no workspace token or loopback server");
   });
 
   it("makes the first-value path capture, retrieval, proof, and recovery", () => {
@@ -211,19 +204,11 @@ describe("the agentic writing guide", () => {
     expect(docsIndexSource).toContain('href: "/docs/recipes"');
   });
 
-  it("states the item type provider requirements for each edition", () => {
+  it("explains applying existing looks without changing content or identity", () => {
     const compact = itemTypesSource.replace(/\s+/g, " ");
-    expect(compact).toContain(
-      "starters. They work immediately, remain fully editable, and need no provider connection.",
-    );
-    expect(compact).toContain(
-      "Prompt-based generation in the App Store and browser editions uses a workspace Anthropic or OpenAI provider key.",
-    );
-    expect(compact).toContain(
-      "The standalone Mac edition may instead use an eligible connected ChatGPT or Codex account.",
-    );
-    expect(compact).toContain(
-      "A bearer-authenticated hosted MCP agent can also create the same complete item type",
-    );
+    expect(compact).toContain("without moving the document or replacing its identity");
+    expect(compact).toContain("documents keep their content, assets, and links");
+    expect(compact).toContain("A document keeps the version it was given");
+    expect(compact).toContain("The document remains editable in TextText");
   });
 });

@@ -2,7 +2,8 @@
 // and sync recipes. Signed out, it is a quiet sign-in prompt, not a wall.
 
 import { revalidatePath } from "next/cache";
-import { getAccountProjectMemory, getUserIdBySub, setAccountProjectMemory } from "@/lib/store";
+import { redirect } from "next/navigation";
+import { AccountLinkRequiredError, ensureOwnerBlog, getAccountProjectMemory, getUserIdBySub, setAccountProjectMemory } from "@/lib/store";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listApiTokensAction } from "@/app/editor/token-actions";
@@ -52,14 +53,24 @@ export default async function ConnectPage() {
   // A signed-in user without a users row yet (never opened the editor) has
   // no tokens; the list degrades to empty instead of failing the page.
   const accountId = await getUserIdBySub(user.sub);
+  const subject = user.sub;
   const memoryEnabled = accountId ? await getAccountProjectMemory(accountId) : false;
   async function saveMemoryPreference() {
     "use server";
     const current = await getCurrentUser();
-    if (!accountId || !current || await getUserIdBySub(current.sub) !== accountId) {
+    if (!current || current.sub !== subject || (accountId && await getUserIdBySub(subject) !== accountId)) {
       throw new Error("Sign in to the same account to change project memory.");
     }
-    await setAccountProjectMemory(accountId, !memoryEnabled);
+    if (!memoryEnabled) {
+      try { await ensureOwnerBlog(current); }
+      catch (error) {
+        if (error instanceof AccountLinkRequiredError) redirect("/signin?error=AccountLinkRequired");
+        throw error;
+      }
+    }
+    const resolvedAccount = accountId ?? await getUserIdBySub(subject);
+    if (!resolvedAccount) throw new Error("Could not open this account’s workspace.");
+    await setAccountProjectMemory(resolvedAccount, !memoryEnabled);
     revalidatePath("/connect");
   }
   let tokens: ApiTokenSummary[] = [];
@@ -76,9 +87,10 @@ export default async function ConnectPage() {
           handles the conversation.{" "}
           <Link href="/docs/ai">Open the complete setup guide</Link>.
         </p>
-        {accountId && <section aria-labelledby="project-memory-heading">
+        <section aria-labelledby="project-memory-heading">
           <h2 id="project-memory-heading">Project memory</h2>
           <p>Let connected agents remember decisions and task changes across your projects.</p>
+          {!accountId && <p>Enabling project memory also creates your TextText workspace.</p>}
           <form action={saveMemoryPreference}>
             <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
           </form>
@@ -88,7 +100,7 @@ export default async function ConnectPage() {
             In one connector-only Codex test, it saved zero of one agreed decisions.
           </p>
           <ProjectMemoryInstruction />
-        </section>}
+        </section>
         <ConnectPanel initialTokens={tokens} origin={origin} />
       </main>
     </div>

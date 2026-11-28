@@ -56,7 +56,7 @@ const sections = [
     body: [
       "An agent on your computer can edit TextPack files with ordinary file tools, or use the installed TextText CLI. File edits are validated and merged as document changes; a file write by itself does not prove which agent made it.",
       "In the standalone Mac edition, Claude and Codex can also use the installed TextText plugin and CLI. Local CLI work uses your signed-in session, without a workspace token or loopback server.",
-      "Remote MCP clients use the hosted endpoint. ChatGPT connects through TextText sign-in and consent; other supported clients use a revocable bearer token created at /connect.",
+      "Remote MCP clients use the hosted endpoint. ChatGPT, Codex CLI, and configured Claude Code can use TextText sign-in and consent. Other supported clients can use a revocable bearer token created at /connect.",
       "Hosted commands record the authenticated account and action in the audit log, stay inside that workspace, and make repeated create or append requests safe through idempotency keys. The local CLI route is documented separately and is not described here as a live cursor or sidebar proposal.",
     ],
   },
