@@ -39,6 +39,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
     private var watcherGeneration = UUID()
+    private var watcherFallbackTimer: Timer?
     private var openError: String?
     private var pendingPath: String?
     private(set) var lastFlushDurability: [String: Any]?
@@ -172,7 +173,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             completionHandler(response == .OK ? panel.urls : nil)
         }
     }
-    deinit { watcher?.stop(); if scoped { root?.stopAccessingSecurityScopedResource() } }
+    deinit { watcherFallbackTimer?.invalidate(); watcher?.stop(); if scoped { root?.stopAccessingSecurityScopedResource() } }
 
     // AppDelegate retains the editor after Command-W. Confirm local durability
     // before hiding the window, while preserving its native session for reopen.
@@ -493,6 +494,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         agent?.stop(); agent = nil
         watcher?.stop()
         watcher = nil
+        watcherFallbackTimer?.invalidate()
+        watcherFallbackTimer = nil
         watcherGeneration = UUID()
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
@@ -507,6 +510,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             let path = url.path
             let generation = watcherGeneration
             let createWatcher = testDependencies?.createWatcher
+            // An iCloud-backed root can leave FSEventStreamCreate in the
+            // kernel indefinitely. Continue scanning local changes while its
+            // watcher is unavailable; the normal FSEvents path cancels this.
+            watcherFallbackTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                guard let self, self.watcherGeneration == generation else { return }
+                self.connection?.schedule()
+            }
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let onChange = { [weak self] in
                     DispatchQueue.main.async { [weak self] in
@@ -523,6 +533,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         return
                     }
                     self.watcher = watcher
+                    if watcher?.fseventsStarted == true {
+                        self.watcherFallbackTimer?.invalidate()
+                        self.watcherFallbackTimer = nil
+                    }
                 }
             }
         }
