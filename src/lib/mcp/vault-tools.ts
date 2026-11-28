@@ -1,4 +1,4 @@
-import { folderAgentAllowsTool, insideAgentFolder } from "@/lib/ai/folder-agent-boundary";
+import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
@@ -27,6 +27,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const folderScoped = folderBoundary !== undefined;
   if (folderScoped && !folderAgentAllowsTool(folderBoundary, name)) return error("This task can only work in its selected folder.");
   const withinFolder = (path: string) => !folderScoped || insideAgentFolder(folderBoundary as string, path);
+  const searchFolder = name === "search" ? args.folder_path : undefined;
+  if (searchFolder !== undefined && (!searchFolder || !validFolderAgentPath(searchFolder))) return error("Use a workspace-relative folder path.");
   const sub = auth?.extra?.sub;
   if (typeof sub !== "string" || !sub) return error("Sign in required.");
   const scopes = auth?.scopes ?? [];
@@ -222,11 +224,12 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   if (name === "search" && !terms.length) return error("Enter a search query.");
   const items = [];
   if (name === "search") {
-    const found = await searchVaultTextpacks(location, visible, String(args.query));
+    const candidates = searchFolder === undefined ? visible : visible.filter((item) => item.relativePath.startsWith(searchFolder + "/"));
+    const found = await searchVaultTextpacks(location, candidates, String(args.query));
     let remainingPreviewBytes = 64 * 1024 * 1024;
     let previewSkipped = false;
     for (const hit of found.items) {
-      const entry = visible.find((item) => item.relativePath === hit.path);
+      const entry = candidates.find((item) => item.relativePath === hit.path);
       if (!entry) continue;
       const current = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
       if (!current || current.relativePath !== hit.path || current.revision !== entry.revision || !await allowedNow(current)) continue;

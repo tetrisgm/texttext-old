@@ -1787,6 +1787,7 @@ async function executeLegacyWorkspaceCommand(
 
     case "search": {
       const input = args as WorkspaceToolInput<"search">;
+      if (input.folder_path !== undefined) return errorResult("Folder-scoped search requires a file workspace.");
       const blog = await requireBlog(extra);
       if (isToolResult(blog)) return blog;
       const user = accessUser(extra);

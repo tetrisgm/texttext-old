@@ -91,6 +91,14 @@ function workspacePool(): WorkspacePoolPayload {
 describe("native workspace tool adapter", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("keeps matching titles outside the requested search folder out of results", async () => {
+    const workspace = workspacePool();
+    workspace.posts = workspace.posts.map((post) => ({ ...post, title: "Project memory" }));
+    const tools = createWorkspaceAgentTools({ handle: "local", getPool: () => workspace });
+    await expect(tools.executor("search", { query: "memory", folder_path: "notes" }))
+      .resolves.toMatchObject({ results: [{ id: "note-1" }] });
+  });
+
   it("derives names, schemas, and identity capabilities from the shared contract", async () => {
     const tools = createWorkspaceAgentTools({
       handle: "local",

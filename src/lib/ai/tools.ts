@@ -1,4 +1,5 @@
 import { selectionEnvelopeSchema } from "@/lib/ai/selection-envelope";
+import { validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { z } from "zod";
 import { documentAssetMetadataPatchSchema } from "@/lib/documents/model";
 import { itemTypeSaveScopeSchema } from "@/lib/presentation/item-type-update";
@@ -579,6 +580,8 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     inputSchema: z
       .object({
         query: z.string().trim().min(1).max(500),
+        folder_path: z.string().min(1).max(1024).refine(validFolderAgentPath, "Use a workspace-relative folder path.")
+          .optional().describe("Limit search to this exact folder path and its subfolders."),
         limit: z
           .number()
           .int()

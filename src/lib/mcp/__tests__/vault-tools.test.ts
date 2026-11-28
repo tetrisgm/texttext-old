@@ -45,6 +45,36 @@ describe("canonical file MCP read adapter", () => {
     expect(mock.read).not.toHaveBeenCalled();
   });
 
+  it("advertises scoped search and scans only files inside the requested folder tree", async () => {
+    const { listTools, callTool } = await import("../registry");
+    const search = listTools().find((tool) => tool.name === "search")!;
+    expect(search.inputSchema.properties).toHaveProperty("folder_path");
+    expect(search.inputSchema.required).not.toContain("folder_path");
+
+    const entries = [
+      { itemId: id, relativePath: "Notes/Archive/Note.textpack", revision: "hash" },
+      { itemId: secret, relativePath: "Notes-old/Secret.textpack", revision: "hash" },
+    ];
+    mock.list.mockResolvedValue({ items: entries, problems: [], folders: ["Notes", "Notes/Archive", "Notes-old"] });
+    mock.identity.mockImplementation(async ({ itemId }) => entries.find((entry) => entry.itemId === itemId));
+
+    const response = await callTool("search", { query: "needle", folder_path: "Notes" }, { authInfo: auth });
+    expect(result(response).items.map((item: { id: string }) => item.id)).toEqual([id]);
+    expect(mock.search).toHaveBeenLastCalledWith(expect.anything(), [entries[0]], "needle");
+  });
+
+  it("keeps the task authorization boundary when search requests a sibling folder", async () => {
+    const { callTool } = await import("../registry");
+    const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes" } };
+    const response = await callTool("search", { query: "needle", folder_path: "Private" }, { authInfo: scoped });
+    expect(result(response).items).toEqual([]);
+    expect(mock.search).toHaveBeenLastCalledWith(expect.anything(), [], "needle");
+    expect(mock.preview).not.toHaveBeenCalled();
+
+    expect((await callTool("search", { query: "needle", folder_path: "../Private" }, { authInfo: scoped })).isError).toBe(true);
+    expect(mock.search).toHaveBeenCalledTimes(1);
+  });
+
   it("dispatches the public executor and resource-style call to files, with a narrowed catalog", async () => {
     const { executeMcpTool, runWorkspaceToolForAuth } = await import("../tools");
     const { listTools, callTool } = await import("../registry");

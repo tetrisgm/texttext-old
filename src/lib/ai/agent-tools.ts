@@ -1,4 +1,5 @@
 "use client";
+import { insideAgentFolder } from "@/lib/ai/folder-agent-boundary";
 import {
   WORKSPACE_FOLDER_MODES,
   WORKSPACE_SCOPE_CAPABILITIES,
@@ -780,7 +781,9 @@ export function createWorkspaceAgentTools(
         const input = args as WorkspaceToolInput<"search">;
         const query = input.query.toLowerCase();
         const results: Array<Record<string, unknown>> = [];
-        for (const post of pool().posts) {
+        const workspace = pool();
+        for (const post of workspace.posts) {
+          if (input.folder_path && !insideAgentFolder(input.folder_path, folderPathForPoolPost(workspace, post))) continue;
           const summary = `${post.title}\n${post.excerpt ?? ""}`;
           let matchedText = summary;
           if (!summary.toLowerCase().includes(query)) {
