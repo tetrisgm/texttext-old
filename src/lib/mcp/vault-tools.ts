@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
 import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
-import { activeVaultGrants, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
+import { activeVaultGrants, listVaultGrants, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
@@ -18,6 +18,7 @@ function summary(id: string, path: string, hash: string, title: string, document
 const reads = ["get_workspace", "list_folders", "list_items", "read_item", "search", "list_comments", "list_trash", "list_document_templates"] as const;
 const json = (value: Record<string, unknown>): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value });
 const error = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
+const PROJECT_MEMORY_INBOX = "Project Memory Inbox";
 /** File-only backend. Never returns null to request a legacy SQL fallback.
  * Call after tool schema/scope validation. Identity and file grants are checked
  * again here so this adapter cannot inherit legacy collaborator authority.
@@ -62,10 +63,11 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
-  if ((name === "get_workspace" || name === "create_folder") && typeof args.project_id === "string") {
-    const projectId = args.project_id;
-    const operationId = createHash("sha256").update(JSON.stringify(["project-memory-v1", location.workspaceId, userId, projectId])).digest("hex");
-    const relativePath = `Project Memory ${operationId.slice(0, 24)}`;
+  const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
+  const projectInbox = args.project_inbox === true;
+  if ((name === "get_workspace" || name === "create_folder") && (projectId || projectInbox)) {
+    const operationId = createHash("sha256").update(JSON.stringify(["project-memory-v1", location.workspaceId, userId, projectId ?? null])).digest("hex");
+    const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : `Project Memory ${operationId.slice(0, 24)}`;
     const authorizeProject = async () => {
       if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
       const currentUser = await getUserIdBySub(sub);
@@ -75,20 +77,26 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     try {
       await authorizeProject();
       if (name === "get_workspace") {
-        const [status, memory_enabled] = await Promise.all([
+        const [status, memory_enabled, grants] = await Promise.all([
           readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
           getAccountProjectMemory(userId),
+          listVaultGrants(location.workspaceId, { type: "folder", key: relativePath }),
         ]);
-        return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name }, project: { project_id: projectId, folder_path: relativePath, status, memory_enabled } });
+        const folder = { folder_path: relativePath, status, memory_enabled, private: grants.length === 0 };
+        return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
+          ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
       }
       if (!canWrite) throw new Error("This connection is read-only.");
       const authorizeCreation = async () => {
         await authorizeProject();
         if (!await getAccountProjectMemory(userId)) throw new Error("Automatic project memory is disabled for this account.");
+        if ((await listVaultGrants(location.workspaceId, { type: "folder", key: relativePath })).length) {
+          throw new Error("The project memory folder has active sharing grants.");
+        }
       };
       await authorizeCreation();
       const receipt = await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });
-      return json({ ...receipt, project_id: projectId });
+      return json({ ...receipt, ...(projectInbox ? { project_inbox: true } : { project_id: projectId }) });
     } catch (cause) {
       return error(cause instanceof Error ? cause.message : "Project memory folder is unavailable.");
     }

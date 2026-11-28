@@ -19,8 +19,8 @@ const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   update_item_type: "Create the next immutable workspace template version in a new Templates TextPack. Requires source_item_id/source_hash and base_version from list_document_templates, current source/library editing authority and a stable idempotency_key. Send the full edited blueprint for authored templates, or a full compatible definition for source-less looks. Existing files and pinned items remain unchanged; apply the new version separately with set_item_template.",
   create_item_type: "Create a new reusable look from a validated blueprint as a Templates TextPack. Requires a stable idempotency_key and template library editing permission. Does not modify folders or existing items.",
   save_item_as_look: "Save the current validated presentation and theme of an accessible item as a new Templates TextPack. Requires if_match_hash from read_item and a stable idempotency_key. Source writing and assets are not copied or changed; only declared template example content is retained.",
-  get_workspace: "Return workspace capabilities. With a verified project_id, also look up its canonical project memory folder without creating it.",
-  create_folder: "Provision a private project memory folder on first capture by passing project_id alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key.",
+  get_workspace: "Return workspace capabilities. Pass a verified project_id or project_inbox: true to look up the corresponding folder without creating it.",
+  create_folder: "Provision a private project memory folder on first capture by passing project_id or project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key.",
   list_document_templates: "List validated built-in presentation templates and accessible Templates/*.textpack look definitions. Custom looks include source_item_id and source_hash; pin those when applying. This command does not edit or create templates.",
   set_item_template: "Apply a validated presentation while preserving document content, assets and audience. Requires current if_match_hash and a stable idempotency_key. Custom looks require source_item_id and source_hash from list_document_templates. Live editors receive the new presentation in their existing session.",
   list_trash: "List currently deleted files you can access, with original paths and hashes. Does not list historical recovery copies or folders.",
@@ -53,8 +53,9 @@ export function vaultToolDefinitions() {
     if (name === "add_comment" && inputSchema.properties?.body) inputSchema.properties.body = { type: "string", minLength: 1, maxLength: 4000 };
     if (name === "move_item" || name === "delete_item" || name === "restore_item") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "path", "if_match_hash", "idempotency_key"])];
     if (name === "create_folder") inputSchema.anyOf = [
-      { required: ["parent_path", "name", "idempotency_key"], not: { required: ["project_id"] } },
+      { required: ["parent_path", "name", "idempotency_key"], maxProperties: 3 },
       { required: ["project_id"], maxProperties: 1 },
+      { required: ["project_inbox"], maxProperties: 1 },
     ];
     if (name === "create_item_type" || name === "save_item_as_look") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "idempotency_key"])];
     if (name === "update_item_type" || name === "retire_document_template") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "source_item_id", "source_hash", "idempotency_key"])];

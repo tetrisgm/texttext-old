@@ -102,6 +102,7 @@ const emptyInput = () => z.object({}).strict();
 const projectId = z.string().min(3).max(260)
   .regex(/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9][a-z0-9._-]*){2,}$/, "Use a canonical lowercase repository identity.")
   .describe("Verified canonical repository identity, preferably an immutable provider ID such as github.com/id/12345.");
+const projectInbox = z.literal(true).describe("Use the private project memory inbox for agreed records whose project is unresolved.");
 const id = z.string().trim().min(1).max(128).describe("The workspace item id.");
 const folderId = z
   .string()
@@ -528,7 +529,8 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Get workspace",
     description:
       "Return this workspace's handle, name, your effective access, and server capabilities.",
-    inputSchema: z.object({ project_id: projectId.optional() }).strict(),
+    inputSchema: z.object({ project_id: projectId.optional(), project_inbox: projectInbox.optional() })
+      .strict().refine(({ project_id, project_inbox }) => !project_id || !project_inbox, "Choose the project or its inbox."),
   }),
   list_folders: defineTool("list_folders", {
     title: "List folders",
@@ -1112,11 +1114,12 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       idempotency_key: z.string().trim().min(1).max(500).optional(),
       name: z.string().trim().min(1).max(80).optional().describe("The new display name."),
       project_id: projectId.optional(),
+      project_inbox: projectInbox.optional(),
     }).strict().refine(
-      ({ project_id, parent_path, name, idempotency_key }) => project_id === undefined
+      ({ project_id, project_inbox, parent_path, name, idempotency_key }) => project_id === undefined && !project_inbox
         ? parent_path !== undefined && name !== undefined
-        : parent_path === undefined && name === undefined && idempotency_key === undefined,
-      "Pass project_id alone, or name and parent_path for an ordinary folder.",
+        : !(project_id && project_inbox) && parent_path === undefined && name === undefined && idempotency_key === undefined,
+      "Pass project_id or project_inbox alone, or name and parent_path for an ordinary folder.",
     ),
     mutability: "write",
   }),
