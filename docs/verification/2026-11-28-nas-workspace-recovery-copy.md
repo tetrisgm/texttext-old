@@ -1,0 +1,5 @@
+# NAS workspace recovery copy · November 28
+
+The byte-verified stopped Mac workspace copy from [the local recovery receipt](2026-11-28-local-workspace-recovery-copy.md) was transferred over the existing NAS SSH profile into a new directory, `/volume3/backups/texttext-workspace-20261128-local-1304/`. The destination is owned by the existing NAS admin identity and is mode 0700. The NAS had 43 TB free before transfer. No existing backup directory or file was overwritten or removed.
+
+The NAS inventory matched the Mac copy: 3,107 regular files, 34,245,728 logical bytes, and path/size/content SHA-256 inventory digest `915cfdcbf31f4991d2ba109003bd26ffed2bf2860430e3d13b4b944d08295b5d`. macOS extended attributes were not verified on the NAS; this is a content-byte and relative-path copy for potential document recovery, not a native app-state restore. A targeted filename search of the NAS backups, agents, and services directories found no TextText or Oracle database dump. This does not rule out a backup elsewhere or recover the terminated server's database, permissions, comments, audit history, or server-side media.
