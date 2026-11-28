@@ -49,6 +49,22 @@ it("keeps a viewer agent throughout a turn and removes it immediately on abort",
  await vi.advanceTimersByTimeAsync(20_000); expect(store.updateVaultPresence).toHaveBeenCalledTimes(3);
  controller.abort(); await lease.close(); expect(store.leaveVaultPresence).toHaveBeenCalledTimes(1); expect(vi.getTimerCount()).toBe(0);
 });
+it("publishes the latest editor caret through the same presence session and stops updating on abort", async () => {
+ vi.useFakeTimers(); const controller = new AbortController();
+ const lease = await startVaultAgentPresence({ ...context(), signal: controller.signal });
+ await lease.updateCaret({ field: "body", anchor: "first", head: "first" });
+ await lease.updateCaret({ field: "body", anchor: "second", head: "second" });
+ await vi.advanceTimersByTimeAsync(10_000);
+ const awareness = store.updateVaultPresence.mock.calls.map(([request]) => decodePresenceAwareness(request.awareness));
+ expect(awareness.map(entry => (entry.state?.selection as { head?: string } | undefined)?.head)).toEqual([undefined, "first", "second", "second"]);
+ expect(new Set(awareness.map(entry => entry.clientId)).size).toBe(1);
+ for (const entry of awareness) expect(entry.state?.user).toMatchObject({ clientId: store.joinVaultPresence.mock.calls[0][0].clientId });
+ controller.abort();
+ await lease.updateCaret({ field: "body", anchor: "late", head: "late" });
+ await lease.close();
+ expect(store.updateVaultPresence).toHaveBeenCalledTimes(4);
+ expect(store.leaveVaultPresence).toHaveBeenCalledOnce();
+});
 it("stops generation and removes the server-owned peer after authority is revoked", async () => {
  vi.useFakeTimers(); const input=context(), lost=vi.fn();const lease=await startVaultAgentPresence({...input,onAuthorizationLost:lost});
  input.authorize.mockRejectedValue(new VaultAgentPresenceAuthorizationError("revoked"));await vi.advanceTimersByTimeAsync(10_000);await lease.close();

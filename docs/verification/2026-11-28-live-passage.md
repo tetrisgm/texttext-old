@@ -12,4 +12,8 @@ The [browser fixture](../../scripts/verify-live-passage-browser.ts) ran against 
 - Stop closed the upstream provider stream. Both browsers reopened the exact accepted text, including the human edits and two assistant fragments. A read of the canonical TextPack matched the browser text.
 - The isolated database contained two `vault.write` rows attributed to the assistant and three attributed to humans, including the original fixture write.
 
+## Attributed caret
+
+The same full-app fixture ran with one light and one dark Chromium context. Generation showed the assistant's presence without a caret before any text was saved. Both browsers drew the named caret at the exact end of each accepted fragment, including after both humans edited outside the passage. The label met 4.5:1 text contrast, and the caret updates preserved both editors' focus. Stop removed the caret from both open notes.
+
 A real connected model provider and a deployed browser session remain unverified.

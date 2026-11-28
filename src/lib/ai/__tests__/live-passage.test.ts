@@ -34,6 +34,7 @@ it("keeps accepted agent text on Stop and preserves concurrent disjoint human ed
   document.content.body = "Opening. Change these words. Ending.";
   const expected = "Change these words.";
   const signal = new AbortController();
+  const carets: string[] = [];
   try {
     await createVaultFolder({ ...location, relativePath: "Notes", operationId: randomUUID(), audit: { actorType: "human", actorUserId: "owner" }, beforeCommit: async () => {} });
     await writeVaultTextpack({ ...location, itemId, relativePath, operationId: randomUUID(), baseRevision: null,
@@ -42,7 +43,9 @@ it("keeps accepted agent text on Stop and preserves concurrent disjoint human ed
     const start = document.content.body.indexOf(expected);
     const selection = (await createSelectionEnvelope(itemId, { ...document.content, revision: initial.revision },
       { field: "body", start, end: start + expected.length, text: expected }))!;
-    const accept = await openLivePassage({ handle: "fixture", userId: "owner", selection, signal: signal.signal });
+    const accept = await openLivePassage({ handle: "fixture", userId: "owner", selection, signal: signal.signal,
+      onCaret: async caret => { expect(caret.anchor).toBe(caret.head); carets.push(caret.head); },
+    });
     const human = (name: string, edge: "start" | "end", value: string) => {
       const client = new Y.Doc();
       try {
@@ -64,7 +67,9 @@ it("keeps accepted agent text on Stop and preserves concurrent disjoint human ed
     expect(left.status).toBe("written");
     expect(right.status).toBe("written");
     expect(accepted).toBe(first);
+    await vi.waitFor(() => expect(carets).toHaveLength(1));
     expect(await accept(second)).toBe(second);
+    await vi.waitFor(() => expect(carets).toHaveLength(2));
     expect(await accept(" buffered")).toBe("");
     signal.abort();
     await expect(accept(" late text that must never reach the document.", true)).rejects.toMatchObject({ name: "AbortError" });
@@ -73,7 +78,11 @@ it("keeps accepted agent text on Stop and preserves concurrent disjoint human ed
     const reopened = new Y.Doc();
     try {
       Y.applyUpdate(reopened, Buffer.from(final.update, "base64"));
-      expect(documentText(reopened, "body").toString()).toBe(`Ada edited. Opening. ${first}${second} Ending. Grace edited.`);
+      const field = documentText(reopened, "body");
+      expect(field.toString()).toBe(`Ada edited. Opening. ${first}${second} Ending. Grace edited.`);
+      const firstEnd = `Ada edited. Opening. ${first}`.length;
+      const offsets = carets.map(caret => Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(Buffer.from(caret, "base64")), reopened)?.index);
+      expect(offsets).toEqual([firstEnd, firstEnd + second.length]);
     } finally { reopened.destroy(); }
     expect(audit.mock.calls.flat().filter(row => (row as { actorType?: string }).actorType === "ai")).toHaveLength(2);
   } finally {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AgentSelectionState } from "@/lib/collab";
 import { buildAgentPresence } from "@/lib/collab/agent-presence.server";
 import { decodePresenceAwareness, encodePresenceAwareness } from "@/lib/collab/presence-awareness";
 import { joinVaultPresence, leaveVaultPresence, readVaultCollaboration, updateVaultPresence } from "@/lib/store";
@@ -15,7 +16,10 @@ export type VaultAgentPresenceContext = {
   onAuthorizationLost?: () => void;
 };
 /** Presence is transient, mutations remain responsible for commit-time authorization. */
-export async function startVaultAgentPresence(context: VaultAgentPresenceContext): Promise<{ close(): Promise<void> }> {
+export async function startVaultAgentPresence(context: VaultAgentPresenceContext): Promise<{
+  close(): Promise<void>;
+  updateCaret(selection: AgentSelectionState): Promise<void>;
+}> {
   context.signal?.throwIfAborted();
   await context.authorize("");
   const location = { root: context.root, workspaceId: context.workspaceId, itemId: context.itemId };
@@ -30,21 +34,28 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
     principal: `native-agent:${JSON.stringify([context.actorUserId, "AI agent", session])}`,
     epoch: state.epoch, awarenessClientId: decoded.clientId, sessionExpiresAt: Date.now() + 5 * 60_000,
     userName: actor.userName, color: actor.color, role: context.role ?? "editor", beforeCommit: context.authorize };
+  // The browser only applies awareness whose identity matches its trusted row.
+  const awareness = { ...decoded.state, user: { ...decoded.state?.user as Record<string, unknown>, clientId: identity.clientId } };
   let clock = decoded.clock;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> = Promise.resolve();
+  let caret: AgentSelectionState | undefined;
   const pulse = async () => {
     await context.authorize(state.relativePath);
-    await updateVaultPresence({ ...identity, awareness: encodePresenceAwareness(decoded.clientId, ++clock, decoded.state) });
+    await updateVaultPresence({ ...identity, awareness: encodePresenceAwareness(decoded.clientId, ++clock,
+      caret ? { ...awareness, selection: caret } : awareness) });
   };
+  function queuePulse() {
+    running = running.then(async () => { if (!stopped) await pulse(); }).catch(error => {
+      if (error instanceof VaultAgentPresenceAuthorizationError) { context.onAuthorizationLost?.(); void close(); }
+    });
+    return running;
+  }
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(() => {
-      running = pulse().then(schedule).catch(error => {
-        if (error instanceof VaultAgentPresenceAuthorizationError) { context.onAuthorizationLost?.(); void close(); }
-        else schedule(); // Presence transport failures do not cancel a legitimate model turn.
-      });
+      void queuePulse().then(schedule);
     }, 10_000);
     timer.unref?.();
   };
@@ -70,7 +81,11 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
     context.signal?.throwIfAborted();
     context.signal?.addEventListener("abort", aborted, { once: true });
     schedule();
-    return { close };
+    return { close, updateCaret: async selection => {
+      if (stopped || context.role === "viewer") return;
+      caret = selection;
+      await queuePulse();
+    } };
   } catch (error) { await close(); throw error; }
 }
 

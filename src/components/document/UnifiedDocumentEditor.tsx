@@ -1852,7 +1852,7 @@ export function UnifiedDocumentEditor({
       body: selectionForField(awareness, doc, "body", visiblePeers),
       };
     },
-    [awareness, doc, visiblePeers, remoteRevision],
+    [awareness, doc, document.content.body, document.content.title, document.content.subtitle, visiblePeers, remoteRevision],
   );
 
   const stopEditing = useCallback(async () => {

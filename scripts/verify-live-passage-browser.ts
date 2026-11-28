@@ -61,7 +61,6 @@ const model = createServer(async (request, response) => {
     stop_reason: null, usage: { input_tokens: 10, output_tokens: 0 },
   } });
   streamEvent(response, "content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-  delta(response, first);
 });
 
 async function until(check: () => boolean | Promise<boolean>, message: string) {
@@ -98,6 +97,30 @@ async function insertAtEdge(page: Page, text: string, beginning: boolean) {
   await page.keyboard.insertText(text);
 }
 
+const assistantCaret = (page: Page) => body(page).locator('.tt-md-remote-caret[data-name="TextText assistant"]');
+async function attributedPrefix(page: Page) {
+  const caret = assistantCaret(page);
+  if (await caret.count() !== 1) return null;
+  return caret.evaluate(mark => {
+    const editor = mark.closest('[aria-label="Document body"]');
+    if (!editor) return null;
+    const style = getComputedStyle(mark);
+    const label = getComputedStyle(mark, "::after");
+    const [ink, background] = [label.color, label.backgroundColor].map(color => color.match(/[\d.]+/g)?.slice(0, 3).reduce((sum, raw, channel) => {
+      const level = Number(raw) / 255;
+      return sum + (level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][channel];
+    }, 0) ?? 0);
+    const contrast = (Math.max(ink, background) + 0.05) / (Math.min(ink, background) + 0.05);
+    if (mark.getBoundingClientRect().height === 0 || style.pointerEvents !== "none" ||
+        Number.parseFloat(style.borderInlineStartWidth) === 0 || !label.content.includes("TextText assistant") ||
+        contrast < 4.5) return null;
+    const previous = document.createRange();
+    previous.setStart(editor, 0);
+    previous.setEndBefore(mark);
+    return previous.toString();
+  });
+}
+
 async function main() {
   assert.ok(db && root);
   const accounts = await db.select().from(users).where(inArray(users.email, emails));
@@ -109,15 +132,18 @@ async function main() {
     { scopeType: "workspace", scopeId: workspaceId, userId: owner.id, invitedById: owner.id, role: "admin" },
     { scopeType: "workspace", scopeId: workspaceId, userId: member.id, invitedById: owner.id, role: "member" },
   ]);
-  const document = emptyDocumentSnapshot({ id: "texttext.note", version: 1 });
-  document.content.title = title; document.content.body = source;
+  const snapshot = emptyDocumentSnapshot({ id: "texttext.note", version: 1 });
+  snapshot.content.title = title; snapshot.content.body = source;
   await writeVaultTextpack({ root, workspaceId, itemId, operationId: randomUUID(), relativePath: itemPath, baseRevision: null,
-    actorType: "human", actorUserId: owner.id, bytes: buildTextpack("Note", { document, markdown: `---\ntextTextId: ${itemId}\n---\n\n${source}` }) });
+    actorType: "human", actorUserId: owner.id, bytes: buildTextpack("Note", { document: snapshot, markdown: `---\ntextTextId: ${itemId}\n---\n\n${source}` }) });
 
   await new Promise<void>((resolve, reject) => { model.once("error", reject); model.listen(Number(provider.port), provider.hostname, resolve); });
   const browser = await chromium.launch({ headless: true });
   try {
-    const [ownerContext, memberContext] = await Promise.all([browser.newContext(), browser.newContext()]);
+    const [ownerContext, memberContext] = await Promise.all([
+      browser.newContext({ colorScheme: "light" }),
+      browser.newContext({ colorScheme: "dark" }),
+    ]);
     const [alice, grace] = await Promise.all([ownerContext.newPage(), memberContext.newPage()]);
     const failures: string[] = [];
     for (const page of [alice, grace]) page.on("pageerror", error => failures.push(error.message));
@@ -131,18 +157,35 @@ async function main() {
     await alice.getByRole("button", { name: "Edit selection with assistant", exact: true }).click();
     await alice.getByRole("textbox", { name: "Message assistant" }).fill("Rephrase the selected passage only.");
     await alice.getByRole("button", { name: "Edit passage", exact: true }).click({ timeout: 25_000 });
-    await until(() => bothHave(first), "both open editors saw the first saved partial replacement");
+    await until(() => Boolean(upstream), "the scripted provider started generation");
     await until(async () => (await grace.getByLabel(/TextText assistant/).count()) > 0,
       "the second person saw the named assistant in the note");
+    for (const page of [alice, grace]) assert.equal(await assistantCaret(page).count(), 0);
+    console.log("PASS generation showed no caret before the first accepted edit");
+    assert.ok(upstream);
+    delta(upstream, first);
+    await until(() => bothHave(first), "both open editors saw the first saved partial replacement");
+    await until(async () => (await attributedPrefix(alice)) === `Opening. ${first}` &&
+      (await attributedPrefix(grace)) === `Opening. ${first}`,
+      "both themes rendered the attributed caret at the end of the first accepted text");
     await Promise.all([insertAtEdge(alice, "Ada added. ", true), insertAtEdge(grace, " Grace added.", false)]);
     await until(async () => await bothHave("Ada added.") && await bothHave("Grace added."), "both humans edited disjoint text during the live turn");
     assert.ok(upstream);
     delta(upstream, second);
     await until(() => bothHave(second), "both people saw the next acknowledged assistant fragment");
+    await until(async () => (await attributedPrefix(alice)) === `Ada added. Opening. ${first}${second}` &&
+      (await attributedPrefix(grace)) === `Ada added. Opening. ${first}${second}`,
+      "the caret moved to the new accepted range despite the concurrent human edits");
+    for (const page of [alice, grace]) {
+      assert.ok(await body(page).evaluate(editor => document.activeElement === editor));
+    }
+    console.log("PASS caret updates preserved both editors’ focus");
     await alice.getByRole("button", { name: "Stop", exact: true }).click();
     await alice.getByText("Stopped. Saved changes are kept.", { exact: true }).waitFor();
     if (!upstream.destroyed) delta(upstream, late);
     await until(() => providerClosed, "Stop closed the scripted provider stream");
+    await until(async () => (await assistantCaret(alice).count()) === 0 && (await assistantCaret(grace).count()) === 0,
+      "Stop removed the attributed caret from both open notes");
     assert.equal(calls, 1, "Stop must not start another provider call");
     const accepted = `Ada added. Opening. ${first}${second} Ending. Grace added.`;
     for (const page of [alice, grace]) await openNote(page);

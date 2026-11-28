@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import type { AgentSelectionState } from "@/lib/collab";
 import { documentText } from "@/lib/collab/document";
 import { getBlogEditRecord, mutateVaultDocument, readVaultCollaboration } from "@/lib/store";
 import type { SelectionEnvelope } from "./selection-envelope";
@@ -11,6 +12,7 @@ export async function openLivePassage(input: {
   userId: string;
   selection: SelectionEnvelope;
   signal: AbortSignal;
+  onCaret?: (selection: AgentSelectionState) => Promise<void>;
 }) {
   const { handle, userId, selection, signal } = input;
   const workspace = await getBlogEditRecord(handle);
@@ -33,10 +35,26 @@ export async function openLivePassage(input: {
   let pending = "";
   let applied = "";
   let expected = selection.text;
+  let caretVersion = 0;
   const authorize = async () => {
     signal.throwIfAborted();
     const current = await getBlogEditRecord(handle);
     if (current?.id !== location.workspaceId || current.ownerId !== userId) throw new Error("Editing access changed.");
+  };
+  const publishCaret = async (accepted: string, version: number) => {
+    if (!input.onCaret || signal.aborted) return;
+    const state = await readVaultCollaboration(location);
+    if (!state || state.epoch !== initial.epoch || signal.aborted || version !== caretVersion) return;
+    const saved = new Y.Doc();
+    try {
+      Y.applyUpdate(saved, Buffer.from(state.update, "base64"));
+      const body = documentText(saved, "body");
+      const start = Y.createAbsolutePositionFromRelativePosition(anchors.start, saved);
+      if (start?.type !== body || body.toString().slice(start.index, start.index + accepted.length) !== accepted) return;
+      const end = Y.createRelativePositionFromTypeIndex(body, start.index + accepted.length, -1);
+      const position = Buffer.from(Y.encodeRelativePosition(end)).toString("base64");
+      await input.onCaret({ field: "body", anchor: position, head: position });
+    } finally { saved.destroy(); }
   };
   return async (delta: string, finish = false): Promise<string> => {
     signal.throwIfAborted();
@@ -70,6 +88,7 @@ export async function openLivePassage(input: {
         });
         if (receipt.status === "conflict") throw new Error("The passage changed. Select it again.");
         applied += text; expected = applied; pending = "";
+        void publishCaret(applied, ++caretVersion).catch(() => {}); // Caret delivery does not hold the saved text stream.
         return text;
       } catch (error) {
         if (attempt === 2 || !(error instanceof Error) || error.message !== "The item changed. Read it again before editing.") throw error;

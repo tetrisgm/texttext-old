@@ -1091,12 +1091,14 @@ export async function POST(request: Request) {
   };
   const streamCancellation = new AbortController();
   const generationSignal = AbortSignal.any([request.signal, streamCancellation.signal, readDrainSignal(), AbortSignal.timeout(55_000)]);
+  let presence: Awaited<ReturnType<typeof startCloudTurnPresence>> = null;
   let applyPassage: Awaited<ReturnType<typeof openLivePassage>> | undefined;
   if (editSelectedPassage && userId && selectionEnvelope) {
-    try { applyPassage = await openLivePassage({ handle: workspace.handle, userId, selection: selectionEnvelope, signal: generationSignal }); }
+    try { applyPassage = await openLivePassage({ handle: workspace.handle, userId, selection: selectionEnvelope, signal: generationSignal,
+      onCaret: async selection => { await presence?.updateCaret(selection); },
+    }); }
     catch { return Response.json({ error: "The passage changed. Select it again." }, { status: 409, headers: NO_STORE_HEADERS }); }
   } else if (editSelectedPassage) return Response.json({ error: "This passage is unavailable." }, { status: 403, headers: NO_STORE_HEADERS });
-  let presence: Awaited<ReturnType<typeof startCloudTurnPresence>>;
   try {
     presence = await startCloudTurnPresence({ ...actor, itemId: requestView.postId,
       editing: editSelectedPassage,
