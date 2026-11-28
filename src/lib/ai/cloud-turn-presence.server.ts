@@ -15,11 +15,13 @@ export async function startCloudTurnPresence(input: {
   const workspace = await access();
   if (!workspace.isOwner || !workspace.blogId || workspace.userId !== input.userId) throw new VaultAgentPresenceAuthorizationError("Item unavailable.");
   const location = { root, workspaceId: workspace.blogId, itemId: input.itemId };
-  const authorize = async () => {
+  const authorize = async (relativePath: string) => {
     input.signal.throwIfAborted();
     const current = await access();
-    const item = await readVaultTextpackIdentity(location);
-    if (!item || current.blogId !== location.workspaceId || !current.isOwner || current.userId !== input.userId) throw new VaultAgentPresenceAuthorizationError("Item unavailable.");
+    if (current.blogId !== location.workspaceId || !current.isOwner || current.userId !== input.userId) throw new VaultAgentPresenceAuthorizationError("Item unavailable.");
+    // Presence writes already resolve the item's path under the writer lock.
+    // Resolve the identity only during preflight, before taking that lock.
+    if (!relativePath && !await readVaultTextpackIdentity(location)) throw new VaultAgentPresenceAuthorizationError("Item unavailable.");
   };
   return startVaultAgentPresence({ ...location, actorUserId: input.userId,
     connectionName: "TextText assistant", connectionId: `cloud-assistant:${input.userId}`,
