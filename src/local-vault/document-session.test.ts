@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VaultDocumentSession } from "./document-session";
 import type { VaultFile } from "./bridge";
 
@@ -7,6 +7,54 @@ const before: VaultFile = {
   path: "Notes/Shared.textpack", hash: "before",
   markdown: `---\ntextTextId: "${itemId}"\ntitle: "Shared"\n---\n\nOriginal`,
 };
+
+describe("web editor detach", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  function detachedSession(online: boolean) {
+    vi.stubGlobal("navigator", { onLine: online });
+    vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId }, before,
+      async () => { throw new Error("Unexpected transport request."); });
+    const client = {
+      hasBaseline: true, hasPendingChanges: true,
+      flushLocal: vi.fn(async () => true), flush: vi.fn(async () => true), setActive: vi.fn(),
+    };
+    Reflect.set(session, "shared", client);
+    session.setAttached(false);
+    return { session, client };
+  }
+
+  it("keeps the transport active through local commit and final online acknowledgement", async () => {
+    const { session, client } = detachedSession(true);
+    let acknowledge!: (saved: boolean) => void;
+    client.flush.mockImplementation(() => new Promise(resolve => { acknowledge = resolve; }));
+    expect(client.setActive).toHaveBeenCalledWith(true, "paused");
+    const saved = session.save();
+    await vi.waitFor(() => expect(client.flush).toHaveBeenCalledOnce());
+    expect(client.flushLocal).toHaveBeenCalledBefore(client.flush);
+    acknowledge(true);
+    expect(await saved).toBe(true);
+  });
+
+  it("closes offline after the local commit without trying a remote upload", async () => {
+    const { session, client } = detachedSession(false);
+    expect(client.setActive).toHaveBeenCalledWith(false, "offline");
+    expect(await session.save()).toBe(true);
+    expect(client.flushLocal).toHaveBeenCalledOnce();
+    expect(client.flush).not.toHaveBeenCalled();
+  });
+
+  it("bounds the background wait so a stalled upload leaves the durable journal recoverable", async () => {
+    vi.useFakeTimers();
+    const { session, client } = detachedSession(true);
+    client.flush.mockImplementation(() => new Promise(() => {}));
+    const saved = session.save();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await saved).toBe(true);
+    expect(client.flush).toHaveBeenCalledOnce();
+  });
+});
 
 describe("external file observation during shared editing", () => {
   it("joins a changed file through the live document merge before a checkpoint conflict", async () => {

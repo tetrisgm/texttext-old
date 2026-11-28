@@ -296,6 +296,25 @@ try {
   await page.screenshot({ path: "/tmp/texttext-vault-light.png" });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: "/tmp/texttext-vault-dark.png" });
+  let acceptedBody = "New file bytes";
+  for (const leave of [
+    page.getByRole("button", { name: "Workspace home", exact: true }),
+    page.locator("button.vault-home-button"),
+    page.getByRole("navigation", { name: "Folders" }).locator("summary").filter({ hasText: "Notes" }),
+  ]) {
+    const edit = page.getByRole("textbox", { name: "Document body", exact: true });
+    await edit.press("End");
+    await page.keyboard.insertText(" Tail");
+    acceptedBody += " Tail";
+    assert.equal(await edit.textContent(), acceptedBody);
+    await leave.click();
+    await edit.waitFor({ state: "hidden" });
+    await waitFor(() => JSON.parse(strFromU8(unzipSync(files.get(createdId).bytes)[prefix + "document.json"])).content.body === acceptedBody);
+    await page.getByRole("navigation", { name: "Folders" }).locator("summary").filter({ hasText: "Notes" }).click();
+    await page.getByRole("button", { name: "Open New web item", exact: true }).click();
+    await page.getByRole("button", { name: "Edit card", exact: true }).click();
+    assert.equal(await edit.textContent(), acceptedBody);
+  }
   const bookmarkId="99999999-1111-4111-8111-111111111111";
   const bookmarkDoc={...document,content:{...document.content,title:"Saved research link",body:"Saved article content",fields:{sourceUrl:"https://example.test/article"}},presentation:{...document.presentation,template:{id:"texttext.bookmark",version:1}}};
   files.set(bookmarkId,{path:"Bookmarks/Research.textpack",bytes:zipSync({[prefix+"text.md"]:strToU8(`---\ntextTextId: "${bookmarkId}"\n---\nSaved article content`),[prefix+"document.json"]:strToU8(JSON.stringify(bookmarkDoc))})});
