@@ -28,7 +28,7 @@ claude plugin install texttext@texttext
 ```
 
 Restart Claude Code, then ask it to list your TextText workspace. The plugin
-includes five reusable skills and two slash commands. No MCP connection or
+includes six reusable skills and two slash commands. No MCP connection or
 credential setup is part of the local install.
 
 Use `/texttext:canvas project-name` to maintain one document while you work.
@@ -100,6 +100,9 @@ token or start a server to repair a local setup.
 - `live-document`: use one open document as a shared canvas for human and agent
   edits.
 - `capture-conversation`: turn a useful answer or discussion into a durable note.
+- `project-memory`: recall a project's decisions and task changes. With
+  account-wide project memory enabled, the skill keeps agreed updates in the
+  verified private folder for each project as you work.
 - `project-changelog`: maintain one project record without duplicate entries.
 - `publish-collaborate`: when hosted MCP is already connected, apply a
   validated look, publish safely, and manage collaborators.

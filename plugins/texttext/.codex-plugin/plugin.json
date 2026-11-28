@@ -25,7 +25,7 @@
     "defaultPrompt": [
       "Use the local TextText command to save this work as a durable document.",
       "Update the matching TextText project changelog.",
-      "Find my recent TextText documents and summarize them."
+      "Recall the decisions and open tasks for this project from TextText."
     ]
   }
 }

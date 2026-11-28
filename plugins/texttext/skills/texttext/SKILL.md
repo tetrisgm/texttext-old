@@ -117,6 +117,7 @@ verification or the next step needs its content.
 
 - Work in one open item with the `live-document` skill.
 - Capture a useful answer with the `capture-conversation` skill.
+- Recall decisions and maintain agreed task changes with the `project-memory` skill.
 - Maintain project records with the `project-changelog` skill.
 - Shape and publish a finished document with the `publish-collaborate` skill.
 - For document appearance, inspect available templates, apply a known template,

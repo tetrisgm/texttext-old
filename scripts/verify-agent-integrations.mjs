@@ -13,6 +13,7 @@ const skillNames = [
   "live-document",
   "capture-conversation",
   "project-changelog",
+  "project-memory",
   "publish-collaborate",
 ];
 const commandNames = ["canvas", "changelog"];

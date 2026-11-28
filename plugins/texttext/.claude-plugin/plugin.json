@@ -11,6 +11,7 @@
     "./skills/texttext",
     "./skills/live-document",
     "./skills/capture-conversation",
+    "./skills/project-memory",
     "./skills/project-changelog",
     "./skills/publish-collaborate"
   ]

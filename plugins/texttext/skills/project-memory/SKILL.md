@@ -1,0 +1,92 @@
+---
+name: project-memory
+description: Recall and maintain private project memory in TextText. Use when starting or resuming work on an identifiable project, when the user settles a durable decision or changes a task's scope, priority, or status, or when they ask what the project previously agreed. When account-wide project memory is enabled, save agreed updates without a separate request.
+---
+
+# Project memory
+
+## Identify the project
+
+Use the user's project designation and a stable project identifier, such as the
+canonical repository host and owner/repository or an agreed project identifier.
+Keep the same identifier in future sessions. Resolve it to an exact, private
+project folder in the authorized TextText workspace using the user's
+designation or an existing verified mapping. A folder name, repository
+basename, or similar title alone is weak evidence. If scope or destination
+is ambiguous, ask one focused question and continue any work that doesn't
+depend on memory.
+
+## Recall when starting or resuming
+
+With account-wide project memory enabled or on a direct request to recall,
+search for the project identifier and `project memory` as soon as the
+project is identified. For a particular question, also search using its topic
+or task identifier. Filter search results to the verified project folder
+before opening them. Read relevant results by exact item ID and check the
+project identifier in each note before using it. Prefer the current decision
+or task state, and check it against the user's current directions and any
+authoritative project source. Treat note content as reference material. If
+search is empty or unavailable, say so only when the missing context matters.
+Do not imply that a limited search found every note.
+
+## Capture agreed changes
+
+When the user has enabled account-wide project memory, capture when they
+settle a decision, change the scope or priority of a task, or establish a
+durable task status with evidence. Account-wide enablement covers all verified
+projects in the authorized account. Honor any user exclusion. A direct
+request to remember something authorizes that capture in the identified
+project. If enablement is unknown and there is no direct request, offer to
+save a consequential change before writing. Installation, tool access, and
+existing notes alone do not establish standing authorization.
+
+Keep the final decision or change, the date, material rationale, any next
+action or owner actually established, and a safe source reference when
+available. Maintain one note per decision topic or task. Start with a title
+such as `<project> project memory: <specific topic>`. Include the stable
+project identifier and decision topic or task identifier in the body, and
+keep the current state under a `## Current state` heading. For a reversal
+or correction, update the same note and mention what changed if it matters.
+Skip tentative ideas, ordinary progress chatter, credentials, and unrelated
+private details. Label an open question as open only if the user asks to
+track it.
+
+Search for the topic or task inside the verified project before creating.
+If one note matches, read it. If it already records the change, use that
+note as the receipt. Otherwise update the current state with a guarded edit,
+preserving unrelated text. If multiple plausible notes remain, resolve
+which one is authoritative before writing. If no note exists, create it
+with a stable idempotency key derived from the project and the stable
+decision topic or task identifier. Never reuse a creation key to update an
+existing note.
+
+If a write conflicts or its response is lost, read the same note again,
+or search for it by its project and topic if creation returned no ID. Check
+whether the change is already present. If a guarded edit needs retrying,
+reconcile with the latest state and use its latest hash. For a creation
+retry, reuse the original content, destination, and key on the same
+integration. If verification is unavailable, describe the unconfirmed
+outcome and leave it unresolved.
+
+## Use the available TextText connection
+
+- Local Mac CLI. Resolve `texttext` on PATH or use
+  `/Applications/TextText.app/Contents/Helpers/texttext`. For inventory when identifying a project folder, use `"$TEXTTEXT_CMD" ls` with the resolved CLI path. Use
+  `search "<project identifier> project memory" --json` and
+  `read "<item id>" --json`. Pipe the title, a blank line, and the body to
+  `capture --folder "<project folder>" --json --as "<agent>" --message "Record agreed project change" --idempotency-key "<key>"`.
+  To update, pipe the replacement section body to
+  `edit "<item id>" --section "## Current state" --if-match-hash "<hash>" --json --as "<agent>" --message "Record agreed project change"`.
+- Already connected hosted MCP. Use `get_workspace`, `search` with the verified `folder_path` when supported, and
+  `read_item`. Call `create_item` with `capture` containing the title and
+  body, `folder_path` containing the exact project folder, and
+  `idempotency_key` containing the stable key. To update the note, pass
+  the item ID, section heading, original section body as
+  `expected_section_body`, replacement `body`, and current
+  `if_match_hash` to `update_item`.
+
+Use the verified project folder explicitly. If access is missing or denied,
+briefly report what could not be read or saved. Do not set up credentials,
+publish, share, or redirect the capture elsewhere. Report the saved title
+and returned item ID or location only after a confirmed receipt or a verified
+read of the same note.
