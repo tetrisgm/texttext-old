@@ -1,10 +1,12 @@
 # TextText handoff
 
-Execute the [TextText reboot](plans/texttext-reboot.md). Start with cross-agent project memory. Use the October implementation map as a reference for existing data and recovery behavior.
+Execute the [TextText reboot](plans/texttext-reboot.md). The next delivery gate is cross-machine project memory. Use the October implementation map as a reference for existing data and recovery behavior.
 
 ## Current state
 
 November 28: account opt-in, first-save provisioning, private inbox correction, guarded automatic writes, editable task and decision views, and portable folder designs are on main. See the [MCP and page readback receipt](verification/2026-11-28-project-memory-mcp.md) and [local agent trial](verification/2026-11-28-agent-memory.md). The required hosted Claude/Codex Cloud round trip still needs a reachable authorized workspace.
+
+The local MCP route passed two fresh cross-agent captures and recalls. Codex and Claude each found the other’s reason, exact source, and note ID. Two Chromium editors saw the named in-app assistant’s caret follow the accepted text, kept their focus, and reopened matching content after Stop. The model stream in the browser test was scripted. See [the live passage receipt](verification/2026-11-28-live-passage.md).
 
 Three Chromium tabs passed [concurrent editing, offline reload, reconnect and permission downgrade](verification/2026-11-28-browser-collaboration.md). Two independent editing clients passed [local HTTP convergence, replay and revocation](verification/2026-11-28-vault-collaboration-http.md). The [external replacement checks](verification/2026-11-28-direct-file-replacement.md) cover the vault server and the stale native watcher read. The [offline import rehearsal](verification/2026-11-28-vault-import-rehearsal.md) preserved source copies, assets and pending work. Installed-native and live-host results remain open.
 
