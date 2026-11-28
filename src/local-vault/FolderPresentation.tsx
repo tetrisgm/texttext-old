@@ -1,3 +1,4 @@
+import type { BoardMove } from "./board-move";
 import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultListing } from "./bridge";
 import { createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
@@ -12,8 +13,9 @@ import { getBuiltinTemplate, requireBuiltinTemplate, TEMPLATE_CATALOG } from "@/
 import { encodePack, openPack } from "./pack";
 import { writePayload } from "./model";
 
-export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess }: {
+export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onRevealBookmark?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
+  onMoveBoardCard?: (move: BoardMove) => Promise<void>;
   designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
   const [view, setView] = useState<FolderView | null>(null);
@@ -111,7 +113,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
     </div>}
     {designOpen && editable && draft && <p role="status">Previewing {draft.name}. Keeping this design changes only the folder’s design file.</p>}
     {(error || defaultError) && <p role="alert">{error || defaultError} Your files remain available below.</p>}
-    <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onRevealBookmark={onRevealBookmark} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess}
+    <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onRevealBookmark={onRevealBookmark} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard}
       emptyMessage={editable ? ({ Bookmarks: "Save a web address to start your reading library.", Gallery: "Add images to start your visual library.", Feeds: "Add a source to see its latest stories here.", Blog: "Write a story to start your publication.", Notes: "Create a note to start your card library." } as Record<string, string>)[folder] || "No files here yet. Choose a template to get started." : "No files in this folder."} />
   </section>;
 }

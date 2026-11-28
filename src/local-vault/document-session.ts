@@ -46,8 +46,8 @@ export class VaultDocumentSession {
   private views = new Set<VaultSessionView>();
   private assetGeneration = 0;
   private assetRetry: ReturnType<typeof setTimeout> | null = null;
-  constructor(readonly identity: VaultSessionIdentity, initial: VaultFile) {
-    this.request = identity.localFiles ? vaultRequest : captureVaultRequest();
+  constructor(readonly identity: VaultSessionIdentity, initial: VaultFile, request?: typeof vaultRequest) {
+    this.request = request ?? (identity.localFiles ? vaultRequest : captureVaultRequest());
     this.file = initial; this.snapshot = readDocument(initial);
   }
   private reconcileObservedFile(before: VaultFile, fresh: VaultFile): boolean {
@@ -240,7 +240,7 @@ export class VaultDocumentSession {
 const owner = new SessionOwner<VaultDocumentSession>();
 export const flushDocumentSessions = () => owner.flushAll();
 export type VaultDocumentHandle = SessionHandle<VaultDocumentSession>;
-export function acquireVaultDocument(identity: VaultSessionIdentity, initial: VaultFile, root = ""): VaultDocumentHandle {
+export function acquireVaultDocument(identity: VaultSessionIdentity, initial: VaultFile, root = "", request?: typeof vaultRequest): VaultDocumentHandle {
   const key = JSON.stringify([identity.namespace.replace(/\/$/, ""), identity.accountId ?? null, identity.workspaceId, identity.itemId, identity.localFiles ? root : null]);
-  return owner.acquire(key, () => new VaultDocumentSession(identity, initial));
+  return owner.acquire(key, () => new VaultDocumentSession(identity, initial, request));
 }

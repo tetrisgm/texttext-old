@@ -7,6 +7,7 @@ import { isLocalHandoffCapability } from "./local-handoff-capability";
 import { handoffLocalToShared } from "./local-shared-handoff";
 import { prepareHandoffUpdate } from "./handoff-update";
 import { acquireVaultDocument, type VaultDocumentHandle } from "./document-session";
+import { moveWebBoardCard } from "./board-move";
 import type { NativeHandoffScope, NativeHandoffDraftOwner } from "./native-handoff-draft";
 import { NativeHandoffDraftOwner as HandoffDraftOwner, parseNativeHandoffDraft, decodeHandoffUpdate } from "./native-handoff-draft";
 import { createVaultDocumentReferences, vaultReferenceChoices } from "./reference-choices";
@@ -1882,6 +1883,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
               }} /></div>}
       </DocumentBoundary> : visibleListing?.root && !allowFolderPicker && !access ? <div className="vault-empty" role="status">Loading workspace permissions…</div>
       : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folder={destinationFolder} busy={busy} canCreate={canCreate} sharedView={!capabilities.fullAccess} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess}
+        onMoveBoardCard={webWorkspaceId ? async move => {
+          if (!capabilities.edit(move.path)) throw new Error("Editing permission is required.");
+          try { await moveWebBoardCard(webWorkspaceId, browseListing.root, move); }
+          finally { await refresh(); }
+        } : undefined}
         onCreateCard={(title, body, tags, images, color, onCreated, icon, parents) => { void createForFolder("Notes", "Note", title, undefined, body, true, onCreated, tags, images, color, icon, parents); }}
         onEditNote={(path) => { if (!capabilities.edit(path)) return; void operate(async () => { setNoteEditPath(path); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Notes"); }, true); }}
         onCreateNote={(pastedText) => { if (pastedText) { const [firstLine, ...rest] = pastedText.trim().split(/\r?\n/); const title = firstLine.slice(0, 120) || "New card"; void createForFolder("Notes", "Note", title, undefined, rest.join("\n").replace(/^\n+/, "")); } else void createNote(focusedControl()); }}
