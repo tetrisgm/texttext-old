@@ -26,7 +26,9 @@ describe("file-backed folder views", () => {
         ],
       }] },
     }, { id: "portable-workflow" });
-    const exported = exportFolderDesign({ ...source, starter: { body: "private draft" },
+    const exported = exportFolderDesign({ ...source,
+      item: { type: "text", bind: "content.title", role: "title", fallback: "https://private.test/source" },
+      starter: { body: "private draft" },
       example: { title: "private title", body: "private contents", fields: { source: "https://private.test" }, tags: ["private-tag"] } });
     expect(exported).not.toContain("private");
     const imported = parsePortableFolderDesign(exported);

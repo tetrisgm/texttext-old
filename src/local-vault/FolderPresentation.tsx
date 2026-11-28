@@ -145,6 +145,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       {!draft && view && <><button disabled={busy || saving} onClick={() => onOpen(view.path)}>Open design file</button>{onCustomize && <button disabled={busy || saving} onClick={() => onCustomize(view.path)}>Customize folder</button>}</>}
       {!draft && onCloseDesign && <button disabled={saving} onClick={onCloseDesign}>Done</button>}
     </div>}
+    {designOpen && view && !draft && <p>Exported designs include the names, labels, choices, and help text you wrote. Review these before sharing.</p>}
     {designOpen && editable && draft && <p role="status">Previewing {draft.name}. Keeping this design changes only the folder’s design file.</p>}
     {(error || defaultError) && <p role="alert">{error || defaultError} Your files remain available below.</p>}
     <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onRevealBookmark={onRevealBookmark} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard}

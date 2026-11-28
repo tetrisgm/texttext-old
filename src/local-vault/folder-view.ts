@@ -1,7 +1,7 @@
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import type { AuthoringSource } from "@/lib/presentation/authoring-source";
 import { emptyDocumentSnapshot, validateDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
-import { validateTemplateDefinition, type CollectionFilter, type TemplateDefinition } from "@/lib/presentation/schema";
+import { validateTemplateDefinition, type CollectionFilter, type RenderNode, type TemplateDefinition } from "@/lib/presentation/schema";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import type { VaultFile, VaultItem } from "./bridge";
 import { folderForItem } from "./folders";
@@ -25,6 +25,12 @@ export function parsePortableFolderDesign(source: string): TemplateDefinition {
   // custom labels, while its examples and default records belong to its source.
   delete definition.example;
   delete definition.starter;
+  function removeFallback(node: RenderNode) {
+    if (node.type === "text") delete node.fallback;
+    if ("children" in node) node.children.forEach(removeFallback);
+  }
+  removeFallback(definition.item);
+  removeFallback(definition.collection.item);
   // A literal search term may identify a note, person, or source record.
   // Retain declared enum choices and value-free filters across projects.
   const portableFilter = (filter: CollectionFilter) => {
