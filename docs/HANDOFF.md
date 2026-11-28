@@ -12,6 +12,8 @@ The signed Mac 0.208 (1303) [local candidate is installed](verification/2026-11-
 
 The [journal isolation fix](verification/2026-11-28-mac-local-journal-isolation.md) keeps future localhost builds from writing the production device journal for the same folder. Its 17 focused Mac tests pass. It does not migrate old pending local journals; their original bytes remain available. Build 1303 includes it; the production app's selected device-state path is unchanged.
 
+The [installed File Provider observation](verification/2026-11-28-file-provider-size-observation.md) found a registered older visual-demo domain and 1,067 TextPack document-size mismatches in `fileproviderctl check`; one sampled ZIP passed integrity. The check is not calibrated as a release gate. Exact downloaded size metadata and current-account Finder acceptance remain open; do not repair or reset the old domain without preserving and reviewing its files.
+
 ## Current state
 
 November 28: account opt-in, first-save provisioning, private inbox correction, guarded automatic writes, editable task and decision views, and portable folder designs are on main. See the [MCP and page readback receipt](verification/2026-11-28-project-memory-mcp.md) and [local agent trial](verification/2026-11-28-agent-memory.md). Resume the hosted Claude/Codex Cloud round trip when the owner selects a reachable workspace.
