@@ -18,6 +18,37 @@ The same full-app fixture ran with one light and one dark Chromium context. Gene
 
 A real model provider connected to the in-app assistant and a deployed browser session remain unverified.
 
+## Canonical hosted verification setup
+
+Use a disposable workspace on `https://texttext.app` with one owner and one
+collaborator who can edit the same note. Create a note named `Disposable live
+assistant passage` with this exact body:
+
+```text
+The reference clock is green. Replace this passage only. The reference door is blue.
+```
+
+The owner can configure a purpose-scoped Anthropic or OpenAI credential in
+**Workspace Settings → AI → AI provider keys → Add key**. Choose a model from
+the offered list. The setting reports **Ready** after a real provider
+generation check and stores the key encrypted. Remove the key from the
+workspace and revoke the disposable key with the provider after verification.
+For a Mac-only run, the [development setup](../AI-DEVELOPMENT.md) accepts its
+documented Keychain item. Native Codex and external MCP runs use different
+transports and do not exercise the hosted in-app provider path.
+
+Save the two disposable signed-in Chromium contexts as distinct user-owned
+Playwright storage-state files with mode 0600, outside the checkout. Run:
+
+```sh
+node scripts/verify-hosted-live-passage.mjs <workspace-uuid> <owner-state> <collaborator-state>
+```
+
+The harness checks named presence, partial replacement, concurrent human edits,
+Stop, and exact reopening through the live app. The canonical server has a
+workspace credential-encryption secret configured. There is no authorized test
+provider key available for this run, so the hosted model checks remain open.
+
 ## Connected Claude Code
 
 The browser fixture's external mode ran two separate Claude Code CLI conversations through hosted MCP on loopback. Each used the normal `read_item` and `update_item` tools with an item-scoped connection. Claude supplied fresh hashes and exact ranges for two targeted writes.
