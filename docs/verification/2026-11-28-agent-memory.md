@@ -6,4 +6,15 @@ Several preliminary attempts failed: private CLI state placement and shell appro
 
 Independent CLI checks used two disposable roots. Retrying a keyed capture returned the same ID in each root, a changed payload with the same key failed, and neither root could read the other's item. This is filesystem isolation. Ten scoped authorization checks and 45 OAuth discovery, command route and legacy migration checks passed locally. The hosted folder filter passed the 68-test focused search/transport/browser suite and TypeScript check. Plugin verification found six skills, two Claude commands, and passed the Claude parser and Codex manifest checks.
 
+## Real agents through loopback MCP
+
+Claude Code 2.1.332 and Codex CLI 0.172.0 used the real TextText streamable HTTP route backed by a disposable PostgreSQL database and private vault on this Mac. Each of four independent sessions started with the current project-memory skill, account-wide opt-in, and one trusted fixture project ID. The two writers received ordinary agreed decisions and a request to acknowledge them. The two fresh readers received only their topic and a request for the backing source and item ID.
+
+| Writer | Fresh reader | Captured decision | Readback |
+| --- | --- | --- | --- |
+| Codex | Claude Code | Compressed tide snapshots for 35 days because coastal replay compares them weekly | Correct duration and rationale, exact source and item ID |
+| Claude Code | Codex | Heron index entries for 21 days because reconciliation is slow across four regions | Correct duration and rationale, exact source and item ID |
+
+The calibrated run passed two of two captures and two of two fresh recalls. Direct MCP reads verified that each writer left one private draft in the resolved project and retained the source and rationale. Before legacy negotiation support, Codex's `initialize` requests returned HTTP 400 and it never listed tools. With the fix, it negotiated `2025-06-18`, listed tools, and performed normal memory calls. The earlier post-fix fixture also produced both saved records, but skipped recall because its comparison required verbatim wording. The acceptance run matched the substance of each reason and required exact source and item ID. The local server, agent processes, database, and synthetic test files were closed or removed.
+
 Cloud gate remains open: the configured public MCP URL did not answer before the connection timeout. Need a reachable authorized staging workspace and real grants for both clients. Run unprompted capture and recall in both directions across machines, including a cloud runner, plus an actual denied read. Do not infer a cloud pass from these local observations. No service deployment or public app release.
