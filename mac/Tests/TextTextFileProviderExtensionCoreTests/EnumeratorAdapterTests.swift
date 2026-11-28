@@ -127,6 +127,38 @@ final class EnumeratorAdapterTests: XCTestCase {
         XCTAssertEqual(ids, ["folder:demo:drafts", "file:demo:p1", "file:demo:p2"])
     }
 
+    func testFetchedTextPackSizeIsAdvertisedOnFreshEnumeration() throws {
+        let api = standardAPI()
+        let entry = TextTextManifestItem(
+            file: "posts/idea.textpack", representation: .textpack, kind: "note",
+            slug: "idea", title: "Idea", status: "draft", hash: "revision-a",
+            id: "n1", date: nil, createdAt: nil, updatedAt: nil, url: nil,
+            size: 4096, documentSize: 4096)
+        api.manifests["notes"] = [entry]
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("enumerator-sizes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sizes = MaterializedSizeStore(directory: directory)
+        let container = TextTextItemIdentifier.folder(handle: "demo", id: "notes")
+        func enumerate() -> TextTextFileProviderItem? {
+            let subject = TextTextEnumeratorAdapter(
+                container: container,
+                core: WorkspaceEnumerator(api: api, handle: "demo", workspaceName: "Demo", readOnly: true),
+                sizes: MaterializedSizeStore(directory: directory))
+            let exp = expectation(description: "enumerate TextPack")
+            let obs = EnumObserver(exp)
+            subject.enumerateItems(for: obs, startingAt: NSFileProviderPage(Data()))
+            wait(for: [exp], timeout: 5)
+            return obs.items.first { $0.itemIdentifier.rawValue == "file:demo:n1" }
+                as? TextTextFileProviderItem
+        }
+        XCTAssertEqual(try XCTUnwrap((try XCTUnwrap(enumerate())).documentSize).intValue, 4096)
+        let mapped = try XCTUnwrap(TextTextItemMapper.item(
+            for: entry, inFolder: "notes", handle: "demo", readOnly: true))
+        sizes.record(mapped, exactSize: 2460)
+        XCTAssertEqual(try XCTUnwrap((try XCTUnwrap(enumerate())).documentSize).intValue, 2460)
+    }
+
     // MARK: Root list anchor (workspace rename must expire it)
 
     func testWorkspaceRenameExpiresRootAnchor() {

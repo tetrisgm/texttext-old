@@ -64,10 +64,13 @@ final class WorkspaceListEnumerator: NSObject, NSFileProviderEnumerator {
 final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
     private let descriptors: [FileProviderWorkspace]
     private let apiFactory: (String) -> TextTextSyncAPI?
+    private let sizes: MaterializedSizeStore?
 
-    init(descriptors: [FileProviderWorkspace], apiFactory: @escaping (String) -> TextTextSyncAPI?) {
+    init(descriptors: [FileProviderWorkspace], apiFactory: @escaping (String) -> TextTextSyncAPI?,
+         sizes: MaterializedSizeStore? = nil) {
         self.descriptors = descriptors
         self.apiFactory = apiFactory
+        self.sizes = sizes
     }
 
     func invalidate() {}
@@ -78,6 +81,7 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
     ) {
         let descriptors = self.descriptors
         let apiFactory = self.apiFactory
+        let sizes = self.sizes
         Task {
             var all: [TextTextFileProviderItem] = []
             for descriptor in descriptors {
@@ -85,7 +89,7 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
                 let core = WorkspaceEnumerator(
                     api: api, handle: descriptor.handle, workspaceName: descriptor.name, readOnly: false)
                 if case .success(let items) = await core.children(of: .workingSet) {
-                    all.append(contentsOf: items.map(TextTextFileProviderItem.init))
+                    all.append(contentsOf: items.map { TextTextFileProviderItem(sizes?.itemWithExactSize($0) ?? $0) })
                 }
             }
             observer.didEnumerate(all)
@@ -96,7 +100,8 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
         let descriptors = self.descriptors
         let apiFactory = self.apiFactory
-        Task { completionHandler(NSFileProviderSyncAnchor(await Self.anchor(descriptors, apiFactory))) }
+        let sizes = self.sizes
+        Task { completionHandler(NSFileProviderSyncAnchor(await Self.anchor(descriptors, apiFactory, sizes))) }
     }
 
     func enumerateChanges(
@@ -105,8 +110,9 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
     ) {
         let descriptors = self.descriptors
         let apiFactory = self.apiFactory
+        let sizes = self.sizes
         Task {
-            let current = await Self.anchor(descriptors, apiFactory)
+            let current = await Self.anchor(descriptors, apiFactory, sizes)
             if syncAnchor.rawValue == current {
                 observer.finishEnumeratingChanges(upTo: syncAnchor, moreComing: false)
             } else {
@@ -118,7 +124,8 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     private static func anchor(
-        _ descriptors: [FileProviderWorkspace], _ apiFactory: (String) -> TextTextSyncAPI?
+        _ descriptors: [FileProviderWorkspace], _ apiFactory: (String) -> TextTextSyncAPI?,
+        _ sizes: MaterializedSizeStore?
     ) async -> Data {
         var items: [TextTextItem] = []
         for descriptor in descriptors {
@@ -126,7 +133,7 @@ final class AggregateWorkingSetEnumerator: NSObject, NSFileProviderEnumerator {
             let core = WorkspaceEnumerator(
                 api: api, handle: descriptor.handle, workspaceName: descriptor.name, readOnly: false)
             if case .success(let workspaceItems) = await core.children(of: .workingSet) {
-                items.append(contentsOf: workspaceItems)
+                items.append(contentsOf: workspaceItems.map { sizes?.itemWithExactSize($0) ?? $0 })
             }
         }
         return WorkspaceEnumerator.fingerprint(items)

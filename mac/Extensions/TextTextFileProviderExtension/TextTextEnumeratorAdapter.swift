@@ -15,14 +15,17 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
     private let container: TextTextItemIdentifier
     private let core: WorkspaceEnumerator
     private let snapshots: AnchorSnapshotStore?
+    private let sizes: MaterializedSizeStore?
 
     init(
         container: TextTextItemIdentifier, core: WorkspaceEnumerator,
-        snapshots: AnchorSnapshotStore? = nil
+        snapshots: AnchorSnapshotStore? = nil,
+        sizes: MaterializedSizeStore? = nil
     ) {
         self.container = container
         self.core = core
         self.snapshots = snapshots
+        self.sizes = sizes
     }
 
     func invalidate() {
@@ -35,10 +38,11 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
     ) {
         let container = self.container
         let core = self.core
+        let sizes = self.sizes
         Task {
             switch await core.children(of: container) {
             case .success(let items):
-                observer.didEnumerate(items.map(TextTextFileProviderItem.init))
+                observer.didEnumerate(items.map { TextTextFileProviderItem(sizes?.itemWithExactSize($0) ?? $0) })
                 observer.finishEnumerating(upTo: nil) // one page, no continuation
             case .failure(let error):
                 observer.finishEnumeratingWithError(Self.bridge(error))
@@ -52,9 +56,11 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         let container = self.container
         let core = self.core
         let snapshots = self.snapshots
+        let sizes = self.sizes
         Task {
             switch await core.children(of: container) {
             case .success(let items):
+                let items = items.map { sizes?.itemWithExactSize($0) ?? $0 }
                 let anchor = WorkspaceEnumerator.fingerprint(items)
                 // The snapshot must describe EXACTLY the list this anchor
                 // fingerprints, or a later delta would diff against the wrong base.
@@ -77,12 +83,14 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         let container = self.container
         let core = self.core
         let snapshots = self.snapshots
+        let sizes = self.sizes
         Task {
             let expired = NSError(
                 domain: NSFileProviderErrorDomain,
                 code: NSFileProviderError.syncAnchorExpired.rawValue)
             switch await core.children(of: container) {
             case .success(let items):
+                let items = items.map { sizes?.itemWithExactSize($0) ?? $0 }
                 let anchor = WorkspaceEnumerator.fingerprint(items)
                 if syncAnchor.rawValue == anchor {
                     observer.finishEnumeratingChanges(upTo: syncAnchor, moreComing: false)

@@ -185,7 +185,8 @@ public final class FileProviderExtension: NSObject,
             let core = makeCore(api, handle: handle, name: descriptorName(for: handle))
             let task = Task {
                 switch await core.item(for: wid) {
-                case .success(let item): finish(TextTextFileProviderItem(item), nil)
+                case .success(let item): finish(TextTextFileProviderItem(
+                    Self.materializedSizeStore()?.itemWithExactSize(item) ?? item), nil)
                 case .failure(let error): finish(nil, Self.nsError(from: error))
                 }
             }
@@ -406,8 +407,9 @@ public final class FileProviderExtension: NSObject,
                     fpLog.error("fetchContents \(postId, privacy: .public) write failed: \(String(describing: error), privacy: .public)")
                     _ = finish(nil, nil, error); return
                 }
-                let item = TextTextFileProviderItem(revision.item.withContent(
-                    hash: revision.content.hash, size: materializedSize))
+                let fetched = revision.item.withContent(
+                    hash: revision.content.hash, size: materializedSize)
+                let item = TextTextFileProviderItem(fetched)
                 if let requestedVersion,
                    !Self.requestedVersion(requestedVersion, matches: item.itemVersion) {
                     try? FileManager.default.removeItem(at: destination)
@@ -417,6 +419,9 @@ public final class FileProviderExtension: NSObject,
                 guard !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: destination)
                     return
+                }
+                if let materializedSize {
+                    Self.materializedSizeStore()?.record(fetched, exactSize: materializedSize)
                 }
                 fpLog.info("fetchContents \(postId, privacy: .public) delivered \(deliveredByteCount) bytes")
                 // The returned item MUST describe the bytes just written: its hash
@@ -449,7 +454,8 @@ public final class FileProviderExtension: NSObject,
             return WorkspaceListEnumerator(descriptors: handoffDescriptors())
         case .workingSet:
             return AggregateWorkingSetEnumerator(
-                descriptors: handoffDescriptors(), apiFactory: apiFactory)
+                descriptors: handoffDescriptors(), apiFactory: apiFactory,
+                sizes: Self.materializedSizeStore())
         case .trashContainer:
             // TextText exposes permanent deletion, not Finder trash semantics. Per
             // File Provider's contract, an extension that does not advertise
@@ -465,7 +471,8 @@ public final class FileProviderExtension: NSObject,
             return TextTextEnumeratorAdapter(
                 container: wid,
                 core: makeCore(api, handle: handle, name: descriptorName(for: handle)),
-                snapshots: Self.anchorSnapshotStore())
+                snapshots: Self.anchorSnapshotStore(),
+                sizes: Self.materializedSizeStore())
         case .file, .attachmentFile:
             throw Self.fpError(.noSuchItem)
         }
@@ -1772,6 +1779,13 @@ public final class FileProviderExtension: NSObject,
             for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         return AnchorSnapshotStore(
             directory: caches.appendingPathComponent("texttext-anchor-snapshots", isDirectory: true))
+    }
+
+    static func materializedSizeStore() -> MaterializedSizeStore? {
+        guard let caches = FileManager.default.urls(
+            for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        return MaterializedSizeStore(
+            directory: caches.appendingPathComponent("texttext-materialized-sizes", isDirectory: true))
     }
 
     private func sweepStaleTemporaries() {
