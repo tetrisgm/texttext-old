@@ -393,13 +393,23 @@ final class LocalVaultCollaboration {
             url.queryItems = query.isEmpty ? nil : query
             request.url = url.url
         } else if method == "collaborationPush" {
-            guard Set(params.keys).isSubset(of: ["itemId", "operationId", "epoch", "updates", "recoveryUpdate"]),
+            guard Set(params.keys).isSubset(of: ["itemId", "operationId", "epoch", "updates", "recoveryUpdate", "externalBody", "externalFileHash", "externalPath"]),
                   let operationId = params["operationId"] as? String, identifier(operationId) else {
                 throw LocalVaultCollaborationError(code: "400", message: "Invalid collaboration update.")
             }
             let epoch = try integer(params["epoch"], minimum: 1, maximum: 9_007_199_254_740_991)
             var body: [String: Any] = ["operationId": operationId, "epoch": epoch]
-            if let recovery = params["recoveryUpdate"] {
+            if let externalBody = params["externalBody"] {
+                guard params["updates"] == nil, params["recoveryUpdate"] == nil,
+                      let text = externalBody as? String, text.utf8.count <= 256 * 1024,
+                      let externalPath = params["externalPath"] as? String, !externalPath.isEmpty, externalPath.utf8.count <= 4096,
+                      let fileHash = params["externalFileHash"] as? String,
+                      fileHash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Invalid observed file replacement.")
+                }
+                body["externalBody"] = text
+                body["externalPath"] = externalPath
+            } else if let recovery = params["recoveryUpdate"] {
                 guard params["updates"] == nil, let update = recovery as? String,
                       !update.isEmpty, update.utf8.count <= 6 * 1024 * 1024 else {
                     throw LocalVaultCollaborationError(code: "400", message: "Invalid collaboration recovery.")
@@ -517,7 +527,7 @@ final class LocalVaultCollaboration {
         try Task.checkCancellation()
         return (data, response.statusCode)
     }
-    static let localCapabilities = ["epoch-adoption"]
+    static let localCapabilities = ["epoch-adoption", "external-body-replacement"]
     private func matchesLifetime(_ current: LocalVaultAccountCredential?) -> Bool {
         switch expectedLifetime {
         case .uncaptured: return true
@@ -687,6 +697,22 @@ final class LocalVaultCollaboration {
                 }
                 var request = try Self.request(origin: context.binding.origin, workspaceId: context.binding.workspaceId, token: context.token, method: method, params: params)
                 if let accountId = context.accountId { request.setValue(accountId, forHTTPHeaderField: "X-TextText-Account") }
+                if method == "collaborationPush", params["externalBody"] != nil {
+                    guard let itemId = params["itemId"] as? String,
+                          let expected = params["externalFileHash"] as? String,
+                          let owner = self.localSessions.first(where: { $0.value.itemId == itemId }),
+                          self.owns(owner.value.account, current: self.credentials()),
+                          let relativePath = await owner.value.engine.sharedSessionPath(sessionToken: owner.key, itemId: itemId),
+                          relativePath == (params["externalPath"] as? String) else {
+                        throw LocalVaultCollaborationError(code: "session_closed", message: "The observed file session is no longer available.")
+                    }
+                    let observed = try await Task.detached(priority: .utility) {
+                        try LocalVaultDocumentStore(root: root).readMetadata(path: relativePath)
+                    }.value
+                    guard observed.hash == expected, self.owns(owner.value.account, current: self.credentials()) else {
+                        throw LocalVaultCollaborationError(code: "local_changed", message: "The external file changed again. Its saved versions are retained.")
+                    }
+                }
                 if method == "collaborationPush", let itemId = params["itemId"] as? String,
                    let operationId = params["operationId"] as? String, let updates = params["updates"] as? [String],
                    let active = self.localSessions.values.first(where: { $0.itemId == itemId }) {

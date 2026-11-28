@@ -60,26 +60,29 @@ export async function POST(request: Request, context: Context) {
     if (editOrigin && !access.canAttributeNativeEditor) return Response.json({ error: "An app token is required for native editor attribution" }, { status: 403, headers });
     const parsed = await readBoundedJson<unknown>(request, 6 * 1024 * 1024);
     if ("error" in parsed) return Response.json({ error: "Invalid or oversized collaboration request" }, { status: parsed.error === "too_large" ? 413 : 400, headers });
-    const value = parsed.value as { operationId?: unknown; epoch?: unknown; updates?: unknown; recoveryUpdate?: unknown } | null;
+    const value = parsed.value as { operationId?: unknown; epoch?: unknown; updates?: unknown; recoveryUpdate?: unknown; externalBody?: unknown; externalPath?: unknown } | null;
     if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.operationId !== "string" || !identifier.test(value.operationId) ||
         typeof value.epoch !== "number" || !Number.isSafeInteger(value.epoch) || value.epoch < 1 ||
-        (value.recoveryUpdate !== undefined
+        (value.externalBody !== undefined
+          ? (value.recoveryUpdate !== undefined || value.updates !== undefined || typeof value.externalBody !== "string" || Buffer.byteLength(value.externalBody) > 256 * 1024 || value.externalPath !== access.relativePath)
+          : value.recoveryUpdate !== undefined
           ? (value.updates !== undefined || typeof value.recoveryUpdate !== "string" || !value.recoveryUpdate.length || value.recoveryUpdate.length > 6 * 1024 * 1024)
           : (!Array.isArray(value.updates) || !value.updates.length || value.updates.length > 64 || value.updates.some(update => typeof update !== "string" || update.length > 512 * 1024)))) {
       return Response.json({ error: "Invalid collaboration request" }, { status: 400, headers });
     }
+    if (value.externalBody !== undefined && !access.canAttributeNativeEditor) return Response.json({ error: "An app token is required for a file replacement" }, { status: 403, headers });
     // Final authorization happens inside the store lock, after upload and merge.
     const current = access;
     if (request.signal.aborted) return new Response(null, { status: 204, headers });
-    const result = await pushVaultCollaboration({ ...current, actorType: editOrigin ? "human" : current.actorType,
+    const result = await pushVaultCollaboration({ ...current, actorType: editOrigin && value.externalBody === undefined ? "human" : current.actorType,
       operationId: value.operationId, epoch: value.epoch,
-      ...(value.recoveryUpdate !== undefined ? { recoveryUpdate: value.recoveryUpdate as string } : { updates: value.updates as string[] }),
+      ...(value.externalBody !== undefined ? { externalBody: value.externalBody as string, externalPath: value.externalPath as string } : value.recoveryUpdate !== undefined ? { recoveryUpdate: value.recoveryUpdate as string } : { updates: value.updates as string[] }),
       signal: request.signal, beforeCommit: async (relativePath: string) => {
         const { workspaceId, itemId } = await context.params;
         const latest = await authorizeVaultItemAtPath(request, workspaceId, itemId, relativePath, "edit");
         if (latest instanceof Response) throw latest;
         if (latest.actorUserId !== current.actorUserId) throw Response.json({ error: "Session changed" }, { status: 403, headers });
-        if (editOrigin && !latest.canAttributeNativeEditor) throw Response.json({ error: "An app token is required for native editor attribution" }, { status: 403, headers });
+        if ((editOrigin || value.externalBody !== undefined) && !latest.canAttributeNativeEditor) throw Response.json({ error: "An app token is required for native editor attribution" }, { status: 403, headers });
       },
     });
     return Response.json(result, { status: result.status === "conflict" ? 409 : 200, headers });

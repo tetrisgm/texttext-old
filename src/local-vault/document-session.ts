@@ -20,6 +20,7 @@ export type VaultSessionView = {
 /** Owns persistence, transport and projection refresh independently of React. */
 export class VaultDocumentSession {
   private shared: FileCollaborationClient | null = null;
+  private observedReplacement: { hash: string; pending: Promise<boolean> } | null = null;
   private unpublishedOpen: HandoffNotOpenedError | null = null;
   get canRetryUnpublishedOpen() {
     if (!this.identity.requireLocalHandoff || this.closed || this.native || this.shared || !this.unpublishedOpen?.matches(this.identity.itemId, this.file)) return false;
@@ -50,12 +51,21 @@ export class VaultDocumentSession {
     this.request = request ?? (identity.localFiles ? vaultRequest : captureVaultRequest());
     this.file = initial; this.snapshot = readDocument(initial);
   }
-  private reconcileObservedFile(before: VaultFile, fresh: VaultFile): boolean {
+  private async reconcileObservedFile(before: VaultFile, fresh: VaultFile): Promise<boolean> {
     if (!this.shared || packIdentity(fresh.markdown) !== this.identity.itemId ||
         fresh.templateJSON !== before.templateJSON ||
         fresh.templateAuthoringSourceJSON !== before.templateAuthoringSourceJSON) return false;
-    if (!this.shared.reconcileExternalDocument(
-      externalFileReconciliationBase(before, fresh, this.identity.itemId), readDocument(fresh))) return false;
+    const baseline = externalFileReconciliationBase(before, fresh, this.identity.itemId);
+    const external = readDocument(fresh);
+    if (this.native?.capabilities?.includes("external-body-replacement") && baseline.content.body !== external.content.body) {
+      if (this.observedReplacement) return this.observedReplacement.hash === fresh.hash && this.observedReplacement.pending;
+      if (JSON.stringify({ ...baseline, content: { ...baseline.content, body: external.content.body } }) !== JSON.stringify(external)) return false;
+      const operationId = crypto.randomUUID();
+      const pending = this.shared.replaceObservedBody(operationId, external.content.body, fresh.path, fresh.hash, () => this.replaceFile(fresh));
+      this.observedReplacement = { hash: fresh.hash, pending };
+      try { return await pending; } finally { this.observedReplacement = null; }
+    }
+    if (!this.shared.reconcileExternalDocument(baseline, external)) return false;
     this.replaceFile(fresh);
     return true;
   }
@@ -68,14 +78,16 @@ export class VaultDocumentSession {
       retainedJournal: native?.journal, retainedJournalPath: native?.path, localRevision: native?.acknowledgedRevision,
       initialRetirement: native?.retiredReason ?? undefined,
       initialFileChange: native?.journal && native.projectedHash && native.projectedHash !== this.file.hash ? {
-        journal: native.journal, document: readDocument(this.file),
+        journal: native.journal, document: readDocument(this.file), preserveBodyChange: native.capabilities?.includes("external-body-replacement"),
         presentation: { templateJSON: this.file.templateJSON ?? null, templateAuthoringSourceJSON: this.file.templateAuthoringSourceJSON ?? null },
       } : undefined,
       reconcileCheckpoint: native ? async error => {
         const before = this.file;
         const moved = error instanceof VaultError && error.path && error.path !== before.path ? error.path : undefined;
         const fresh = await this.request<VaultFile>("read", { path: moved ?? before.path });
-        if (this.closed || !this.native || fresh.hash === before.hash) return false;
+        if (this.closed || !this.native) return false;
+        if (this.file !== before) return true;
+        if (fresh.hash === before.hash) return false;
         return this.reconcileObservedFile(before, fresh);
       } : undefined,
       checkpoint: native ? async ({ journal, document }) => {
@@ -218,7 +230,7 @@ export class VaultDocumentSession {
             if (refreshed) this.replaceFile(refreshed);
             else {
               let joined = false;
-              try { joined = this.reconcileObservedFile(before, latest); }
+              try { joined = await this.reconcileObservedFile(before, latest); }
               catch { /* Invalid or conflicting bytes retain the checkpoint recovery path. */ }
               if (!joined) this.shared.notifyExternalFileChange();
             }

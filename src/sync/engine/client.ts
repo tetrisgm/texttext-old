@@ -47,7 +47,8 @@ type Cursor = { epoch: number; seq: number; revision: string; relativePath: stri
  * or restarts, so the server receipt stays idempotent. `adopted` marks that the
  * authoritative replacement epoch was persisted but native adoption is unproven. */
 export type FileCollaborationRecovery = { operationId: string; epoch: number; update: string; adopted?: boolean };
-export type FileCollaborationJournal = Cursor & { version: 1; accountId?: string; presentation?: FileCollaborationPresentation; journalGeneration?: number; canEditContent?: boolean; canComment?: boolean; update: string; pending: string[]; batch: Batch | null; unqueuedDirty?: boolean; retired?: string; recovery?: FileCollaborationRecovery };
+type ObservedBodyIntent = { operationId: string; fileHash: string; base: Cursor };
+export type FileCollaborationJournal = Cursor & { version: 1; accountId?: string; presentation?: FileCollaborationPresentation; journalGeneration?: number; canEditContent?: boolean; canComment?: boolean; update: string; pending: string[]; batch: Batch | null; unqueuedDirty?: boolean; retired?: string; recovery?: FileCollaborationRecovery; externalReplacement?: ObservedBodyIntent };
 export type FileCollaborationCheckpoint = { journal: FileCollaborationJournal; document: DocumentSnapshot };
 type StateResponse = Cursor & { presentation?: FileCollaborationPresentation; update: string; canEditContent: boolean; canComment: boolean };
 export type FileCollaborationOptions = {
@@ -65,7 +66,7 @@ export type FileCollaborationOptions = {
   localRevision?: string;
   /** Same-item file changed while closed. The native journal describes the
    * exact last projection, which can be older than the browser journal. */
-  initialFileChange?: { journal: string; document: DocumentSnapshot; presentation?: FileCollaborationPresentation };
+  initialFileChange?: { journal: string; document: DocumentSnapshot; preserveBodyChange?: boolean; presentation?: FileCollaborationPresentation };
   checkpoint?: (value: FileCollaborationCheckpoint) => Promise<void>;
   /** Reconcile a failed native compare-and-swap before retrying the latest journal.
    * Must retain the native lease and adopt only a freshly read file revision. */
@@ -146,6 +147,12 @@ function parseJournal(raw: string): FileCollaborationJournal {
         !Number.isSafeInteger(recovery.epoch) || recovery.epoch < 1 || recovery.epoch > parsed.epoch ||
         (recovery.adopted !== undefined && typeof recovery.adopted !== "boolean")) throw new Error("Invalid saved recovery intent. It has been preserved.");
     decode(recovery.update);
+  }
+  if (parsed.externalReplacement !== undefined) {
+    const saved = parsed.externalReplacement;
+    if (!saved || typeof saved !== "object" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(saved.operationId) ||
+        !/^[a-f0-9]{64}$/.test(saved.fileHash) || !saved.base) throw new Error("Invalid saved file replacement. It is preserved for recovery.");
+    cursor(saved.base);
   }
   decode(parsed.update);
   for (const update of parsed.pending) decode(update, MAX_UPDATE_CHARS);
@@ -378,7 +385,7 @@ export async function hasPendingFileCollaborationJournal(key: string): Promise<b
   const raw = selectFileCollaborationJournal(copies.committed, copies.fallback);
   if (raw === null) return false;
   const journal = parseJournal(raw);
-  return Boolean(journal.retired || journal.unqueuedDirty || journal.batch || journal.pending.length || journal.recovery);
+  return Boolean(journal.retired || journal.unqueuedDirty || journal.batch || journal.pending.length || journal.recovery || journal.externalReplacement);
 }
 
 export type FileCollaborationLease = { key: string; release: () => void };
@@ -489,6 +496,8 @@ export class FileCollaborationClient {
   private authoritative = false;
   private connectionProbePending = false;
   private frozen = false;
+  private replacingExternalBody = false;
+  private externalIntent: ObservedBodyIntent | null = null;
   private current: Cursor | null = null;
   private pending: string[] = [];
   private unqueuedDirty = false;
@@ -552,7 +561,8 @@ export class FileCollaborationClient {
   get hasUnreadableJournal(): boolean { return this.unreadableJournal; }
   get recoveryRawJournal(): string | null { return this.rawRecoveryJournal; }
   get recoveryCheckpointFailure(): CheckpointFailureDiagnostic | null { return this.checkpointFailure ? Object.freeze({ ...this.checkpointFailure }) : null; }
-  get hasPendingChanges(): boolean { return Boolean((this.initialRetirement && !this.saved) || this.unreadableJournal || this.unqueuedDirty || this.batch || this.pending.length || (this.recovery && !this.recovery.adopted)); }
+  get hasPendingChanges(): boolean { return this.externalIntent !== null || this.hasLocalPendingChanges; }
+  private get hasLocalPendingChanges(): boolean { return Boolean((this.initialRetirement && !this.saved) || this.unreadableJournal || this.unqueuedDirty || this.batch || this.pending.length || (this.recovery && !this.recovery.adopted)); }
   /** A durable recovery intent exists and the replacement epoch is not yet proven adopted. */
   get isRecovering(): boolean { return this.recovering !== null; }
   get hasBaseline(): boolean { return this.initialized; }
@@ -588,7 +598,8 @@ export class FileCollaborationClient {
     if (!Number.isSafeInteger(this.journalGeneration) || this.journalGeneration >= Number.MAX_SAFE_INTEGER) throw new Error("Collaboration journal generation limit reached.");
     const saved: FileCollaborationJournal = { version: 1, ...(this.options.accountId ? { accountId: this.options.accountId } : {}), ...(this.presentation ? { presentation: this.presentation } : {}), journalGeneration: ++this.journalGeneration, ...this.current, canEditContent: this.canEdit, canComment: this.canComment, unqueuedDirty: this.unqueuedDirty, update: encode(Y.encodeStateAsUpdate(this.doc)), pending: [...this.pending], batch: this.batch ? { ...this.batch, updates: [...this.batch.updates] } : null,
       ...(retired || this.saved?.retired ? { retired: retired ?? this.saved?.retired } : {}),
-      ...(this.recovery ? { recovery: { ...this.recovery } } : {}) };
+      ...(this.recovery ? { recovery: { ...this.recovery } } : {}),
+      ...(this.externalIntent ? { externalReplacement: this.externalIntent } : {}) };
     this.saved = saved; // Keep recoverable in memory even when browser storage fails.
     const value = JSON.stringify(saved);
     if (new TextEncoder().encode(value).byteLength > LIMIT) throw new Error("Unsaved collaboration history exceeds 4 MiB. Keep this window open and recover your edits.");
@@ -598,7 +609,7 @@ export class FileCollaborationClient {
       if (!this.storage.commit) this.storageSavedGeneration = saved.journalGeneration!;
       this.storageSaveFailed = false;
     } catch (error) { storageError = error; this.storageSaveFailed = true; }
-    if (this.options.checkpoint && !this.checkpointError && this.initialFileReconciled) this.queueCheckpoint(immutableCheckpoint({ journal: saved, document: this.snapshot() }));
+    if (this.options.checkpoint && !this.checkpointError && this.initialFileReconciled && !this.externalIntent) this.queueCheckpoint(immutableCheckpoint({ journal: saved, document: this.snapshot() }));
     if (storageError) throw new Error(`Collaboration journal could not be saved. Keep this window open to recover your edits. ${String(storageError)}`);
   }
   private queueCheckpoint(value: FileCollaborationCheckpoint): void {
@@ -683,7 +694,7 @@ export class FileCollaborationClient {
     this.report("stale-file", "Refreshing the file changed outside TextText…");
   }
   async flushLocal(): Promise<boolean> {
-    if (!this.current || !this.initialized) return false;
+    if (!this.current || !this.initialized || this.replacingExternalBody) return false;
     for (;;) {
       // Remote traffic may keep advancing the journal. Cover accepted local
       // input without requiring that unrelated background work becomes idle.
@@ -801,6 +812,63 @@ export class FileCollaborationClient {
     finally { probe.destroy(); }
     this.mutate(doc => Y.applyUpdate(doc, update, "local-handoff"));
     return this.frozen || this.storageSaveFailed ? null : this.journalGeneration;
+  }
+  /** Import an observed body once, after durably retaining the current shared revision. */
+  async replaceObservedBody(operationId: string, body: string, path: string, fileHash: string, acceptFile: () => void): Promise<boolean> {
+    const start = this.current;
+    if (!start || !this.active || !this.authoritative || !this.canEdit || this.frozen || this.dead ||
+        this.flushing || this.recovering || this.replacingExternalBody || this.hasPendingChanges ||
+        this.hasUnreadableJournal || this.storageSaveFailed || this.saved?.retired) return false;
+    if (path !== start.relativePath || !/^[a-f0-9]{64}$/.test(fileHash)) return false;
+    this.replacingExternalBody = true;
+    this.externalIntent = { operationId, fileHash, base: start };
+    this.canEdit = false;
+    this.cancelWork();
+    this.report("saving");
+    const request = { operationId, epoch: start.epoch, externalBody: body, externalPath: path, externalFileHash: fileHash };
+    try {
+      this.persist();
+      if (this.storage.commit) {
+        const generation = this.journalGeneration;
+        await this.storage.commit(this.journalKey, generation);
+        this.storageSavedGeneration = Math.max(this.storageSavedGeneration, generation);
+      }
+      if (this.dead || this.frozen || this.hasLocalPendingChanges) return false;
+      let written: { status?: string };
+      try {
+        written = await this.request("push", request) as { status?: string };
+      } catch (error) {
+        const status = error instanceof RequestFailure ? (error.cause as { status?: number })?.status : undefined;
+        if (this.dead || this.frozen || status !== undefined && status < 500) throw error;
+        written = await this.request("push", request) as { status?: string };
+      }
+      if (written?.status !== "written") throw new Error("File replacement was not acknowledged.");
+      const remote = await this.request("read", {}) as StateResponse;
+      const next = cursor(remote);
+      if (this.dead || this.frozen || this.hasLocalPendingChanges) return false;
+      if (next.epoch !== start.epoch || next.seq < start.seq ||
+          typeof remote.canEditContent !== "boolean" || typeof remote.canComment !== "boolean") {
+        throw new Error("The file replacement could not be confirmed.");
+      }
+      Y.applyUpdate(this.doc, decode(remote.update), REMOTE);
+      this.adoptPresentation(remote.presentation);
+      const snapshot = this.snapshot();
+      this.current = next;
+      this.canEdit = remote.canEditContent;
+      this.canComment = remote.canComment;
+      this.externalIntent = null;
+      acceptFile();
+      this.persist();
+      this.options.onChange?.(snapshot, this.presentation);
+      this.report("ready");
+      return true;
+    } catch {
+      if (!this.dead && !this.frozen) this.retire("The external file and saved edits are preserved for recovery.");
+      return false;
+    } finally {
+      this.replacingExternalBody = false;
+      this.schedulePoll(0);
+    }
   }
   /** Merge a native file revision without replacing the Y.Doc or editor binding. */
   reconcileExternalDocument(base: DocumentSnapshot, external: DocumentSnapshot): boolean {
@@ -982,6 +1050,14 @@ export class FileCollaborationClient {
       }
       const loaded = this.load();
       let retained = loaded instanceof Promise ? await loaded : loaded;
+      if (retained?.externalReplacement) {
+        this.restoreRetained(retained);
+        this.externalIntent = retained.externalReplacement;
+        this.frozen = true;
+        this.canEdit = false;
+        this.report("recovery", "An external file replacement was interrupted. Its file and saved edits are preserved.");
+        return;
+      }
       // A replacement epoch persisted by adoptEpoch whose native checkpoint never
       // ran. It is not a clean baseline until the native store adopts it.
       const unprovenAdoption = Boolean(this.options.checkpoint && retained?.recovery?.adopted);
@@ -1074,7 +1150,9 @@ export class FileCollaborationClient {
           const projected = new Y.Doc();
           try {
             Y.applyUpdate(projected, decode(baseline.update));
-            if (!this.reconcileExternalDocument(documentSnapshotFromYDoc(projected), external.document)) {
+            const projectedDocument = documentSnapshotFromYDoc(projected);
+            if (external.preserveBodyChange && projectedDocument.content.body !== external.document.content.body ||
+                !this.reconcileExternalDocument(projectedDocument, external.document)) {
               // Do not checkpoint the old projection over the external file.
               this.frozen = true; this.canEdit = false;
               this.report("recovery", "The saved document and file need reconciliation."); return;
@@ -1193,11 +1271,11 @@ export class FileCollaborationClient {
     else this.schedulePoll(delay);
   }
   private schedulePush(delay: number): void {
-    if (!this.active || this.dead || this.frozen || this.recovering || !this.canEdit || !this.authoritative || (!this.pending.length && !this.batch) || this.pushTimer) return;
+    if (!this.active || this.dead || this.frozen || this.recovering || this.replacingExternalBody || !this.canEdit || !this.authoritative || (!this.pending.length && !this.batch) || this.pushTimer) return;
     this.pushTimer = setTimeout(() => { this.pushTimer = null; void this.flush(); }, delay);
   }
   private schedulePoll(delay: number): void {
-    if (!this.active || this.dead || this.frozen || this.recovering || this.pollTimer || this.pollController) return;
+    if (!this.active || this.dead || this.frozen || this.recovering || this.replacingExternalBody || this.pollTimer || this.pollController) return;
     this.pollTimer = setTimeout(() => { this.pollTimer = null; void (this.initialized ? this.poll() : this.start()); }, delay);
   }
   private async poll(): Promise<void> {
@@ -1207,7 +1285,7 @@ export class FileCollaborationClient {
       // the document while disconnected. Resume long polling after that proof.
       const requested = this.authoritative ? { epoch: this.current.epoch, seq: this.current.seq, waitMs: this.connectionProbePending ? 0 : 25_000 } : null;
       const remote = await this.request("read", requested ?? {}, true) as Partial<StateResponse> & { unchanged?: boolean };
-      if (this.dead || !this.active || this.frozen) return;
+      if (this.dead || !this.active || this.frozen || this.replacingExternalBody) return;
       if (!remote || !Number.isSafeInteger(remote.epoch) || !Number.isSafeInteger(remote.seq) || remote.seq! < 0 ||
           (remote.unchanged !== undefined && remote.unchanged !== true)) throw new Error("Invalid collaboration response.");
       if (remote.unchanged && (!requested || remote.epoch !== requested.epoch || remote.seq !== requested.seq)) throw new Error("Invalid unchanged collaboration cursor.");
@@ -1236,6 +1314,7 @@ export class FileCollaborationClient {
     finally { this.schedulePoll(250); }
   }
   flush(): Promise<boolean> {
+    if (this.replacingExternalBody) return Promise.resolve(false);
     if (this.flushing) return this.flushing;
     if (this.recovering) return this.recovering.then(() => this.flush());
     if (this.dead || this.frozen || !this.active || !this.initialized || !this.canEdit || !this.authoritative) return Promise.resolve(false);

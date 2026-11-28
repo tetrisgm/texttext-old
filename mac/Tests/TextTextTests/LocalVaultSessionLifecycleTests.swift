@@ -401,7 +401,7 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         let view = try XCTUnwrap(controller.window?.contentView as? WKWebView)
         let opened = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
         let token = try XCTUnwrap(opened["sessionToken"] as? String)
-        XCTAssertEqual(opened["capabilities"] as? [String], ["epoch-adoption"], "The shared client keys automatic epoch recovery on this exact name")
+        XCTAssertEqual(opened["capabilities"] as? [String], ["epoch-adoption", "external-body-replacement"], "The shared client keys native recovery and replacement on these capabilities")
         var hash = original.hash
         for generation in 1...4 {
             if generation == 2 {
@@ -446,6 +446,130 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         } catch let error as LocalVaultCollaborationError {
             XCTAssertEqual(error.code, "session_closed")
         }
+    }
+
+    @MainActor
+    func testIsolatedExternalReplacementOverLoopback() async throws {
+        guard let fixturePath = ProcessInfo.processInfo.environment["NATIVE_COMPONENT_FIXTURE"] else {
+            throw XCTSkip("requires the opt-in disposable local replacement fixture")
+        }
+        let fixture = URL(fileURLWithPath: fixturePath).resolvingSymlinksInPath()
+        guard fixture.deletingLastPathComponent().path == "/Users/Shared",
+              fixture.lastPathComponent.hasPrefix("texttext-native-diagnostics-") else {
+            throw LocalVaultSyncFailure.invalidResponse
+        }
+        let state = fixture.appendingPathComponent("native-app-state")
+        let credentials = try Data(contentsOf: state.appendingPathComponent("credentials-local-http-127-0-0-1-55483.json"))
+        let credential = try XCTUnwrap(JSONSerialization.jsonObject(with: credentials) as? [String: String])
+        let receiptData = try Data(contentsOf: fixture.appendingPathComponent("native-connected-item.json"))
+        let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: receiptData) as? [String: Any])
+        let workspaceId = try String(contentsOf: fixture.appendingPathComponent("native-workspace-id"), encoding: .utf8)
+        let root = fixture.appendingPathComponent(workspaceId, isDirectory: true)
+        let itemId = try XCTUnwrap(receipt["itemId"] as? String), path = try XCTUnwrap(receipt["relativePath"] as? String)
+        guard UUID(uuidString: workspaceId) != nil, credential["serverOrigin"] == "http://127.0.0.1:55483",
+              let token = credential["token"], let accountId = credential["accountId"] else {
+            throw LocalVaultSyncFailure.invalidResponse
+        }
+        let origin = URL(string: "http://127.0.0.1:55483")!
+        let account = LocalVaultAccountCredential(origin: origin, token: token, accountId: accountId)
+        let other = try String(contentsOf: fixture.appendingPathComponent("native-agent-token"), encoding: .utf8)
+        LocalVaultDeviceState.configure(base: state)
+        let binding = try LocalVaultSyncBinding(origin: origin, workspaceId: workspaceId)
+        let transport = try HTTPLocalVaultSyncTransport(origin: origin, workspaceId: workspaceId, token: token, accountId: accountId)
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport, accountId: accountId)
+        let relay = LocalVaultCollaboration(verifiedCredentials: { account }, engine: { engine })
+        _ = try await engine.sync()
+        let file = LocalVaultDocumentStore(root: root)
+        let original = try file.read(path: path)
+        let opened = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
+        let session = try XCTUnwrap(opened["sessionToken"] as? String)
+        let initial = try await request(relay, "collaborationRead", ["itemId": itemId], root)
+        let replacementBytes = try Data(contentsOf: fixture.appendingPathComponent("native-exact-body.textpack"))
+
+        func mcp(_ name: String, _ arguments: [String: Any], _ id: Int) async throws -> [String: Any] {
+            let version = ["io.modelcontextprotocol/protocolVersion": "2026-07-28"]
+            var outbound = URLRequest(url: origin.appendingPathComponent("api/mcp"))
+            outbound.httpMethod = "POST"
+            outbound.setValue("Bearer \(other)", forHTTPHeaderField: "Authorization")
+            outbound.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            outbound.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+            outbound.setValue("2026-07-28", forHTTPHeaderField: "MCP-Protocol-Version")
+            outbound.setValue("tools/call", forHTTPHeaderField: "Mcp-Method")
+            outbound.setValue(name, forHTTPHeaderField: "Mcp-Name")
+            let metadata: [String: Any] = ["io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": [:], "io.modelcontextprotocol/clientInfo": ["name": "Native component fixture", "version": "1"]]
+            outbound.httpBody = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "_meta": version, "params": ["name": name, "arguments": arguments, "_meta": metadata]])
+            let (data, response) = try await URLSession.shared.data(for: outbound)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let result = try XCTUnwrap(envelope["result"] as? [String: Any])
+            XCTAssertNotEqual(result["isError"] as? Bool, true)
+            return try XCTUnwrap(result["structuredContent"] as? [String: Any])
+        }
+        _ = try await mcp("update_item", ["id": itemId, "if_match_hash": initial["revision"]!,
+            "body": "Independent collaborator replaced the same text.", "idempotency_key": "component-native-independent-\(itemId)"], 1)
+        try replacementBytes.write(to: root.appendingPathComponent(path), options: .atomic)
+        let observed = try file.read(path: path)
+        let operation: [String: Any] = ["itemId": itemId, "epoch": initial["epoch"]!, "operationId": UUID().uuidString,
+            "externalBody": "External writer owns the replacement.", "externalPath": path, "externalFileHash": observed.hash]
+        let accepted = try await request(relay, "collaborationPush", operation, root)
+        XCTAssertEqual(accepted["status"] as? String, "written")
+        let exact = try await mcp("read_item", ["id": itemId], 2)
+        XCTAssertEqual((exact["item"] as? [String: Any])?["body"] as? String, "External writer owns the replacement.")
+        _ = try await mcp("update_item", ["id": itemId, "if_match_hash": accepted["revision"]!,
+            "body": "External writer owns the replacement. Later native fixture.", "idempotency_key": "component-native-later-\(itemId)"], 3)
+        let replay = try await request(relay, "collaborationPush", operation, root)
+        XCTAssertEqual(replay["revision"] as? String, accepted["revision"] as? String)
+        let latest = try await request(relay, "collaborationRead", ["itemId": itemId], root)
+
+        let downloaded = try await transport.download(itemId: itemId)
+        let standalone = fixture.appendingPathComponent("native-component-readback", isDirectory: true)
+        try FileManager.default.createDirectory(at: standalone, withIntermediateDirectories: true)
+        try downloaded.data.write(to: standalone.appendingPathComponent("Readback.textpack"))
+        let standaloneFiles = LocalVaultDocumentStore(root: standalone)
+        let retained = try standaloneFiles.read(path: "Readback.textpack")
+        XCTAssertTrue(retained.contents.markdown.contains("External writer owns the replacement. Later native fixture."))
+        func readRecovery(_ query: URLQueryItem) async throws -> Data {
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("recovery")
+            var components = try XCTUnwrap(URLComponents(url: endpoint, resolvingAgainstBaseURL: false))
+            components.queryItems = [query]
+            var outbound = try URLRequest(url: XCTUnwrap(components.url))
+            outbound.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: outbound)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            return data
+        }
+        let history = try await readRecovery(URLQueryItem(name: "path", value: path))
+        let inventory = try XCTUnwrap(JSONSerialization.jsonObject(with: history) as? [String: Any])
+        let entries = try XCTUnwrap(inventory["entries"] as? [[String: Any]])
+        var displacedFound = false
+        for entry in entries where entry["kind"] as? String == "revision" {
+            let id = try XCTUnwrap(entry["id"] as? String)
+            let retainedBytes = try await readRecovery(URLQueryItem(name: "id", value: id))
+            try retainedBytes.write(to: standalone.appendingPathComponent("Recovery.textpack"))
+            let candidate = try standaloneFiles.read(path: "Recovery.textpack")
+            if candidate.contents.markdown.contains("Independent collaborator replaced the same text.") {
+                XCTAssertFalse(candidate.contents.markdown.contains("External writer owns the replacement."))
+                displacedFound = true
+                break
+            }
+        }
+        XCTAssertTrue(displacedFound)
+        let previous = try await engine.readSharedCheckpoint(itemId: itemId)
+        let generation = Int(previous?.journalGeneration ?? 0) + 1
+        let journal = try JSONSerialization.data(withJSONObject: ["version": 1, "accountId": accountId,
+            "journalGeneration": generation, "epoch": latest["epoch"]!, "seq": latest["seq"]!,
+            "revision": latest["revision"]!, "relativePath": path, "update": latest["update"]!, "pending": [], "batch": NSNull()])
+        let saved = try await request(relay, "collaborationCheckpoint", ["itemId": itemId, "sessionToken": session,
+            "hash": observed.hash, "epoch": latest["epoch"]!, "seq": latest["seq"]!, "revision": latest["revision"]!,
+            "journalGeneration": generation, "journal": String(decoding: journal, as: UTF8.self), "pending": false,
+            "markdown": retained.contents.markdown, "documentJSON": try XCTUnwrap(retained.contents.documentJSON)], root)
+        _ = try await request(relay, "collaborationClose", ["itemId": itemId, "sessionToken": session], root)
+        let reopened = LocalVaultCollaboration(verifiedCredentials: { account }, engine: { engine })
+        let openedAgain = try await request(reopened, "collaborationOpen", ["itemId": itemId, "path": path, "hash": saved["hash"]!], root)
+        XCTAssertTrue(try file.read(path: path).contents.markdown.contains("External writer owns the replacement. Later native fixture."))
+        _ = try await request(reopened, "collaborationClose", ["itemId": itemId, "sessionToken": openedAgain["sessionToken"]!], root)
     }
 
     @MainActor

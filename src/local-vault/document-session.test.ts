@@ -51,6 +51,18 @@ describe("external file observation during shared editing", () => {
     expect(reconcileExternalDocument).not.toHaveBeenCalled();
     expect(session.file).toBe(checkpoint);
   });
+  it("assigns a fresh identity to a later intentional save of identical bytes", async () => {
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
+    const other = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Intentional edit") };
+    const replaceObservedBody = vi.fn(async (_id: string, _body: string, _path: string, _hash: string, accept: () => void) => { accept(); return true; });
+    Reflect.set(session, "native", { capabilities: ["external-body-replacement"] });
+    Reflect.set(session, "shared", { replaceObservedBody });
+    const observe = Reflect.get(session, "reconcileObservedFile").bind(session);
+    expect(await observe(before, other)).toBe(true);
+    expect(await observe(other, before)).toBe(true);
+    expect(await observe(before, other)).toBe(true);
+    expect(replaceObservedBody.mock.calls[0][0]).not.toBe(replaceObservedBody.mock.calls[2][0]);
+  });
   it("keeps the recovery path when the changed file cannot be joined", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
     const fresh: VaultFile = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Agent edit") };

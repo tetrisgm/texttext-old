@@ -199,7 +199,7 @@ export function waitVaultCollaboration(input: Omit<VaultLocation, "onReceipt"> &
   return waitDirectoryCollaboration({ ...input, ...folderMoveCoordinator(input.root) });
 }
 export function pushVaultCollaboration(input: Omit<VaultLocation, "onReceipt"> & {
-  itemId: string; operationId: string; epoch: number; updates?: string[]; recoveryUpdate?: string;
+  itemId: string; operationId: string; epoch: number; updates?: string[]; recoveryUpdate?: string; externalBody?: string; externalPath?: string;
   actorUserId: string; actorType: "human" | "external_agent";
   beforeCommit?: (relativePath: string) => Promise<void>; signal?: AbortSignal;
 }) {

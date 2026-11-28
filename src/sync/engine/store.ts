@@ -24,7 +24,7 @@ import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { openPack, encodePack, packIdentity, replacePackIdentity } from "@/local-vault/pack";
 import { validateDocumentSnapshot } from "@/lib/documents/model";
 import { reconcileTextpacks } from "./pack-reconcile";
-import { seedVaultCollaboration, applyVaultCollaboration, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
+import { seedVaultCollaboration, applyVaultCollaboration, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
@@ -1434,7 +1434,7 @@ async function prepareEpochRecovery(layout: Layout, itemId: string, epoch: numbe
 }
 
 export async function pushVaultCollaboration(input: VaultLocation & {
-  itemId: string; operationId: string; epoch: number; updates?: string[]; recoveryUpdate?: string;
+  itemId: string; operationId: string; epoch: number; updates?: string[]; recoveryUpdate?: string; externalBody?: string; externalPath?: string;
   audit: NonNullable<VaultWrite["audit"]>;
   beforeCommit?: (relativePath: string) => Promise<void>;
   signal?: AbortSignal;
@@ -1443,12 +1443,17 @@ export async function pushVaultCollaboration(input: VaultLocation & {
   if (!input.audit || !input.onReceipt) throw new Error("Vault collaboration requires its audit sink");
   if (!Number.isSafeInteger(input.epoch) || input.epoch < 1) throw new Error("Invalid collaboration epoch");
   const recovering = input.recoveryUpdate !== undefined;
-  if (recovering ? (input.updates !== undefined || typeof input.recoveryUpdate !== "string" ||
+  const replacing = input.externalBody !== undefined;
+  if (replacing ? (recovering || input.updates !== undefined || typeof input.externalBody !== "string" ||
+      Buffer.byteLength(input.externalBody) > 256 * 1024 || typeof input.externalPath !== "string") : recovering ? (input.updates !== undefined || typeof input.recoveryUpdate !== "string" ||
       !input.recoveryUpdate.length || input.recoveryUpdate.length > 6 * 1024 * 1024) :
       (!Array.isArray(input.updates) || !input.updates.length || input.updates.length > 64 ||
       input.updates.some(update => typeof update !== "string" || update.length > 512 * 1024) ||
       input.updates.reduce((sum, update) => sum + update.length, 0) > 6 * 1024 * 1024)) throw new Error("Collaboration update exceeds limits");
-  const requestHash = hash(json(recovering
+  if (replacing) packPath(input.externalPath!);
+  const requestHash = hash(json(replacing
+    ? ["collaboration-external-body", input.itemId, input.epoch, input.externalPath, input.externalBody, input.audit]
+    : recovering
     ? ["collaboration-recovery", input.itemId, input.epoch, input.recoveryUpdate, input.audit]
     : ["collaboration", input.itemId, input.epoch, input.updates, input.audit]));
   const layout = await setup(input);
@@ -1466,15 +1471,26 @@ export async function pushVaultCollaboration(input: VaultLocation & {
     }
     const item = await collaborationItem(layout, input.itemId);
     if (!item) throw new Error("Collaboration file is missing or deleted");
+    if (replacing && item.relativePath !== input.externalPath) throw new VaultCollaborationRecoveryError("recovery_conflict");
     const baseline = await collaborationCheckpoint(layout, input.itemId, item);
     if (!recovering && baseline.epoch !== input.epoch) throw new VaultCollaborationEpochError(baseline.epoch);
-    const next = recovering ? await prepareEpochRecovery(layout, input.itemId, input.epoch, input.recoveryUpdate!, baseline, item.bytes, item.relativePath, input.signal)
+    const next = replacing ? replaceVaultCollaborationBody(baseline, item.bytes, input.externalBody!, item.relativePath)
+      : recovering ? await prepareEpochRecovery(layout, input.itemId, input.epoch, input.recoveryUpdate!, baseline, item.bytes, item.relativePath, input.signal)
       : applyVaultCollaboration(baseline, item.bytes, input.updates!, item.relativePath);
     validatePack(next.bytes, input.itemId);
     await input.beforeCommit?.(item.relativePath);
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);
     await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);
+    if (replacing) {
+      try {
+        await input.beforeCommit?.(item.relativePath);
+        input.signal?.throwIfAborted();
+      } catch (error) {
+        await fs.rm(pendingDir, { recursive: true });
+        throw error;
+      }
+    }
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: item.relativePath, baseRevision: item.revision, revision: next.state.revision,
       requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state };

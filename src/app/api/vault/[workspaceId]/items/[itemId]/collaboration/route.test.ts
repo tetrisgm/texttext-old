@@ -81,6 +81,16 @@ describe("file collaboration route", () => {
     const request = new Request(url, { method: "POST", headers: { "X-TextText-Edit-Origin": "native-editor" }, body: JSON.stringify(mutation) });
     expect((await POST(request, context)).status).toBe(403);
   });
+  it("requires an app token and the authorized path for an external replacement without claiming a human author", async () => {
+    const replacement = { operationId: "observed-save", epoch: 1, externalBody: "Exact body.", externalPath: identity.relativePath };
+    expect((await POST(post(replacement), context)).status).toBe(403);
+    expect(mocks.push).not.toHaveBeenCalled();
+    const native = { ...identity, actorType: "external_agent", canAttributeNativeEditor: true };
+    mocks.authorize.mockResolvedValue(native);
+    expect((await POST(post({ ...replacement, externalPath: "Old path.textpack" }), context)).status).toBe(400);
+    expect((await POST(post(replacement), context)).status).toBe(200);
+    expect(mocks.push).toHaveBeenCalledWith(expect.objectContaining({ ...replacement, actorType: "external_agent" }));
+  });
   it("passes a fresh authorization check into the store commit boundary", async () => {
     mocks.authorize.mockResolvedValueOnce(identity).mockResolvedValueOnce(new Response(null, { status: 403 }));
     mocks.push.mockImplementation(async (input) => { await input.beforeCommit(state.relativePath); return { status: "written" }; });

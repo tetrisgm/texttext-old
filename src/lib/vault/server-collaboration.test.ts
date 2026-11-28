@@ -441,6 +441,44 @@ describe("durable file collaboration", () => {
     expect(body(merged)).toContain("human");
   });
 
+  it("orders an observed body against accepted edits, retains history and deduplicates only the same observation", async () => {
+    const initial = (await readVaultCollaboration(location()))!;
+    await push("independent-write", initial, edit(initial, " independent."));
+    const displaced = (await readVaultCollaboration(location()))!;
+    const replacement = { ...location(), audit, epoch: initial.epoch, externalPath: relativePath,
+      externalBody: "Exact replacement.", operationId: "observe-one" };
+    const written = await pushVaultCollaboration(replacement);
+    const accepted = (await readVaultCollaboration(location()))!;
+    expect(accepted.seq).toBe(displaced.seq + 1);
+    expect(body(accepted)).toBe("Exact replacement.");
+    const { entries } = await listVaultRecovery({ ...location(), path: relativePath });
+    const prior = entries.find(entry => entry.hash === displaced.revision)!;
+    const recovered = await readVaultRecovery({ ...location(), id: prior.id });
+    expect(JSON.parse(strFromU8(unzipSync(recovered.bytes)["Note.textbundle/document.json"])).content.body).toBe("Hello independent.");
+
+    await push("later-edit", accepted, edit(accepted, " Later."));
+    expect(await pushVaultCollaboration(replacement)).toEqual(written);
+    const latest = (await readVaultCollaboration(location()))!;
+    expect(body(latest)).toBe("Exact replacement. Later.");
+    await pushVaultCollaboration({ ...replacement, operationId: "observe-another-save" });
+    expect(body((await readVaultCollaboration(location()))!)).toBe("Exact replacement.");
+    await expect(pushVaultCollaboration({ ...replacement, operationId: "stale-path", externalPath: "Moved.textpack" }))
+      .rejects.toBeInstanceOf(VaultCollaborationRecoveryError);
+  });
+
+  it("keeps a replacement out of recovery replay if write authority is revoked during staging", async () => {
+    const initial = (await readVaultCollaboration(location()))!;
+    let checks = 0;
+    await expect(pushVaultCollaboration({ ...location(), audit, epoch: initial.epoch, externalPath: relativePath,
+      externalBody: "Must not publish.", operationId: "revoked-replacement", beforeCommit: async () => {
+        if (++checks === 2) throw new Error("Access revoked");
+      } })).rejects.toThrow("Access revoked");
+    expect(checks).toBe(2);
+    expect(await readVaultCollaboration(location())).toEqual(initial);
+    await expect(fs.stat(path.join(root, workspaceId, ".texttext/pending/revoked-replacement")))
+      .rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("orders a raw TextPack replacement once and keeps the displaced shared text recoverable", async () => {
     const initial = (await readVaultCollaboration(location()))!;
     await push("stream-before-replacement", initial, edit(initial, " accepted stream"));

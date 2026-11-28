@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
-import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentTags } from "@/lib/collab/document";
+import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentTags, documentText } from "@/lib/collab/document";
 import { MAX_UPDATE_CHARS } from "@/lib/collab/limits";
 import { documentAssetSchema, validateDocumentSnapshot } from "@/lib/documents/model";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
@@ -143,6 +143,22 @@ export function projectVaultFileEdit(state: VaultCollaborationState, currentByte
     applyDocumentSnapshot(doc, after, "local-file-edit");
     if (canonicalDocument(checkedSnapshot(doc)) !== canonicalDocument(after)) return null;
     return { epoch: state.epoch, seq: state.seq + 1, revision: hash(nextBytes), update: boundedState(doc) };
+  } finally { doc.destroy(); }
+}
+
+/** Order the raw file's full body against the last accepted shared state. */
+export function replaceVaultCollaborationBody(state: VaultCollaborationState,
+  currentPackBytes: Uint8Array, body: string, relativePath: string) {
+  const doc = new Y.Doc();
+  try {
+    doc.getMap("document");
+    Y.applyUpdate(doc, decode(state.update, Math.ceil(MAX_VAULT_COLLABORATION_BYTES / 3) * 4));
+    const vector = Y.encodeStateVector(doc);
+    const text = documentText(doc, "body");
+    if (text.toString() !== body) {
+      doc.transact(() => { text.delete(0, text.length); text.insert(0, body); }, "observed-file-replacement");
+    }
+    return applyVaultCollaboration(state, currentPackBytes, [Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64")], relativePath);
   } finally { doc.destroy(); }
 }
 

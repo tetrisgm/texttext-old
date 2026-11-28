@@ -10,7 +10,7 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import * as Y from "yjs";
 import { applyDocumentSnapshot, documentSnapshotFromYDoc, documentText } from "@/lib/collab/document";
-import { applyVaultCollaboration, seedVaultCollaboration } from "@/lib/vault/collaboration";
+import { applyVaultCollaboration, replaceVaultCollaborationBody, seedVaultCollaboration } from "@/lib/vault/collaboration";
 import { FileCollaborationClient, type FileCollaborationJournalStore, type FileCollaborationRequest, type FileCollaborationCheckpoint, selectFileCollaborationJournal, createFileCollaborationOwnership, hasPendingFileCollaborationJournal } from "./collaboration-client";
 import { outboxIndexedDB } from "@/lib/__tests__/helpers/outbox-indexeddb";
 
@@ -49,7 +49,9 @@ class Server {
     if (params.recoveryUpdate !== undefined) throw Object.assign(new Error("No retained history"), { status: 409, code: "recovery_unavailable" });
     if (params.epoch !== this.state.epoch) throw Object.assign(new Error("Epoch"), { status: 409, code: "epoch_changed" });
     if (!this.receipts.has(id)) {
-      const next = applyVaultCollaboration(this.state, this.bytes, params.updates as string[]);
+      const next = typeof params.externalBody === "string"
+        ? replaceVaultCollaborationBody(this.state, this.bytes, params.externalBody, "Shared.textpack")
+        : applyVaultCollaboration(this.state, this.bytes, params.updates as string[]);
       this.bytes = next.bytes; this.state = next.state; this.receipts.add(id); this.wake();
     }
     if (this.loseAck) { this.loseAck = false; throw new Error("Network disconnected"); }
@@ -57,6 +59,59 @@ class Server {
   };
 }
 const clients: FileCollaborationClient[] = [];
+describe("intentional native file body replacement", () => {
+  it("retries one lost acknowledgement, then retains later local editing", async () => {
+    const server = new Server(), editor = client(server);
+    await editor.start();
+    const projection = vi.fn();
+    server.loseAck = true;
+    expect(await editor.replaceObservedBody("observed-file", "Exact replacement.", "Shared.textpack", "a".repeat(64), projection)).toBe(true);
+    expect(server.pushes).toEqual(["observed-file", "observed-file"]);
+    expect(projection).toHaveBeenCalledOnce();
+    expect(documentText(editor.doc, "body").toString()).toBe("Exact replacement.");
+    editor.mutate(doc => documentText(doc, "body").insert(18, " Later."));
+    expect(await editor.flush()).toBe(true);
+    expect(documentText(editor.doc, "body").toString()).toBe("Exact replacement. Later.");
+  });
+
+  it("preserves an interrupted intent without replaying it over subsequent shared changes", async () => {
+    const server = new Server(), journal = new Journal();
+    const interrupted = client(server, journal, async (method, params, signal) => {
+      if (method === "push") {
+        await server.request(method, params, signal);
+        const later = new Y.Doc();
+        try {
+          Y.applyUpdate(later, Uint8Array.from(atob(server.state.update), char => char.charCodeAt(0)));
+          const vector = Y.encodeStateVector(later);
+          documentText(later, "body").insert(12, " Later.");
+          const update = Buffer.from(Y.encodeStateAsUpdate(later, vector)).toString("base64");
+          const next = applyVaultCollaboration(server.state, server.bytes, [update], "Shared.textpack");
+          server.bytes = next.bytes; server.state = next.state;
+        } finally { later.destroy(); }
+        interrupted.destroy(); // Simulate stopping before the original acknowledgement.
+      }
+      return server.request(method, params, signal);
+    });
+    await interrupted.start();
+    expect(await interrupted.replaceObservedBody("uncertain", "Replacement.", "Shared.textpack", "a".repeat(64), vi.fn())).toBe(false);
+    const attempts = server.pushes.length;
+    const reopened = client(server, journal);
+    await reopened.start();
+    expect(reopened.status).toBe("recovery");
+    expect(reopened.recoveryJournal?.externalReplacement?.operationId).toBe("uncertain");
+    expect(server.pushes.length).toBe(attempts);
+    expect(readDocument(openPack(server.bytes, "Shared.textpack", server.state.revision).file).content.body).toBe("Replacement. Later.");
+  });
+
+  it("leaves a pending local edit and declines a replacement", async () => {
+    const server = new Server(), editor = client(server);
+    await editor.start();
+    editor.mutate(doc => documentText(doc, "body").insert(5, " pending"));
+    expect(await editor.replaceObservedBody("observed-file", "Replacement.", "Shared.textpack", "a".repeat(64), vi.fn())).toBe(false);
+    expect(server.pushes).toEqual([]);
+    expect(documentText(editor.doc, "body").toString()).toBe("Hello pending");
+  });
+});
 describe("persisted exact handoff intent replay", () => {
   it("reopens after acknowledged transfer and peer append without duplicate text, operation or generation", async () => {
     const server = new Server(), journal = new Journal(), first = client(server, journal);

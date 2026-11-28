@@ -3,6 +3,24 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
+    func testObservedBodyReplacementSendsTheBoundPathWithoutItsLocalHash() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let replacement: [String: Any] = ["itemId": "item", "operationId": "observation-1", "epoch": 1,
+            "externalBody": "Preserve punctuation.", "externalPath": "Notes/Shared.textpack",
+            "externalFileHash": String(repeating: "a", count: 64)]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "collaborationPush", params: replacement)
+        let data = try XCTUnwrap(request.httpBody)
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(encoded["externalBody"] as? String, "Preserve punctuation.")
+        XCTAssertEqual(encoded["externalPath"] as? String, "Notes/Shared.textpack")
+        XCTAssertNil(encoded["externalFileHash"])
+        for bad in [["externalFileHash": "unknown"], ["externalPath": ""], ["updates": ["AAA="]]] as [[String: Any]] {
+            XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+                method: "collaborationPush", params: replacement.merging(bad) { _, value in value }))
+        }
+    }
+
     func testRecoveryResponsePreservesHTTPStatusAndOnlyKnownRecoveryCodes() {
         for code in ["recovery_unavailable", "recovery_conflict", "recovery_lifecycle"] {
             let error = LocalVaultCollaborationError.response(status: 409, payload: ["code": code, "error": "Saved edits need review"])
