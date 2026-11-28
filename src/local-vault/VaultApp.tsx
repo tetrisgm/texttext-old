@@ -36,6 +36,7 @@ import { VaultError, vaultRequest, type VaultFile, type VaultItem, type VaultLis
 import { asPost, localBlog, readDocument, readTemplate, writePayload, VaultRepresentationConflict, type VaultTemplateSelection } from "./model";
 import { WorkspaceTypeLibrary as LocalTemplateLibrary } from "./LocalTemplateLibrary";
 import { WorkspaceOverview } from "./WorkspaceOverview";
+import { isProjectMemoryNotebook, isUserNotebook, workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
 import { NativeConnection } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
@@ -963,6 +964,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     items: visibleListing.items.filter(item => !/^(Templates|Recovered)\//i.test(item.path)),
     folders: visibleListing.folders?.filter(folder => !/^(Templates|Recovered)(\/|$)/i.test(folder)),
   }), [visibleListing]);
+  const [notebookTitles, setNotebookTitles] = useState<{ root: string; labels: Record<string, string> }>();
+  const saveNotebookLabels = useCallback((root: string, labels: Record<string, string>) => setNotebookTitles({ root, labels }), []);
+  const folderLabels = notebookTitles && notebookTitles.root === browseListing?.root ? notebookTitles.labels : {};
   const tree = useMemo(() => folderTree(browseListing?.items ?? [], browseListing?.folders), [browseListing]);
   const folders = useMemo(() => folderPaths(tree), [tree]);
   useEffect(() => {
@@ -1297,6 +1301,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     refresh();
   });
   const currentFolder = destinationFolder.trim();
+  const showingWorkspaceStart = !selected && !currentFolder && canCreate && capabilities.fullAccess && !folderDesignOpen;
   const primaryLabel = currentFolder === "Bookmarks" ? "Save bookmark" : currentFolder === "Gallery" ? "Add images" : currentFolder === "Feeds" ? "Add source" : currentFolder === "Blog" ? "Write a story" : "New note";
   const focusBookmarkSave = () => {
     const input = document.querySelector<HTMLInputElement>('.vault-bookmark-quick-save input[aria-label="Web address to save"]');
@@ -1617,9 +1622,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         try { return readDocument(selected).content.title.trim() || (selectedStory ? "New story" : "Untitled"); }
         catch { return selected.path.split("/").at(-1)?.replace(/\.textpack$/i, "") || "Untitled"; }
       })())
-    : destinationFolder.trim() || (access && !access.fullAccess ? "Shared files" : "All files");
+    : workspaceFolderLabel(destinationFolder.trim(), folderLabels) || (access && !access.fullAccess ? "Shared files" : "All files");
   const contextParent = selected
-    ? folderForItem(selected.path) || "All files"
+    ? workspaceFolderLabel(folderForItem(selected.path), folderLabels) || "All files"
     : listing?.name || listing?.root.split("/").filter(Boolean).at(-1) || "TextText";
   function openPublish() {
     if (!selected || !sharingWorkspaceId || !selectedItemId || !canPublish) return;
@@ -1627,7 +1632,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     try { label = readDocument(selected).content.title || label; } catch { /* The file label remains usable. */ }
     setPublishing({ workspaceId: sharingWorkspaceId, itemId: selectedItemId, label });
   }
-  return <div inert={inputDisabled} className={`vault-app${assistantOpen ? " has-assistant" : ""}${commentsOpen && canOpenComments ? " has-comments" : ""}${selectedStory ? " has-story" : ""}${sidebarOpen ? "" : " sidebar-collapsed"}${sidebarReady ? " sidebar-ready" : ""}`}
+  return <WorkspaceFolderLabels.Provider value={folderLabels}><div inert={inputDisabled} className={`vault-app${assistantOpen ? " has-assistant" : ""}${commentsOpen && canOpenComments ? " has-comments" : ""}${selectedStory ? " has-story" : ""}${sidebarOpen ? "" : " sidebar-collapsed"}${sidebarReady ? " sidebar-ready" : ""}`}
     onDragOver={(event) => { if (!selected && (event.dataTransfer.types.includes("Files") || currentFolder === "Bookmarks" && event.dataTransfer.types.includes("text/uri-list"))) event.preventDefault(); }}
     onDrop={(event) => { if (selected) return; if (event.dataTransfer.files.length) { event.preventDefault(); if (canCreate) void importImages(Array.from(event.dataTransfer.files)); } else if (currentFolder === "Bookmarks" && event.dataTransfer.types.includes("text/uri-list")) { event.preventDefault(); if (canCreate) saveDroppedBookmark(event.dataTransfer.getData("text/uri-list").split("\n").find(line => line.trim() && !line.startsWith("#")) || ""); } }}
     onPaste={(event) => {
@@ -1650,6 +1655,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       {allowFolderPicker && !listing?.root && <button disabled={busy} onClick={openWorkspaceFolder}>Open folder</button>}
       {listing?.root && <>
         <p className="vault-root" title={listing.root}>{listing.name || listing.root.split("/").filter(Boolean).at(-1)}</p>
+        <button type="button" className="vault-workspace-home" disabled={busy} onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true)}>Workspace home</button>
         <button ref={searchButton} className="vault-search-trigger" disabled={busy} onClick={openSearch}><span>Search and actions</span><kbd>{shortcut("⌘K")}</kbd></button>
         <nav aria-label="Folders"><FolderNavigation tree={tree} selectedFolder={selected ? folderForItem(selected.path) : destinationFolder.trim()}
           onFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)} /></nav>
@@ -1665,11 +1671,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           {selectedNote && <button type="button" className="vault-note-back" aria-label="Back to Notes" onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder("Notes"); setFolderDesignOpen(false); }, true)}>← Notes</button>}
           {!sidebarOpen && <button ref={sidebarReopenButton} type="button" className="vault-sidebar-open"
             aria-controls="vault-sidebar" aria-expanded={false} onClick={() => setSidebarVisible(true)}>Show folders</button>}
-          <div><p>{contextParent}</p><h2 title={selected?.path || destinationFolder.trim() || contextTitle}>{contextTitle}</h2></div>
+          <div><p>{contextParent}</p><h2 title={selected?.path || destinationFolder.trim() || contextTitle}>{showingWorkspaceStart ? "Workspace home" : contextTitle}</h2></div>
         </div>
         <div className="vault-context-actions">
           {selectedStory ? <button className="vault-primary-action" disabled={busy || !canPublish} title={canPublish ? "Review public access for this story" : "Connect your workspace to publish this story"} onClick={openPublish}>Publish</button>
-            : canCreate && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>{primaryLabel}</button>}
+            : canCreate && !showingWorkspaceStart && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>{primaryLabel}</button>}
+          {!selected && canCreate && (isProjectMemoryNotebook(currentFolder) || isUserNotebook(currentFolder)) && <button disabled={busy} onClick={openFolderDesign}>Choose project layout</button>}
           {selected && <div className="vault-editor-actions workspace-action-bar-host">
             <div className="workspace-action-bar-slot is-right" />
           </div>}
@@ -1903,6 +1910,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onCreateCard={(title, body, tags, images, color, onCreated, icon, parents) => { void createForFolder("Notes", "Note", title, undefined, body, true, onCreated, tags, images, color, icon, parents); }}
         onEditNote={(path) => { if (!capabilities.edit(path)) return; void operate(async () => { setNoteEditPath(path); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Notes"); }, true); }}
         onCreateNote={(pastedText) => { if (pastedText) { const [firstLine, ...rest] = pastedText.trim().split(/\r?\n/); const title = firstLine.slice(0, 120) || "New card"; void createForFolder("Notes", "Note", title, undefined, rest.join("\n").replace(/^\n+/, "")); } else void createNote(focusedControl()); }}
+        onOpenFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}
+        onCreateNotebook={canCreate ? (folder, title) => createForFolder(folder, "Note", title) : undefined}
+        onNotebookLabels={saveNotebookLabels}
+        connectHref={webAssistant ? "/connect" : allowFolderPicker ? "https://texttext.app/connect" : undefined}
         onQuickSaveBookmark={canCreate ? quickSaveBookmark : undefined}
         onAskBookmarkAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
         onAskGalleryAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
@@ -1920,5 +1931,5 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       onClose={() => { setImportedGalleryPath(null); refresh(); }}
       onEdit={(path) => void operate(async () => { setImportedGalleryPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Gallery"); }, true)} />}
     {(allowFolderPicker || webAssistant) && <NativeAssistant folder={!selected ? destinationFolder.trim() : undefined} targetTitle={selected ? { path: selected.path, title: contextTitle } : undefined} webAssistant={webAssistant} key={listing?.root || "no-workspace"} open={assistantOpen} root={listing?.root ?? ""} path={assistantTargetPath ?? selected?.path ?? (folderTargetMatches ? folderAssistantTarget?.path : undefined)} request={folderAssistantTarget && !folderTargetMatches ? null : assistantRequest} onClose={closeAssistant} beforeSend={() => flushRef.current()} />}
-  </div>;
+  </div></WorkspaceFolderLabels.Provider>;
 }

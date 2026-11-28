@@ -1,6 +1,6 @@
 import { previewLabels, rememberPreviewLabel } from "./preview-labels";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { DocumentCollectionRenderer } from "@/components/document/DocumentRenderer";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
@@ -9,6 +9,7 @@ import { NOTE_COLORS, noteColor, type NoteColor } from "@/lib/note-colors";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { vaultRequest, type VaultListing } from "./bridge";
 import { folderForItem } from "./folders";
+import { workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import { collectionDocument, collectionMembers, noteCardDocument, queryFolderMembers, type FolderPreview } from "./folder-collection";
 import { VaultFeedHeadlines } from "./VaultFeedHeadlines";
 import { VaultBookmarkLibrary } from "./VaultBookmarkLibrary";
@@ -46,7 +47,7 @@ function noteCardTemplate(preview?: FolderPreview): TemplateDefinition | undefin
   return getBuiltinTemplate(reference.id, reference.version) ?? noteTemplate;
 }
 let queue: Promise<unknown> = Promise.resolve();
-function requestPreview(path: string, active: () => boolean, metadataOnly = false): Promise<FolderPreview | null> {
+export function requestPreview(path: string, active: () => boolean, metadataOnly = false): Promise<FolderPreview | null> {
   const request = queue.then(() => active() ? vaultRequest<FolderPreview>("preview", { path, metadataOnly }) : null);
   queue = request.catch(() => null);
   return request;
@@ -102,6 +103,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
     return () => observer.disconnect();
   }, [folder]);
   const [gallerySearchOpen, setGallerySearchOpen] = useState(false);
+  const folderLabels = useContext(WorkspaceFolderLabels);
   const [previewState, setPreviewState] = useState(() => ({ listing, values: previewLabels(listing) }));
   const previews = previewState.listing === listing ? previewState.values : previewLabels(listing);
   const [query, setQuery] = useState<{ key: string; listing?: VaultListing; previews: Record<string, FolderPreview>; done: boolean; error?: string }>({ key: "", previews: {}, done: false });
@@ -680,16 +682,18 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
       const preview = previews[item.path];
       const fallback = fallbackTitle(item);
       const savedTitle = preview ? preview.title.trim() || "Untitled" : item.title?.trim();
+      const itemFolder = folderForItem(item.path);
+      const folderLabel = workspaceFolderLabel(itemFolder, folderLabels) || "Workspace";
       return <PreviewImage key={item.path} preview={preview}>{(source) => template ? <div className="vault-folder-item">
         <DocumentCollectionRenderer document={collectionDocument(preview, fallback, source)} template={template} documentId={`folder-${item.path}`} />
         <button disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallback}`}>Open</button>
-      </div> : <button disabled={busy || previewOnly} aria-label={savedTitle ? `${savedTitle} ${folderForItem(item.path) || "Workspace"} Open →` : `Open file ${item.path}`} aria-busy={!savedTitle} onClick={() => onOpen(item.path)}>
+      </div> : <button disabled={busy || previewOnly} aria-label={savedTitle ? `${savedTitle} ${folderLabel} Open →` : `Open file in ${folderLabel}`} aria-busy={!savedTitle} onClick={() => onOpen(item.path)}>
         {!source && <span className="vault-file-type-icon" aria-hidden="true">▤</span>}
         {source ? /* eslint-disable-next-line @next/next/no-img-element */
           <img className="vault-file-preview" src={source} alt="" loading="lazy" decoding="async" />
           : null}
         {(!source || genericLayout === "list") && <p className="vault-file-excerpt">{preview ? preview.excerpt || "Open this file to start reading or editing." : <span className="vault-preview-placeholder vault-excerpt-placeholder" aria-hidden="true" />}</p>}
-        <strong>{savedTitle ?? <span className="vault-preview-placeholder" aria-label="Loading title" />}</strong><small>{folderForItem(item.path) || "Workspace"}</small>
+        <strong>{savedTitle ?? <span className="vault-preview-placeholder" aria-label="Loading title" />}</strong><small title={itemFolder}>{folderLabel}</small>
         {preview?.sourceURL && <small className="vault-file-source">{preview.sourceURL}</small>}<span>Open →</span>
       </button>}</PreviewImage>;
     })}</div>}
