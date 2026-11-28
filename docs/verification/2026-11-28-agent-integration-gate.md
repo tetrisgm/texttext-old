@@ -1,0 +1,3 @@
+# Agent integration gate · November 28
+
+`npm run verify:agent-integrations` initially failed because its source assertion still forbade `codex mcp login texttext` under the obsolete assumption that hosted MCP was token-only. The current Connect panel has separate browser OAuth instructions for Codex and Claude, and advanced bearer-token recipes that keep tokens in environment variables. The gate now checks for both OAuth instructions while retaining the bearer-token checks. The command passed after the correction: six skills, two Claude commands, Claude parser, Codex manifest contract, and explicit hosted MCP packaging. This is package/source verification; fresh remote-client installation and a hosted round trip remain open until replacement hosting is available.
