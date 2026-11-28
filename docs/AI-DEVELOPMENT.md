@@ -2,14 +2,9 @@
 
 ## AI provider keys for development
 
-To run the in-app assistant against a real model, keep the key in the login
-Keychain, never in a file: service `texttext-dev-anthropic` or
-`texttext-dev-openai`, account `api-key`. Provision keys through the fleet account map without putting their values in command arguments.
+TextText normally uses the provider configured in the current workspace’s AI settings. The workspace stores that key encrypted in PostgreSQL. A fresh server or an empty login Keychain can coexist with a working saved provider on the development Mac. Check the intended TextText workspace’s provider status before asking for a new key. The settings connection test verifies a real generation.
 
-Then run the assistant against it with `./scripts/dev-with-ai.sh`, which reads
-the key through `scripts/dev-secrets.sh` and hands it to the dev server as
-`TEXTTEXT_DEV_AI_KEY`; the `/api/ai` route uses it in development in place of
-the workspace-saved key. The value is never an argument and never logged.
+For a development-only override, use the login Keychain service `texttext-dev-anthropic` or `texttext-dev-openai`, account `api-key`. Run `./scripts/dev-with-ai.sh` to use it. The script reads the Keychain through `scripts/dev-secrets.sh` and supplies the development server with `TEXTTEXT_DEV_AI_KEY` in its environment. Keep key values out of commands, logs and files.
 
 For a keyless, deterministic run, use the mock instead:
 `node scripts/mock-ai-provider.mjs &` then
