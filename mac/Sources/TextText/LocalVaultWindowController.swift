@@ -514,8 +514,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             // kernel indefinitely. Continue scanning local changes while its
             // watcher is unavailable; the normal FSEvents path cancels this.
             watcherFallbackTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                guard let self, self.watcherGeneration == generation else { return }
-                self.connection?.schedule()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.watcherGeneration == generation else { return }
+                    self.connection?.schedule()
+                }
             }
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let onChange = { [weak self] in
