@@ -1,0 +1,5 @@
+# Local workspace recovery copy · November 28
+
+The installed Mac 0.209 (1304) app was showing a finished note, then quit normally through its app menu. Its iCloud TextText workspace was copied to a new private directory, `~/Library/Application Support/TextTextRecovery/20261128-local-workspace-copy-1304/`, with mode 0700. At verification time, the source and copy each held 3,107 regular files and 34,245,728 logical bytes; path, byte length, and SHA-256 of every file matched. Both inventory digests were `915cfdcbf31f4991d2ba109003bd26ffed2bf2860430e3d13b4b944d08295b5d`. The installed app was then relaunched and displayed the previously saved `[Mac 1304 reopen 20261128 c7189a6a]` marker. No Keep editing dialog appeared.
+
+This is an additional local copy on the same Mac disk, not an offsite backup or an atomic server snapshot. It preserves the local workspace bytes available at verification time; it does not prove completeness of the former server database, permissions, comments, audit records, media, or unacknowledged work on other devices. The original iCloud workspace and all prior backups were left in place.
