@@ -65,6 +65,25 @@ incoming files, and old releases remain for inspection and manual cleanup.
 
 ## Runtime
 
+For a clean Ubuntu 24.04 ARM64 replacement, copy `provision-runtime.sh` and
+the four TextText application, PostgreSQL and backup unit files to a staging
+directory on the chosen host. Run the script once with the authorized HTTPS
+origin:
+
+```sh
+sudo bash provision-runtime.sh https://reboot.texttext.app
+```
+
+It prepares the loopback database, an empty TextText database, a separate
+scratch-restore role, fresh auth and database secrets, and a private backup
+directory. It starts PostgreSQL and leaves application startup and the backup
+timer for the first verified deployment. Configure the approved sign-in
+provider separately using the protected runtime environment. Set
+`NEXT_PUBLIC_ROOT_DOMAIN` to that same hostname when building the release, so
+the compiled browser configuration matches the runtime. After the first verified
+deployment, enable `texttext.service` and enable and start
+`texttext-backup.timer`. Take a fresh backup and verify a scratch restore.
+
 Use the existing `ubuntu` identity and Node 22. The service example assumes
 `/usr/bin/node`; set its actual absolute path before installation. Prepare
 `/home/ubuntu/texttext/state` and the selected release's
