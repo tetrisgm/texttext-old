@@ -22,6 +22,19 @@ final class DocumentCreationTests: XCTestCase {
         XCTAssertTrue(saved.contents.markdown.contains("title: \"\""))
     }
 
+    func testCoordinatedCreationMatchesAnExistingParentAliasOnlyForTheSameLeaf() throws {
+        let notes = root.appendingPathComponent("Notes", isDirectory: true)
+        let alias = root.appendingPathComponent("Alternate notes", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: notes)
+        let leaf = "Untitled fixture.textpack"
+        let original = notes.appendingPathComponent(leaf)
+        let coordinated = alias.appendingPathComponent(leaf)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertEqual(DocumentStore.creationTargetPath(coordinated), DocumentStore.creationTargetPath(original))
+        XCTAssertNotEqual(DocumentStore.creationTargetPath(alias.appendingPathComponent("Different.textpack")), DocumentStore.creationTargetPath(original))
+        XCTAssertNotEqual(DocumentStore.creationTargetPath(root.appendingPathComponent(leaf)), DocumentStore.creationTargetPath(original))
+    }
+
     private var root: URL!
     private var store: DocumentStore!
 

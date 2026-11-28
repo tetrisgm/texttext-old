@@ -424,14 +424,12 @@ public struct DocumentStore: Sendable {
             try synchronizeCreationDirectory(preparedOutput.deletingLastPathComponent())
             return url
         }
-        let expectedPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let expectedPath = Self.creationTargetPath(url)
         var coordinationError: NSError?
         var published: Result<Void, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordinationError) { target in
             published = Result {
-                let coordinatedPath = target.standardizedFileURL.resolvingSymlinksInPath().path
-                // The coordinator may return an equivalent URL with a different representation.
-                guard contains(target), coordinatedPath == expectedPath else {
+                guard contains(target.deletingLastPathComponent()), Self.creationTargetPath(target) == expectedPath else {
                     throw TextTextCLIError.invalidDocument("the creation target changed outside the workspace")
                 }
                 if let folderDefault {
@@ -448,6 +446,12 @@ public struct DocumentStore: Sendable {
         guard let published else { throw CocoaError(.fileWriteUnknown) }
         try published.get()
         return url
+    }
+
+    // Foundation may leave symlinks unresolved when the leaf does not exist.
+    static func creationTargetPath(_ url: URL) -> String {
+        url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).path
     }
 
     func synchronizeCreationDirectory(_ directory: URL) throws {
