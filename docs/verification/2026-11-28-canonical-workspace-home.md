@@ -1,0 +1,7 @@
+# Canonical workspace home and board
+
+On HTTPS build `texttext-oracle-20261128T223911Z-b2909b96`, a disposable signed-in Chromium context followed the real `/start` 307 to Workspace home. It created a named notebook and wrote two notes, reached Connect an agent from home, and opened the Codex CLI instructions for the canonical MCP endpoint. The notebook's Choose project layout control saved the embedded Media production task board with no JSON import.
+
+On the earlier build, leaving immediately after ordinary keyboard input retained a locally durable journal but stopped upload when the editor detached. The two authoritative bodies remained at 43 and 51 of 55 characters after 18 readback checks over nine seconds without reopening. Commit `95cfeef0` keeps the detached web upload active for a bounded acknowledgement attempt. After deployment, both 55-character bodies matched exactly on the first authoritative read after returning home, before reopening. The authoring context closed. A new 390px Chromium context reopened the saved board and the second note's exact body without page overflow. The fixture removed all synthetic records, access grants, and vault files.
+
+The local [workspace-home checks](2026-11-28-workspace-home.md) cover layout and native asset compilation. The web regression also exercised immediate navigation via Workspace home, the wordmark, and folder navigation. Focused unit checks cover offline local durability and stalled acknowledgement.
