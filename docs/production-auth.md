@@ -1,7 +1,7 @@
 # Production authentication
 
-TextText supports Sign in with Apple, Sign in with Google, and email magic
-links. Every production URL, credential, sender, and callback belongs to
+The November 28 clean-start deployment enables MXroute email magic links.
+Apple and Google are supported by the application and require their own credentials before activation. Every production URL, credential, sender, and callback belongs to
 `TextText.app`.
 
 ## Canonical URLs
