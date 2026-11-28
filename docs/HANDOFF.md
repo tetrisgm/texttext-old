@@ -1,10 +1,10 @@
 # TextText handoff
 
-Execute [Finish TextText](plans/finish-texttext.md), the sole active plan. Keep direct agent file editing and multiplayer; retire duplicated machinery only after its persistence and recovery duties have a safe replacement. Old phase plans and parity requirements no longer govern work.
+Execute the [TextText reboot](plans/texttext-reboot.md). Start with cross-agent project memory. Use the October implementation map as a reference for existing data and recovery behavior.
 
 ## Current state
 
-The current `main` and `origin/main` are both `fe0ab640` (October 25); the October 22 checklist named in the continuation request is absent. The last recorded Oracle deployment is `c774fcd6` from October 25, documented in [its delivery receipt](verification/2026-10-25-web-c774fcd6.md). A November 27 request to the public version endpoint could not complete because the host did not resolve/reply, so current live delivery is unverified.
+The November 27 baseline is recorded in the [delivery receipt](verification/2026-11-27-repo-delivery-state.md). The last recorded Oracle deployment is `c774fcd6` from October 25, documented in [its delivery receipt](verification/2026-10-25-web-c774fcd6.md). A November 27 request to the public version endpoint could not complete because the host did not resolve/reply, so current live delivery is unverified.
 
 The one-document path is mapped in [Finish TextText](plans/finish-texttext.md): `VaultDocumentSession` routes open-file changes through `FileCollaborationClient` and Yjs; native checkpoints persist the collaboration journal. The observed-edit merge has a focused source receipt at [2026-10-24](verification/2026-10-24-observed-file-merge.md). Mac `LocalVaultSync` and Windows `SyncEngine` still own closed-file observation, remote materialization, upload queues, and recovery. Their responsibilities cannot be removed until a shared host adapter owns those durable duties.
 

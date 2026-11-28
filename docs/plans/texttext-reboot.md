@@ -1,0 +1,30 @@
+# TextText reboot plan
+
+## Product
+
+TextText is a notes app where people and agents share project memory. Connect a supported agent to a TextText account once per provider or workspace. Projects acquire a notebook on their first meaningful save. A fresh agent can find what was decided, why, what superseded it, and what remains open. Humans can write personal notes, invite collaborators, watch a named agent edit a selected passage, and turn the same material into interactive pages.
+
+The first release follows one decision through a conversation, a note, a live edit, and a board. TextText owns the project records. Agents exercise judgment about what deserves recording. A proposal stays a proposal until adopted. A handoff is a view over those records. Local Markdown stays directly editable and TextPack can carry assets and presentation.
+
+## Build order and acceptance
+
+| Order | Deliverable | Evidence required to move on |
+|---|---|---|
+| 0. Establish the baseline | Inventory existing CLI/MCP, editor, presence, renderer and file paths. Select synthetic fixtures representing an ordinary note, a rich TextPack with assets, and pending local work. Record which components to reuse. Work in an isolated test account with disposable records. | Fixtures have known identities, content and asset counts. Identify an authorized reachable test endpoint and the exact Claude and Codex surfaces under test. Oracle setup is a separate hosting decision. |
+| 1. Prove the memory loop | One authorized remote connector, tools to find/read/write records and portable guidance on when to use them. Give projects immutable account-scoped IDs, create on first save, recognize known repositories across machines, and route ambiguous saves to an inbox with a correction action. Store stable record IDs, reason, source, status and supersession. Deduplicate retried writes. | In fresh sessions, Claude records an ordinary decision without a reminder. With the source computer closed, Codex cloud retrieves its reason and link, then updates it. Reverse roles. Record successes/attempts separately for automatic capture, retrieval and correct filing. Include a tentative suggestion, a fork, a renamed repository, concurrent first saves and a denied read. Report precisely which surfaces work. If invocation fails, distinguish client access from agent behavior before expanding. |
+| 2. Prove live editing | One canonical collaborative document per note. Trial the existing Yjs editor with a managed provider; adopt the provider only if it meets durability, access and cost requirements. Humans and connector edits enter the same document. Add one in-app chat route with passage selection, incremental edits, attributed presence and Stop. | Two people and an agent edit concurrently from separate clients. Check expected words after reconnect and reopen, including after an offline client restarts. Replay a lost acknowledgement once. Verify revoked access prevents queued uploads. A stopped turn keeps accepted edits. Report local durability separately from server acknowledgement. |
+| 3. Support ordinary files | Provide a readable Markdown file and preserve rich TextPack content. Treat a direct file save as an intentional replacement. Track its base and preserve displaced shared content in history. Order the replacement once on import, filter self-writes and reject stale app saves. | Replace a file while an agent streams; reopen and verify the accepted replacement, subsequent edits and recoverable prior version. A retry never replays the old replacement over later work. Revocation prevents sharing new changes; previously downloaded files remain local. |
+| 4. Make pages useful | Deliver one agent-authored task board and one decision-review page over stable records. Specify editable fields and commands. Use a validated layout format. Share a populated page or export a reusable design. | Drag a task and read its new state in a fresh agent session. Resolve a decision from the second view. Reuse the layout in another project and inspect its export for private text, references, history and comments. |
+| 5. Roll out deliberately | Rehearse repeatable imports from copies, preserve originals and pending journals, make exceptions visible, and allow opt-in migration. | Reconcile identities, content, asset counts and links. Reimport without duplication and demonstrate rollback. Ship only on verified client surfaces. |
+
+Bookmark capture and a “Make this a skill” page are later applications of the same model. Wider desktop parity and a skills distribution system are outside the initial release.
+
+## Low-cost execution
+
+The coordinator owns sequencing, shared interfaces, integration review and the decision to proceed. Default implementation assignments to GPT-6.2 Sol on low reasoning. Start with one worker. Use a second only for independent work such as fixture preparation while the connector worker handles account integration. Give each worker one bounded outcome, named files, a relevant check and a stop condition. Workers return a diff or commit and a short receipt. The coordinator serializes shared-checkout edits, tests and landing on main, preserves owner changes, and pushes coherent verified work. Escalate only a specific unresolved question about identity, permissions, durability or data loss. Avoid whole-repo context and parallel attempts at the same bug.
+
+First implementation ticket: use a disposable project and the existing connector path to measure one unprompted decision save, a fresh cross-client read, and a scoped denial. Identify the precise blocker if a real cloud surface cannot connect. Defer provider integration and fleet expansion until this result is known.
+
+## Independent review disposition
+
+The reviewer challenged automatic invocation, repository matching, file conflicts, private data in shared designs and late migration testing. The gates above address each. One deliberate departure from the review preserves the owner's direct-write policy: a stale base alone does not reject an intentional file replacement. Preserve the displaced revision and prevent replay instead.

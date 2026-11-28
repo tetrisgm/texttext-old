@@ -1,6 +1,6 @@
 # Finish TextText
 
-Owner direction, October 23, 2026. This is the only active execution plan. It replaces the previous phase plans, completion matrices, handoffs and expansion goals. Git retains their history. This document describes the target, not completed implementation.
+Historical plan, superseded by the [TextText reboot](texttext-reboot.md). Owner direction as of October 23, 2026. It replaces the previous phase plans, completion matrices, handoffs and expansion goals. Git retains their history. This document describes the target, not completed implementation.
 
 ## Product and finish line
 
