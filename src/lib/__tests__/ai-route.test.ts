@@ -643,6 +643,29 @@ describe("/api/ai cloud assistant route", () => {
     expect(writer.mock.calls).toEqual([["accepted delta"]]);
   });
 
+  it("records only a safe reason and the saved character count for a failed passage", async () => {
+    const source = { id: "note-1", revision: "a".repeat(64), title: "Draft", body: "Edit this.", excerpt: "" };
+    const selectionEnvelope = await createSelectionEnvelope(source.id, source, { field: "body", start: 0, end: source.body.length, text: source.body });
+    mocks.canonicalItemFixture.mockResolvedValue(source);
+    livePassage.open.mockResolvedValue(vi.fn().mockResolvedValueOnce("Saved fragment.")
+      .mockRejectedValueOnce(new Error("Private provider metadata")));
+    mocks.streamText.mockReturnValue({ fullStream: (async function* () {
+      yield { type: "text-delta", text: "first" };
+      yield { type: "text-delta", text: "second" };
+    })() });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await POST(post({ ...turn, stream: true, editSelectedPassage: true,
+        context: { postId: source.id, selectionEnvelope, mode: "suggestion", includeItem: false } }));
+      expect(response.status).toBe(200);
+      const result = await response.text();
+      expect(result).toContain("Saved fragment.");
+      expect(result).not.toContain("Private provider metadata");
+      expect(warn).toHaveBeenCalledExactlyOnceWith("cloud selected passage stopped",
+        { requestId: expect.any(String), reason: "unexpected", acceptedCharacters: 15 });
+    } finally { warn.mockRestore(); }
+  });
+
   it("does not turn a failed stream into an empty successful completion", async () => {
     mocks.streamText.mockReturnValue({
       fullStream: (async function* () {

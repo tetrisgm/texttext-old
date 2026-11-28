@@ -3,6 +3,7 @@ import { readDrainSignal } from "@/sync/engine/read-drain";
 import { VaultAgentPresenceAuthorizationError } from "@/lib/mcp/vault-agent-presence";
 import { startCloudTurnPresence } from "@/lib/ai/cloud-turn-presence.server";
 import { openLivePassage } from "@/lib/ai/live-passage.server";
+import { VaultBusyError } from "@/lib/vault/server-store";
 import { canonicalContextItem, canonicalContextIndex } from "@/lib/ai/canonical-context.server";
 // Workspace-owned cloud assistant. TextText never spends a shared provider key:
 // the owner explicitly connects a provider and chooses a model.
@@ -514,6 +515,16 @@ function assistantStreamResponse(
       } catch (error) {
         failed = true;
         if (!signal.aborted && applyPassage) {
+          let reason = error instanceof VaultBusyError ? "vault-busy" : "unexpected";
+          if (reason === "unexpected" && error instanceof Error) {
+            switch (error.message) {
+              case "The passage changed. Select it again.":
+              case "The item changed. Read it again before editing.": reason = "passage-changed"; break;
+              case "The assistant reached the passage length limit.": reason = "passage-length-limit"; break;
+              case "The assistant returned no replacement.": reason = "empty-replacement"; break;
+            }
+          }
+          console.warn("cloud selected passage stopped", { requestId, reason, acceptedCharacters: text.length });
           emit({ type: "error", message: "The passage edit could not finish. Review the saved passage before trying again.", partialText: text || undefined });
         } else if (!signal.aborted || signal.reason?.name === "TimeoutError") {
           const failure = classifyAiFailure(signal.aborted ? signal.reason : error, requestId);
