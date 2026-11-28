@@ -145,6 +145,18 @@ This requires an explicitly approved PartyParty listener change, recorded in a
 systemd override so its normal deployment cannot reclaim public 443. Radio and
 its Cloudflare tunnel keep their existing configuration.
 
+The replacement Oracle host uses the standalone direct TLS setup in
+[the reboot HTTPS receipt](../../docs/verification/2026-11-28-oracle-reboot-https.md).
+To activate the canonical hostname on that host, first set the runtime's
+`AUTH_URL` and `TEXTTEXT_PRODUCT_ORIGIN` to `https://texttext.app` and start the
+updated runtime. Stage `Caddyfile.canonical` and `activate-canonical-https.sh`
+together and run the script as `ubuntu` with `--activate`. It retains the
+original Caddyfile and selects the canonical configuration through a systemd
+drop-in for the running HTTPS service. Verify the public apex certificate and
+MCP discovery from the Mac. The www and reboot aliases redirect HTML
+navigation. They return HTTP 404 for API, OAuth, discovery, or requests with
+an Authorization header.
+
 Keep database 5433, app 3400, and private HTTPS ports on loopback only. No shared
 response cache is added. Service examples never install themselves, create
 users, modify routing, or open firewall ports. `/etc/texttext` permits traversal

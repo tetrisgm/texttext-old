@@ -1,0 +1,43 @@
+{
+	admin off
+	auto_https disable_redirects
+	cert_issuer acme {
+		disable_http_challenge
+	}
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+		timeouts {
+			read_header 10s
+			read_body 5m
+			idle 2m
+		}
+	}
+}
+
+texttext.app {
+	bind 0.0.0.0
+	request_body {
+		max_size 55MB
+	}
+	header -Server
+	reverse_proxy 127.0.0.1:3400 {
+		flush_interval -1
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+		}
+	}
+}
+
+www.texttext.app, reboot.texttext.app {
+	bind 0.0.0.0
+	@browser {
+		method GET HEAD
+		header_regexp html Accept "(?i)(^|,)\s*text/html(?:[;,]|$)"
+		not header Authorization *
+		not path /api /api/* /oauth /oauth/* /.well-known /.well-known/*
+	}
+	redir @browser https://texttext.app{uri} 308
+	respond 404
+}
