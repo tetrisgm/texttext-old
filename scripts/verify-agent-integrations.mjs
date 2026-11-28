@@ -86,8 +86,9 @@ assert(
   "advanced direct MCP recipes must keep bearer tokens out of saved client configuration",
 );
 assert(
-  !connectPanelSource.includes("codex mcp login texttext"),
-  "direct MCP recipes must not invoke OAuth against the token-only TextText server",
+  connectPanelSource.includes("codex mcp login texttext") &&
+    connectPanelSource.includes("claude mcp login texttext"),
+  "browser sign-in recipes must explain how to complete OAuth in both CLI clients",
 );
 
 const codexEntry = codexMarketplace.plugins?.find(
