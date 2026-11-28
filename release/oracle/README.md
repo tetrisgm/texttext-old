@@ -93,6 +93,13 @@ stage `configure-smtp.py` and pass the approved MXroute SMTP URL to its standard
 input. The helper authenticates over TLS before writing the protected runtime
 file. Apply the updated environment with the next coordinated service restart.
 
+For a coordinated hostname cutover, run
+`sudo python3 switch-runtime-origin.py https://<old-host> https://<new-host>`.
+It replaces the five origin and hostname settings only when the runtime agrees
+with the expected origin. Pass the same new hostname at build time and apply
+the runtime change with the verified deployment. Reverse the two arguments to
+restore the former runtime origin during rollback.
+
 Use the existing `ubuntu` identity and Node 22. The service example assumes
 `/usr/bin/node`; set its actual absolute path before installation. Prepare
 `/home/ubuntu/texttext/state` and the selected release's
