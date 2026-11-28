@@ -6,7 +6,7 @@ import { getAccountProjectMemory, getUserIdBySub, setAccountProjectMemory } from
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listApiTokensAction } from "@/app/editor/token-actions";
-import { ConnectPanel } from "@/components/ConnectPanel";
+import { ConnectPanel, ProjectMemoryInstruction } from "@/components/ConnectPanel";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
 import { getCurrentUser } from "@/lib/session";
 import { rootDomainUrl } from "@/lib/site-url";
@@ -82,6 +82,12 @@ export default async function ConnectPage() {
           <form action={saveMemoryPreference}>
             <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
           </form>
+          <p>
+            Give your agent the <Link href="/docs/ai#local-agent">TextText project-memory skill</Link>{" "}
+            or add this standing instruction to the agent’s project settings.
+            In one connector-only Codex test, it saved zero of one agreed decisions.
+          </p>
+          <ProjectMemoryInstruction />
         </section>}
         <ConnectPanel initialTokens={tokens} origin={origin} />
       </main>

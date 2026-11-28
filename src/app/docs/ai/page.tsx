@@ -104,6 +104,11 @@ export default function AiDocsPage() {
             you decided and open the note it found.
           </p>
           <p>
+            Connect also offers a standing instruction you can copy into your
+            agent’s project settings. In one trial with the connector alone,
+            the agent skipped the save.
+          </p>
+          <p>
             A hosted agent can create a private project folder on the first save.
             If it cannot identify the project, it can save the note in Project
             Memory Inbox. Tell the agent where it belongs to move the same note.

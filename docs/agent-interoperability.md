@@ -7,7 +7,7 @@ runs.
 | Where the agent runs                 | Recommended path                                             | Authentication                                     |
 | ------------------------------------ | ------------------------------------------------------------ | -------------------------------------------------- |
 | On this Mac with the standalone app  | Bundled `texttext` CLI through authenticated TextText routes | The signed-in app's device credential              |
-| In a remote MCP client                | Hosted MCP at `https://texttext.app/api/mcp`                 | A revocable `wsk_` workspace token from `/connect` |
+| In a remote MCP client                | Hosted MCP at `https://texttext.app/api/mcp`                 | Browser sign-in for supported clients or a revocable workspace token |
 | In an explicit offline file workflow | `texttext` CLI with `TEXTTEXT_WORKSPACE_ROOT`                | Local filesystem permissions                       |
 
 The app never calls its own MCP endpoint. The local plugin does not start a
@@ -135,12 +135,22 @@ promise cloud presence, server audit rows, or live collaboration.
 
 External clients connect to `https://texttext.app/api/mcp`. Clients with a
 protected bearer field can use a manual `wsk_` workspace token from `/connect`.
-The source now also supports ChatGPT's fixed client metadata document with
-OAuth authorization code, PKCE, consent, and rotating refresh tokens. OAuth
-access tokens are bound to this MCP resource and cannot authenticate sync or
-app-session routes. The ChatGPT path requires a website deployment before it
-is available to users; that deployment has not been approved or performed.
-Other OAuth-only clients are not registered.
+Browser sign-in uses OAuth authorization code with PKCE, user consent, and
+rotating refresh tokens. OAuth access tokens are bound to the MCP endpoint.
+Use Connect to revoke the authorization, including its refresh grant. The
+new CLI OAuth paths need a website deployment before public use.
+
+- Codex CLI uses its pinned stable client metadata document and an ephemeral
+  loopback callback. Add it with
+  `codex mcp add texttext --url https://texttext.app/api/mcp` and follow the
+  browser prompt. Use `codex mcp login texttext` if needed.
+  [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)
+- Claude Code uses the pre-registered public TextText native CLI client. Add
+  it with `claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext https://texttext.app/api/mcp`.
+  Then run `claude mcp login texttext`. The callback uses
+  `http://localhost:42675/callback`. [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp#use-pre-configured-oauth-credentials)
+- ChatGPT uses its existing pinned HTTPS client metadata and connector
+  redirect. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth)
 
 Hosted MCP exposes the complete shared tool contract, including comments,
 guarded publishing, and collaborator management. Tool descriptions mark actions

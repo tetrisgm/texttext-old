@@ -217,14 +217,15 @@ export default function McpReferencePage() {
         <section className="connect-section" id="endpoint">
           <h2 className="connect-section-title">The endpoint</h2>
           <p className="connect-body">
-            One address and Streamable HTTP. ChatGPT can request access through
-            TextText sign-in; other supported clients can use a workspace token.
+            One address and Streamable HTTP. ChatGPT, Codex CLI, and a configured
+            Claude Code client can request access through TextText sign-in.
+            Other supported clients can use a workspace token.
           </p>
           <pre className="docs-code" aria-label="TextText MCP endpoint">
             <code>{MCP_URL}</code>
           </pre>
           <p className="connect-body">
-            Manage ChatGPT authorizations and manually created tokens at{" "}
+            Set up browser sign-in and manage authorizations and tokens at{" "}
             <Link href="/connect">Connect</Link>.
           </p>
         </section>

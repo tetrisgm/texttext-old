@@ -88,6 +88,7 @@ export type OAuthClient = {
   redirectUris: string[];
   defaultScope?: OAuthScope;
   dev?: boolean;
+  nativeLoopback?: "fixed" | "ephemeral";
 };
 
 export type OAuthAuthorizationRequest = {
@@ -601,7 +602,12 @@ export function validateOAuthRedirectUri(
       description: "redirect_uri is required",
     };
   }
-  if (!client.redirectUris.includes(redirectUri)) {
+  const ephemeral = client.nativeLoopback === "ephemeral"
+    ? /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})(\/callback)$/.exec(redirectUri)
+    : null;
+  const registeredLoopback = ephemeral && Number(ephemeral[1]) <= 65535 &&
+    client.redirectUris.includes(`http://127.0.0.1${ephemeral[2]}`);
+  if (!client.redirectUris.includes(redirectUri) && !registeredLoopback) {
     return {
       ok: false,
       error: "invalid_request",
@@ -635,6 +641,10 @@ export function validateOAuthRedirectUri(
     };
   }
   if (parsed.protocol === "https:") return { ok: true };
+  if (parsed.protocol === "http:" && !parsed.search &&
+      ((client.nativeLoopback === "fixed" && isLocalhostUrl(parsed) && parsed.port) || registeredLoopback)) {
+    return { ok: true };
+  }
 
   // Native OAuth clients use an ephemeral loopback listener for the callback.
   // Exact URI registration still binds the request to the originating client.

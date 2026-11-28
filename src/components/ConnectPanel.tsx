@@ -93,6 +93,23 @@ function CodeRecipe({
   );
 }
 
+export function ProjectMemoryInstruction() {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copyKey = "project-memory-instruction";
+  const instruction = "When TextText project memory is enabled, save agreed decisions and task changes in my verified private TextText project. Keep the reason and source, and update the existing note when a decision changes. For automatic hosted writes, pass project_memory: true. In fresh sessions, look up the project’s prior decisions. Leave tentative ideas alone and ask if the project is unclear.";
+  async function copyInstruction(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(copyKey);
+    } catch { setCopied("unavailable"); }
+  }
+  return <>
+    <CodeRecipe copyKey={copyKey} value={instruction} copiedKey={copied}
+      onCopy={value => { void copyInstruction(value); }} />
+    {copied === "unavailable" && <p role="status">Select the instruction text to copy it.</p>}
+  </>;
+}
+
 export function ConnectPanel({
   initialTokens,
   origin,
@@ -311,6 +328,36 @@ export function ConnectPanel({
           </div>
         </section>
       )}
+
+      <section className="connect-section" aria-labelledby="connect-native-cli">
+        <h2 className="connect-section-title" id="connect-native-cli">
+          Connect Codex or Claude Code with browser sign-in
+        </h2>
+        <h3>Codex CLI</h3>
+        <p className="connect-body">
+          Add the TextText server and approve workspace access in the browser.
+          If sign-in does not open, run <code>codex mcp login texttext</code>.
+        </p>
+        <CodeRecipe
+          copyKey="codex-oauth"
+          value={`codex mcp add texttext --url ${remoteMcpUrl}`}
+          copiedKey={copiedKey}
+          onCopy={(value, key) => void copy(value, key)}
+        />
+        <h3>Claude Code</h3>
+        <p className="connect-body">
+          Add TextText’s public CLI configuration, then run{" "}
+          <code>claude mcp login texttext</code> to approve access. The
+          authorization appears as TextText native CLI.
+        </p>
+        <CodeRecipe
+          copyKey="claude-oauth"
+          value={`claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext ${remoteMcpUrl}`}
+          copiedKey={copiedKey}
+          onCopy={(value, key) => void copy(value, key)}
+        />
+        <p className="connect-sub">Revoke either authorization in the connections list below.</p>
+      </section>
 
       <section className="connect-section" aria-labelledby="connect-chatgpt">
         <h2 className="connect-section-title" id="connect-chatgpt">

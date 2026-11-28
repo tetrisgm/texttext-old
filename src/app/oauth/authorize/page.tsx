@@ -71,9 +71,9 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
 
   let clients;
   try {
-    clients = await loadOAuthClients();
+    clients = await loadOAuthClients(params.get("client_id"));
   } catch {
-    return <ErrorView message="ChatGPT authorization is temporarily unavailable." />;
+    return <ErrorView message="Connector authorization is temporarily unavailable." />;
   }
   const validation = validateOAuthAuthorizationParams(params, {
     clients,

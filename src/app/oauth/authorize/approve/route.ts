@@ -120,7 +120,7 @@ export async function POST(request: Request) {
 
   let clients;
   try {
-    clients = await loadOAuthClients();
+    clients = await loadOAuthClients(params.get("client_id"));
   } catch {
     return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
   }

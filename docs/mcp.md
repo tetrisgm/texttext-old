@@ -21,9 +21,10 @@ this hosted catalog rather than every internal workspace command.
 
 ## Protocol revision
 
-TextText implements **MCP `2026-07-28`** and only that revision. It is stateless:
-there is no `initialize` handshake, no `Mcp-Session-Id`, no GET stream, and no
-SSE resumability. Every request stands alone.
+TextText implements **MCP `2026-07-28`** and accepts the compatible
+`initialize` handshake for `2025-06-18` and `2025-11-25` clients. All three
+use the same authenticated tools over POST. There is no session ID, GET stream,
+or SSE resumability.
 
 `server/discover` returns the supported versions, capabilities, and server
 identity in one call. A request for a version this server does not implement is
@@ -39,7 +40,7 @@ answered with `400` and `-32022`, listing what it does support.
   `resource_documentation` points at `/docs/mcp`, which is where a person
   creates the token it is asking for.
 
-### Every request carries its own context
+### Request context for MCP 2026-07-28
 
 Required in `params._meta`:
 
@@ -103,6 +104,8 @@ Authorization: Bearer wsk_...
 ```
 
 Manual tokens currently carry `sync` access and remain valid until revoked.
+ChatGPT, Codex CLI, and Claude Code with the pre-registered TextText native
+configuration can use browser sign-in. See the [client setup](agent-interoperability.md#remote-agents-over-hosted-mcp).
 
 ## Scopes
 
@@ -228,11 +231,10 @@ Provider API billing is separate from ChatGPT and Claude consumer
 subscriptions.
 
 People can instead work from Claude, Codex, ChatGPT, Cursor, or another MCP
-host using that product's model account. ChatGPT can use the OAuth consent flow
-after the new source is deployed; the current production website has not been
-updated. Other supported clients use a manual workspace token in a protected
-bearer field. Plan, role, and workspace policy can limit which custom MCP
-capabilities a host makes available.
+host using that product's model account. Browser sign-in availability depends
+on the installed client and deployed TextText version. Other supported clients
+use a manual workspace token in a protected bearer field. Plan, role, and
+workspace policy can limit which custom MCP capabilities a host makes available.
 
 ## Free-text command
 

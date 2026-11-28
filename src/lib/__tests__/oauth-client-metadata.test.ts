@@ -29,4 +29,31 @@ describe("pinned ChatGPT client metadata", () => {
     const { loadOAuthClients } = await import("@/app/oauth/clients");
     await expect(loadOAuthClients()).rejects.toThrow("does not match");
   });
+
+  it("registers a narrowly pinned Codex loopback and a distinct TextText native client", async () => {
+    const codex = "https://chatgpt.com/oauth/codex/client.json";
+    const fetcher = vi.fn(async () => Response.json({ ...metadata, client_id: codex,
+      application_type: "native", token_endpoint_auth_method: "none", redirect_uris: ["http://127.0.0.1/callback"] }));
+    vi.stubGlobal("fetch", fetcher);
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const { loadOAuthClients } = await import("@/app/oauth/clients");
+      const { validateOAuthRedirectUri } = await import("@/lib/oauth");
+      const [codexClient] = await loadOAuthClients(codex);
+      expect(fetcher).toHaveBeenCalledWith(codex, expect.objectContaining({ redirect: "error" }));
+      for (const port of [10372, 43812]) expect(validateOAuthRedirectUri(codexClient, `http://127.0.0.1:${port}/callback`).ok).toBe(true);
+      for (const uri of ["http://127.0.0.1:0/callback", "http://127.0.0.1:65536/callback",
+        "http://127.0.0.1/callback", "http://127.0.0.1:1265/callback?to=other", "http://127.0.0.1:1265/callback/other",
+        "http://localhost:1265/callback", "http://127.0.0.1.example.test:1265/callback", "http://127.1:1265/callback"]) {
+        expect(validateOAuthRedirectUri(codexClient, uri).ok).toBe(false);
+      }
+      const [native] = await loadOAuthClients("texttext-native-cli");
+      expect(native.name).toBe("TextText native CLI");
+      expect(validateOAuthRedirectUri(native, "http://localhost:42675/callback").ok).toBe(true);
+      expect(validateOAuthRedirectUri(native, "http://localhost:42676/callback").ok).toBe(false);
+      expect(await loadOAuthClients("https://claude.ai/oauth/claude-code-client-metadata")).toEqual([]);
+      expect(await loadOAuthClients("https://example.test/claimed-client.json")).toEqual([]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
+  });
 });

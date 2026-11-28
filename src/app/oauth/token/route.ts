@@ -199,11 +199,12 @@ export async function POST(request: Request) {
         ]),
       );
       const resource = validateRequestedResource(params, request);
-      const clients = await loadOAuthClients();
+      const clientId = requiredSingle(params, "client_id");
+      const clients = await loadOAuthClients(clientId);
       const token = await exchangeOAuthAuthorizationCode(
         {
           code: requiredSingle(params, "code"),
-          clientId: requiredSingle(params, "client_id"),
+          clientId,
           redirectUri: requiredSingle(params, "redirect_uri"),
           codeVerifier: requiredSingle(params, "code_verifier"),
           resource,
@@ -228,11 +229,12 @@ export async function POST(request: Request) {
         ]),
       );
       const resource = validateRequestedResource(params, request);
-      const clients = await loadOAuthClients();
+      const clientId = requiredSingle(params, "client_id");
+      const clients = await loadOAuthClients(clientId);
       const token = await refreshOAuthAccessToken(
         {
           refreshToken: requiredSingle(params, "refresh_token"),
-          clientId: requiredSingle(params, "client_id"),
+          clientId,
           scope: optionalSingle(params, "scope"),
           resource,
         },
