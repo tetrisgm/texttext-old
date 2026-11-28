@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   createApiTokenAction,
   listApiTokensAction,
@@ -113,7 +113,9 @@ export function ProjectMemoryInstruction() {
 export function ConnectPanel({
   initialTokens,
   origin,
+  children,
 }: {
+  children: ReactNode;
   initialTokens: ApiTokenSummary[];
   origin: string;
 }) {
@@ -331,59 +333,32 @@ export function ConnectPanel({
 
       <section className="connect-section" aria-labelledby="connect-native-cli">
         <h2 className="connect-section-title" id="connect-native-cli">
-          Connect Codex or Claude Code with browser sign-in
+          Choose your agent
         </h2>
-        <h3>Codex CLI</h3>
-        <p className="connect-body">
-          Add the TextText server and approve workspace access in the browser.
-          If sign-in does not open, run <code>codex mcp login texttext</code>.
-        </p>
-        <CodeRecipe
-          copyKey="codex-oauth"
-          value={`codex mcp add texttext --url ${remoteMcpUrl}`}
-          copiedKey={copiedKey}
-          onCopy={(value, key) => void copy(value, key)}
-        />
-        <h3>Claude Code</h3>
-        <p className="connect-body">
-          Add TextText’s public CLI configuration, then run{" "}
-          <code>claude mcp login texttext</code> to approve access. The
-          authorization appears as TextText native CLI.
-        </p>
-        <CodeRecipe
-          copyKey="claude-oauth"
-          value={`claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext ${remoteMcpUrl}`}
-          copiedKey={copiedKey}
-          onCopy={(value, key) => void copy(value, key)}
-        />
-        <p className="connect-sub">Revoke either authorization in the connections list below.</p>
+        <p className="connect-sub">Open the instructions for the app where you work.</p>
+        <details className="connect-provider" name="cli-provider">
+          <summary>Claude Code</summary>
+          <p className="connect-body">Run this in Terminal. Then run <code>claude mcp login texttext</code> and approve the workspace in your browser.</p>
+          <CodeRecipe copyKey="claude-oauth"
+            value={`claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext ${remoteMcpUrl}`}
+            copiedKey={copiedKey} onCopy={copy} />
+        </details>
+        <details className="connect-provider" name="cli-provider">
+          <summary>Codex CLI</summary>
+          <p className="connect-body">Run this in Terminal and approve workspace access in your browser. If sign-in does not open, run <code>codex mcp login texttext</code>.</p>
+          <CodeRecipe copyKey="codex-oauth"
+            value={`codex mcp add texttext --url ${remoteMcpUrl}`}
+            copiedKey={copiedKey} onCopy={copy} />
+        </details>
       </section>
-
-      <section className="connect-section" aria-labelledby="connect-chatgpt">
-        <h2 className="connect-section-title" id="connect-chatgpt">
-          Connect ChatGPT
-        </h2>
-        <p className="connect-body">
-          Add the TextText MCP address as a connector in ChatGPT. ChatGPT opens
-          TextText to sign in and approve the requested workspace access. The
-          connection appears below, where you can revoke it.
-        </p>
-        <CodeRecipe
-          copyKey="chatgpt-mcp"
-          value={remoteMcpUrl}
-          copiedKey={copiedKey}
-          onCopy={(value, key) => void copy(value, key)}
-        />
-      </section>
-
+      {children}
       <section
         className="connect-section connect-verification"
         aria-labelledby="connect-verification"
       >
         <div>
-          <p className="connect-provider-kicker">One-minute check</p>
           <h2 className="connect-section-title" id="connect-verification">
-            Prove the connection in TextText
+            Try a first note
           </h2>
           <p className="connect-sub">
             Paste this into the agent you connected. It works when the private
@@ -412,6 +387,10 @@ export function ConnectPanel({
           Reach for these only when a remote client supports a protected bearer
           token field and you want to wire the endpoint by hand.
         </p>
+
+        <h3 className="connect-minor-title">Hosted MCP address</h3>
+        <p className="connect-body">Use this address in clients that support custom remote MCP connections.</p>
+        <CodeRecipe copyKey="chatgpt-mcp" value={remoteMcpUrl} copiedKey={copiedKey} onCopy={copy} />
 
         {edition === "standalone" && (
           <>

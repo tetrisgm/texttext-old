@@ -26,13 +26,10 @@ export default async function ConnectPage() {
   if (!user) {
     return (
       <div className="applecms connect-shell">
-        <main className="connect-main">
-          <p className="connect-provider-kicker">Agents and integrations</p>
-          <h1 className="connect-title">Choose how AI works with TextText</h1>
+        <main className="connect-main connect-onboarding">
+          <h1 className="connect-title">Connect your agent</h1>
           <p className="connect-lede">
-            Sign in to see the connection paths supported by this edition.
-            TextText can host an assistant beside your document or give a
-            supported AI client guarded access to the same workspace.
+            Give Claude Code or Codex CLI access to your project notes. A new session can pick up a decision where the last one left off.
           </p>
           <form action="/api/auth/signin" method="get">
             <input type="hidden" name="callbackUrl" value="/connect" />
@@ -79,29 +76,27 @@ export default async function ConnectPage() {
 
   return (
     <div className="applecms connect-shell">
-      <main className="connect-main">
-        <h1 className="connect-title">Connect</h1>
+      <main className="connect-main connect-onboarding">
+        <Link className="connect-back" href="/start">← Workspace</Link>
+        <h1 className="connect-title">Connect your agent</h1>
         <p className="connect-lede">
-          Choose a connection supported by this edition. TextText keeps the
-          document and its permissions in one workspace while your chosen AI
-          handles the conversation.{" "}
-          <Link href="/docs/ai">Open the complete setup guide</Link>.
+          Work in Claude Code or Codex CLI and keep the decisions, sources, and next steps in your workspace.
         </p>
-        <section aria-labelledby="project-memory-heading">
-          <h2 id="project-memory-heading">Project memory</h2>
-          <p>Let connected agents remember decisions and task changes across your projects.</p>
-          {!accountId && <p>Enabling project memory also creates your TextText workspace.</p>}
-          <form action={saveMemoryPreference}>
-            <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
-          </form>
-          <p>
-            Give your agent the <Link href="/docs/ai#local-agent">TextText project-memory skill</Link>{" "}
-            or add this standing instruction to the agent’s project settings.
-            In one connector-only Codex test, it saved zero of one agreed decisions.
-          </p>
-          <ProjectMemoryInstruction />
-        </section>
-        <ConnectPanel initialTokens={tokens} origin={origin} />
+        <ConnectPanel initialTokens={tokens} origin={origin}>
+          <section className="connect-section connect-memory" aria-labelledby="project-memory-heading">
+            <h2 className="connect-section-title" id="project-memory-heading">Project memory</h2>
+            <p>{memoryEnabled ? "Project memory is on. Your agents can save decisions across projects." : "Enable memory to let your agents keep decisions and task changes across projects."}</p>
+            {!accountId && <p>Enabling project memory also creates your TextText workspace.</p>}
+            <form action={saveMemoryPreference}>
+              <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
+            </form>
+            <p className="connect-body">
+              Give your agent the <Link href="/docs/ai#local-agent">TextText project-memory skill</Link>{" "}
+              or save the instruction below in its standing instructions. Your agent can then use its judgment about what to remember.
+            </p>
+            <ProjectMemoryInstruction />
+          </section>
+        </ConnectPanel>
       </main>
     </div>
   );

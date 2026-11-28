@@ -970,3 +970,25 @@
   color: var(--ac-red);
   font: 500 var(--ac-fs-footnote)/var(--ac-lh-footnote) var(--ac-font-text);
 }
+
+.connect-onboarding {
+  max-width: 740px;
+}
+.connect-onboarding .connect-back {
+  display: inline-block;
+  margin-bottom: 24px;
+}
+.connect-provider {
+  border-bottom: 1px solid var(--ac-separator);
+}
+.connect-provider summary {
+  padding: 15px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.connect-provider[open] {
+  padding-bottom: 16px;
+}
+.connect-memory form {
+  margin: 12px 0 18px;
+}
