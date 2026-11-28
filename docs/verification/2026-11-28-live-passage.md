@@ -16,4 +16,12 @@ The [browser fixture](../../scripts/verify-live-passage-browser.ts) ran against 
 
 The same full-app fixture ran with one light and one dark Chromium context. Generation showed the assistant's presence without a caret before any text was saved. Both browsers drew the named caret at the exact end of each accepted fragment, including after both humans edited outside the passage. The label met 4.5:1 text contrast, and the caret updates preserved both editors' focus. Stop removed the caret from both open notes.
 
-A real connected model provider and a deployed browser session remain unverified.
+A real model provider connected to the in-app assistant and a deployed browser session remain unverified.
+
+## Connected Claude Code
+
+The browser fixture's external mode ran two separate Claude Code CLI conversations through hosted MCP on loopback. Each used the normal `read_item` and `update_item` tools with an item-scoped connection. Claude supplied fresh hashes and exact ranges for two targeted writes.
+
+A signed-in Chromium editor displayed both accepted replacements at their saved locations and a short-lived caret labeled as a Claude recent edit. The editor reopened the final TextPack with surrounding text intact, the marker expired, and the isolated database recorded exactly two external-agent writes. TextText attributed the caret using the authenticated connection's stored name.
+
+The external result covers the installed Claude Code client and a disposable local workspace. Codex, remote hosting and a deployed browser session remain outside this check.

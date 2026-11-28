@@ -9,6 +9,9 @@ import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { documentAssetMetadataPatchSchema } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import { requireBuiltinTemplate } from "@/lib/presentation/templates";
+import type { WorkspaceToolInput } from "@/lib/ai/tools";
+
+export type VaultTextEdit = NonNullable<WorkspaceToolInput<"update_item">["text_edit"]>;
 
 export type VaultMutationContext = {
   receiptOnly?: boolean;
@@ -98,13 +101,19 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
   }
   only(args, name === "append_to_item"
     ? ["id", "markdown", "markdown_fragment", "if_match_hash", "idempotency_key"]
-    : ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "if_match_hash", "idempotency_key"]);
+    : ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key"]);
   if (typeof args.id !== "string") throw new Error("Item not found.");
   const itemId = args.id;
   // authorize before opening content, then again under the commit lock.
   await context.authorize(itemId, "", false);
   if (typeof args.if_match_hash !== "string") throw new Error("Read the item before editing.");
     const mutation: DocumentMutation = {};
+    const edit = args.text_edit as VaultTextEdit | undefined;
+    if (edit) {
+      if (edit.selection_envelope || edit.source_precondition) throw new Error("Use the current file hash and exact range text to guard this edit.");
+      mutation.textRange = { field: edit.field === "excerpt" ? "subtitle" : edit.field,
+        start: edit.start, end: edit.end, expectedText: edit.expected_text, replacementText: edit.replacement_text };
+    }
     if (args.asset_metadata !== undefined) mutation.assetMetadata = documentAssetMetadataPatchSchema.parse(args.asset_metadata);
     if (args.fields !== undefined) {
       if (!args.fields || typeof args.fields !== "object" || Array.isArray(args.fields)) throw new Error("Fields must be a map.");

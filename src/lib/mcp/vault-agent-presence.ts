@@ -1,8 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import * as Y from "yjs";
+import { documentText } from "@/lib/collab/document";
 import type { AgentSelectionState } from "@/lib/collab";
 import { buildAgentPresence } from "@/lib/collab/agent-presence.server";
 import { decodePresenceAwareness, encodePresenceAwareness } from "@/lib/collab/presence-awareness";
 import { joinVaultPresence, leaveVaultPresence, readVaultCollaboration, updateVaultPresence } from "@/lib/store";
+import type { VaultTextEdit } from "./vault-mutations";
 
 export class VaultAgentPresenceAuthorizationError extends Error {}
 
@@ -93,4 +96,37 @@ export async function withVaultAgentPresence<T>(context: VaultAgentPresenceConte
   const lease = await startVaultAgentPresence(context);
   try { return await action(); }
   finally { await lease.close(); }
+}
+
+/** The saved caret expires on its own, without keeping a live session. */
+export async function recordRecentVaultAgentCaret(context: VaultAgentPresenceContext & { edit: VaultTextEdit; revision: string }) {
+  if (!context.connectionId || context.edit.expected_text === context.edit.replacement_text) return;
+  const location = { root: context.root, workspaceId: context.workspaceId, itemId: context.itemId };
+  const saved = await readVaultCollaboration(location);
+  if (!saved || saved.revision !== context.revision) return;
+  const doc = new Y.Doc();
+  let selection: AgentSelectionState;
+  try {
+    Y.applyUpdate(doc, Buffer.from(saved.update, "base64"));
+    const field = context.edit.field === "excerpt" ? "subtitle" : context.edit.field;
+    const target = documentText(doc, field);
+    const end = context.edit.start + context.edit.replacement_text.length;
+    if (end > target.length || target.toString().slice(context.edit.start, end) !== context.edit.replacement_text) return;
+    const pos = Buffer.from(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(target, end, -1))).toString("base64");
+    selection = { field, anchor: pos, head: pos };
+  } finally { doc.destroy(); }
+  const actor = buildAgentPresence({ userId: context.actorUserId, connectionName: context.connectionName, connectionId: context.connectionId }, { role: "editor" });
+  if (!actor?.awareness) return;
+  const decoded = decodePresenceAwareness(actor.awareness);
+  const hash = createHash("sha256").update(actor.clientId).digest("hex");
+  const clientId = `p-${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
+  const userName = `${actor.userName} · recent edit`;
+  const awareness = encodePresenceAwareness(decoded.clientId, decoded.clock, { ...decoded.state, selection,
+    user: { ...decoded.state?.user as Record<string, unknown>, clientId, name: userName },
+  });
+  await joinVaultPresence({ ...location, clientId, epoch: saved.epoch, awarenessClientId: decoded.clientId,
+    sessionExpiresAt: Date.now() + 12_000, userName, color: actor.color, role: "editor",
+    principal: `native-agent:${JSON.stringify([context.actorUserId, "Recent edit", actor.clientId])}`,
+    beforeCommit: context.authorize, recentEdit: { revision: saved.revision, awareness },
+  });
 }

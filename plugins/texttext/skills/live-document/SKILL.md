@@ -38,14 +38,16 @@ reconcile only the intended section, and retry with its new hash.
    Do not list folders first for this lookup.
 2. Create the item only when no correct match exists. Use a stable
    `idempotency_key` based on the project and purpose.
-3. Call `open_item` with that exact item id and `mode: "edit"`. On macOS, launch
-   the returned `native_url` with the system `open` command. Do not ask the user
-   to find the workspace, folder, or document manually.
-4. Keep the returned item id for the rest of the task. During connected edits,
-   TextText may show the agent identity, cursor, and selection while mutations
-   arrive in the open document.
-5. Use `update_item` for deliberate revisions and `append_to_item` for durable
-   milestones. Give every retryable append a stable `idempotency_key`.
+3. Keep the exact item ID for the rest of the task. Use `read_item` to get the
+   current hash and text before each edit.
+4. Use `update_item` with `text_edit` for a selected passage. Supply the
+   field, UTF-16 start and end offsets, exact expected text, replacement text,
+   current `if_match_hash`, and a stable `idempotency_key`. Apply one meaningful
+   edit at a time and confirm each received write before continuing.
+5. Use `append_to_item` for durable milestones. Give every retryable append a
+   stable `idempotency_key`. A person with the note open can see accepted text
+   arrive. TextText briefly labels a targeted write at its saved location as
+   a recent edit by the authenticated connection.
 6. Preserve concurrent human edits. If a guarded update conflicts, read the
    latest item and reconcile instead of replacing it with stale content.
 7. Keep the item useful as a standalone document. Do not paste raw chat logs or

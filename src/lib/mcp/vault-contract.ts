@@ -8,7 +8,7 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   create_item_type: ["blueprint", "idempotency_key"],
   add_comment: ["id", "body", "parent_comment_id", "idempotency_key"],
   create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version", "project_memory"],
-  update_item: ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "if_match_hash", "idempotency_key", "project_memory"],
+  update_item: ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   add_feed: "Follow one public feed as a private subscription TextPack in parent_path (use Feeds or a chosen folder). Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. Publisher metadata does not alter the saved title; name defaults to the URL hostname. Articles remain transient until kept; no background crawler or retention setting is created.",
@@ -30,7 +30,7 @@ const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   add_comment: "Add a file comment or reply, up to 4000 characters. Pass idempotency_key for retry safety. Quote anchors are not supported yet.",
   list_comments: "Read accessible file comment threads filtered by open, resolved or all state.",
   create_item: "Create a private file using title, body, excerpt, kind and optional fields. Uses Notes, Blog, Bookmarks, Gallery or Presentations unless folder_path is supplied. Pass idempotency_key for retry safety. Pass capture for text or a standalone URL, or markdown for a complete Markdown file with frontmatter. These are alternatives to structured fields. Pass template_id to create from the latest accessible template artifact, or template_version to pin a version. Explicit fields override starter defaults.",
-  update_item: "Edit title, body, excerpt, tags, declared template fields (null clears one), one guarded Markdown section, or one image's summary/tags via asset_metadata with its stable asset id. Null image summary clears it; original bytes and neighboring photos remain unchanged. Requires the current if_match_hash from read_item. Unsupported metadata and publication changes fail without changing the file.",
+  update_item: "Edit title, body, excerpt, tags, declared template fields (null clears one), one exact text_edit range, one guarded Markdown section, or one image's summary and tags via asset_metadata with its stable asset id. A text_edit uses UTF-16 offsets and the exact expected and replacement text. Null image summary clears it; original bytes and neighboring photos remain unchanged. Requires the current if_match_hash from read_item.",
   append_to_item: "Append markdown or markdown_fragment to a file using the current if_match_hash from read_item. Pass a stable idempotency_key so a lost response can be retried exactly once.",
   list_items: "List accessible files, optionally restricted to an exact folder path. Omit folder_path to list the workspace. Returns titles, paths and hashes.",
   read_item: "Read an accessible file's complete DocumentSnapshot, Markdown body, path and current content hash.",
@@ -61,7 +61,14 @@ export function vaultToolDefinitions() {
     if (name === "update_item_type" || name === "retire_document_template") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "source_item_id", "source_hash", "idempotency_key"])];
     if (name === "save_item_as_look") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash"])];
     if (name === "set_item_template") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash", "idempotency_key"])];
-    if (name === "update_item") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash"])];
+    if (name === "update_item") {
+      inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash"])];
+      const range = inputSchema.properties?.text_edit as { properties?: Record<string, unknown> } | undefined;
+      if (range?.properties) {
+        delete range.properties.selection_envelope;
+        delete range.properties.source_precondition;
+      }
+    }
     if (name === "append_to_item") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash"])];
     return { name, title: name === "delete_item" ? "Delete file" : definition.title, description: descriptions[name] ?? definition.description, inputSchema, annotations: definition.annotations };
   });

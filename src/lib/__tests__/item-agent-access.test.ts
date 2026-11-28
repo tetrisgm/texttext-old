@@ -25,6 +25,8 @@ describe("item token authority", () => {
     }
     for (const field of ["markdown", "status", "slug", "fields", "folder_id", "cover", "template"]) expect(itemAgentAllows([scope], "update_item", { id, [field]: "anything" })).toBe(false);
     expect(itemAgentAllows([scope], "update_item", { id, body: "new", section: "## A", expected_section_body: "old" })).toBe(true);
+    expect(itemAgentAllows([scope], "update_item", { id, text_edit: {}, if_match_hash: "current", idempotency_key: "retry" })).toBe(true);
+    expect(itemAgentAllows([scope], "update_item", { id: other, text_edit: {}, idempotency_key: "retry" })).toBe(false);
   });
   it("read-only cannot edit or exchange for an owner session", () => {
     const read = itemAgentScope(id, "read");

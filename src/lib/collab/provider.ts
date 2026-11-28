@@ -110,6 +110,7 @@ export type PresencePeer = {
   awareness: string | null;
   participantType?: "person" | "agent";
   provider?: string;
+  recentEdit?: true;
 };
 
 type CollabStartResult =

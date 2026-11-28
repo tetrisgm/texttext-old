@@ -39,6 +39,18 @@ async function body() {
   const doc = new Y.Doc(); try { Y.applyUpdate(doc, Buffer.from(state!.update, "base64")); return documentSnapshotFromYDoc(doc).content.body; } finally { doc.destroy(); }
 }
 describe("durable file MCP commands through public input schemas", () => {
+  it("edits only a guarded saved range and rejects stale hashes and wrong expected text", async () => {
+    const args = parseWorkspaceToolInput("update_item", { id: itemId, if_match_hash: revision, idempotency_key: "one-range",
+      text_edit: { field: "body", start: 6, end: 14, expected_text: "original", replacement_text: "replacement" } });
+    await expect(mutateVaultTool("update_item", { ...args, text_edit: { ...args.text_edit, expected_text: "mismatch" } }, context())).rejects.toThrow("changed");
+    expect(await body()).toBe("Human original");
+    const first = await mutateVaultTool("update_item", args, context());
+    expect(await body()).toBe("Human replacement");
+    expect(await mutateVaultTool("update_item", args, context())).toEqual(first);
+    await expect(mutateVaultTool("update_item", { ...args, idempotency_key: "another" }, context())).rejects.toThrow("changed");
+    expect(await body()).toBe("Human replacement");
+  });
+
   it("updates one photo's metadata through the public schema, retaining archive bytes and replaying once", async () => {
     const document = emptyDocumentSnapshot(); document.content.body = "Human original";
     document.content.assets = [{ id: "photo", kind: "image", src: "assets/photo.jpg", caption: "Keep caption" }, { id: "neighbor", kind: "image", src: "assets/neighbor.jpg", summary: "Keep neighbor" }];

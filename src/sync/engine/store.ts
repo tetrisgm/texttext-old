@@ -1241,6 +1241,7 @@ const presenceClientId = /^p-[0-9a-f-]{36}$/;
 export type VaultPresencePeer = {
   clientId: string; userName: string; color: string;
   role: "editor" | "viewer"; awareness: string | null;
+  recentEdit?: true;
 };
 type VaultPresenceRow = VaultPresencePeer & {
   principal: string; epoch: number; awarenessClientId: number;
@@ -1307,7 +1308,7 @@ async function presenceRows(layout: Layout, itemId: string, epoch: number) {
   return { dir, rows };
 }
 function disclosedPresence(rows: VaultPresenceRow[]): VaultPresencePeer[] {
-  return rows.map(({ clientId, userName, color, role, awareness }) => ({ clientId, userName, color, role, awareness }));
+  return rows.map(({ clientId, userName, color, role, awareness, recentEdit }) => ({ clientId, userName, color, role, awareness, ...(recentEdit && { recentEdit }) }));
 }
 async function currentPresence(layout: Layout, itemId: string) {
   await recover(layout);
@@ -1334,25 +1335,31 @@ export async function readVaultPresence(input: VaultPresenceLocation) {
     return current ? { epoch: current.state.epoch, presence: disclosedPresence(current.rows) } : null;
   });
 }
-export async function joinVaultPresence(input: VaultPresenceLocation & VaultPresenceIdentity & { beforeCommit?: (relativePath: string) => Promise<void> }) {
+export async function joinVaultPresence(input: VaultPresenceLocation & VaultPresenceIdentity & {
+  beforeCommit?: (relativePath: string) => Promise<void>;
+  recentEdit?: { revision: string; awareness: string };
+}) {
   segment(input.itemId); validPresenceIdentity(input);
   const layout = await setup(input);
   return locked(layout, async () => {
     const current = await currentPresence(layout, input.itemId);
     if (!current) return null;
     if (input.epoch !== current.state.epoch) throw new VaultCollaborationEpochError(current.state.epoch);
-    if (current.rows.length >= MAX_VAULT_PRESENCE_PEERS) throw new Error("Vault presence capacity exceeded");
-    if (current.rows.some(row => row.clientId === input.clientId)) throw new VaultPresenceSessionError();
+    if (input.recentEdit && current.state.revision !== input.recentEdit.revision) return null;
+    const previous = current.rows.find(row => row.clientId === input.clientId);
+    if (previous && (!input.recentEdit || previous.principal !== input.principal)) throw new VaultPresenceSessionError();
+    if (!previous && current.rows.length >= MAX_VAULT_PRESENCE_PEERS) throw new Error("Vault presence capacity exceeded");
     await input.beforeCommit?.(current.relativePath);
     if (input.sessionExpiresAt <= Date.now()) throw new VaultPresenceSessionError();
     const row: VaultPresenceRow = {
       clientId: input.clientId, principal: input.principal, epoch: input.epoch,
       awarenessClientId: input.awarenessClientId, sessionExpiresAt: input.sessionExpiresAt,
-      userName: input.userName, color: input.color, role: input.role, awareness: null,
+      userName: input.userName, color: input.color, role: input.role, awareness: input.recentEdit?.awareness ?? null,
+      ...(input.recentEdit && { recentEdit: true }),
       expiresAt: Date.now() + VAULT_PRESENCE_STALE_MS,
     };
     await atomicWrite(path.join(current.dir, `${input.clientId}.json`), json(row));
-    return { epoch: current.state.epoch, presence: disclosedPresence([...current.rows, row]) };
+    return { epoch: current.state.epoch, presence: disclosedPresence([...current.rows.filter(peer => peer !== previous), row]) };
   });
 }
 export async function updateVaultPresence(input: VaultPresenceLocation & VaultPresenceIdentity & {

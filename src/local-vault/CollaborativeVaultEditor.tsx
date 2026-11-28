@@ -494,16 +494,17 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const readOnly = ready && !canEdit && !detail && status !== "offline" && !blocked;
   const display = useMemo(() => resolveAssets(snapshot), [snapshot, resolveAssets]);
   const experience = templateExperience(template);
+  const activePeers = presencePeers.filter(peer => !peer.recentEdit);
   return <section ref={surfaceRef} className="vault-document" data-collaboration-state={status} data-collaboration-item={config.itemId}>
-    {presencePeers.length > 0 && <div className="vault-document-presence"><span aria-label={`${presencePeers.length} ${presencePeers.length === 1 ? "person" : "people"} here: ${presencePeers.slice(0, 3).map(peer => peer.userName).join(", ")}${presencePeers.length > 3 ? ` and ${presencePeers.length - 3} more` : ""}`}
+    {activePeers.length > 0 && <div className="vault-document-presence"><span aria-label={`${activePeers.length} ${activePeers.length === 1 ? "person" : "people"} here: ${activePeers.slice(0, 3).map(peer => peer.userName).join(", ")}${activePeers.length > 3 ? ` and ${activePeers.length - 3} more` : ""}`}
         style={{ display: "inline-flex", alignItems: "center", flexShrink: 0, gap: 3 }}>
-        {presencePeers.slice(0, 3).map(peer => <span key={peer.clientId} title={`${peer.userName} is here`}
+        {activePeers.slice(0, 3).map(peer => <span key={peer.clientId} title={`${peer.userName} is here`}
           style={{ display: "inline-grid", placeItems: "center", width: 22, height: 22, borderRadius: "50%",
             background: peer.color, color: avatarTextColor(peer.color), fontSize: 11, fontWeight: 700 }} aria-hidden="true">
           {peer.userName.trim().slice(0, 1).toUpperCase() || "?"}
         </span>)}
         <span style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {presencePeers.length > 3 ? `+${presencePeers.length - 3}` : presencePeers.length === 1 ? presencePeers[0].userName : `${presencePeers.length} here`}
+          {activePeers.length > 3 ? `+${activePeers.length - 3}` : activePeers.length === 1 ? activePeers[0].userName : `${activePeers.length} here`}
         </span>
       </span></div>}
     {(!ready || blocked || status === "offline" || detail || readOnly) && <div className="vault-notice" role="status">

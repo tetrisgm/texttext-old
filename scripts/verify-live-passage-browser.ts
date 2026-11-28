@@ -2,6 +2,9 @@
  * The shared AI dev override must point at this script's local provider. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { writeFile, unlink } from "node:fs/promises";
+import path from "node:path";
 import { createServer, type ServerResponse } from "node:http";
 import { eq, inArray } from "drizzle-orm";
 import { chromium, type Page } from "playwright";
@@ -12,6 +15,8 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { readVaultTextpack, writeVaultTextpack } from "@/lib/store";
 import { openPack } from "@/local-vault/pack";
 import { readDocument } from "@/local-vault/model";
+import { createApiToken } from "@/lib/api-tokens";
+import { itemAgentScope } from "@/lib/item-agent-access";
 
 const emails = ["ada.live-collab@example.test", "grace.live-collab@example.test"];
 const origin = new URL(process.env.TEXTTEXT_VERIFY_ORIGIN ?? "");
@@ -34,6 +39,7 @@ const second = " A second fragment also arrived and was acknowledged before Stop
 const late = " UNACCEPTED PROVIDER TEXT MUST NOT APPEAR IN THE NOTE.";
 const itemPath = `${title}.textpack`;
 const body = (page: Page) => page.getByRole("textbox", { name: "Document body", exact: true });
+const external = process.env.TEXTTEXT_VERIFY_EXTERNAL_PASSAGE === "1";
 
 function streamEvent(response: ServerResponse, type: string, value: object = {}) {
   response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`);
@@ -121,6 +127,61 @@ async function attributedPrefix(page: Page) {
   });
 }
 
+async function verifyExternalPassage(page: Page, ownerId: string) {
+  assert.ok(db && socket);
+  const connection = await createApiToken(ownerId, "Claude Code", { kind: "mcp", scopes: itemAgentScope(itemId, "edit"), expiresAt: new Date(Date.now() + 5 * 60_000) });
+  const config = path.join(socket, "claude-mcp.json");
+  await writeFile(config, JSON.stringify({ mcpServers: { texttext_fixture: { type: "http",
+    url: new URL("/api/mcp", origin).href, headers: { Authorization: `Bearer ${connection.raw}` },
+  } } }), { mode: 0o600 });
+  const marker = body(page).locator('.tt-md-remote-caret[data-name$=" · recent edit"]');
+  const edit = async (old: string, next: string) => {
+    const child = spawn("claude", [
+      "--print", "--strict-mcp-config", "--mcp-config", config, "--permission-mode", "dontAsk",
+      "--tools", "", "--allowedTools", "mcp__texttext_fixture__read_item", "mcp__texttext_fixture__update_item", "--max-turns", "5",
+    ], { cwd: socket, stdio: ["pipe", "pipe", "pipe"] });
+    child.stdout.resume(); child.stderr.resume();
+    child.stdin.end(`This is a disposable TextText fixture. Use read_item for ${itemId}, then update_item once to replace the single literal body passage "${old}" with "${next}". Use the current hash and a body text_edit with UTF-16 start/end offsets, exact expected_text, replacement_text, and a distinct stable idempotency_key. Do not replace the whole body or touch other content. Verify the update receipt, then stop.`);
+    const closed = new Promise<number | null>((resolve, reject) => { child.once("error", reject); child.once("close", resolve); });
+    const expires = setTimeout(() => child.kill(), 90_000);
+    let lastCaret: { prefix: string; name: string | undefined } | null = null;
+    try {
+      await until(async () => {
+        if (await body(page).textContent() !== `Opening. ${next} Ending.`) return false;
+        if (await marker.count() !== 1) return false;
+        if (await page.locator('.vault-document-presence [aria-label*="recent edit"]').count()) return false;
+        const caret = await marker.evaluate(node => {
+          const editor = node.closest('[aria-label="Document body"]');
+          if (!editor) return null;
+          const range = document.createRange();
+          range.setStart(editor, 0); range.setEndBefore(node);
+          return { prefix: range.toString(), name: (node as HTMLElement).dataset.name };
+        });
+        if (caret) lastCaret = caret;
+        return caret?.prefix === `Opening. ${next}` && /Claude/i.test(caret.name ?? "");
+      }, "the browser showed the accepted Claude Code change and its recent-edit caret");
+      assert.equal(await closed, 0);
+    } catch (error) {
+      console.error("External passage fixture", { body: await body(page).textContent(), lastCaret, clientExit: child.exitCode });
+      throw error;
+    } finally {
+      clearTimeout(expires);
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed.catch(() => {});
+    }
+  };
+  try {
+    await edit(selection, "Claude changed exactly this passage.");
+    await edit("Claude changed exactly this passage.", "Claude saved a second targeted change.");
+    await until(async () => (await marker.count()) === 0, "the recent-edit marker expired without a live session");
+    await openNote(page);
+    assert.equal(await body(page).textContent(), "Opening. Claude saved a second targeted change. Ending.");
+    const writes = await db.select().from(actionAudit).where(eq(actionAudit.targetId, itemId));
+    assert.equal(writes.filter(write => write.actorType === "external_agent").length, 2);
+    console.log("PASS two targeted edits survived reopening and were audited as external-agent writes");
+  } finally { await unlink(config); }
+}
+
 async function main() {
   assert.ok(db && root);
   const accounts = await db.select().from(users).where(inArray(users.email, emails));
@@ -137,7 +198,7 @@ async function main() {
   await writeVaultTextpack({ root, workspaceId, itemId, operationId: randomUUID(), relativePath: itemPath, baseRevision: null,
     actorType: "human", actorUserId: owner.id, bytes: buildTextpack("Note", { document: snapshot, markdown: `---\ntextTextId: ${itemId}\n---\n\n${source}` }) });
 
-  await new Promise<void>((resolve, reject) => { model.once("error", reject); model.listen(Number(provider.port), provider.hostname, resolve); });
+  if (!external) await new Promise<void>((resolve, reject) => { model.once("error", reject); model.listen(Number(provider.port), provider.hostname, resolve); });
   const browser = await chromium.launch({ headless: true });
   try {
     const [ownerContext, memberContext] = await Promise.all([
@@ -150,6 +211,7 @@ async function main() {
     await login(alice, emails[0]); await login(grace, emails[1]);
     const bothHave = async (value: string) => (await body(alice).textContent())?.includes(value) === true && (await body(grace).textContent())?.includes(value) === true;
     await until(() => bothHave(source), "two signed-in Chromium contexts opened one note");
+    if (external) { await verifyExternalPassage(grace, owner.id); return; }
     await body(alice).focus();
     await alice.keyboard.press("Home");
     for (let index = 0; index < source.indexOf(selection); index += 1) await alice.keyboard.press("ArrowRight");
