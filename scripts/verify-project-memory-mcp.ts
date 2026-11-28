@@ -5,14 +5,22 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { POST } from "@/app/api/mcp/route";
+import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/vault/[workspaceId]/items/[itemId]/collaboration/route";
+import * as Y from "yjs";
 import { decideWorkspaceWriteProposal } from "@/lib/ai/write-proposals.server";
 import { createApiToken } from "@/lib/api-tokens";
 import { closeDatabaseConnections, db } from "@/lib/db/client";
 import { blogs, users } from "@/lib/db/schema";
 import { MCP_PROTOCOL_VERSION } from "@/lib/mcp/protocol";
-import { setAccountProjectMemory } from "@/lib/store";
+import { readVaultTextpack, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
+import { emptyDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
+import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "@/lib/presentation/item-type-blueprint";
+import { applyBoardFieldMove } from "@/local-vault/board-move";
+import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign, readFolderView } from "@/local-vault/folder-view";
+import { emptyPack, encodePack, openPack } from "@/local-vault/pack";
+import { writePayload } from "@/local-vault/model";
 
-type Item = { id: string; path: string; hash: string; body: string; status: string };
+type Item = { id: string; path: string; hash: string; body: string; status: string; document: DocumentSnapshot };
 type Project = { folder_path: string; status: string; memory_enabled: boolean };
 type WireResult = { result?: { isError?: boolean; structuredContent?: unknown; content?: Array<{ text?: string }> }; error?: { message: string } };
 
@@ -29,9 +37,9 @@ async function main() {
     { appleSub: "memory-owner", username: "memory-owner", name: "Memory Owner" },
     { appleSub: "memory-other", username: "memory-other", name: "Memory Other" },
   ]).returning();
-  await db.insert(blogs).values(accounts.map(account => ({
+  const [workspace] = await db.insert(blogs).values(accounts.map(account => ({
     ownerId: account.id, handle: account.username!, name: account.name!,
-  })));
+  }))).returning();
   const [owner, other] = accounts;
   const rawToken = async (id: string, name: string) => (await createApiToken(id, name, { scopes: "sync" })).raw;
   const [writerToken, freshToken, otherToken] = await Promise.all([
@@ -39,17 +47,27 @@ async function main() {
     rawToken(owner.id, "Fixture fresh reader"),
     rawToken(other.id, "Fixture isolated user"),
   ]);
+  const appToken = (await createApiToken(owner.id, "Fixture board editor", { kind: "app", scopes: "sync" })).raw;
   const server = createServer(async (incoming, outgoing) => {
     try {
-      if (incoming.method !== "POST" || incoming.url !== "/api/mcp") {
+      const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
+      const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
+      const mcp = incoming.method === "POST" && pathname === "/api/mcp";
+      if (!mcp && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) chunks.push(chunk);
-      const response = await POST(new Request(`http://${incoming.headers.host}/api/mcp`, {
-        method: "POST", headers: incoming.headers as HeadersInit, body: Buffer.concat(chunks),
-      }));
+      const request = new Request(`http://${incoming.headers.host}${incoming.url}`, {
+        method: incoming.method, headers: incoming.headers as HeadersInit,
+        ...(incoming.method === "POST" ? { body: Buffer.concat(chunks) } : {}),
+      });
+      const response = collaboration
+        ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
+          params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
+        })
+        : await POST(request);
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch {
@@ -150,8 +168,65 @@ async function main() {
     assert.equal(final.path, original.path);
     assert.equal(final.status, "draft");
     await isolated("read_item", { id: original.id }, true);
+    const destination = await fresh<{ relativePath: string }>("create_folder", fork);
+    let collaborationCalls = 0;
+    for (const [starterId, from, to] of [["project-board", "not-started", "done"], ["decision-review", "open", "adopted"]] as const) {
+      const blueprint = ITEM_TYPE_STARTERS.find(starter => starter.id === starterId)!.blueprint;
+      const template = compileItemTypeBlueprint(blueprint, { id: starterId });
+      const itemId = `editable-page-${starterId}`;
+      const relativePath = `${ready.folder_path}/${itemId}.textpack`;
+      const reference = { id: template.id, version: template.version };
+      const record = emptyDocumentSnapshot(reference);
+      record.content = { ...record.content, title: starterId, body: "Private rationale and source https://example.test/decision/private", fields: { status: from } };
+      await writeVaultTextpack({
+        root: process.env.TEXTTEXT_VAULT_ROOT!, workspaceId: workspace.id, itemId, relativePath,
+        operationId: `seed-${itemId}`, baseRevision: null, actorUserId: owner.id, actorType: "human",
+        bytes: encodePack(emptyPack(), writePayload({
+          path: relativePath, hash: "", markdown: `---\ntextTextId: ${itemId}\n---\n`,
+        }, record, { template })),
+      });
+      const collaborationUrl = new URL(`/api/vault/${workspace.id}/items/${itemId}/collaboration`, url);
+      const headers = { Authorization: `Bearer ${appToken}`, "Content-Type": "application/json", "X-TextText-Edit-Origin": "native-editor" };
+      const opened = await fetch(collaborationUrl, { headers, signal: AbortSignal.timeout(8_000) });
+      collaborationCalls++;
+      assert.equal(opened.status, 200, `Open ${starterId}: ${await opened.clone().text()}`);
+      const { update, epoch } = await opened.json() as { update: string; epoch: number };
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, Buffer.from(update, "base64"));
+        const before = Y.encodeStateVector(doc);
+        applyBoardFieldMove(doc, { itemId, path: relativePath, template: reference, field: "status", from, to });
+        const pushed = await fetch(collaborationUrl, { method: "POST", headers, signal: AbortSignal.timeout(8_000),
+          body: JSON.stringify({ epoch, operationId: `move-${itemId}`, updates: [Buffer.from(Y.encodeStateAsUpdate(doc, before)).toString("base64")] }),
+        });
+        collaborationCalls++;
+        assert.equal(pushed.status, 200, `Move ${starterId}: ${await pushed.clone().text()}`);
+      } finally { doc.destroy(); }
+      const readBack = (await fresh<{ item: Item }>("read_item", { id: itemId })).item;
+      assert.equal(readBack.document.content.fields.status, to);
+      assert.equal(readBack.body, record.content.body);
+      assert.deepEqual(readBack.document.presentation.template, reference);
+
+      const portable = exportFolderDesign({ ...template, example: { title: "Private example", body: record.content.body, fields: { sourceItem: itemId }, tags: ["private-tag"] } });
+      for (const privateValue of ["Private example", "private-tag", record.content.body, itemId]) assert(!portable.includes(privateValue));
+      const portableTemplate = parsePortableFolderDesign(portable);
+      const folder = await fresh<{ relativePath: string }>("create_folder", {
+        parent_path: destination.relativePath, name: starterId, idempotency_key: `folder-${starterId}`,
+      });
+      const reused = createFolderViewPack(folder.relativePath, portableTemplate);
+      const layoutId = openPack(reused.bytes, reused.path, "new").itemId;
+      const location = { root: process.env.TEXTTEXT_VAULT_ROOT!, workspaceId: workspace.id, itemId: layoutId };
+      await writeVaultTextpack({
+        ...location, relativePath: reused.path, operationId: `reuse-${starterId}`,
+        baseRevision: null, actorUserId: owner.id, actorType: "human", bytes: reused.bytes,
+      });
+      const persisted = await readVaultTextpack(location);
+      assert(persisted);
+      assert.deepEqual(readFolderView(openPack(persisted.bytes, persisted.relativePath, persisted.revision).file)?.template, portableTemplate);
+    }
     console.log(JSON.stringify({ calls, accounts: 2, concurrentProvisionReceipts: 2, canonicalFolders: 1,
-      distinctForkMappings: 1, records: 1, createReplays: 1, restoreReplays: 1, wrongAccountReadsDenied: 2 }));
+      distinctForkMappings: 1, records: 1, createReplays: 1, restoreReplays: 1, wrongAccountReadsDenied: 2,
+      collaborationCalls, editablePageReadbacks: 2, portableDesignsReused: 2 }));
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

@@ -1,7 +1,7 @@
-import type { BoardMove } from "./board-move";
+import type { BoardMove, BoardMoveOutcome } from "./board-move";
 import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultListing } from "./bridge";
-import { createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
+import { createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
 import { FOLDER_PRESETS } from "./folder-presets";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
@@ -15,7 +15,7 @@ import { writePayload } from "./model";
 
 export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onRevealBookmark?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
-  onMoveBoardCard?: (move: BoardMove) => Promise<void>;
+  onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
   const [view, setView] = useState<FolderView | null>(null);
@@ -25,6 +25,8 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   const [saving, setSaving] = useState(false);
   const [defaultChoice, setDefaultChoice] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const importSequence = useRef(0);
+  const portableInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
     void vaultRequest<{ files: FolderViewMetadata[] }>("folderViews", { folder }).then(({ files }) => {
@@ -55,6 +57,31 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       window.dispatchEvent(new Event("texttext:vault-changed"));
     } catch (error) { setError(error instanceof Error ? error.message : "This folder design could not be saved."); }
     finally { setSaving(false); }
+  };
+  const openPortableDesign = async (file: File) => {
+    const attempt = ++importSequence.current;
+    try {
+      if (file.size > 256 * 1024) throw new Error("Folder designs can be up to 256 KB.");
+      const template = parsePortableFolderDesign(await file.text());
+      if (attempt !== importSequence.current) return;
+      draftBase.current = view;
+      setDraft(template);
+      setError("");
+    } catch (reason) {
+      if (attempt === importSequence.current) setError(reason instanceof Error ? reason.message : "Could not open this folder design.");
+    }
+  };
+  const downloadDesign = (definition: TemplateDefinition) => {
+    try {
+      const url = URL.createObjectURL(new Blob([exportFolderDesign(definition)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${definition.id}.folder-design.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not export the folder design.");
+    }
   };
   let currentDefault: ReturnType<typeof readFolderItemDefault> = null;
   let defaultError = "";
@@ -105,8 +132,15 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       {editable && defaultChoice !== null && defaultChoice !== currentDefaultKey && <><button disabled={busy || saving || Boolean(defaultError)} onClick={() => void keepDefault()}>{saving ? "Saving…" : "Keep default"}</button><button disabled={saving} onClick={() => setDefaultChoice(null)}>Cancel default</button></>}
       {editable && <label>Folder design <select aria-label="Folder design" disabled={busy || loading || saving} value={draft?.id ?? ""} onChange={(event) => { draftBase.current = view; setDraft(FOLDER_PRESETS.find((template) => template.id === event.target.value) ?? null); }}>
         <option value="">{folderCollectionTemplate(view)?.name || "Standard view"}</option>
+        {draft && !FOLDER_PRESETS.some(template => template.id === draft.id) && <option value={draft.id}>{draft.name}</option>}
         {FOLDER_PRESETS.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
       </select></label>}
+      {editable && <><input type="file" ref={portableInput} accept=".json,application/json" hidden onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) void openPortableDesign(file);
+      }} /><button type="button" disabled={busy || loading || saving} onClick={() => portableInput.current?.click()}>Import design</button></>}
+      {!draft && view && <button type="button" disabled={busy || loading || saving} onClick={() => downloadDesign(view.template)}>Export design</button>}
       {editable && draft && <><button disabled={busy || saving} onClick={() => void keep()}>{saving ? "Saving…" : "Keep folder design"}</button><button disabled={saving} onClick={() => setDraft(null)}>Cancel preview</button></>}
       {!draft && view && <><button disabled={busy || saving} onClick={() => onOpen(view.path)}>Open design file</button>{onCustomize && <button disabled={busy || saving} onClick={() => onCustomize(view.path)}>Customize folder</button>}</>}
       {!draft && onCloseDesign && <button disabled={saving} onClick={onCloseDesign}>Done</button>}

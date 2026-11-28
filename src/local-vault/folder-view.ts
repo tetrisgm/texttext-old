@@ -1,7 +1,8 @@
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import type { AuthoringSource } from "@/lib/presentation/authoring-source";
 import { emptyDocumentSnapshot, validateDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
-import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
+import { validateTemplateDefinition, type CollectionFilter, type TemplateDefinition } from "@/lib/presentation/schema";
+import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import type { VaultFile, VaultItem } from "./bridge";
 import { folderForItem } from "./folders";
 import { writePayload } from "./model";
@@ -12,6 +13,36 @@ export const FOLDER_VIEW_FILENAME = "Folder view.textpack";
 export const FOLDER_VIEW_FIELD = "texttextFolderView";
 export type FolderView = { path: string; hash: string; document: DocumentSnapshot; template: TemplateDefinition };
 export type FolderViewMetadata = Pick<VaultFile, "path" | "hash" | "documentJSON" | "templateJSON">;
+
+const MAX_PORTABLE_DESIGN_BYTES = 256 * 1024;
+
+export function parsePortableFolderDesign(source: string): TemplateDefinition {
+  if (new TextEncoder().encode(source).byteLength > MAX_PORTABLE_DESIGN_BYTES) {
+    throw new Error("Folder designs can be up to 256 KB.");
+  }
+  const definition = validateTemplateDefinition(JSON.parse(source));
+  // Loaded or shared designs carry the layout only. The template can contain
+  // custom labels, while its examples and default records belong to its source.
+  delete definition.example;
+  delete definition.starter;
+  // A literal search term may identify a note, person, or source record.
+  // Retain declared enum choices and value-free filters across projects.
+  const portableFilter = (filter: CollectionFilter) => {
+    if (filter.value === undefined) return true;
+    const field = definition.fields.find(field => field.id === filter.field.slice(FIELD_PREFIX.length));
+    return field?.type === "enum" && field.options.some(option => option.value === filter.value);
+  };
+  definition.collection.filters = definition.collection.filters.filter(portableFilter);
+  for (const view of definition.collection.views) view.filters = view.filters.filter(portableFilter);
+  return definition;
+}
+
+export function exportFolderDesign(definition: TemplateDefinition): string {
+  const layout = { ...definition };
+  delete layout.example;
+  delete layout.starter;
+  return JSON.stringify(parsePortableFolderDesign(JSON.stringify(layout)), null, 2);
+}
 
 export function folderViewPath(folder: string): string {
   if (folder && (folder.startsWith("/") || folder.includes("\\") || folder.split("/").some((part) => !part || part === "." || part === "..") || /[\u0000-\u001f]/.test(folder))) {

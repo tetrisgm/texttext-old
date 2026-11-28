@@ -471,6 +471,29 @@ export const ITEM_TYPE_STARTERS: ReadonlyArray<{
     }),
   },
   {
+    id: "decision-review",
+    label: "Decision review",
+    detail: "Review proposals and record their resolution",
+    blueprint: itemTypeBlueprintSchema.parse({
+      name: "Decision review",
+      description: "Review open decisions alongside adopted and declined decisions.",
+      fields: [{ id: "status", label: "Decision status", type: "enum", options: [
+        { value: "open", label: "Open", tone: "info" },
+        { value: "adopted", label: "Adopted", tone: "success" },
+        { value: "declined", label: "Declined", tone: "neutral" },
+      ], workflow: {
+        initial: "open", completed: ["adopted", "declined"],
+        transitions: [
+          { from: "open", to: "adopted" }, { from: "open", to: "declined" },
+          { from: "adopted", to: "open" }, { from: "declined", to: "open" },
+        ],
+      } }],
+      starter: { fields: { status: "open" } },
+      item: { shape: "task", showBody: true, showMetadata: false, showTags: false },
+      collection: { layout: "board", columns: 3, groupBy: "status", summaryFields: ["status"] },
+    }),
+  },
+  {
     id: "quick-notes",
     label: "Quick notes",
     detail: "Apple Notes-style pages in a simple list",

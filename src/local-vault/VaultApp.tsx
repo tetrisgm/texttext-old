@@ -7,7 +7,7 @@ import { isLocalHandoffCapability } from "./local-handoff-capability";
 import { handoffLocalToShared } from "./local-shared-handoff";
 import { prepareHandoffUpdate } from "./handoff-update";
 import { acquireVaultDocument, type VaultDocumentHandle } from "./document-session";
-import { moveWebBoardCard } from "./board-move";
+import { moveBoardCard } from "./board-move";
 import type { NativeHandoffScope, NativeHandoffDraftOwner } from "./native-handoff-draft";
 import { NativeHandoffDraftOwner as HandoffDraftOwner, parseNativeHandoffDraft, decodeHandoffUpdate } from "./native-handoff-draft";
 import { createVaultDocumentReferences, vaultReferenceChoices } from "./reference-choices";
@@ -1859,7 +1859,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         {selectedFeed.error ? <div className="vault-notice" role="alert">{selectedFeed.error}</div> : selectedFeed.subscription
           ? <FeedSubscriptionReader key={`${listing.root}:${selected.path}:${selected.hash}:${canReadFeeds}`} subscription={selectedFeed.subscription}
               folder={feedFolder} canRead={canReadFeeds} canKeep={canKeepFeed} onKept={() => refresh()} />
-          : <div inert={busy}><OpenVaultEditor documentReferences={documentReferences} onOpenReference={itemId => void operate(async () => {
+          : <div inert={busy}><OpenVaultEditor documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
+            setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
+            setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
+            setAssistantOpen(true);
+          } : undefined} onOpenReference={itemId => void operate(async () => {
             const resolved = await vaultRequest<{path:string}>("resolveItemId", {itemId});
             const opened = await readForOpen(resolved.path, !allowFolderPicker);
             if (packIdentity(opened.markdown) !== itemId) throw new Error("This item moved. Choose it again.");
@@ -1883,9 +1887,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
               }} /></div>}
       </DocumentBoundary> : visibleListing?.root && !allowFolderPicker && !access ? <div className="vault-empty" role="status">Loading workspace permissions…</div>
       : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folder={destinationFolder} busy={busy} canCreate={canCreate} sharedView={!capabilities.fullAccess} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess}
-        onMoveBoardCard={webWorkspaceId ? async move => {
+        onMoveBoardCard={sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId) ? async move => {
           if (!capabilities.edit(move.path)) throw new Error("Editing permission is required.");
-          try { await moveWebBoardCard(webWorkspaceId, browseListing.root, move); }
+          const nativeScope = nativeConnection?.accountId && nativeWorkspaceId ? {
+            accountId: nativeConnection.accountId,
+            assertCurrent: () => {
+              if (recoveryScopeRef.current !== recoveryScope) throw new Error("The current account or folder changed.");
+            },
+          } : undefined;
+          try { return await moveBoardCard(sharingWorkspaceId, browseListing.root, move, nativeScope); }
           finally { await refresh(); }
         } : undefined}
         onCreateCard={(title, body, tags, images, color, onCreated, icon, parents) => { void createForFolder("Notes", "Note", title, undefined, body, true, onCreated, tags, images, color, icon, parents); }}

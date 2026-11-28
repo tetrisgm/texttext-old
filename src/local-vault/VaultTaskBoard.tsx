@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 import { collectionBoardGroups } from "@/lib/presentation/collection-layout";
+import { statusWorkflowOptions } from "@/lib/presentation/workflow";
 import type { VaultItem } from "./bridge";
 import type { FolderPreview } from "./folder-collection";
-import type { BoardMove } from "./board-move";
+import type { BoardMove, BoardMoveOutcome } from "./board-move";
 
 export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove }: {
   items: readonly VaultItem[];
@@ -12,7 +13,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
   template: TemplateDefinition;
   busy: boolean;
   onOpen: (path: string) => void;
-  onMove?: (move: BoardMove) => Promise<void>;
+  onMove?: (move: BoardMove) => Promise<BoardMoveOutcome>;
 }) {
   const drag = useRef<string | null>(null);
   const pending = useRef(false);
@@ -42,23 +43,27 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
     const fields = reference?.id === template.id && reference.version === template.version && complete
       ? document?.content.fields ?? {} : {};
     const value = fields[field.id];
+    const destinations = (statusWorkflowOptions(field, value)?.next ?? field.options).filter(option => option.value !== value);
     return { item, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
       editable: Boolean(onMove && item.itemId && item.canEditContent && reference?.id === template.id &&
         reference.version === template.version && complete && (typeof value === "string" || value == null)),
-      value: typeof value === "string" ? value : null };
+      destinations, value: typeof value === "string" ? value : null };
   });
   const groups = collectionBoardGroups(rows, template.collection, template.fields);
   if (!groups) return null;
   const move = async (path: string, value: string) => {
     const row = rows.find(row => row.item.path === path);
-    const option = field.options.find(option => option.value === value);
+    const option = row?.destinations.find(option => option.value === value);
     if (busy || pending.current || !onMove || !row?.editable || !row.item.itemId || !option || value === row.value) return;
     pending.current = true;
     setMoving(true);
     setFeedback(null);
     try {
-      await onMove({ path, itemId: row.item.itemId, template: { id: template.id, version: template.version }, field: field.id, from: row.value, to: value });
-      setFeedback({ error: false, text: `${row.title} moved to ${option.label}.` });
+      const outcome = await onMove({ path, itemId: row.item.itemId, template: { id: template.id, version: template.version }, field: field.id, from: row.value, to: value });
+      const text = outcome === "local"
+        ? `${row.title} moved to ${option.label} on this device. Sync is pending.`
+        : `${row.title} moved to ${option.label}.`;
+      setFeedback({ error: false, text });
     } catch (error) {
       setFeedback({ error: true, text: error instanceof Error ? error.message : "Could not move this task." });
     } finally { pending.current = false; setMoving(false); }
@@ -70,11 +75,12 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
 
   return <>
     {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
-    <div className="vault-task-board" role="group" aria-label="Task board" aria-busy={moving}>
+    <div className="vault-task-board" role="group" aria-label={template.name} aria-busy={moving}>
       {columns.map(column => (
         <section key={column.target === null ? "unsorted" : `status:${column.key}`} aria-label={column.label}
           onDragOver={event => {
-            if (column.target === null || !drag.current || moving || busy) return;
+            if (column.target === null || moving || busy ||
+              !rows.find(row => row.item.path === drag.current)?.destinations.some(option => option.value === column.target)) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = "move";
           }}
@@ -88,7 +94,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
           <h4>{column.label}</h4>
           <ul>{column.items.map(row => {
             const knownValue = field.options.some(option => option.value === row.value) ? row.value! : "";
-            return <li key={row.item.path} draggable={row.editable && !busy && !moving}
+            return <li key={row.item.path} draggable={row.editable && row.destinations.length > 0 && !busy && !moving}
               onDragStart={event => {
                 if (!row.editable || busy || pending.current) { event.preventDefault(); return; }
                 drag.current = row.item.path;
@@ -99,14 +105,15 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
               <button type="button" disabled={busy} onClick={() => onOpen(row.item.path)}>{row.title}</button>
               {row.editable && <select aria-label={`${field.label} for ${row.title}`} value={knownValue}
                 ref={element => { if (element) selects.current.set(row.item.path, element); else selects.current.delete(row.item.path); }}
-                disabled={busy || moving} onChange={event => {
+                disabled={busy || moving || row.destinations.length === 0} onChange={event => {
                   if (busy || pending.current) return;
                   const value = event.currentTarget.value;
                   focusAfterMove.current = { path: row.item.path, value };
                   void move(row.item.path, value);
                 }}>
                 {!knownValue && <option value="" disabled>Choose {field.label.toLowerCase()}</option>}
-                {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                {knownValue && <option value={knownValue}>{field.options.find(option => option.value === knownValue)?.label}</option>}
+                {row.destinations.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>}
             </li>;
           })}</ul>

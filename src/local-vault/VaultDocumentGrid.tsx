@@ -22,7 +22,7 @@ import { NoteEmojiPicker } from "@/components/document/NoteEmojiPicker";
 import { FieldInput } from "@/components/document/FieldInput";
 import { createVaultDocumentReferences } from "./reference-choices";
 import { VaultTaskBoard } from "./VaultTaskBoard";
-import type { BoardMove } from "./board-move";
+import type { BoardMove, BoardMoveOutcome } from "./board-move";
 
 const PAGE_SIZE = 24;
 type DraftImage = { id: string; file: File; url: string };
@@ -87,7 +87,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   onAskBookmarkAgent?: (path: string, question: string) => void;
   onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void;
   folderTemplate?: TemplateDefinition; excludedPath?: string; previewOnly?: boolean; emptyMessage?: string; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
-  onMoveBoardCard?: (move: BoardMove) => Promise<void>;
+  onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
 }) {
   const [page, setPage] = useState(0);
   const [view, setView] = useState("");

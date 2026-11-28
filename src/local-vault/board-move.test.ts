@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { applyDocumentSnapshot, documentSnapshotFromYDoc } from "@/lib/collab/document";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { moveWebBoardCard, type BoardMove } from "./board-move";
+import { moveBoardCard, type BoardMove } from "./board-move";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), acquire: vi.fn() }));
-vi.mock("./bridge", () => ({ captureVaultRequest: () => mocks.request }));
+vi.mock("./bridge", () => ({ captureVaultRequest: () => mocks.request, vaultRequest: mocks.request }));
 vi.mock("./document-session", () => ({ acquireVaultDocument: mocks.acquire }));
 
 const move: BoardMove = {
@@ -14,16 +14,20 @@ const move: BoardMove = {
 };
 const config = { namespace: "https://texttext.test", workspaceId: "workspace", itemId: move.itemId };
 const file = { path: move.path, hash: "hash", markdown: "---\ntextTextId: stable-task\n---\n" };
+const localHandoff = { version: 1, profileVersion: 4 };
+const nativeScope = { accountId: "fixture-account", assertCurrent: vi.fn() };
 
 function currentTask(status = "todo", canEdit = true) {
   const doc = new Y.Doc();
   const original = emptyDocumentSnapshot(move.template);
   original.content = { ...original.content, title: "Task", body: "## Details\n\nA collaborator's latest text.", tags: ["project"], fields: { status, priority: "high" } };
   applyDocumentSnapshot(doc, original, "fixture");
-  const client = { doc, status: "ready", canEdit, hasBaseline: true, hasPendingChanges: false,
-    flush: vi.fn().mockResolvedValue(true), mutate: (change: (value: Y.Doc) => void) => change(doc) };
+  const target = { workspaceId: config.workspaceId, itemId: move.itemId, lifecycle: "fixture", generation: 3, epoch: 1 };
+  const client = { doc, status: "ready", canEdit, hasBaseline: true, hasPendingChanges: false, epoch: 1, localDurabilityTarget: target,
+    flush: vi.fn().mockResolvedValue(true), flushLocalResult: vi.fn().mockResolvedValue({ outcome: "durable", ...target }),
+    mutate: (change: (value: Y.Doc) => void) => change(doc) };
   const release = vi.fn().mockResolvedValue(true);
-  mocks.acquire.mockReturnValue({ ready: Promise.resolve(), session: { client }, release });
+  mocks.acquire.mockReturnValue({ ready: Promise.resolve(), session: { client, native: { localHandoff, path: move.path } }, release });
   return { doc, original, client, release };
 }
 
@@ -36,7 +40,7 @@ describe("task board updates the underlying collaborative document", () => {
   it("updates the declared field and preserves newer notes and other properties", async () => {
     const { doc, original, client, release } = currentTask();
     try {
-      await moveWebBoardCard("workspace", "root", move);
+      expect(await moveBoardCard("workspace", "root", move)).toBe("server");
       expect(documentSnapshotFromYDoc(doc)).toEqual({
         ...original, content: { ...original.content, fields: { status: "done", priority: "high" } },
       });
@@ -51,7 +55,7 @@ describe("task board updates the underlying collaborative document", () => {
     async (status, canEdit, error) => {
       const { doc, original, client, release } = currentTask(status, canEdit);
       try {
-        await expect(moveWebBoardCard("workspace", "root", move)).rejects.toThrow(error);
+        await expect(moveBoardCard("workspace", "root", move)).rejects.toThrow(error);
         expect(documentSnapshotFromYDoc(doc)).toEqual(original);
         expect(client.flush).not.toHaveBeenCalled();
         expect(release).toHaveBeenCalledOnce();
@@ -60,8 +64,38 @@ describe("task board updates the underlying collaborative document", () => {
   );
 
   it("rejects a replacement workspace before opening the note", async () => {
-    await expect(moveWebBoardCard("another-workspace", "root", move)).rejects.toThrow(/current board/);
+    await expect(moveBoardCard("another-workspace", "root", move)).rejects.toThrow(/current board/);
     expect(mocks.request).toHaveBeenCalledOnce();
     expect(mocks.acquire).not.toHaveBeenCalled();
+  });
+
+  it.each([[true, "server"], [false, "local"]] as const)(
+    "distinguishes the native checkpoint from a server acknowledgement (%s)",
+    async (acknowledged, outcome) => {
+      mocks.request.mockReset().mockResolvedValueOnce({ ...config, localFiles: true, localHandoff, accountId: nativeScope.accountId }).mockResolvedValueOnce(file);
+      const { doc, client, release } = currentTask();
+      try {
+        client.flush.mockResolvedValue(acknowledged);
+        expect(await moveBoardCard("workspace", "root", move, nativeScope)).toBe(outcome);
+        expect(client.flushLocalResult).toHaveBeenCalledBefore(client.flush);
+        expect(documentSnapshotFromYDoc(doc).content.fields.status).toBe("done");
+        expect(release).toHaveBeenCalledOnce();
+      } finally { doc.destroy(); }
+    },
+  );
+
+  it("refuses the native write if the account or the checkpoint lifecycle differs", async () => {
+    mocks.request.mockReset().mockResolvedValueOnce({ ...config, localFiles: true, localHandoff, accountId: "different-account" });
+    await expect(moveBoardCard("workspace", "root", move, nativeScope)).rejects.toThrow(/current account/);
+    expect(mocks.acquire).not.toHaveBeenCalled();
+
+    mocks.request.mockReset().mockResolvedValueOnce({ ...config, localFiles: true, localHandoff, accountId: nativeScope.accountId }).mockResolvedValueOnce(file);
+    const { doc, client, release } = currentTask();
+    try {
+      client.flushLocalResult.mockResolvedValue({ outcome: "durable", ...client.localDurabilityTarget, lifecycle: "different-session" });
+      await expect(moveBoardCard("workspace", "root", move, nativeScope)).rejects.toThrow(/local move has not been confirmed/);
+      expect(client.flush).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+    } finally { doc.destroy(); }
   });
 });

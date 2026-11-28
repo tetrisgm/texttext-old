@@ -190,6 +190,7 @@ describe("compileItemTypeBlueprint", () => {
       "reference-folder",
       "editorial-publication",
       "project-board",
+      "decision-review",
       "quick-notes",
     ]);
     for (const starter of ITEM_TYPE_STARTERS) {

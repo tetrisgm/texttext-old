@@ -1,4 +1,4 @@
-import type { BoardMove } from "./board-move";
+import type { BoardMove, BoardMoveOutcome } from "./board-move";
 import { FolderPresentation } from "./FolderPresentation";
 import type { VaultListing } from "./bridge";
 import { VaultDocumentGrid } from "./VaultDocumentGrid";
@@ -7,7 +7,7 @@ import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
 export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
   listing: VaultListing; folder: string; busy: boolean; canCreate?: boolean; sharedView?: boolean;
   designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
-  onMoveBoardCard?: (move: BoardMove) => Promise<void>;
+  onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   onOpen: (path: string) => void;
   onEditNote?: (path: string) => void;
   onRevealBookmark?: (path: string) => void;

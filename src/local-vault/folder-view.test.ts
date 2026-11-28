@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATES } from "@/lib/presentation/templates";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault } from "./folder-view";
+import { createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault, exportFolderDesign, parsePortableFolderDesign } from "./folder-view";
+import { compileItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
 import { openPack } from "./pack";
 
 const template = BUILTIN_TEMPLATES.find((entry) => entry.id === "texttext.gallery")!;
@@ -11,6 +12,29 @@ function fixture(folder = "Gallery") {
 }
 
 describe("file-backed folder views", () => {
+  it("transfers column definitions and enum filters while excluding record-specific text and references", () => {
+    const source = compileItemTypeBlueprint({
+      name: "Project workflow",
+      fields: [
+        { id: "status", label: "Status", type: "enum", options: [{ value: "open", label: "Open" }] },
+        { id: "source", label: "Source", type: "text" },
+      ],
+      collection: { layout: "board", groupBy: "status", views: [{
+        id: "open", name: "Open", layout: "list", filters: [
+          { field: "status", op: "eq", value: "open" },
+          { field: "source", op: "contains", value: "private-note-id" },
+        ],
+      }] },
+    }, { id: "portable-workflow" });
+    const exported = exportFolderDesign({ ...source, starter: { body: "private draft" },
+      example: { title: "private title", body: "private contents", fields: { source: "https://private.test" }, tags: ["private-tag"] } });
+    expect(exported).not.toContain("private");
+    const imported = parsePortableFolderDesign(exported);
+    expect(imported.collection.groupBy).toBe("content.fields.status");
+    expect(imported.collection.views[0].filters).toEqual([{ field: "content.fields.status", op: "eq", value: "open" }]);
+    const packed = createFolderViewPack("Separate project", imported);
+    expect(readFolderView(openPack(packed.bytes, packed.path, "new").file)?.template).toEqual(imported);
+  });
   it("creates a self-contained definition with a real identity and complete template", () => {
     const pack = fixture();
     const view = readFolderView(pack.file)!;
