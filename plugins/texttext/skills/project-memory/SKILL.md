@@ -73,9 +73,13 @@ outcome and leave it unresolved.
 - Local Mac CLI. Resolve `texttext` on PATH or use
   `/Applications/TextText.app/Contents/Helpers/texttext`. For inventory when identifying a project folder, use `"$TEXTTEXT_CMD" ls` with the resolved CLI path. Use
   `search "<project identifier> project memory" --json` and
-  `read "<item id>" --json`. Pipe the title, a blank line, and the body to
-  `capture --folder "<project folder>" --json --as "<agent>" --message "Record agreed project change" --idempotency-key "<key>"`.
-  To update, pipe the replacement section body to
+  `read "<item id>" --json`. For a new decision, pass its title, a blank line, and its body as one literal
+  argument to the CLI: `texttext capture "<title and body>" --folder "<project folder>" --json --as "<agent>" --message "Record agreed project change" --idempotency-key "<key>"`.
+  For a short decision in a shell with command-specific approvals, use one
+  plain quoted sentence containing the project, topic, decision, and reason.
+  Richer formatting can use the supported file-input option. If an edit has
+  no current-state heading, use a hash-guarded body write after reading it.
+  To update an existing section, pipe the replacement section body to
   `edit "<item id>" --section "## Current state" --if-match-hash "<hash>" --json --as "<agent>" --message "Record agreed project change"`.
 - Already connected hosted MCP. Use `get_workspace`, `search` with the verified `folder_path` when supported, and
   `read_item`. Call `create_item` with `capture` containing the title and
