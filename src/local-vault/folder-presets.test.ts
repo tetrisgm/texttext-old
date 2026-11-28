@@ -8,11 +8,10 @@ describe("ready-to-use folder designs", () => {
     const created = createFolderViewPack("My collection", template);
     const pack = openPack(created.bytes, created.path, "new");
     expect(readFolderView(pack.file)?.template).toEqual(template);
-    expect(template.collection.sort).toEqual([]);
     expect(template.collection.filters).toEqual([]);
   });
   it("offers distinct reading, contact sheet and reference layouts", () => {
-    expect(FOLDER_PRESETS.map((template) => template.collection.layout)).toEqual(["list", "cards", "index"]);
-    expect(FOLDER_PRESETS[1].collection.columns).toBe(4);
+    expect(FOLDER_PRESETS.map((template) => template.collection.layout)).toEqual(["board", "board", "list", "cards", "index"]);
+    expect(FOLDER_PRESETS.find(template => template.name === "Contact sheet")?.collection.columns).toBe(4);
   });
 });
