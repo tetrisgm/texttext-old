@@ -992,3 +992,23 @@
 .connect-memory form {
   margin: 12px 0 18px;
 }
+
+.connect-onboarding .connect-code-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px;
+  background: var(--ac-bg-2);
+  border: 1px solid var(--ac-hairline);
+  border-radius: 10px;
+}
+.connect-onboarding .connect-code {
+  padding: 0;
+  border: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.connect-onboarding .connect-code-copy {
+  position: static;
+}
