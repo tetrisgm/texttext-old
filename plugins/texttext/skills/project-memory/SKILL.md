@@ -70,8 +70,12 @@ action or owner actually established, and a safe source reference when
 available. Maintain one note per decision topic or task. Start with a title
 such as `<project> project memory: <specific topic>`. Include the stable
 project identifier and decision topic or task identifier in the body, and
-keep the current state under a `## Current state` heading. For a reversal
-or correction, update the same note and mention what changed if it matters.
+keep the current state under a `## Current state` heading. Include the reason
+and an available non-secret source, such as an issue or commit. For a reversal,
+keep the earlier decision and its reason in the same note. Mark it superseded
+and identify the decision that replaced it. Update the current state and its
+history together in one hash-guarded body edit, preserving unrelated sections.
+A retried edit must not add another copy of the same transition.
 Skip tentative ideas, ordinary progress chatter, credentials, and unrelated
 private details. Label an open question as open only if the user asks to
 track it.
