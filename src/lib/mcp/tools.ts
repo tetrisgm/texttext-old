@@ -857,6 +857,7 @@ async function executeLegacyWorkspaceCommand(
   args: WorkspaceToolInput<WorkspaceToolName>,
   extra: ToolContext,
 ): Promise<CallToolResult> {
+  if ("project_memory" in args) return errorResult("Automatic project memory requires a file workspace.");
   switch (name) {
     case "list_agent_changes":
     case "revert_agent_change": {

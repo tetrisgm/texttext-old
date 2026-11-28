@@ -811,6 +811,7 @@ export function createWorkspaceAgentTools(
 
       case "create_item": {
         const input = args as WorkspaceToolInput<"create_item">;
+        if (input.project_memory) return runRemote("create_item", input);
         // Where an unplaced item goes is the WORKSPACE's rule, and it lives in
         // the one command executor every surface calls. This adapter used to
         // answer it as well, with its own copy, and because the copy ran first
@@ -866,6 +867,7 @@ export function createWorkspaceAgentTools(
 
       case "update_item": {
         const input = args as WorkspaceToolInput<"update_item">;
+        if (input.project_memory) return runRemote("update_item", input);
         const post = requirePost(input.id);
         // Place the agent's cursor on the field it is about to change, before
         // the change lands.
@@ -994,6 +996,7 @@ export function createWorkspaceAgentTools(
 
       case "move_item": {
         const input = args as WorkspaceToolInput<"move_item">;
+        if (input.project_memory) return runRemote("move_item", input);
         const folderPath = normalizeFolderPath(
           input.folder_path,
           pool().folders,

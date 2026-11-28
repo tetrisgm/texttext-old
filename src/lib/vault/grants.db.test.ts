@@ -61,6 +61,44 @@ describe.skipIf(!enabled)("file-vault grants against local Postgres", () => {
     expect(await grants.activeVaultGrants({ root, workspaceId: otherWorkspaceId, userId: memberId })).toEqual([]);
   });
 
+  it("recognizes workspace invitations, ancestor folder grants, item grants and item connectors for memory privacy", async () => {
+    const memoryId = randomUUID();
+    const membershipId = randomUUID();
+    const folderGrantId = randomUUID();
+    const itemGrantId = randomUUID();
+    const tokenId = randomUUID();
+    const privateMemory = (folder = "Memory/Nested", id = memoryId) => grants.isVaultMemoryPrivate(workspaceId, ownerId, folder, id);
+    try {
+      expect(await privateMemory()).toBe(true);
+      await db.insert(schema.collaborators).values({ id: membershipId, scopeType: "workspace", scopeId: workspaceId,
+        invitedEmail: "memory-workspace@example.test", role: "guest", invitedById: ownerId });
+      expect(await privateMemory()).toBe(false);
+      await db.delete(schema.collaborators).where(eq(schema.collaborators.id, membershipId));
+
+      await db.insert(schema.vaultGrants).values({ id: folderGrantId, workspaceId, scopeType: "folder", scopeKey: "Memory",
+        folderSignature: "0".repeat(64), invitedEmail: "memory-folder@example.test", role: "viewer", invitedById: ownerId });
+      expect(await privateMemory()).toBe(false);
+      expect(await privateMemory("Memory Archive/Nested")).toBe(true);
+      await db.update(schema.vaultGrants).set({ revokedAt: new Date() }).where(eq(schema.vaultGrants.id, folderGrantId));
+      expect(await privateMemory()).toBe(true);
+
+      await db.insert(schema.vaultGrants).values({ id: itemGrantId, workspaceId, scopeType: "item", scopeKey: memoryId,
+        invitedEmail: "memory-item@example.test", role: "viewer", invitedById: ownerId });
+      expect(await privateMemory("Other folder")).toBe(false);
+      await db.delete(schema.vaultGrants).where(eq(schema.vaultGrants.id, itemGrantId));
+
+      await db.insert(schema.apiTokens).values({ id: tokenId, userId: ownerId, name: "Memory item fixture", kind: "mcp",
+        tokenHash: randomUUID(), scopes: `item:${memoryId}:read` });
+      expect(await privateMemory()).toBe(false);
+      await db.update(schema.apiTokens).set({ expiresAt: new Date(0) }).where(eq(schema.apiTokens.id, tokenId));
+      expect(await privateMemory()).toBe(true);
+    } finally {
+      await db.delete(schema.apiTokens).where(eq(schema.apiTokens.id, tokenId));
+      await db.delete(schema.vaultGrants).where(inArray(schema.vaultGrants.id, [folderGrantId, itemGrantId]));
+      await db.delete(schema.collaborators).where(eq(schema.collaborators.id, membershipId));
+    }
+  });
+
   it("limits folder grants to descendants and closes a replaced directory", async () => {
     const scope = { type: "folder", key: "Reading" } as const;
     await grants.inviteVaultGrant({ root, workspaceId, scope, email, role: "viewer", actorUserId: ownerId });

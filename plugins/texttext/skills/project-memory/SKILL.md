@@ -14,7 +14,7 @@ A rename keeps the same ID. A fork receives a different ID. A checkout path,
 repository basename or title alone cannot establish identity.
 
 Call `get_workspace` with `project_id`. Use the returned `project.folder_path`
-when status is `ready`. Read `project.memory_enabled` for standing permission.
+when status is `ready` and `project.private` is true. Read `project.memory_enabled` for standing permission.
 When status is `missing`, leave the workspace alone during recall. On the
 first meaningful capture with memory enabled, call `create_folder` with
 `project_id` alone and use the confirmed `relativePath`. If creation loses its
@@ -24,7 +24,22 @@ a similar folder or infer a destination from the ID.
 For a local CLI, an older connector, or a project without a verified ID,
 use an explicitly designated private folder or a previously verified mapping.
 If standing permission is unavailable, use a direct user request for that
-capture. If the destination is ambiguous, ask which project to use.
+capture. With hosted account memory enabled and an ambiguous project, look up
+`get_workspace({project_inbox:true})`. An agreed decision can go in the
+returned private inbox. Require `private` and `memory_enabled` on
+`project_inbox`. For `missing`, provision it with
+`create_folder({project_inbox:true})` on first capture. For `ready`, use its
+exact path. Leave conflicts unresolved. Record “Project: unresolved”, the
+source, and a stable creation key for the event. Tell the owner where the
+note went and ask which project it belongs to. Without a verified private
+inbox, ask which project to use before saving.
+
+When the owner identifies the project, check its private folder for an
+existing note on that topic. Resolve duplicates with the owner. Read the
+inbox note by ID, then `move_item` using the same ID, current `path`,
+`if_match_hash`, destination `folder_path`, and a stable correction key.
+Verify its new path by ID before updating the project designation with
+a guarded edit. Retry a lost move receipt with the same arguments and key.
 
 ## Recall when starting or resuming
 
@@ -98,6 +113,10 @@ outcome and leave it unresolved.
   the item ID, section heading, original section body as
   `expected_section_body`, replacement `body`, and current
   `if_match_hash` to `update_item`.
+
+For every automatic hosted creation, move or update, pass `project_memory: true`
+to enforce account consent and privacy at write time. A connector that cannot
+enforce this option needs a user-directed save.
 
 Use the verified project folder explicitly. If access is missing or denied,
 briefly report what could not be read or saved. Do not set up credentials,

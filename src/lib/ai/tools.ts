@@ -103,6 +103,7 @@ const projectId = z.string().min(3).max(260)
   .regex(/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9][a-z0-9._-]*){2,}$/, "Use a canonical lowercase repository identity.")
   .describe("Verified canonical repository identity, preferably an immutable provider ID such as github.com/id/12345.");
 const projectInbox = z.literal(true).describe("Use the private project memory inbox for agreed records whose project is unresolved.");
+const projectMemoryWrite = z.literal(true).optional().describe("Require current account opt-in and private source and destination for an automatic project memory write.");
 const id = z.string().trim().min(1).max(128).describe("The workspace item id.");
 const folderId = z
   .string()
@@ -206,6 +207,7 @@ function validateAccessTarget(
 
 const createItemInput = z
   .object({
+    project_memory: projectMemoryWrite,
     idempotency_key: z
       .string()
       .trim()
@@ -338,6 +340,7 @@ const fieldValues = z
 const updateItemInput = z
   .object({
     id,
+    project_memory: projectMemoryWrite,
     asset_metadata: documentAssetMetadataPatchSchema.optional().describe("Update one image's summary or tags by stable asset id. Null summary clears it. Other photos and original bytes stay unchanged. Requires the current if_match_hash."),
     idempotency_key: z.string().trim().min(1).max(500).optional(),
     title: z.string().trim().min(1).max(300).optional(),
@@ -893,7 +896,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Move item",
     description: "Move one item to another folder of the same mode.",
     inputSchema: z
-      .object({ id, folder_path: z.union([folderPath, z.literal("")]), if_match_hash: ifMatchHash, path: z.string().min(1).max(4096).optional(), idempotency_key: z.string().trim().min(1).max(500).optional() })
+      .object({ id, folder_path: z.union([folderPath, z.literal("")]), if_match_hash: ifMatchHash, path: z.string().min(1).max(4096).optional(), idempotency_key: z.string().trim().min(1).max(500).optional(), project_memory: projectMemoryWrite })
       .strict(),
     mutability: "write",
     destructive: true,

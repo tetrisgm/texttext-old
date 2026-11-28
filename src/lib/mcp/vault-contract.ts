@@ -7,8 +7,8 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   update_item_type: ["template_id", "base_version", "source_item_id", "source_hash", "blueprint", "definition", "idempotency_key"],
   create_item_type: ["blueprint", "idempotency_key"],
   add_comment: ["id", "body", "parent_comment_id", "idempotency_key"],
-  create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version"],
-  update_item: ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "if_match_hash", "idempotency_key"],
+  create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version", "project_memory"],
+  update_item: ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "if_match_hash", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   add_feed: "Follow one public feed as a private subscription TextPack in parent_path (use Feeds or a chosen folder). Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. Publisher metadata does not alter the saved title; name defaults to the URL hostname. Articles remain transient until kept; no background crawler or retention setting is created.",

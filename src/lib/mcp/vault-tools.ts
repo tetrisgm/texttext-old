@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
 import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
-import { activeVaultGrants, listVaultGrants, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
+import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
@@ -63,37 +63,36 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
+  const authorizeProject = async () => {
+    if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
+    const currentUser = await getUserIdBySub(sub);
+    const workspace = await getBlogEditRecord(blog.handle);
+    if (currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId) throw new Error("Workspace access changed.");
+  };
+  const authorizeMemoryWrite = async (folder: string, itemId?: string) => {
+    await authorizeProject();
+    if (!await isVaultMemoryPrivate(location.workspaceId, userId, folder, itemId)) throw new Error("Automatic project memory requires a private workspace, folder, and note.");
+    if (!await getAccountProjectMemory(userId)) throw new Error("Automatic project memory is disabled for this account.");
+  };
   const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
   const projectInbox = args.project_inbox === true;
   if ((name === "get_workspace" || name === "create_folder") && (projectId || projectInbox)) {
     const operationId = createHash("sha256").update(JSON.stringify(["project-memory-v1", location.workspaceId, userId, projectId ?? null])).digest("hex");
     const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : `Project Memory ${operationId.slice(0, 24)}`;
-    const authorizeProject = async () => {
-      if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
-      const currentUser = await getUserIdBySub(sub);
-      const workspace = await getBlogEditRecord(blog.handle);
-      if (currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId) throw new Error("Workspace access changed.");
-    };
     try {
       await authorizeProject();
       if (name === "get_workspace") {
-        const [status, memory_enabled, grants] = await Promise.all([
+        const [status, memory_enabled, isPrivate] = await Promise.all([
           readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
           getAccountProjectMemory(userId),
-          listVaultGrants(location.workspaceId, { type: "folder", key: relativePath }),
+          isVaultMemoryPrivate(location.workspaceId, userId, relativePath),
         ]);
-        const folder = { folder_path: relativePath, status, memory_enabled, private: grants.length === 0 };
+        const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate };
         return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
       }
       if (!canWrite) throw new Error("This connection is read-only.");
-      const authorizeCreation = async () => {
-        await authorizeProject();
-        if (!await getAccountProjectMemory(userId)) throw new Error("Automatic project memory is disabled for this account.");
-        if ((await listVaultGrants(location.workspaceId, { type: "folder", key: relativePath })).length) {
-          throw new Error("The project memory folder has active sharing grants.");
-        }
-      };
+      const authorizeCreation = () => authorizeMemoryWrite(relativePath);
       await authorizeCreation();
       const receipt = await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });
       return json({ ...receipt, ...(projectInbox ? { project_inbox: true } : { project_id: projectId }) });
@@ -158,6 +157,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   }
   if (!(reads as readonly string[]).includes(name)) {
     if (!canWrite) return error("This connection is read-only.");
+    const projectMemory = args.project_memory === true;
+    const fileArgs = { ...args };
+    delete fileArgs.project_memory;
     const { mutateVaultTool } = await import("./vault-mutations");
     const authorize = async (itemId: string, path: string, creating: boolean) => {
       const currentUser = await getUserIdBySub(sub as string);
@@ -165,13 +167,25 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       if (currentUser !== userId || currentWorkspace?.id !== location.workspaceId || (itemScope && itemScope.itemId !== itemId)) throw new Error("Item access changed.");
       const currentPath = path || (await readVaultTextpackIdentity({ ...location, itemId }))?.relativePath;
       if (!currentPath || !withinFolder(currentPath)) throw new Error("This task can only work in its selected folder.");
+      const slash = currentPath.lastIndexOf("/");
+      if (projectMemory) await authorizeMemoryWrite(slash < 0 ? "" : currentPath.slice(0, slash), itemId);
       if (currentWorkspace.ownerId === currentUser) return;
       const currentGrants = await activeVaultGrants({ ...location, userId });
-      const slash = currentPath.lastIndexOf("/");
       const role = creating ? roleForVaultFolder(currentGrants, slash < 0 ? "" : currentPath.slice(0, slash)) : roleForVaultItem(currentGrants, itemId, currentPath);
       if (role !== "editor") throw new Error("Item editing is not allowed.");
     };
     try {
+      if (projectMemory) {
+        await authorizeProject();
+        if (name === "create_item") {
+          if (typeof args.folder_path !== "string" || !args.folder_path) throw new Error("Choose an explicit folder for project memory.");
+        } else {
+          const item = typeof args.id === "string" ? await readVaultTextpack({ ...location, itemId: args.id }) : null;
+          if (!item || readVaultPublicationFromPack(item.bytes)) throw new Error("Automatic project memory requires a private note.");
+          const folder = item.relativePath.slice(0, Math.max(0, item.relativePath.lastIndexOf("/")));
+          await authorizeMemoryWrite(folder, String(args.id));
+        }
+      }
       if (name === "create_folder") {
         const parent = typeof args.parent_path === "string" ? args.parent_path : "";
         const name = typeof args.name === "string" ? args.name : "";
@@ -193,10 +207,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       }
       if (name === "move_item" || name === "delete_item" || name === "restore_item") {
         const { organizeVaultItem } = await import("./vault-organization");
-        return json(await organizeVaultItem(name, args, { ...location, actorUserId: userId, actorType, authorize }));
+        return json(await organizeVaultItem(name, fileArgs, { ...location, actorUserId: userId, actorType, authorize }));
       }
       const action = async () => {
-        const receipt = await (name === "add_feed" ? (await import("./vault-feeds")).addVaultFeed : (args: Record<string, unknown>, context: import("./vault-mutations").VaultMutationContext) => mutateVaultTool(name, args, context))(args, { ...location, actorUserId: userId, actorType, authorize, authorizeTemplate: async (itemId, relativePath) => {
+        const receipt = await (name === "add_feed" ? (await import("./vault-feeds")).addVaultFeed : (args: Record<string, unknown>, context: import("./vault-mutations").VaultMutationContext) => mutateVaultTool(name, args, context))(fileArgs, { ...location, actorUserId: userId, actorType, authorize, authorizeTemplate: async (itemId, relativePath) => {
           if (!await allowedNow({ itemId, relativePath })) throw new Error("Template source is unavailable");
         } });
         if (receipt.status === "conflict") throw new Error("The item changed. Read it again before editing.");

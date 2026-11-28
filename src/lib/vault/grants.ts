@@ -1,11 +1,12 @@
 import { assertNoReservedFolderMove } from "./folder-move-metadata";
 // File-vault authorization metadata. Legacy collaborators.scope_id points to
 // database posts/folders; it must never authorize a portable TextPack identity.
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { auditValues } from "@/lib/audit";
 import { db } from "@/lib/db/client";
-import { actionAudit, blogs, collaborators, users, vaultGrants } from "@/lib/db/schema";
+import { actionAudit, apiTokens, blogs, collaborators, users, vaultGrants } from "@/lib/db/schema";
+import { ITEM_ID_RE, itemAgentScope } from "@/lib/item-agent-access";
 import { isItemShareRole, isUuid, normalizeAccessEmail, isValidAccessEmail, type ItemShareRole } from "@/lib/permissions";
 import { validVaultFolderPath, validVaultItemId, vaultFolderSignature } from "./folder-identity";
 
@@ -107,6 +108,29 @@ export function roleForVaultFolder(grants: readonly ActiveVaultGrant[], folderPa
     }
   }
   return role;
+}
+
+/** Pending invitations also prevent automatic filing, since accepting one
+ * could expose the recorded decision without another write. */
+export async function isVaultMemoryPrivate(workspaceId: string, ownerId: string, folder: string, itemId?: string): Promise<boolean> {
+  if (!db || !isUuid(workspaceId) || !isUuid(ownerId) || !validVaultFolderPath(folder) || (itemId !== undefined && !validVaultItemId(itemId))) return false;
+  const folders = folder.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+  const membership = or(
+    and(eq(collaborators.scopeType, "workspace"), eq(collaborators.scopeId, workspaceId)),
+    itemId && isUuid(itemId) ? and(eq(collaborators.scopeType, "item"), eq(collaborators.scopeId, itemId)) : undefined,
+  );
+  const grant = or(
+    and(eq(vaultGrants.scopeType, "folder"), inArray(vaultGrants.scopeKey, folders)),
+    itemId ? and(eq(vaultGrants.scopeType, "item"), eq(vaultGrants.scopeKey, itemId)) : undefined,
+  );
+  const [memberships, grants, tokens] = await Promise.all([
+    db.select({ id: collaborators.id }).from(collaborators).where(and(isNull(collaborators.revokedAt), membership)).limit(1),
+    db.select({ id: vaultGrants.id }).from(vaultGrants).where(and(eq(vaultGrants.workspaceId, workspaceId), isNull(vaultGrants.revokedAt), grant)).limit(1),
+    itemId && ITEM_ID_RE.test(itemId) ? db.select({ id: apiTokens.id }).from(apiTokens).where(and(eq(apiTokens.userId, ownerId), isNull(apiTokens.revokedAt),
+      inArray(apiTokens.scopes, [itemAgentScope(itemId, "read"), itemAgentScope(itemId, "edit")]),
+      or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, new Date())))).limit(1) : [],
+  ]);
+  return memberships.length === 0 && grants.length === 0 && tokens.length === 0;
 }
 
 export async function listVaultGrants(workspaceId: string, scope: VaultGrantScope): Promise<VaultGrantSummary[]> {

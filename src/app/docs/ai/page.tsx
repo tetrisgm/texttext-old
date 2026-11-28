@@ -94,6 +94,23 @@ export default function AiDocsPage() {
           </p>
         </section>
 
+        <section className="connect-section" id="project-memory">
+          <h2 className="connect-section-title">Remember project decisions</h2>
+          <p>
+            Open <Link href="/connect">Connect</Link> and enable project memory.
+            Give your agent the TextText project-memory skill and connect it to
+            your account. When you settle a decision or change a task, the agent
+            can save the outcome and its reason. In a fresh session, ask what
+            you decided and open the note it found.
+          </p>
+          <p>
+            A hosted agent can create a private project folder on the first save.
+            If it cannot identify the project, it can save the note in Project
+            Memory Inbox. Tell the agent where it belongs to move the same note.
+            You can turn off automatic memory in Connect at any time.
+          </p>
+        </section>
+
         <section className="connect-section">
           <h2 className="connect-section-title">Review a change</h2>
           <p>
