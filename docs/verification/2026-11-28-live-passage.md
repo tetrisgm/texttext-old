@@ -4,4 +4,12 @@
 - The `/api/ai` route test used a scripted model stream. It verified same-origin enforcement, the named assistant's editing presence request, the absence of tool access, and that the stream emits saved text and skips a late delta after cancellation.
 - The file engine test used one temporary vault, two independent human Yjs clients, and two acknowledged assistant writes. A fresh read preserved both human changes and the accepted assistant prefix. A buffered fragment and a late fragment never reached the saved note. The durable receipt recorded two AI writes.
 
-A connected model provider, deployed browser session, and two simultaneous human browser sessions remain unverified by this receipt.
+## Loopback integration
+
+The [browser fixture](../../scripts/verify-live-passage-browser.ts) ran against the full Next app with two separate, authenticated Chromium contexts, a disposable Postgres database and vault, and an Anthropic-shaped scripted provider over loopback. It used the app's existing development provider override and no saved provider configuration.
+
+- Both people saw the first partial replacement in the open note, and the second browser showed the named TextText assistant. Each person then typed outside the selection while the assistant was running. Both edits and the assistant's next acknowledged fragment appeared in both browsers.
+- Stop closed the upstream provider stream. Both browsers reopened the exact accepted text, including the human edits and two assistant fragments. A read of the canonical TextPack matched the browser text.
+- The isolated database contained two `vault.write` rows attributed to the assistant and three attributed to humans, including the original fixture write.
+
+A real connected model provider and a deployed browser session remain unverified.
