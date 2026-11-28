@@ -521,6 +521,8 @@ export function createWorkspaceAgentTools(
 
     switch (rawName) {
       case "get_workspace": {
+        const input = args as WorkspaceToolInput<"get_workspace">;
+        if (input.project_id !== undefined) return runRemote("get_workspace", input);
         const current = pool();
         return {
           workspace: {

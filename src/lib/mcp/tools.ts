@@ -892,6 +892,7 @@ async function executeLegacyWorkspaceCommand(
       }
     }
     case "get_workspace": {
+      if ((args as WorkspaceToolInput<"get_workspace">).project_id !== undefined) return errorResult("Project lookup requires a file workspace.");
       const resolved = await requireWorkspace(extra);
       if (isToolResult(resolved)) return resolved;
       const scope = resolveMcpScopeAccess(extra.authInfo?.scopes);
@@ -1420,6 +1421,7 @@ async function executeLegacyWorkspaceCommand(
 
     case "create_folder": {
       const input = args as WorkspaceToolInput<"create_folder">;
+      if (input.parent_path === undefined || input.name === undefined) return errorResult("Project provisioning requires a file workspace.");
       const resolved = await requireWorkspace(extra, true);
       if (isToolResult(resolved)) return resolved;
       try {

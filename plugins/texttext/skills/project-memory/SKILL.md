@@ -7,14 +7,24 @@ description: Recall and maintain private project memory in TextText. Use when st
 
 ## Identify the project
 
-Use the user's project designation and a stable project identifier, such as the
-canonical repository host and owner/repository or an agreed project identifier.
-Keep the same identifier in future sessions. Resolve it to an exact, private
-project folder in the authorized TextText workspace using the user's
-designation or an existing verified mapping. A folder name, repository
-basename, or similar title alone is weak evidence. If scope or destination
-is ambiguous, ask one focused question and continue any work that doesn't
-depend on memory.
+Honor the user's existing verified mapping first. For automatic filing on the
+hosted connection, use a verified immutable project ID. For GitHub, use
+`github.com/id/<numeric repository ID>` from trusted repository metadata.
+A rename keeps the same ID. A fork receives a different ID. A checkout path,
+repository basename or title alone cannot establish identity.
+
+Call `get_workspace` with `project_id`. Use the returned `project.folder_path`
+when status is `ready`. Read `project.memory_enabled` for standing permission.
+When status is `missing`, leave the workspace alone during recall. On the
+first meaningful capture with memory enabled, call `create_folder` with
+`project_id` alone and use the confirmed `relativePath`. If creation loses its
+reply, repeat the lookup. A conflict needs the owner's attention. Never adopt
+a similar folder or infer a destination from the ID.
+
+For a local CLI, an older connector, or a project without a verified ID,
+use an explicitly designated private folder or a previously verified mapping.
+If standing permission is unavailable, use a direct user request for that
+capture. If the destination is ambiguous, ask which project to use.
 
 ## Recall when starting or resuming
 

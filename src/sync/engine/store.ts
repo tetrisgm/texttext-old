@@ -98,7 +98,7 @@ interface Intent {
 export type VaultFolderCaseRequest = { operationId: string; source: string; destination: string; baseManifestRevision: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[] };
 export type VaultFolderCaseResult = {operationId: string; status: "moved"; source: string; destination: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[]; manifestRevision: string};
 export type VaultFolderResult = { status: "folder_created"; relativePath: string } | { status: "folder_moved"; relativePath: string; caseMove?: VaultFolderCaseResult };
-interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]> }
+interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
   actorUserId: string; actorType: "human" | "external_agent";
@@ -2305,6 +2305,36 @@ async function existingFolder(layout: Layout, relativePath: string): Promise<str
   }
   return current;
 }
+const PROJECT_FOLDER_MARKER = ".texttext-project";
+async function projectFolderStatus(parent: string, name: string, operationId: string) {
+  const occupant = (await fs.readdir(parent)).find((entry) => entry.toLowerCase() === name.toLowerCase());
+  if (!occupant) return "missing";
+  if (occupant !== name) return "conflict";
+  const folder = path.join(parent, name);
+  const info = await fs.lstat(folder);
+  if (!info.isDirectory() || info.isSymbolicLink()) return "conflict";
+  const marker = path.join(folder, PROJECT_FOLDER_MARKER);
+  const markerInfo = await fs.lstat(marker).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!markerInfo?.isFile() || markerInfo.size !== operationId.length) return "conflict";
+  return (await fs.readFile(marker, "utf8")) === operationId ? "ready" : "conflict";
+}
+
+export async function readVaultProjectFolder(input: VaultLocation & { operationId: string; relativePath: string; authorize: () => Promise<void> }) {
+  segment(input.operationId);
+  validatePortableFolderPath(input.relativePath);
+  if (input.relativePath.includes("/")) throw new Error("Expected a workspace-root project folder.");
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await input.authorize();
+    const status = await projectFolderStatus(layout.workspace, input.relativePath, input.operationId);
+    if (status !== "missing") return status;
+    return await maybeRead(path.join(layout.receipts, `${input.operationId}.json`)) ? "conflict" : "missing";
+  });
+}
+
 async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: string): Promise<VaultFolderResult> {
   const receiptPath = path.join(layout.receipts, `${segment(intent.operationId)}.json`);
   const saved = await maybeRead(receiptPath);
@@ -2320,7 +2350,20 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
   const parent = await existingFolder(layout, slash < 0 ? "" : intent.relativePath.slice(0, slash));
   const name = intent.relativePath.slice(slash + 1);
   if ((await fs.readdir(parent)).some(entry => entry !== name && entry.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase())) throw new Error("Folder destination is occupied");
-  await directory(parent, name);
+  if (intent.project) {
+    const status = await projectFolderStatus(parent, name, intent.operationId);
+    if (status === "conflict") throw new Error("Project folder destination is occupied.");
+    if (status === "missing") {
+      // Publish the folder and its ownership marker together. Recovery can
+      // distinguish a committed rename from a directory that was never ours.
+      const staged = await directory(pendingDir, "project");
+      await atomicWrite(path.join(staged, PROJECT_FOLDER_MARKER), intent.operationId);
+      await fs.rename(staged, path.join(parent, name));
+      await syncDirectory(pendingDir);
+    }
+  } else {
+    await directory(parent, name);
+  }
   await syncDirectory(parent);
   const result: VaultFolderResult = { status: "folder_created", relativePath: intent.relativePath };
   const receipt: Receipt<VaultFolderResult> = { requestHash: intent.requestHash, result,
@@ -2331,11 +2374,14 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
   await syncDirectory(layout.pending);
   return result;
 }
-export async function createVaultFolder(input: VaultLocation & { operationId: string; relativePath: string; audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (path: string) => Promise<void> }): Promise<VaultFolderResult> {
+export async function createVaultFolder(input: VaultLocation & { operationId: string; relativePath: string; project?: true; audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (path: string) => Promise<void> }): Promise<VaultFolderResult> {
   if (!input.onReceipt) throw new Error("Vault mutation requires its audit sink");
   segment(input.operationId); packPath(`${input.relativePath}/placeholder.textpack`);
   if (input.relativePath.split("/").some(part => part.toLowerCase().endsWith(".textpack") || /[?*"<>|]/.test(part) || /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error("Invalid folder path");
-  const requestHash = hash(json(["create_folder", input.relativePath, input.audit]));
+  if (input.project && input.relativePath.includes("/")) throw new Error("Expected a workspace-root project folder.");
+  const requestHash = hash(json(input.project
+    ? ["create_project_folder", input.relativePath, input.audit.actorUserId]
+    : ["create_folder", input.relativePath, input.audit]));
   const layout = await setup(input);
   return locked(layout, async () => {
     // Authorization precedes replay as well as any new directory mutation.
@@ -2345,6 +2391,9 @@ export async function createVaultFolder(input: VaultLocation & { operationId: st
     if (saved) {
       const receipt = JSON.parse(saved.toString()) as Receipt<VaultFolderResult>;
       if (receipt.requestHash !== requestHash) throw new Error("Operation id was reused");
+      if (input.project && await projectFolderStatus(layout.workspace, input.relativePath, input.operationId) !== "ready") {
+        throw new Error("Project folder was moved, removed, or replaced.");
+      }
       if (!input.receiptOnly) await deliverReceipt(layout, receipt);
       return receipt.result;
     }
@@ -2355,7 +2404,7 @@ export async function createVaultFolder(input: VaultLocation & { operationId: st
     if ((await fs.readdir(parent)).some(entry => entry.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase())) throw new Error("Folder destination is occupied");
     await input.beforeCommit(input.relativePath);
     const pendingDir = await directory(layout.pending, input.operationId);
-    const intent: FolderIntent = { kind: "create_folder", workspaceId: input.workspaceId, operationId: input.operationId, relativePath: input.relativePath, requestHash, audit: input.audit };
+    const intent: FolderIntent = { kind: "create_folder", workspaceId: input.workspaceId, operationId: input.operationId, relativePath: input.relativePath, requestHash, audit: input.audit, ...(input.project && { project: true }) };
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
     return applyFolder(layout, intent, pendingDir);

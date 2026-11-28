@@ -2,7 +2,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -62,6 +62,37 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
+  if ((name === "get_workspace" || name === "create_folder") && typeof args.project_id === "string") {
+    const projectId = args.project_id;
+    const operationId = createHash("sha256").update(JSON.stringify(["project-memory-v1", location.workspaceId, userId, projectId])).digest("hex");
+    const relativePath = `Project Memory ${operationId.slice(0, 24)}`;
+    const authorizeProject = async () => {
+      if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
+      const currentUser = await getUserIdBySub(sub);
+      const workspace = await getBlogEditRecord(blog.handle);
+      if (currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId) throw new Error("Workspace access changed.");
+    };
+    try {
+      await authorizeProject();
+      if (name === "get_workspace") {
+        const [status, memory_enabled] = await Promise.all([
+          readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
+          getAccountProjectMemory(userId),
+        ]);
+        return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name }, project: { project_id: projectId, folder_path: relativePath, status, memory_enabled } });
+      }
+      if (!canWrite) throw new Error("This connection is read-only.");
+      const authorizeCreation = async () => {
+        await authorizeProject();
+        if (!await getAccountProjectMemory(userId)) throw new Error("Automatic project memory is disabled for this account.");
+      };
+      await authorizeCreation();
+      const receipt = await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });
+      return json({ ...receipt, project_id: projectId });
+    } catch (cause) {
+      return error(cause instanceof Error ? cause.message : "Project memory folder is unavailable.");
+    }
+  }
   if (name === "move_folder_tree") return error("Folder moves require a stored owner-approved review. Stage this command through the proposal entry point.");
   if (["list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template"].includes(name)) {
     if (name !== "list_document_templates" && !canWrite) return error("This connection is read-only.");
@@ -134,7 +165,6 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     };
     try {
       if (name === "create_folder") {
-        const { createVaultFolder } = await import("@/lib/store");
         const parent = typeof args.parent_path === "string" ? args.parent_path : "";
         const name = typeof args.name === "string" ? args.name : "";
         if (!name || /[\\/\x00-\x1f:*?"<>|]/.test(name) || name.startsWith(".") || name.endsWith(".") || name.endsWith(" ") || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error("Invalid folder name.");

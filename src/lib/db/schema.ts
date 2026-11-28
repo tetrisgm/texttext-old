@@ -65,6 +65,7 @@ export const users = pgTable("users", {
   username: text("username"),
   email: text("email"),
   name: text("name"),
+  projectMemoryEnabled: boolean("project_memory_enabled").notNull().default(false),
   /** pricing tier: "free" | "paid" (guests have no user row at all) */
   plan: text("plan").notNull().default("free"),
   createdAt: timestamp("created_at").defaultNow().notNull(),

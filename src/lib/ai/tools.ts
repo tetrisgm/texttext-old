@@ -99,6 +99,9 @@ function defineTool<Name extends string, Schema extends z.ZodType>(
 }
 
 const emptyInput = () => z.object({}).strict();
+const projectId = z.string().min(3).max(260)
+  .regex(/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9][a-z0-9._-]*){2,}$/, "Use a canonical lowercase repository identity.")
+  .describe("Verified canonical repository identity, preferably an immutable provider ID such as github.com/id/12345.");
 const id = z.string().trim().min(1).max(128).describe("The workspace item id.");
 const folderId = z
   .string()
@@ -525,7 +528,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Get workspace",
     description:
       "Return this workspace's handle, name, your effective access, and server capabilities.",
-    inputSchema: emptyInput(),
+    inputSchema: z.object({ project_id: projectId.optional() }).strict(),
   }),
   list_folders: defineTool("list_folders", {
     title: "List folders",
@@ -1104,18 +1107,17 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Create folder",
     description:
       "Create a subfolder under an existing folder path; it inherits the parent's mode and privacy.",
-    inputSchema: z
-      .object({
-        parent_path: z.union([folderPath, z.literal("")]).describe("The existing parent folder path."),
-        idempotency_key: z.string().trim().min(1).max(500).optional(),
-        name: z
-          .string()
-          .trim()
-          .min(1)
-          .max(80)
-          .describe("The new display name."),
-      })
-      .strict(),
+    inputSchema: z.object({
+      parent_path: z.union([folderPath, z.literal("")]).optional().describe("The existing parent folder path."),
+      idempotency_key: z.string().trim().min(1).max(500).optional(),
+      name: z.string().trim().min(1).max(80).optional().describe("The new display name."),
+      project_id: projectId.optional(),
+    }).strict().refine(
+      ({ project_id, parent_path, name, idempotency_key }) => project_id === undefined
+        ? parent_path !== undefined && name !== undefined
+        : parent_path === undefined && name === undefined && idempotency_key === undefined,
+      "Pass project_id alone, or name and parent_path for an ordinary folder.",
+    ),
     mutability: "write",
   }),
   rename_folder: defineTool("rename_folder", {

@@ -62,6 +62,7 @@ migrations=(
   scripts/migrate-add-reading-image-checked.mjs
   scripts/migrate-add-feed-channel.mjs
   scripts/migrate-add-connector-oauth.mjs
+  scripts/migrate-add-project-memory.mjs
 )
 
 missing=()

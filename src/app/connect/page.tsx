@@ -1,6 +1,8 @@
 // /connect: where a signed-in owner mints API tokens and picks up the MCP
 // and sync recipes. Signed out, it is a quiet sign-in prompt, not a wall.
 
+import { revalidatePath } from "next/cache";
+import { getAccountProjectMemory, getUserIdBySub, setAccountProjectMemory } from "@/lib/store";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listApiTokensAction } from "@/app/editor/token-actions";
@@ -49,6 +51,17 @@ export default async function ConnectPage() {
 
   // A signed-in user without a users row yet (never opened the editor) has
   // no tokens; the list degrades to empty instead of failing the page.
+  const accountId = await getUserIdBySub(user.sub);
+  const memoryEnabled = accountId ? await getAccountProjectMemory(accountId) : false;
+  async function saveMemoryPreference() {
+    "use server";
+    const current = await getCurrentUser();
+    if (!accountId || !current || await getUserIdBySub(current.sub) !== accountId) {
+      throw new Error("Sign in to the same account to change project memory.");
+    }
+    await setAccountProjectMemory(accountId, !memoryEnabled);
+    revalidatePath("/connect");
+  }
   let tokens: ApiTokenSummary[] = [];
   const [tokenResult] = await Promise.allSettled([listApiTokensAction()]);
   if (tokenResult.status === "fulfilled") tokens = tokenResult.value;
@@ -63,6 +76,13 @@ export default async function ConnectPage() {
           handles the conversation.{" "}
           <Link href="/docs/ai">Open the complete setup guide</Link>.
         </p>
+        {accountId && <section aria-labelledby="project-memory-heading">
+          <h2 id="project-memory-heading">Project memory</h2>
+          <p>Let connected agents remember decisions and task changes across your projects.</p>
+          <form action={saveMemoryPreference}>
+            <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
+          </form>
+        </section>}
         <ConnectPanel initialTokens={tokens} origin={origin} />
       </main>
     </div>

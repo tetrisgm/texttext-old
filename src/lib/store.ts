@@ -12,6 +12,7 @@ import {
   retireVaultTemplate as retireDirectoryTemplate,
   setVaultFolderTemplate as setDirectoryFolderTemplate,
   createVaultFolder as createDirectoryFolder,
+  readVaultProjectFolder as readDirectoryProjectFolder,
   moveVaultFolder as moveDirectoryFolder,
   moveVaultFolderCase as moveDirectoryFolderCase,
   recoverVaultFolderCase as recoverDirectoryFolderCase,
@@ -7115,6 +7116,26 @@ async function getUserIdBySubUncached(sub: string): Promise<string | null> {
   return rows[0]?.id ?? null;
 }
 
+export async function getAccountProjectMemory(userId: string): Promise<boolean> {
+  if (!db) return false;
+  const [row] = await db.select({ enabled: users.projectMemoryEnabled }).from(users)
+    .where(eq(users.id, userId)).limit(1);
+  return row?.enabled === true;
+}
+
+export async function setAccountProjectMemory(userId: string, enabled: boolean): Promise<void> {
+  if (!db) throw new Error("Account settings are unavailable.");
+  await db.transaction(async (tx) => {
+    const changed = await tx.update(users).set({ projectMemoryEnabled: enabled })
+      .where(and(eq(users.id, userId), eq(users.projectMemoryEnabled, !enabled))).returning({ id: users.id });
+    if (changed.length) await tx.insert(actionAudit).values({
+      actorUserId: userId, actorType: "human", actionName: "account.project_memory",
+      targetType: "account", targetId: userId, inputSummary: enabled ? "enable" : "disable",
+      outputSummary: enabled ? "enabled" : "disabled",
+    });
+  });
+}
+
 /** Minimal private profile for an already authorized account. */
 export async function getVaultAccountProfile(userId: string): Promise<{ email: string | null; name: string | null; identities: string[] } | null> {
   if (!db) return null;
@@ -8491,6 +8512,11 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
 export function createVaultFolder(input: Omit<Parameters<typeof createDirectoryFolder>[0], "audit" | "onReceipt"> & { actorUserId: string; actorType: "human" | "external_agent" }) {
   if (!db) throw new Error(NO_DATABASE);
   return createDirectoryFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
+export function readVaultProjectFolder(input: Parameters<typeof readDirectoryProjectFolder>[0]) {
+  if (!db) throw new Error(NO_DATABASE);
+  return readDirectoryProjectFolder({ ...input, ...folderMoveCoordinator(input.root) });
 }
 
 type FolderMoveActor = {
