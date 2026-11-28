@@ -109,6 +109,7 @@ ROOT_DOMAIN=${origin#https://}
 NEXT_PUBLIC_ROOT_DOMAIN=${origin#https://}
 MEDIA_ORIGIN=$origin
 TEXTTEXT_MEDIA_ROOT=$root/state/media
+TEXTTEXT_VAULT_ROOT=$root/state/vault
 PORT=3400
 CONFIG
 cat > "$stage/backup.env" <<CONFIG
@@ -121,7 +122,7 @@ printf 'DATABASE_URL=postgresql://texttext_restore:%s@127.0.0.1:5433/postgres\n'
   "$restore_password" > "$stage/database-admin.env"
 
 install -d -o ubuntu -g ubuntu -m 0755 "$root"
-install -d -o ubuntu -g ubuntu -m 0700 "$root"/{backups,state,state/media,state/postgres-socket}
+install -d -o ubuntu -g ubuntu -m 0700 "$root"/{backups,state,state/media,state/vault,state/postgres-socket}
 mv -T "$stage/postgres" "$root/postgres"
 mv -T "$stage/pgdata" "$root/state/postgres"
 install -d -m 0755 "$config"

@@ -88,6 +88,11 @@ If the existing runtime predates the hostname settings, run
 `sudo bash sync-runtime-root-domain.sh` on the host before deploying. It fills
 missing settings from `AUTH_URL` and stops if existing values conflict.
 
+To configure the dedicated `noreply@texttext.app` sender on a fresh host,
+stage `configure-smtp.py` and pass the approved MXroute SMTP URL to its standard
+input. The helper authenticates over TLS before writing the protected runtime
+file. Apply the updated environment with the next coordinated service restart.
+
 Use the existing `ubuntu` identity and Node 22. The service example assumes
 `/usr/bin/node`; set its actual absolute path before installation. Prepare
 `/home/ubuntu/texttext/state` and the selected release's
