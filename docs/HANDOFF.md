@@ -4,6 +4,8 @@ Execute the [TextText reboot](plans/texttext-reboot.md). Start with cross-agent 
 
 ## Current state
 
+November 28: project-memory guidance and folder-scoped search are on main. Fresh Claude Code capture and fresh Codex recall passed against one local disposable notebook with a supplied project mapping. See the [acceptance receipt](verification/2026-11-28-agent-memory.md). The cross-machine hosted acceptance is waiting for an authorized reachable test workspace. Automatic project provisioning, multiplayer and editable page milestones remain open.
+
 The November 27 baseline is recorded in the [delivery receipt](verification/2026-11-27-repo-delivery-state.md). The last recorded Oracle deployment is `c774fcd6` from October 25, documented in [its delivery receipt](verification/2026-10-25-web-c774fcd6.md). A November 27 request to the public version endpoint could not complete because the host did not resolve/reply, so current live delivery is unverified.
 
 The one-document path is mapped in [Finish TextText](plans/finish-texttext.md): `VaultDocumentSession` routes open-file changes through `FileCollaborationClient` and Yjs; native checkpoints persist the collaboration journal. The observed-edit merge has a focused source receipt at [2026-10-24](verification/2026-10-24-observed-file-merge.md). Mac `LocalVaultSync` and Windows `SyncEngine` still own closed-file observation, remote materialization, upload queues, and recovery. Their responsibilities cannot be removed until a shared host adapter owns those durable duties.
