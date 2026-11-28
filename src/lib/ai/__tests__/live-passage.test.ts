@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Y from "yjs";
@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { documentText } from "@/lib/collab/document";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
-import { createVaultFolder, pushVaultCollaboration, readVaultCollaboration, writeVaultTextpack } from "@/sync/engine/store";
+import { createVaultFolder, listVaultRecovery, pushVaultCollaboration, readVaultCollaboration, writeVaultTextpack } from "@/sync/engine/store";
 import { createSelectionEnvelope } from "../selection-envelope";
 import { openLivePassage } from "../live-passage.server";
 
@@ -88,4 +88,43 @@ it("keeps accepted agent text on Stop and preserves concurrent disjoint human ed
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("fences an assistant turn when an ordinary file write replaces its selected text", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "texttext-replaced-passage-"));
+  vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+  const itemId = randomUUID();
+  const relativePath = "Passage.textpack";
+  const location = { root, workspaceId: "workspace", itemId, onReceipt: audit };
+  function note(body: string) {
+    const document = emptyDocumentSnapshot();
+    document.content.title = "Passage";
+    document.content.body = body;
+    return { document, bytes: buildTextpack("Note", { document, markdown: `---\ntextTextId: ${itemId}\n---\n\n${body}` }) };
+  }
+  try {
+    const original = note("Original passage.");
+    await writeVaultTextpack({ ...location, relativePath, baseRevision: null, operationId: randomUUID(), bytes: original.bytes });
+    const baseline = (await readVaultCollaboration(location))!;
+    const selection = (await createSelectionEnvelope(itemId, { ...original.document.content, revision: baseline.revision },
+      { field: "body", start: 0, end: original.document.content.body.length, text: original.document.content.body }))!;
+    const accept = await openLivePassage({ userId: "owner", handle: "fixture", selection, signal: new AbortController().signal });
+    const first = "An already accepted change with a durable receipt.";
+    expect(await accept(first, true)).toBe(first);
+    const displaced = (await readVaultCollaboration(location))!;
+    const external = note("The owner replaced the file directly.");
+    await writeFile(path.join(root, location.workspaceId, relativePath), external.bytes);
+    await expect(accept("A stale assistant continuation.", true)).rejects.toThrow(/changed/);
+    const reopened = (await readVaultCollaboration(location))!;
+    expect(reopened.epoch).toBe(displaced.epoch + 1);
+    const recovered = new Y.Doc();
+    try {
+      Y.applyUpdate(recovered, Buffer.from(reopened.update, "base64"));
+      expect(documentText(recovered, "body").toString()).toBe(external.document.content.body);
+    } finally { recovered.destroy(); }
+    expect((await listVaultRecovery({ ...location, path: relativePath })).entries)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ kind: "revision", hash: displaced.revision })]));
+    await expect(accept("A retried stale continuation.", true)).rejects.toThrow(/changed/);
+    expect(await readVaultCollaboration(location)).toEqual(reopened);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
