@@ -241,9 +241,10 @@ mv -Tf "$root/.current-$$" "$root/current"
 switched=1
 sudo -n systemctl restart texttext.service
 
+public_origin="$(sudo -n /usr/bin/node --env-file=/etc/texttext/runtime.env -p 'new URL(process.env.AUTH_URL || process.env.TEXTTEXT_PRODUCT_ORIGIN || "https://texttext.app").origin')"
 healthy=0
 for attempt in $(seq 1 30); do
-  if /usr/bin/node --input-type=module - "$expected" <<'CHECK'
+  if /usr/bin/node --input-type=module - "$expected" "$public_origin" <<'CHECK'
 const origin = "http://127.0.0.1:3400";
 try {
   const build = await fetch(`${origin}/api/app/build`, { signal: AbortSignal.timeout(3000), headers: { "cache-control": "no-cache" } });
@@ -254,12 +255,13 @@ try {
   if (signin.status !== 200) process.exit(1);
   // Standalone Next can expose its internal listener in request.url. The
   // native app enters through /start, so verify its public redirect too.
+  const publicOrigin = new URL(process.argv[3]);
   const start = await fetch(`${origin}/start?to=home`, {
     signal: AbortSignal.timeout(5000), redirect: "manual",
-    headers: { host: "texttext.app", "x-forwarded-proto": "https" },
+    headers: { host: publicOrigin.host, "x-forwarded-proto": publicOrigin.protocol.slice(0, -1) },
   });
-  const destination = new URL(start.headers.get("location") || "/", "https://texttext.app");
-  if (start.status !== 307 || destination.origin !== "https://texttext.app" || destination.pathname !== "/signin") process.exit(1);
+  const destination = new URL(start.headers.get("location") || "/", publicOrigin);
+  if (start.status !== 307 || destination.origin !== publicOrigin.origin || destination.pathname !== "/signin") process.exit(1);
 } catch { process.exit(1); }
 CHECK
   then healthy=1; break; fi
