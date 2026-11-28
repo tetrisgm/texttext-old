@@ -21,7 +21,7 @@ first meaningful capture with memory enabled, call `create_folder` with
 reply, repeat the lookup. A conflict needs the owner's attention. Never adopt
 a similar folder or infer a destination from the ID.
 
-For a local CLI, an older connector, or a project without a verified ID,
+For an offline CLI, an older connector, or a project without a verified ID,
 use an explicitly designated private folder or a previously verified mapping.
 If standing permission is unavailable, use a direct user request for that
 capture. With hosted account memory enabled and an ambiguous project, look up
@@ -99,7 +99,15 @@ outcome and leave it unresolved.
 
 ## Use the available TextText connection
 
-- Local Mac CLI. Resolve `texttext` on PATH or use
+- Signed-in Mac with account commands. Use `texttext commands` to discover the
+  current server contract, then run the same hosted lookups and guarded writes
+  through `texttext do <command> --args '<JSON>'`. For example, a verified
+  repository with numeric ID 12345 can be looked up with
+  `texttext do get_workspace --args '{"project_id":"github.com/id/12345"}'`.
+  Require the returned project scope and account preference. Follow the same
+  first-save and privacy checks as hosted MCP. A connection error does not
+  establish permission to file an automatic save elsewhere.
+- Local file CLI. Resolve `texttext` on PATH or use
   `/Applications/TextText.app/Contents/Helpers/texttext`. For inventory when identifying a project folder, use `"$TEXTTEXT_CMD" ls` with the resolved CLI path. Use
   `search "<project identifier> project memory" --json` and
   `read "<item id>" --json`. For a new decision, pass its title, a blank line, and its body as one literal
