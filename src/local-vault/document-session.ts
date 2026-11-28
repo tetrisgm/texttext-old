@@ -208,13 +208,17 @@ export class VaultDocumentSession {
         this.queued = false;
         if (!this.shared?.hasBaseline || this.shared.status === "stale-file") return;
         try {
-          const latest = await this.request<VaultFile>("read", { path: this.file.path });
-          if (!this.closed && this.attached && latest.hash !== this.file.hash) {
-            const refreshed = refreshBinaryOnlyFile(this.file, latest, this.identity.itemId, true);
+          const before = this.file;
+          const latest = await this.request<VaultFile>("read", { path: before.path });
+          if (this.closed || !this.attached) return;
+          // A concurrent checkpoint may have saved newer bytes during the read.
+          if (this.file !== before) { this.queued = true; continue; }
+          if (latest.hash !== before.hash) {
+            const refreshed = refreshBinaryOnlyFile(before, latest, this.identity.itemId, true);
             if (refreshed) this.replaceFile(refreshed);
             else {
               let joined = false;
-              try { joined = this.reconcileObservedFile(this.file, latest); }
+              try { joined = this.reconcileObservedFile(before, latest); }
               catch { /* Invalid or conflicting bytes retain the checkpoint recovery path. */ }
               if (!joined) this.shared.notifyExternalFileChange();
             }

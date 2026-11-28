@@ -1,0 +1,7 @@
+# Direct file replacement · 2026-11-28
+
+The local vault test writes a complete replacement TextPack through the filesystem after a Yjs save. The next old-epoch upload is rejected. Reopening advances the epoch once and reads the exact replacement. A repeated listing or read leaves the collaboration state unchanged. A new update in the replacement epoch survives reopen. The recovery read returns the displaced TextPack with the earlier accepted edit.
+
+The open native editor uses a different path for observed file content. Its existing three-way merge can retain nonconflicting edits in the same live document and routes an unresolved conflict to recovery. A delayed file read could previously be compared against a checkpoint saved while the read was in flight, letting the stale observation overwrite the newer file reference. The session now rereads after its file reference advances. The regression reproduced the stale-read race before the fix and passed afterward. Repeated delivery of an already observed hash invokes the merge only once.
+
+Run `node_modules/.bin/vitest run src/lib/vault/server-collaboration.test.ts src/local-vault/document-session.test.ts src/local-vault/collaboration-client.test.ts` on the Mac. These checks exercise the local vault store, Yjs and the session's watcher callback with a controlled file-read boundary. An installed native watcher with a live agent stream, rollback after a native process restart, and production permission revocation during an external save remain open.

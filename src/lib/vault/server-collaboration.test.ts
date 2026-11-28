@@ -14,7 +14,7 @@ import { authoringSourceFor } from "@/lib/presentation/authoring-source";
 import { normalizeItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
 import { documentText, documentTags } from "@/lib/collab/document";
 import { applyVaultCollaboration, type VaultCollaborationState } from "./collaboration";
-import { readVaultCollaboration, waitVaultCollaboration, listVaultTextpacks, pushVaultCollaboration, readVaultTextpack, writeVaultTextpack, writeVaultBinaryEntry, moveVaultTextpack, deleteVaultTextpack, restoreVaultTextpack, mutateVaultDocument, VaultBinaryEntryConflictError, VaultCollaborationEpochError, VaultCollaborationRecoveryError } from "./server-store";
+import { readVaultCollaboration, waitVaultCollaboration, listVaultTextpacks, pushVaultCollaboration, readVaultTextpack, listVaultRecovery, readVaultRecovery, writeVaultTextpack, writeVaultBinaryEntry, moveVaultTextpack, deleteVaultTextpack, restoreVaultTextpack, mutateVaultDocument, VaultBinaryEntryConflictError, VaultCollaborationEpochError, VaultCollaborationRecoveryError } from "./server-store";
 const hash = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 function pack(body: string, files?: Record<string, Uint8Array>) {
   const document = emptyDocumentSnapshot(); document.content.body = body;
@@ -439,6 +439,37 @@ describe("durable file collaboration", () => {
     const merged = (await readVaultCollaboration(location()))!;
     expect(body(merged)).toContain("agent");
     expect(body(merged)).toContain("human");
+  });
+
+  it("orders a raw TextPack replacement once and keeps the displaced shared text recoverable", async () => {
+    const initial = (await readVaultCollaboration(location()))!;
+    await push("stream-before-replacement", initial, edit(initial, " accepted stream"));
+    const displaced = (await readVaultCollaboration(location()))!;
+    const pending = edit(displaced, " old live session");
+
+    const replacement = pack("Direct replacement");
+    await fs.writeFile(path.join(root, workspaceId, relativePath), replacement);
+    await expect(push("outside-replaced-epoch", displaced, pending)).rejects.toBeInstanceOf(VaultCollaborationEpochError);
+    const imported = (await readVaultCollaboration(location()))!;
+    expect(imported.epoch).toBe(displaced.epoch + 1);
+    expect(body(imported)).toBe("Direct replacement");
+    await listVaultTextpacks(location());
+    expect(await readVaultCollaboration(location())).toEqual(imported);
+
+    await push("stream-after-replacement", imported, edit(imported, " subsequent stream"));
+    const reopened = (await readVaultCollaboration(location()))!;
+    expect(reopened.epoch).toBe(imported.epoch);
+    expect(reopened.seq).toBe(imported.seq + 1);
+    expect(body(reopened)).toBe("Direct replacement subsequent stream");
+    expect(await readVaultCollaboration(location())).toEqual(reopened);
+
+    const { entries } = await listVaultRecovery({ ...location(), path: relativePath });
+    const prior = entries.find(entry => entry.kind === "revision" && entry.hash === displaced.revision);
+    expect(prior).toBeDefined();
+    const recovered = await readVaultRecovery({ ...location(), id: prior!.id });
+    expect(JSON.parse(strFromU8(unzipSync(recovered.bytes)["Note.textbundle/document.json"])).content.body)
+      .toBe("Hello accepted stream");
+    expect(await readVaultCollaboration(location())).toEqual(reopened);
   });
 
   it("fences raw file changes and ordinary writes even after original bytes are restored", async () => {

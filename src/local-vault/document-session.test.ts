@@ -23,7 +23,33 @@ describe("external file observation during shared editing", () => {
       expect.objectContaining({ content: expect.objectContaining({ body: "Agent edit" }) }),
     );
     expect(session.file.hash).toBe("after");
+    Reflect.set(session, "queued", true);
+    await Reflect.get(session, "checkFile").call(session);
+    expect(reconcileExternalDocument).toHaveBeenCalledOnce();
     expect(notifyExternalFileChange).not.toHaveBeenCalled();
+  });
+  it("rereads instead of replaying an external observation after a later checkpoint", async () => {
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
+    const external = { ...before, hash: "external", markdown: before.markdown.replace("Original", "Direct edit") };
+    const checkpoint = { ...before, hash: "checkpoint", markdown: before.markdown.replace("Original", "Direct edit, then live edits") };
+    let resolveObservation!: (file: VaultFile) => void;
+    const observed = new Promise<VaultFile>(resolve => { resolveObservation = resolve; });
+    const request = vi.fn().mockReturnValueOnce(observed).mockResolvedValueOnce(checkpoint);
+    const reconcileExternalDocument = vi.fn(() => true);
+    Reflect.set(session, "shared", { hasBaseline: true, status: "ready", reconcileExternalDocument });
+    Reflect.set(session, "request", request);
+    Reflect.set(session, "attached", true);
+    Reflect.set(session, "queued", true);
+
+    const checking = Reflect.get(session, "checkFile").call(session);
+    expect(request).toHaveBeenCalledOnce();
+    session.replaceFile(checkpoint);
+    resolveObservation(external);
+    await checking;
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(reconcileExternalDocument).not.toHaveBeenCalled();
+    expect(session.file).toBe(checkpoint);
   });
   it("keeps the recovery path when the changed file cannot be joined", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
