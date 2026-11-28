@@ -1,310 +1,97 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getCurrentUser } from "@/lib/session";
-import { LandingHeader } from "@/components/LandingHeader";
-import { LandingFooter } from "@/components/LandingFooter";
 import { GitHubStarButton } from "@/components/GitHubStarButton";
-import {
-  DocumentEngineStyles,
-  DocumentRenderer,
-} from "@/components/document/DocumentRenderer";
-import { templateExample } from "./templates/shared";
+import { LandingFooter } from "@/components/LandingFooter";
+import { LandingHeader } from "@/components/LandingHeader";
+import { getCurrentUser } from "@/lib/session";
+import styles from "./landing.module.css";
 
-// The real sidebar, so the preview promises the workspace people actually
-// open rather than a different one invented for the picture.
-const workspacePlaces = [
-  { name: "Home", meta: "" },
-  { name: "Starred", meta: "" },
-  { name: "Blog", meta: "12" },
-  { name: "Notes", meta: "8" },
-  { name: "Bookmarks", meta: "5" },
-];
+const description = "A private project notebook for shared notes, decisions, and work with Claude Code and Codex CLI.";
 
-const productSteps = [
-  {
-    name: "Capture",
-    body: "Press C from Library. Type a thought, paste a link, or keep a useful AI answer. Press Enter and keep moving.",
-  },
-  {
-    name: "Find",
-    body: "Search one private workspace from TextText or a supported, authorized AI. The document stays the source of truth.",
-  },
-  {
-    name: "Change",
-    body: "Ask in plain language. TextText names the document and operation, keeps the change attributed, and guards conflicts.",
-  },
-];
+export const metadata: Metadata = {
+  description,
+  openGraph: { title: "TextText", description, siteName: "TextText", type: "website", url: "/" },
+  twitter: { card: "summary_large_image", title: "TextText", description },
+};
 
-const trustPoints = [
-  "Export your content as portable textpacks.",
-  "Private items fail closed.",
-  "Collaboration merges edits without replacing your local work.",
-];
-
-const previewFiles = [
-  { label: "Input", value: "Any text or link" },
-  { label: "Access", value: "Private workspace" },
-  { label: "Next", value: "Open or undo" },
-];
-
-const actionHref = "/start";
-function PrimaryAction({ signedIn }: { signedIn: boolean }) {
+function ProjectPreview() {
   return (
-    <a
-      className="texttext-landing-primary"
-      href={signedIn ? "/start?to=home" : actionHref}
-    >
-      {signedIn ? "Open your inbox" : "Get started"}
-    </a>
-  );
-}
-
-function ProductPreview() {
-  return (
-    <div className="texttext-landing-product" aria-label="TextText product preview">
-      <div className="texttext-landing-sidebar" aria-hidden="true">
-        <div className="texttext-landing-sidebar-dot" />
-        {workspacePlaces.map((folder) => (
-          <div
-            key={folder.name}
-            className={`texttext-landing-folder${
-              folder.name === "Home" ? " is-active" : ""
-            }`}
-          >
-            <span>{folder.name}</span>
-            {folder.meta ? <small>{folder.meta}</small> : null}
-          </div>
-        ))}
-      </div>
-      <article className="texttext-landing-document">
-        <div className="texttext-landing-editor-bar">
-          <span>Quick capture</span>
-          <span>Saved to Notes</span>
+    <figure className={styles.preview}>
+      <div className={styles.previewFrame}>
+        <div className={styles.previewBar}>
+          <strong>Fieldwork</strong>
+          <span>Project notebook</span>
         </div>
-        <p className="texttext-landing-document-eyebrow">Inbox</p>
-        <h2>Save a thought, link, or AI answer</h2>
-        <p>
-          Press Enter. Keep going. TextText can file it now or let you
-          organize it later.
-        </p>
-        <dl className="texttext-landing-file-list">
-          {previewFiles.map((file) => (
-            <div key={file.label}>
-              <dt>{file.label}</dt>
-              <dd>{file.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </article>
-    </div>
-  );
-}
-
-function SectionHeading({
-  kicker,
-  title,
-  body,
-}: {
-  kicker: string;
-  title: string;
-  body: string;
-}) {
-  return (
-    <div className="texttext-section-heading">
-      <p className="texttext-landing-kicker">{kicker}</p>
-      <h2>{title}</h2>
-      <p>{body}</p>
-    </div>
-  );
-}
-
-function TextLink({
-  href,
-  children,
-}: {
-  href: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Link className="texttext-text-link" href={href}>
-      {children}
-    </Link>
-  );
-}
-
-function TrustList() {
-  return (
-    <ul className="texttext-landing-proof-list">
-      {trustPoints.map((point) => (
-        <li key={point}>{point}</li>
-      ))}
-    </ul>
-  );
-}
-
-function FolderCards() {
-  return (
-    <div className="texttext-landing-folders">
-      {productSteps.map((folder) => (
-        <article key={folder.name} className="texttext-landing-folder-card">
-          <h3>{folder.name}</h3>
-          <p>{folder.body}</p>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function DocumentDemo({ slug }: { slug: string }) {
-  const example = templateExample(slug);
-  if (!example) return null;
-  return (
-    <div className="texttext-doc-demo" aria-hidden="true">
-      <DocumentEngineStyles />
-      <div className="texttext-doc-demo-inner">
-        {/* preview, because this is one. A document that is the page paints
-            its paper across the whole window with a fixed pseudo-element, and
-            without this flag that sheet covered the landing page above it: the
-            hero rendered, laid out and hit-tested correctly, and painted
-            nothing. Any document embedded inside another page needs it. */}
-        <DocumentRenderer
-          document={example.document}
-          template={example.template}
-          documentId={`landing-${slug}`}
-          preview
-        />
-      </div>
-    </div>
-  );
-}
-
-function LandingDownload() {
-  return (
-    <section id="mac" className="texttext-landing-download" aria-label="Download TextText">
-      <div className="texttext-landing-download-copy">
-        <p className="texttext-landing-kicker">The desktop app</p>
-        <h2>TextText on your Mac</h2>
-        <p>
-          Open the same workspace in a native window, capture from the menu bar,
-          or send text and links from the system Share menu. The standalone
-          edition also gives supported Claude and Codex agents a signed-in local
-          document connection.
-        </p>
-      </div>
-      <div className="texttext-landing-download-actions">
-        <Link className="texttext-landing-primary" href="/download">
-          Download for Mac
-        </Link>
-        <p className="texttext-landing-download-note">
-          Windows and Linux are on the way.
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function LandingSections() {
-  return (
-    <>
-      <section
-        className="texttext-landing-folder-section"
-        aria-label="How TextText works"
-      >
-        <SectionHeading
-          kicker="One fast loop"
-          title="Capture now. Find it from anywhere."
-          body="Save once, then keep working from TextText or a supported AI. Every channel reads and changes the same durable document."
-        />
-        <FolderCards />
-      </section>
-
-      <section className="texttext-chapter" aria-label="Familiar document looks">
-        <header className="texttext-chapter-head">
-          <p className="texttext-landing-kicker">Familiar looks</p>
-          <h2>Every item can take a familiar shape.</h2>
-          <p>
-            Start from a proven reading layout and change it later, without
-            moving your content into another tool.
-          </p>
-        </header>
-        <DocumentDemo slug="article" />
-        <p className="texttext-chapter-links">
-          <TextLink href="/templates">Browse the looks</TextLink>
-        </p>
-      </section>
-
-      <section className="texttext-landing-portability" aria-label="Portability">
-        <div className="texttext-landing-band-inner">
-          <div>
-            <p className="texttext-landing-kicker">One document model</p>
-            <h2>Save once. Use it everywhere.</h2>
+        <div className={styles.previewLayout}>
+          <div className={styles.previewNotes}>
+            <ul aria-label="Example notebook contents">
+              <li>Launch brief</li>
+              <li className={styles.selected}>Decisions</li>
+              <li>Open tasks</li>
+            </ul>
           </div>
-          <div className="texttext-landing-band-copy">
-            <p>
-              The app, in-app assistant, local agent connection, and hosted MCP
-              all address the same validated document. Access stays scoped,
-              mutations stay attributed, and your content can be exported as
-              portable textpacks.
-            </p>
-            <TrustList />
-            <TextLink href="/security">Read security</TextLink>
-          </div>
+          <article className={styles.decision}>
+            <p className={styles.decisionType}>Decision</p>
+            <h2>Keep raw field notes for 30 days</h2>
+            <p>Weekly reviews often need the original observations. Delete the raw notes after review and keep the approved summary.</p>
+            <dl className={styles.decisionDetails}>
+              <div><dt>Source</dt><dd>Research review, May 14</dd></div>
+              <div><dt>Follow-up</dt><dd>Sam to review the retention rule</dd></div>
+            </dl>
+            <p className={styles.attribution}>Captured by Claude Code with project memory on</p>
+          </article>
         </div>
-      </section>
-
-      <section className="texttext-landing-split" aria-label="Sharing and agents">
-        <article>
-          <p className="texttext-landing-kicker">Work together</p>
-          <h2>Share a document, not a new workflow</h2>
-          <p>
-            Live cursors show who is reading and where they are typing, and
-            every change stays attributed to the person who made it.
-          </p>
-        </article>
-        <article>
-          <p className="texttext-landing-kicker">Bring your AI</p>
-          <h2>Prove the connection in one note</h2>
-          <p>
-            The in-app assistant and supported Claude or Codex connections can
-            create a private note, read it back, and report where it was saved.
-            Local Mac agents use the signed-in TextText connection. Remote
-            agents use scoped hosted access. Their changes stay attributed.
-          </p>
-          <TextLink href="/docs/ai">Connect an AI</TextLink>
-        </article>
-      </section>
-
-      <LandingDownload />
-    </>
+      </div>
+      <figcaption>Example project notebook</figcaption>
+    </figure>
   );
 }
 
 export default async function Home() {
-  // The landing reflects the session: a signed-in writer gets straight back
-  // into their workspace instead of being asked to sign in again.
-  const user = await getCurrentUser();
+  const signedIn = Boolean(await getCurrentUser());
 
   return (
     <main className="texttext-landing">
-      <LandingHeader signedIn={Boolean(user)} />
+      <LandingHeader signedIn={signedIn} />
 
-      <section className="texttext-landing-hero">
-        <div className="texttext-landing-copy">
-          <h1>Save anything. Bring your AI.</h1>
-          <p>
-            Capture a thought, link, meeting note, or useful AI answer in one
-            motion. TextText keeps it as a durable document that you and any
-            compatible, authorized AI can find, change, and share.
-          </p>
-          <div className="texttext-landing-actions">
-            <PrimaryAction signedIn={Boolean(user)} />
-            <GitHubStarButton />
+      <section className={styles.hero}>
+        <div className={styles.intro}>
+          <h1>The project notebook for people and agents.</h1>
+          <p>Keep project notes, decisions, and open tasks together. Share a note with a teammate or let a connected agent pick up the work with the context behind it.</p>
+          <div className={styles.actions}>
+            <a className="texttext-landing-primary" href={signedIn ? "/start?to=home" : "/start"}>
+              {signedIn ? "Open your workspace" : "Start a workspace"}
+            </a>
+            <Link className={styles.secondary} href="/docs/ai">Connect an agent</Link>
           </div>
         </div>
-
-        <ProductPreview />
+        <ProjectPreview />
       </section>
 
-      <LandingSections />
+      <section className={styles.details} aria-label="Using TextText">
+        <article>
+          <h2>Pick up where the project left off.</h2>
+          <div>
+            <p>Turn on project memory and give Claude Code or Codex CLI the standing instruction in TextText. A connected agent can record an agreed decision with its reason and source. A fresh session can find it again and update the same note when the decision changes.</p>
+            <Link className={styles.textLink} href="/connect">Set up project memory</Link>
+          </div>
+        </article>
+        <article>
+          <h2>Work together in the note.</h2>
+          <div>
+            <p>Invite people to edit a note in real time. Authorized agents can read it and make targeted edits. You can keep a portable TextPack copy of your work.</p>
+            <Link className={styles.textLink} href="/security">See how access works</Link>
+          </div>
+        </article>
+      </section>
+
+      <section className={styles.desktop} aria-label="TextText desktop and source">
+        <div>
+          <h2>Take the notebook to your Mac.</h2>
+          <Link className={styles.textLink} href="/download">Download for Mac</Link>
+        </div>
+        <GitHubStarButton />
+      </section>
       <LandingFooter />
     </main>
   );

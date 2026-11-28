@@ -1,0 +1,5 @@
+# Project notebook landing
+
+Inspected the existing public homepage on November 28 at desktop and mobile widths. It led with quick capture. The revised homepage leads with a representative project decision, its rationale, source and follow-up. It points to the workspace, agent setup and project-memory opt-in, and describes Claude Code and Codex CLI. The shared navigation uses “Agent setup” and “Open workspace.”
+
+Rendered the revised page in Chromium against a local Next server. Inspected light and dark desktop and mobile pixels, plus 320 px and 768 px layouts. The main heading, decision and actions fit. Measured contrast for the hero body, decision attribution and primary action ranged from 9.46:1 to 16.83:1. The signed-out primary action opened sign-in. The setup guide and Connect both returned HTTP 200. With a local test identity, the hero and navigation both linked to the signed-in workspace entry. Sixteen landing contract and start-route checks, scoped lint and TypeScript passed. The local server was stopped.

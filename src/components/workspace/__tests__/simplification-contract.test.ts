@@ -121,16 +121,14 @@ describe("workspace simplification contract", () => {
     expect(landingSource).not.toContain("/@demo");
   });
 
-  it("positions TextText as the fast durable inbox for people and agents", () => {
-    expect(landingSource).toContain("Save anything. Bring your AI.");
-    expect(landingSource).toContain("compatible, authorized AI");
-    expect(landingSource).toContain("Capture now. Find it from anywhere.");
-    expect(landingSource).toContain("Quick capture");
-    expect(landingSource).toContain("Saved to Notes");
-    expect(landingSource).toContain('name: "Capture"');
-    expect(landingSource).toContain('name: "Find"');
-    expect(landingSource).toContain('name: "Change"');
+  it("introduces project notes and points people to working agent entry points", () => {
+    expect(landingSource).toContain("The project notebook for people and agents.");
+    expect(landingSource).toContain("Example project notebook");
+    expect(landingSource).toContain("Claude Code or Codex CLI");
+    expect(landingSource).toContain('href="/connect"');
+    expect(landingSource).toContain('href="/docs/ai"');
     expect(landingSource).not.toContain("Claude, ChatGPT, Codex");
+    expect(landingSource).not.toContain("Quick capture");
   });
 
   it("keeps tablet capture receipts clear of the assistant overlay", () => {

@@ -16,14 +16,14 @@ export function LandingHeader({
           Download
         </Link>
         <Link className="texttext-landing-nav-item" href="/docs/ai">
-          Connect AI
+          Agent setup
         </Link>
       </div>
       <div className="texttext-landing-nav-actions">
         {signedIn ? (
           <>
             <a className="texttext-landing-signin" href="/start?to=home">
-              Open your inbox
+              Open workspace
             </a>
             <SignOutButton className="texttext-landing-link" redirectTo="/" />
           </>
