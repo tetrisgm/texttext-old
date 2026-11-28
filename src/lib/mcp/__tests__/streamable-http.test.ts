@@ -302,7 +302,11 @@ describe("dispatch", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     }));
     const hello = await call("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "codex", version: "1" } });
-    expect((await hello.json()).result.protocolVersion).toBe(protocolVersion);
+    const negotiated = (await hello.json()).result;
+    expect(negotiated.protocolVersion).toBe(protocolVersion);
+    const discovery = await json(await handleMcpRequest(post({ method: "server/discover" })));
+    expect(negotiated.instructions).toEqual(discovery.result.instructions);
+    expect(negotiated.instructions).toContain("project.memory_enabled");
     const version = { "mcp-protocol-version": protocolVersion };
     const list = await call("tools/list", {}, version);
     const result = (await list.json()).result;

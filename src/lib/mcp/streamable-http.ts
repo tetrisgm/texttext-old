@@ -39,6 +39,15 @@ const JSON_HEADERS = {
   "Cache-Control": "no-store",
 };
 const INITIALIZE_VERSIONS = new Set(["2025-06-18", "2025-11-25"]);
+// Both client generations receive the same guidance even without a local plugin.
+const WORKSPACE_INSTRUCTIONS = [
+  "TextText is a shared notes workspace for people and agents.",
+  "On an identifiable project, use get_workspace with its verified immutable project_id (for GitHub, github.com/id/<numeric repository ID>).",
+  "When project.memory_enabled and project.private are true, recall decisions from the returned folder and save agreed decisions or durable task changes there without a reminder. Skip tentative ideas.",
+  "On first save, provision a missing folder with create_folder({project_id}). If the project is unclear, use the private project_inbox flow and ask the owner where the note belongs.",
+  "Search the exact folder before creating. Save the reason and available source, retain superseded decisions, and use project_memory:true on automatic writes.",
+  "Read before editing, guard updates with if_match_hash and use stable idempotency keys on creates. Ask before publishing, sharing, or moving anything to Trash.",
+].join(" ");
 const MAX_MCP_BODY_BYTES = 1_100_000;
 
 type JsonRpcId = string | number;
@@ -211,12 +220,7 @@ async function dispatch(
         {
           supportedVersions: [...MCP_SUPPORTED_VERSIONS],
           capabilities: { tools: {}, resources: {}, prompts: {} },
-          instructions:
-            "TextText is a publishing workspace of folders and Markdown items. " +
-            "Read before mutating, pass if_match_hash when changing an existing " +
-            "item, and pass a stable idempotency_key to create_item and " +
-            "append_to_item so retries are safe. Notes and bookmarks are always " +
-            "private. Ask before publishing, sharing, or moving anything to Trash.",
+          instructions: WORKSPACE_INSTRUCTIONS,
         },
         CACHE_CATALOG,
       );
@@ -394,7 +398,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
         return resultResponse(id, {
           protocolVersion: INITIALIZE_VERSIONS.has(String(params.protocolVersion)) ? params.protocolVersion : "2025-11-25",
           capabilities: { tools: {}, prompts: {}, resources: {} },
-          serverInfo: MCP_SERVER_INFO,
+          serverInfo: MCP_SERVER_INFO, instructions: WORKSPACE_INSTRUCTIONS,
         });
       }
       if (method === "ping") return resultResponse(id, {});
