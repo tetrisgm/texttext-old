@@ -2,6 +2,7 @@ import { validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { readDrainSignal } from "@/sync/engine/read-drain";
 import { VaultAgentPresenceAuthorizationError } from "@/lib/mcp/vault-agent-presence";
 import { startCloudTurnPresence } from "@/lib/ai/cloud-turn-presence.server";
+import { openLivePassage } from "@/lib/ai/live-passage.server";
 import { canonicalContextItem, canonicalContextIndex } from "@/lib/ai/canonical-context.server";
 // Workspace-owned cloud assistant. TextText never spends a shared provider key:
 // the owner explicitly connects a provider and chooses a model.
@@ -23,6 +24,7 @@ import {
 import { generateText, stepCountIs, streamText } from "ai";
 import type { ModelMessage, UserContent } from "ai";
 import { getCurrentUser } from "@/lib/session";
+import { requestPublicOrigin } from "@/lib/request-origin";
 import { ASSISTANT_SYSTEM_PROMPT } from "@/lib/ai/system-prompt";
 import {
   getBlogEditRecord,
@@ -362,6 +364,7 @@ function assistantStreamResponse(
     onSuccess,
     onCancel,
     onFinish,
+    applyPassage,
   }: {
     provider: string;
     model: string;
@@ -378,6 +381,7 @@ function assistantStreamResponse(
     onSuccess: () => Promise<void>;
     onCancel: () => void;
     onFinish: () => Promise<void>;
+    applyPassage?: Awaited<ReturnType<typeof openLivePassage>>;
   },
 ): Response {
   const encoder = new TextEncoder();
@@ -407,8 +411,8 @@ function assistantStreamResponse(
           const part = rawPart as Record<string, unknown>;
           const type = typeof part.type === "string" ? part.type : "";
           if (type === "text-delta" && typeof part.text === "string") {
-            text += part.text;
-            emit({ type: "text", text: part.text });
+            const accepted = applyPassage ? await applyPassage(part.text) : part.text;
+            if (accepted) { text += accepted; emit({ type: "text", text: accepted }); }
           } else if (
             type === "start-step" ||
             type === "finish-step" ||
@@ -461,9 +465,14 @@ function assistantStreamResponse(
             });
           } else if (type === "finish") {
             if (failed) continue;
+            if (applyPassage) {
+              const accepted = await applyPassage("", true);
+              if (accepted) { text += accepted; emit({ type: "text", text: accepted }); }
+              if (!text) throw new Error("The assistant returned no replacement.");
+            }
             completed = true;
             await onSuccess();
-            const cut = truncationNotice(steps);
+            const cut = applyPassage ? "" : truncationNotice(steps);
             if (cut) {
               text += cut;
               emit({ type: "text", text: cut });
@@ -504,7 +513,9 @@ function assistantStreamResponse(
         }
       } catch (error) {
         failed = true;
-        if (!signal.aborted || signal.reason?.name === "TimeoutError") {
+        if (!signal.aborted && applyPassage) {
+          emit({ type: "error", message: "The passage edit could not finish. Review the saved passage before trying again.", partialText: text || undefined });
+        } else if (!signal.aborted || signal.reason?.name === "TimeoutError") {
           const failure = classifyAiFailure(signal.aborted ? signal.reason : error, requestId);
           await onFailure(failure);
           emit({
@@ -855,6 +866,7 @@ export async function POST(request: Request) {
     model?: unknown;
     stream?: unknown;
     workspaceHandle?: unknown;
+    editSelectedPassage?: unknown;
   }>(request, MAX_REQUEST_BODY_BYTES);
   if ("error" in decoded && decoded.error === "too_large") {
     return Response.json(
@@ -877,6 +889,15 @@ export async function POST(request: Request) {
     );
   }
   const suppliedView = viewContext(body.context);
+  const editSelectedPassage = body.editSelectedPassage === true;
+  if (editSelectedPassage && request.headers.get("origin") !== requestPublicOrigin(request)) {
+    return Response.json({ error: "A same-origin request is required." }, { status: 403, headers: NO_STORE_HEADERS });
+  }
+  if (editSelectedPassage && (body.stream !== true || suppliedView.mode !== "suggestion" || suppliedView.includeItem !== false ||
+      suppliedView.agentScope !== undefined || suppliedView.attachments !== undefined ||
+      suppliedView.selectionEnvelope?.field !== "body" || typeof suppliedView.selectionEnvelope.text !== "string" || !suppliedView.selectionEnvelope.text.trim())) {
+    return Response.json({ error: "Select a passage in the document body before starting an edit." }, { status: 400, headers: NO_STORE_HEADERS });
+  }
   const folderTask = suppliedView.agentScope === "folder";
   if (folderTask && (!validFolderAgentPath(suppliedView.folderPath) || suppliedView.postId !== undefined || suppliedView.selectionEnvelope !== undefined || suppliedView.attachments !== undefined || !["read_only", "workspace_review"].includes(String(suppliedView.mode)))) {
     return Response.json({ error: "Choose a valid folder for this task." }, { status: 400, headers: NO_STORE_HEADERS });
@@ -991,7 +1012,7 @@ export async function POST(request: Request) {
   const connections = workspaceRecord
     ? await enabledMcpConnections(workspaceRecord.id)
     : [];
-  const requestedConnections = ["read_only", "workspace_review"].includes(String(requestView.mode)) ? [] : explicitlyRequestedOutboundConnections(
+  const requestedConnections = editSelectedPassage || ["read_only", "workspace_review"].includes(String(requestView.mode)) ? [] : explicitlyRequestedOutboundConnections(
     lastUserText(messages),
     connections,
   );
@@ -1070,9 +1091,15 @@ export async function POST(request: Request) {
   };
   const streamCancellation = new AbortController();
   const generationSignal = AbortSignal.any([request.signal, streamCancellation.signal, readDrainSignal(), AbortSignal.timeout(55_000)]);
+  let applyPassage: Awaited<ReturnType<typeof openLivePassage>> | undefined;
+  if (editSelectedPassage && userId && selectionEnvelope) {
+    try { applyPassage = await openLivePassage({ handle: workspace.handle, userId, selection: selectionEnvelope, signal: generationSignal }); }
+    catch { return Response.json({ error: "The passage changed. Select it again." }, { status: 409, headers: NO_STORE_HEADERS }); }
+  } else if (editSelectedPassage) return Response.json({ error: "This passage is unavailable." }, { status: 403, headers: NO_STORE_HEADERS });
   let presence: Awaited<ReturnType<typeof startCloudTurnPresence>>;
   try {
     presence = await startCloudTurnPresence({ ...actor, itemId: requestView.postId,
+      editing: editSelectedPassage,
       signal: generationSignal, onAuthorizationLost: () => streamCancellation.abort(),
     });
   } catch (error) {
@@ -1083,7 +1110,9 @@ export async function POST(request: Request) {
     model,
     abortSignal: generationSignal,
     maxRetries: 0,
-    system:
+    system: editSelectedPassage
+      ? "Edit only the selected passage according to the user's instruction. Return only the exact replacement text, without an explanation, preface, or wrapping code fence. Your streamed text is saved in the document.\n\n" + fencedUntrusted("UNTRUSTED_SELECTION", selectionEnvelope!.text)
+      :
       buildSystem(body.context, relatedContext.items, recentContext.note) +
       (folderAgentPath !== undefined ? `\n\nThis task is restricted to folder ${JSON.stringify(folderAgentPath)} and its descendants. Always supply that folder or a descendant as folder_path when creating items. Changes require owner approval. Do not request tools outside this folder.` : "") +
       (contextResolutions.some((entry) => entry.status === "unavailable")
@@ -1134,6 +1163,7 @@ export async function POST(request: Request) {
       onSuccess: () => recordWorkspaceAiResult(config, null, selectedModel),
       onCancel: () => { streamCancellation.abort(); void presence?.close(); },
       onFinish: async () => { await presence?.close(); },
+      applyPassage,
     });
     } catch (error) {
       await presence?.close();

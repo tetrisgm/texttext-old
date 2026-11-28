@@ -8502,8 +8502,9 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   detachAssetId?: string;
   presentation?: { definition?: unknown; authoringSource?: unknown; source?: { itemId: string; revision: string; templateId: string; templateVersion?: number } };
   beforeTemplateRead?: (itemId: string, relativePath: string) => Promise<void>;
-  actorUserId: string; actorType: "human" | "external_agent";
+  actorUserId: string; actorType: "human" | "external_agent" | "ai";
   beforeCommit?: (relativePath: string) => Promise<void>;
+  signal?: AbortSignal;
 }) {
   if (!db) throw new Error(NO_DATABASE);
   return mutateDirectoryDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });

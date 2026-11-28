@@ -26,6 +26,8 @@ vi.mock("@/sync/engine/read-drain", () => ({ readDrainSignal: () => serverDrain.
 
 const turnPresence = vi.hoisted(() => ({ start: vi.fn(), close: vi.fn() }));
 vi.mock("@/lib/ai/cloud-turn-presence.server", () => ({ startCloudTurnPresence: turnPresence.start }));
+const livePassage = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/lib/ai/live-passage.server", () => ({ openLivePassage: livePassage.open }));
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
   streamText: vi.fn(),
@@ -139,8 +141,9 @@ function post(bodyObj: unknown) {
           ...(bodyObj as Record<string, unknown>),
         }
       : bodyObj;
-  return new Request("http://x/api/ai", {
+  return new Request("http://localhost/api/ai", {
     method: "POST",
+    headers: { Origin: "http://localhost" },
     body: JSON.stringify(body),
   });
 }
@@ -600,6 +603,44 @@ describe("/api/ai cloud assistant route", () => {
     );
     expect(mocks.generateText).not.toHaveBeenCalled();
     expect(turnPresence.close).toHaveBeenCalledOnce();
+  });
+
+  it("streams only accepted passage text and stops before a late scripted model delta", async () => {
+    const source = { id: "note-1", revision: "a".repeat(64), title: "Draft", body: "Keep the rest. Edit this.", excerpt: "" };
+    const text = "Edit this.";
+    const start = source.body.indexOf(text);
+    const selectionEnvelope = await createSelectionEnvelope(source.id, source, { field: "body", start, end: source.body.length, text });
+    mocks.canonicalItemFixture.mockResolvedValue(source);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const writer = vi.fn(async (value: string) => value === "accepted delta" ? "saved delta" : value);
+    livePassage.open.mockResolvedValue(writer);
+    mocks.streamText.mockReturnValue({ fullStream: (async function* () {
+      yield { type: "text-delta", text: "accepted delta" };
+      await waiting;
+      yield { type: "text-delta", text: "late delta" };
+      yield { type: "finish" };
+    })() });
+    const payload = { ...turn, stream: true, editSelectedPassage: true,
+      context: { postId: source.id, selectionEnvelope, mode: "suggestion", includeItem: false } };
+    const foreign = post(payload);
+    foreign.headers.set("origin", "https://another-origin.invalid");
+    expect((await POST(foreign)).status).toBe(403);
+    expect(mocks.streamText).not.toHaveBeenCalled();
+    const response = await POST(post(payload));
+    expect(response.status).toBe(200);
+    expect(turnPresence.start).toHaveBeenCalledWith(expect.objectContaining({ itemId: source.id, editing: true }));
+    expect(mocks.streamText.mock.calls.at(-1)![0].tools).toEqual({});
+    const reader = response.body!.getReader();
+    try {
+      const decoder = new TextDecoder();
+      expect(decoder.decode((await reader.read()).value)).toContain('"type":"start"');
+      expect(decoder.decode((await reader.read()).value)).toContain('"text":"saved delta"');
+      await reader.cancel();
+      expect(mocks.streamText.mock.calls.at(-1)![0].abortSignal.aborted).toBe(true);
+    } finally { release(); reader.releaseLock(); }
+    await vi.waitFor(() => expect(turnPresence.close).toHaveBeenCalled());
+    expect(writer.mock.calls).toEqual([["accepted delta"]]);
   });
 
   it("does not turn a failed stream into an empty successful completion", async () => {

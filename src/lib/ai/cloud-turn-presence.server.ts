@@ -6,6 +6,7 @@ import { resolveWorkspaceAccess } from "@/lib/permissions";
 export async function startCloudTurnPresence(input: {
   sub: string; userId: string | null; handle: string; itemId: unknown;
   signal: AbortSignal; onAuthorizationLost: () => void;
+  editing?: boolean;
 }) {
   if (typeof input.itemId !== "string" || !input.itemId) return null;
   const root = process.env.TEXTTEXT_VAULT_ROOT;
@@ -22,6 +23,6 @@ export async function startCloudTurnPresence(input: {
   };
   return startVaultAgentPresence({ ...location, actorUserId: input.userId,
     connectionName: "TextText assistant", connectionId: `cloud-assistant:${input.userId}`,
-    role: "viewer", signal: input.signal, onAuthorizationLost: input.onAuthorizationLost, authorize,
+    role: input.editing ? "editor" : "viewer", signal: input.signal, onAuthorizationLost: input.onAuthorizationLost, authorize,
   });
 }

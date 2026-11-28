@@ -12,6 +12,7 @@ import { useEscapeLayer } from "./LocalKeyboard";
 import { agentTaskMatches, readAgentTask, resumeAgentTask, updateAgentTask,
   type AgentTask, type AgentTaskFence } from "./agent-task";
 import { connectedAccountLabel } from "./agent-account";
+import type { WorkspaceItemTextSelection } from "@/lib/ai/workspace-item-draft";
 
 type AgentState = "disconnected" | "connecting" | "signed-out" | "ready" | "working" | "failed";
 type Status = { state: AgentState; message?: string; accountEmail?: string; diagnosticId?: string;
@@ -19,9 +20,9 @@ type Status = { state: AgentState; message?: string; accountEmail?: string; diag
 type Message = { id: number; role: "user" | "assistant"; text: string };
 type AgentEvent = Partial<Status> & { proposals?: AssistantWriteProposal[]; type: string; taskId?: string; text?: string; tool?: string; path?: string };
 export type NativeAssistantRequest =
-  | { type: "agent"; requestId: number; root: string; target: string; scope?: "item" | "folder"; suggestedPrompt?: string; imageAssetId?: string }
+  | { type: "agent"; requestId: number; root: string; target: string; scope?: "item" | "folder"; suggestedPrompt?: string; imageAssetId?: string; passage?: WorkspaceItemTextSelection }
   | { type: "customize"; requestId: number; taskId: string; root: string; path: string };
-type ActiveTurnFence = { type: "agent" | "customize"; taskId: string; root: string; target: string; scope?: "item" | "folder" };
+type ActiveTurnFence = { type: "agent" | "customize"; taskId: string; root: string; target: string; scope?: "item" | "folder"; passage?: boolean };
 const MAX_MESSAGES = 50, MAX_TEXT = 24_000, MAX_TOTAL = 120_000;
 function bounded(messages: Message[]): Message[] {
   const kept = messages.slice(-MAX_MESSAGES).map((message) => ({ ...message, text: message.text.slice(0, MAX_TEXT) }));
@@ -35,6 +36,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
 }) {
   const taskScope = request?.type === "agent" && request.scope === "folder" ? "folder" : "item";
   const taskTarget = taskScope === "folder" ? folder : path;
+  const passage = webAssistant && request?.type === "agent" && request.root === root && request.target === path ? request.passage : undefined;
   useEffect(() => {
     if (webAssistant) void vaultRequest("agentRetarget", { path: path ?? "" }).catch(() => {});
   }, [webAssistant, root, path]);
@@ -60,7 +62,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const queuedRetarget = useRef(false);
   const handledRequestId = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
-  useEscapeLayer(open, "Add agent", onClose);
+  useEscapeLayer(open, "Add agent", () => close());
   const storageKey = `texttext:design-preview:${root}`;
   const [proposal, setProposal] = useState<TemplateProposal | null>(() => {
     try { const text = localStorage.getItem(storageKey); if (!text || text.length > 2_100_000) return null;
@@ -288,7 +290,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
     const taskFence = currentTask && currentTask.root === root && currentTask.target === taskTarget && (currentTask.scope ?? "item") === taskScope ? currentTask : null;
     if (!customizing && !taskFence) { setNotice(taskScope === "folder" ? "Add the agent from the current folder before starting a task." : "Add the agent from the open item before starting a task."); return; }
     const turnFence: ActiveTurnFence | null = taskFence
-      ? { type: "agent", taskId: taskFence.taskId, root: taskFence.root, target: taskFence.target, scope: taskFence.scope }
+      ? { type: "agent", taskId: taskFence.taskId, root: taskFence.root, target: taskFence.target, scope: taskFence.scope, passage: Boolean(passage) }
       : customizing && customizationTaskId
         ? { type: "customize", taskId: customizationTaskId, root, target: customizing }
         : null;
@@ -297,7 +299,9 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
     try {
       if (taskFence) changeTask(taskFence, { prompt: text, phase: "submitted" });
       activeTaskFence.current = turnFence; setActiveTurn(turnFence);
-      if (!await beforeSend()) {
+      const saved = await beforeSend();
+      if (activeTaskFence.current !== turnFence) return;
+      if (!saved) {
         if (taskFence) changeTask(taskFence, { phase: "draft" });
         activeTaskFence.current = null; setActiveTurn(null);
         setNotice("Save or resolve the current item before asking the assistant to edit it."); return;
@@ -308,7 +312,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
         ? await galleryAgentImage(await vaultRequest<VaultFile>("read", { path: selectedPath }), imageAssetId)
         : undefined;
       // File reads and image decoding may outlive a close or target change.
-      if (activeTaskFence.current?.taskId !== turnFence.taskId ||
+      if (activeTaskFence.current !== turnFence ||
           taskFence && !agentTaskMatches(taskRef.current, taskFence)) return;
       replyId.current = null;
       setMessages((previous) => bounded([...previous, { id: ++sequence.current, role: "user", text }]));
@@ -318,16 +322,18 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       if (selectedPath && !webAssistant) void presence.current?.start(selectedPath, turnFence.taskId);
       await vaultRequest("agentSend", { prompt: text + refinement,
         ...(taskFence ? agentTaskTargetArguments(taskFence) : { scope: "item", path: selectedPath }), customizing: !!customizing,
+        ...(passage && selectedPath === path && !customizing ? { passage } : {}),
         ...(imageAssetId ? { imageAssetId } : {}), ...(image ? { imageUrl: image.dataUrl } : {}),
         taskId: turnFence.taskId });
     } catch (error) {
+      if (activeTaskFence.current !== turnFence) return;
       presence.current?.stop();
       if (taskFence && agentTaskMatches(taskRef.current, taskFence)) changeTask(taskFence, { prompt: text, phase: "draft" });
       if (activeTaskFence.current?.taskId === turnFence.taskId) activeTaskFence.current = null;
       setActiveTurn(null);
       setPrompt(text); setNotice(error instanceof Error ? error.message : "The request could not start."); setStatus((current) => ({ ...current, state: "failed" }));
     }
-    finally { setSubmitting(false); }
+    finally { if (!activeTaskFence.current || activeTaskFence.current === turnFence) setSubmitting(false); }
   };
   const disconnect = async () => {
     if (submitting || status.state !== "ready") return;
@@ -347,7 +353,20 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   };
   const cancel = async () => {
     const fence = activeTaskFence.current;
+    if (fence?.passage) {
+      // Stop also fences the save/read before the web request has started.
+      activeTaskFence.current = null; setActiveTurn(null);
+      if (agentTaskMatches(taskRef.current, fence)) {
+        changeTask(fence, { phase: "draft" }); setPrompt(taskRef.current?.prompt ?? "");
+      }
+      setSubmitting(false); setStatus(current => ({ ...current, state: "ready" }));
+      setNotice("Stopped. Saved changes are kept."); setAction(""); replyId.current = null;
+    }
     await vaultRequest("agentCancel", { scope: fence?.scope ?? "item", ...(fence ? { taskId: fence.taskId } : { customizing: true }) });
+  };
+  const close = () => {
+    if (activeTaskFence.current?.passage) void cancel().catch(() => {});
+    onClose();
   };
   if (!open) return null;
   const working = submitting || status.state === "working";
@@ -360,10 +379,10 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const proposalTarget = itemTask?.scope === "folder" ? itemTask.target : path;
   const heading = customizing ? "Customize" : "Add agent";
   return <><aside className={`vault-assistant${proposal ? " has-design-preview" : ""}`} aria-label={heading}>
-    <header><h2>{heading}</h2><button aria-label="Close assistant" onClick={onClose}>Close</button></header>
+    <header><h2>{heading}</h2><button aria-label="Close assistant" onClick={close}>Close</button></header>
     {itemTask && <div className="vault-assistant-setup" role="group" aria-label="Agent task target">
       <strong>{itemTask.scope === "folder" ? itemTask.target || "Workspace" : agentTaskTitle(itemTask.target, targetTitle)}</strong>
-      <p>{itemTask.scope === "folder" ? webAssistant ? "This folder · Changes need approval" : "This folder · Create, read and edit" : webAssistant ? "Workspace · Changes need approval" : "This item · Read and edit"}</p>
+      <p>{passage ? "Selected passage" : itemTask.scope === "folder" ? webAssistant ? "This folder · Changes need approval" : "This folder · Create, read and edit" : webAssistant ? "Workspace · Changes need approval" : "This item · Read and edit"}</p>
       <small>{itemTask.target}</small>
     </div>}
     {accountLabel && !webAssistant && <div className="vault-assistant-account" role="group" aria-label="Codex account">
@@ -384,7 +403,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
     </div>
     {webAssistant && proposalTarget !== undefined && <AssistantWriteProposals key={`${root}:${itemTask?.scope ?? "item"}:${proposalTarget}`} root={root} path={proposalTarget} proposals={writeProposals.path === proposalTarget ? writeProposals.items : []} beforeApprove={beforeSend} />}
     {(itemTask || customizing) && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
-      <p className="vault-assistant-context">{customizing ? `Customize ${customizing}` : itemTask?.scope === "folder" ? webAssistant ? "This folder · Changes need approval" : "This folder · Create, read and edit" : webAssistant ? "Workspace · Changes need approval" : "This item · Read and edit"}</p>
+      <p className="vault-assistant-context">{passage ? "Only the selected passage will be edited. Changes save as the assistant writes." : customizing ? `Customize ${customizing}` : itemTask?.scope === "folder" ? webAssistant ? "This folder · Changes need approval" : "This folder · Create, read and edit" : webAssistant ? "Workspace · Changes need approval" : "This item · Read and edit"}</p>
       <label><span>{customizing ? "Design request" : "Task"}</span><textarea ref={composer} aria-label="Message assistant" value={prompt} maxLength={12000} rows={4}
         placeholder={customizing ? "Describe how this item should look" : "What should the agent do?"}
         onChange={(event) => {
@@ -395,8 +414,11 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
             if (current.phase === "submitted") setNotice("");
           }
         }} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void send(); } }} /></label>
-      {working ? <button type="button" onClick={() => void cancel().catch((error: Error) => setNotice(error.message))}>Stop</button>
-        : <button type="submit" disabled={status.state !== "ready" || !prompt.trim()}>{customizing ? "Send" : itemTask?.phase === "submitted" ? "Send again" : messages.length ? "Send" : "Start task"}</button>}
+      {working ? <button key="stop" type="button" onClick={event => {
+        event.preventDefault();
+        void cancel().catch((error: Error) => setNotice(error.message));
+      }}>Stop</button>
+        : <button key="send" type="submit" disabled={status.state !== "ready" || !prompt.trim()}>{passage ? "Edit passage" : customizing ? "Send" : itemTask?.phase === "submitted" ? "Send again" : messages.length ? "Send" : "Start task"}</button>}
     </form>}
   </aside>
     {proposal && <TemplatePreview key={proposal.templateJSON + proposal.hash} proposal={proposal} working={working} beforeKeep={beforeSend}

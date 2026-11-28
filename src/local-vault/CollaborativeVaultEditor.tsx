@@ -31,9 +31,11 @@ import type { NativeSharedSession } from "./shared-open";
 import { acquireVaultDocument, type VaultDocumentHandle } from "./document-session";
 import { applyStoryDetails, type StoryDetails } from "./story-details";
 import { closeFileMutationOwner, guardFileMutationInput } from "./file-mutation-handoff";
+import { readOpenWorkspaceItemDraft, type WorkspaceItemTextSelection } from "@/lib/ai/workspace-item-draft";
 
 export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-capability").LocalHandoffCapability; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
 export type VaultEditorProps = {
+  onEditPassage?: (selection: WorkspaceItemTextSelection) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
   onOpenReference?: (id: string) => void;
   referenceChoices?: readonly import("@/lib/presentation/workspace-reference-choices").WorkspaceReferenceChoice[];
@@ -55,7 +57,7 @@ function avatarTextColor(color: string): string {
 }
 
 /** The relay owns shared writes; this component never snapshot-autosaves them. */
-export function CollaborativeVaultEditor({ documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
+export function CollaborativeVaultEditor({ onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
   const file = useRef(initial);
   const acquiredRef = useRef(onSessionAcquired); acquiredRef.current = onSessionAcquired;
   const surfaceRef = useRef<HTMLElement | null>(null);
@@ -99,6 +101,7 @@ export function CollaborativeVaultEditor({ documentReferences, onOpenReference, 
   }, [initial.path, initial.markdown, config.itemId]);
   const [status, setStatus] = useState<FileCollaborationStatus>("reconnecting");
   const [detail, setDetail] = useState("");
+  const [passageNotice, setPassageNotice] = useState("");
   const [canEdit, setCanEdit] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [reading, setReading] = useState(() => !startEditing && Boolean(articleSource(snapshot) ||
@@ -487,6 +490,7 @@ export function CollaborativeVaultEditor({ documentReferences, onOpenReference, 
   const blocked = status === "recovery" || status === "error";
   const ready = !!client?.hasBaseline;
   const editable = ready && canEdit && !permissionReadOnly && !blocked && !busy;
+  const draftId = `${config.namespace}:${config.workspaceId}:${config.itemId}`;
   const readOnly = ready && !canEdit && !detail && status !== "offline" && !blocked;
   const display = useMemo(() => resolveAssets(snapshot), [snapshot, resolveAssets]);
   const experience = templateExperience(template);
@@ -510,13 +514,24 @@ export function CollaborativeVaultEditor({ documentReferences, onOpenReference, 
       {blocked ? <><button onClick={downloadRecovery}>Download recovery</button><button disabled={busy || client?.hasUnreadableJournal} onClick={() => void keepCopy()}>Save a recovery copy</button>{!client?.hasPendingChanges && <button onClick={() => void reset()}>Reopen file</button>}</> : status === "offline" && !waitingForExternalSync && <button onClick={() => void clientRef.current?.retry()}>Retry</button>}
     </div>}
     {ready && <>
+      {onEditPassage && editable && !reading && !inactiveHandoff && status === "ready" && <div>
+        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+          const draft = readOpenWorkspaceItemDraft(draftId);
+          const selection = draft?.selection ?? draft?.writingSelection;
+          if (selection?.field !== "body" || !selection.text.trim()) {
+            setPassageNotice("Select text in the document body first."); return;
+          }
+          setPassageNotice(""); onEditPassage(selection);
+        }}>Edit selection with assistant</button>
+        {passageNotice && <span role="status">{passageNotice}</span>}
+      </div>}
       {editable && !inactiveHandoff && <ArticleCapture document={snapshot} readCurrent={() => latestSnapshot.current} update={updateArticle} beforeCapture={flush} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />}
       {articleSource(snapshot) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => setReading(true)}>Read</button>{editable && <button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button>}</div>}
       {!editable || reading ? (articleSource(snapshot) ? <ArticleReader document={display} template={template} update={editable ? updateArticle : undefined} /> : experience === "note" ? <VaultNoteDisplay document={display} sourceBody={snapshot.content.body} template={template} itemId={config.itemId} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onEdit={editable ? () => setReading(false) : undefined} onToggleTask={editable ? (index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } }) : undefined} /> : experience === "article" ? <VaultStoryDisplay document={display} template={template} onEdit={editable ? () => setReading(false) : undefined} /> : <DocumentRenderer document={display} template={template} />) :
         <HostedVaultEditor surfaceResetKey={generation > 0 ? `${config.itemId}:${generation}` : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} key={`${config.itemId}:${generation}`} transport="local" localDocument={bound?.doc ?? client.doc} localPresence={awareness ? { awareness, peers: presencePeers } : undefined} registerLocalRebind={registerRebind} resolveDocumentAssets={resolveAssets}
           focusNewNote={focusNewNote} focusNewNoteTitle={focusNewNoteTitle} focusNewNoteOrigin={focusNewNoteOrigin} focusNewNoteSelection={focusNewNoteSelection} onNewNoteFocusHandled={onNewNoteFocusHandled}
           onPasteImages={pasteImages} blog={localBlog} post={asPost(snapshot, config.itemId)} template={template} availableTemplates={[template, ...BUILTIN_TEMPLATES.filter(value => value.id !== template.id)]}
-          collab={{ postId: `${config.namespace}:${config.workspaceId}:${config.itemId}`, userName: "You", color: "#3970c5", canEdit: true }} onDone={async () => { if (await flush() && (experience === "note" || experience === "article")) setReading(true); }}
+          collab={{ postId: draftId, userName: "You", color: "#3970c5", canEdit: true }} onDone={async () => { if (await flush() && (experience === "note" || experience === "article")) setReading(true); }}
           renderTemplateLibrary={props => <WorkspaceTypeLibrary currentTemplate={template} onClose={props.onClose} onApply={(nextTemplate, sourceJSON) => {
             const mutationView = viewKeyRef.current;
             props.onClose(); setBusy(true);

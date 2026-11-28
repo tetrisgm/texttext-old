@@ -36,6 +36,7 @@ try {
   const failures = [], unexpected = [];
   let signedOut = false, assistantEnabled = false;
   const assistantRequests = [], decisions = [];
+  let releasePassage;
   const proposals = new Map();
   let proposalSequence=0, writesApplied=0, dropApprovalResponse=true;
   page.on("pageerror", (error) => failures.push(error.message));
@@ -44,7 +45,15 @@ try {
     if (url.origin !== "https://vault.test") { unexpected.push(request.url()); await route.abort(); return; }
     if (url.pathname === "/api/ai") {
       if (request.method() === "GET") await route.fulfill({json:{enabled:assistantEnabled,provider:"Test provider"}});
-      else { const payload=request.postDataJSON(); assistantRequests.push(payload); assert.equal(payload.context.mode,"workspace_review"); assert.equal(payload.context.postId,id);
+      else { const payload=request.postDataJSON(); assistantRequests.push(payload); assert.equal(payload.context.postId,id);
+        if (payload.editSelectedPassage) {
+          assert.equal(payload.context.mode, "suggestion");
+          assert.equal(payload.context.includeItem, false);
+          await new Promise(resolve => { releasePassage = resolve; });
+          await route.fulfill({ contentType: "application/x-ndjson", body: '{"type":"complete","text":"Late fixture response"}\n' }).catch(() => {});
+          return;
+        }
+        assert.equal(payload.context.mode,"workspace_review");
         const prompt=payload.messages.at(-1).content;
         const writes=[];
         if(prompt.startsWith("Propose")){const proposal={id:`00000000-0000-4000-8000-${String(++proposalSequence).padStart(12,"0")}`,kind:"workspace",tool:"update_item",title:"Update Web note",summary:"Replace the body of Web note",arguments:{id,body:"Approved through assistant",if_match:digest(files.get(id).bytes)},expiresAt:new Date(Date.now()+60000).toISOString(),status:"pending",stale:prompt.includes("stale")};proposals.set(proposal.id,proposal);writes.push(proposal);}
@@ -219,6 +228,25 @@ try {
   await page.getByRole("button", { name: "Edit card" }).click();
   await page.getByRole("textbox", { name: "Document body", exact: true }).waitFor();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  await body.focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.getByRole("button", { name: "Edit selection with assistant", exact: true }).click();
+  const passagePrompt = page.getByRole("textbox", { name: "Message assistant" });
+  await passagePrompt.fill("Rewrite only the selected passage");
+  await page.getByRole("button", { name: "Edit passage", exact: true }).click();
+  await waitFor(() => Boolean(releasePassage));
+  assert.equal(assistantRequests.at(-1).context.selectionEnvelope.text, "Approved through assistant");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  try {
+    await page.getByText("Stopped. Saved changes are kept.", { exact: true }).waitFor({ timeout: 3000 });
+  } catch (error) {
+    console.error("Passage Stop fixture", await page.locator(".vault-assistant").innerText(), failures);
+    throw error;
+  }
+  releasePassage();
+  assert.equal(assistantRequests.filter(request => request.editSelectedPassage).length, 1);
+  await page.getByRole("button", { name: "Close assistant" }).click();
   await body.fill("Edited through the web");
   await page.waitForFunction(() => !localStorage.getItem("texttext:vault-draft:vault:workspace:Notes/Web.textpack"));
   await waitFor(() => strFromU8(unzipSync(files.get(id).bytes)[prefix + "text.md"]).includes("Edited through the web"));
@@ -280,7 +308,7 @@ try {
   assert.equal(signedOut, true);
   assert.deepEqual(failures, []);
   assert.deepEqual(unexpected, []);
-  console.log("Web vault UI passed: signed-in account menu and logout, shared editor, file GET/PUT, assets preserved, raw file refresh, creation; no legacy content routes.");
+  console.log("Web vault UI passed: signed-in account and logout, shared editor, file GET/PUT, assets, raw file refresh, creation, selected passage and Stop with a scripted assistant response.");
 } finally {
   await browser?.close();
   await rm(output, { recursive: true, force: true });

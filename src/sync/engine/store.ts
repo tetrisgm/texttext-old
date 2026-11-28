@@ -54,7 +54,7 @@ export interface VaultWrite extends VaultLocation {
   relativePath: string;
   baseRevision: string | null;
   bytes: Uint8Array;
-  audit?: { actorUserId: string; actorType: "human" | "external_agent" };
+  audit?: { actorUserId: string; actorType: "human" | "external_agent" | "ai" };
   /** A verified local folder sync with an exact base revision. */
   liveReconcile?: boolean;
 }
@@ -101,7 +101,7 @@ export type VaultFolderResult = { status: "folder_created"; relativePath: string
 interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
-  actorUserId: string; actorType: "human" | "external_agent";
+  actorUserId: string; actorType: "human" | "external_agent" | "ai";
   actionName?: Intent["commentAction"] | Intent["publicationAction"];
   result: VaultWriteResult | VaultEntryResult | VaultFolderResult;
 }
@@ -1471,6 +1471,7 @@ export async function pushVaultCollaboration(input: VaultLocation & {
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: item.relativePath, baseRevision: item.revision, revision: next.state.revision,
       requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state };
+    input.signal?.throwIfAborted();
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
     return apply(layout, intent, pendingDir);

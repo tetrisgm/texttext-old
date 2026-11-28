@@ -1860,6 +1860,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           ? <FeedSubscriptionReader key={`${listing.root}:${selected.path}:${selected.hash}:${canReadFeeds}`} subscription={selectedFeed.subscription}
               folder={feedFolder} canRead={canReadFeeds} canKeep={canKeepFeed} onKept={() => refresh()} />
           : <div inert={busy}><OpenVaultEditor documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
+            assistantReturnFocus.current = focusedControl();
+            if (window.matchMedia("(max-width: 700px)").matches) setSidebarVisible(false);
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
             setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
             setAssistantOpen(true);

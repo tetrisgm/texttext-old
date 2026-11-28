@@ -20,3 +20,11 @@ it("refuses changed session identity and missing files", async () => {
 it("does not invent a participant target for requests without an item", async () => {
  expect(await startCloudTurnPresence({...input(),itemId:undefined})).toBeNull(); expect(mock.start).not.toHaveBeenCalled();
 });
+it("attributes authorized selected passage edits to the named assistant", async () => {
+ const controller = new AbortController();
+ await startCloudTurnPresence({ ...input(), signal: controller.signal, editing: true });
+ const context = mock.start.mock.calls[0][0];
+ expect(context).toMatchObject({ actorUserId: "owner", connectionName: "TextText assistant", role: "editor", signal: controller.signal });
+ controller.abort();
+ await expect(context.authorize("Notes/A.textpack")).rejects.toMatchObject({ name: "AbortError" });
+});
