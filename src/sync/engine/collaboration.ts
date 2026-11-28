@@ -10,6 +10,7 @@ import { PROJECTION_BASELINE_ENTRY } from "@/lib/documents/projection-baseline";
 import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { reconcileDocumentSnapshots } from "./reconcile";
 import { normalizeTags } from "@/lib/tags";
+import { BoardStatusChangedError, verifyBoardIntents } from "@/lib/collab/board-intent";
 
 export type VaultCollaborationState = { epoch: number; seq: number; revision: string; update: string };
 export const MAX_VAULT_COLLABORATION_BYTES = 4 * 1024 * 1024;
@@ -161,6 +162,7 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
     if (canonicalDocument(checkedSnapshot(doc)) !== canonicalDocument(before)) fail();
     for (const update of decoded) Y.applyUpdate(doc, update);
     let snapshot = checkedSnapshot(doc);
+    verifyBoardIntents(doc, before, snapshot, relativePath);
     // An authored pack and its acknowledged Yjs state must share the canonical
     // tags written by writePayload. Record normalization in this same epoch so
     // clients receive it causally; never rewrite an unchanged baseline on read.
@@ -216,7 +218,13 @@ export function reconcileVaultCollaborationEpoch(retained: RetainedCollaboration
     // Also attest the current binary state against its actual TextPack bytes.
     applyVaultCollaboration(current, currentBytes, ["AAA="], relativePath);
     Y.applyUpdate(remote, decode(current.update, limit));
-    const merged = reconcileDocumentSnapshots(base, recovered, checkedSnapshot(remote), { concurrentInsertions: "remote-first" });
+    const authoritative = checkedSnapshot(remote);
+    try { verifyBoardIntents(local, authoritative, recovered, relativePath, true); }
+    catch (error) {
+      if (error instanceof BoardStatusChangedError) return { status: "conflict" as const, paths: ["content.fields"] };
+      throw error;
+    }
+    const merged = reconcileDocumentSnapshots(base, recovered, authoritative, { concurrentInsertions: "remote-first" });
     if (merged.status === "conflict") return { status: "conflict" as const, paths: merged.paths };
     const vector = Y.encodeStateVector(remote);
     applyDocumentSnapshot(remote, merged.document, "retained-epoch-recovery");

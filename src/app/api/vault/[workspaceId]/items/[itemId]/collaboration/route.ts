@@ -1,6 +1,7 @@
 import { authorizeVaultItem, authorizeVaultItemAtPath, authorizeVaultItemUsingMetadata } from "@/app/api/vault/scoped-auth";
 import { readVaultCollaboration, waitVaultCollaboration, pushVaultCollaboration, VaultBusyError, VaultCollaborationEpochError, VaultCollaborationRecoveryError } from "@/lib/store";
 import { readBoundedJson } from "@/lib/http/bounded-json";
+import { BoardStatusChangedError } from "@/lib/collab/board-intent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +11,7 @@ const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 function failure(error: unknown) {
   if (error instanceof Response) return error;
   if (error instanceof Error && error.name === "AbortError") return new Response(null, { status: 204, headers });
+  if (error instanceof BoardStatusChangedError) return Response.json({ error: error.message, code: "board_status_changed" }, { status: 409, headers });
   if (error instanceof VaultCollaborationEpochError) return Response.json({ error: error.message, epoch: error.epoch, code: "epoch_changed" }, { status: 409, headers });
   if (error instanceof VaultCollaborationRecoveryError) return Response.json({ error: error.message, code: error.code }, { status: 409, headers });
   if (error instanceof VaultBusyError) return Response.json({ error: "Workspace is busy. Retry this operation." }, { status: 503, headers: { ...headers, "Retry-After": "1" } });

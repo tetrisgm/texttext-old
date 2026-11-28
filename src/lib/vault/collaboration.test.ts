@@ -5,6 +5,7 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { documentText, documentFields, documentTheme, documentPresentation, documentTags, documentSnapshotFromYDoc } from "@/lib/collab/document";
+import { applyBoardFieldMove } from "@/local-vault/board-move";
 import { openPack } from "@/local-vault/pack";
 import { readDocument } from "@/local-vault/model";
 import { seedVaultCollaboration, applyVaultCollaboration, projectVaultFileEdit, reconcileVaultCollaborationEpoch, MAX_VAULT_COLLABORATION_BYTES } from "./collaboration";
@@ -112,6 +113,53 @@ describe("file pack full-document collaboration", () => {
       expect(reconcileVaultCollaborationEpoch({ version: 1, state: initial, deleted: false }, encode(Y.encodeStateAsUpdate(local)), remote, remoteBytes))
         .toEqual({ status: "conflict", paths: ["/content/body"] });
     } finally { local.destroy(); }
+  });
+
+  it("adopts a pending offline board move only while its expected field remains canonical", () => {
+    const path = "Document.textpack", itemId = "item-1";
+    const template = { id: "texttext.note", version: 1 };
+    const pack = (status: string, body: string) => {
+      const document = emptyDocumentSnapshot(template);
+      document.content.fields.status = status;
+      document.content.body = body;
+      return buildTextpack("Shared", { document, markdown: `---\ntextTextId: item-1\n---\n\n${body}` });
+    };
+    const initial = seedVaultCollaboration(pack("open", "Rationale"), itemId, 1);
+    const retained = { version: 1 as const, deleted: false, state: initial };
+    const writer = client(initial.update);
+    try {
+      applyBoardFieldMove(writer, { itemId, path, template, field: "status", from: "open", to: "declined" });
+      const pending = encode(Y.encodeStateAsUpdate(writer));
+      const stillOpen = pack("open", "New rationale");
+      const moved = reconcileVaultCollaborationEpoch(retained, pending, seedVaultCollaboration(stillOpen, itemId, 2), stillOpen, path);
+      expect(moved.status).toBe("merged");
+      if (moved.status !== "merged") throw new Error("Expected guarded recovery");
+      const reopened = readDocument(openPack(moved.bytes, path, moved.state.revision).file);
+      expect(reopened.content.body).toBe("New rationale");
+      expect(reopened.content.fields.status).toBe("declined");
+      const alreadyAdopted = pack("adopted", "New rationale");
+      const refused = reconcileVaultCollaborationEpoch(retained, pending, seedVaultCollaboration(alreadyAdopted, itemId, 2), alreadyAdopted, path);
+      expect(refused.status).toBe("conflict");
+    } finally { writer.destroy(); }
+  });
+
+  it("clears acknowledged board intents and retains unrelated updates authored from an older state", () => {
+    const bytes = fixture(), state = seedVaultCollaboration(bytes, "item-1", 1);
+    const board = client(state.update), peer = client(state.update);
+    try {
+      const guarded = mutation(board, () => applyBoardFieldMove(board, {
+        itemId: "item-1", path: "Document.textpack", template: { id: "texttext.note", version: 1 },
+        field: "status", from: null, to: "adopted",
+      }));
+      const saved = applyVaultCollaboration(state, bytes, [guarded]);
+      Y.applyUpdate(board, Buffer.from(saved.state.update, "base64"));
+      expect(board.getMap("agentOperations").size).toBe(0);
+      const body = mutation(peer, () => documentText(peer, "body").insert(5, " from another writer"));
+      const updated = applyVaultCollaboration(saved.state, saved.bytes, [body]);
+      const snapshot = readDocument(openPack(updated.bytes, "Document.textpack", updated.state.revision).file);
+      expect(snapshot.content.body).toBe("Hello from another writer");
+      expect(snapshot.content.fields.status).toBe("adopted");
+    } finally { board.destroy(); peer.destroy(); }
   });
 
   it("rejects changed malformed template sidecars but preserves unchanged legacy provenance", () => {

@@ -69,6 +69,18 @@ describe("task board updates the underlying collaborative document", () => {
     expect(mocks.acquire).not.toHaveBeenCalled();
   });
 
+  it("leaves a pending move intact and refuses to start a second one", async () => {
+    const { doc, client, release } = currentTask("done");
+    try {
+      client.hasPendingChanges = true;
+      await expect(moveBoardCard("workspace", "root", { ...move, from: "done", to: "todo" }))
+        .rejects.toThrow(/previous edit waiting to sync/);
+      expect(documentSnapshotFromYDoc(doc).content.fields.status).toBe("done");
+      expect(client.flush).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+    } finally { doc.destroy(); }
+  });
+
   it.each([[true, "server"], [false, "local"]] as const)(
     "distinguishes the native checkpoint from a server acknowledgement (%s)",
     async (acknowledged, outcome) => {

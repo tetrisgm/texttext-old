@@ -14,6 +14,7 @@ import { blogs, users } from "@/lib/db/schema";
 import { MCP_PROTOCOL_VERSION } from "@/lib/mcp/protocol";
 import { readVaultTextpack, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
 import { emptyDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
+import { documentText } from "@/lib/collab/document";
 import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "@/lib/presentation/item-type-blueprint";
 import { applyBoardFieldMove } from "@/local-vault/board-move";
 import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign, readFolderView } from "@/local-vault/folder-view";
@@ -125,6 +126,28 @@ async function main() {
     assert.equal(separateFork.status, "missing");
     assert.notEqual(separateFork.folder_path, ready.folder_path);
 
+    const inbox = await write<{ relativePath: string }>("create_folder", { project_inbox: true });
+    const inboxNote = await write<{ itemId: string }>("create_item", {
+      capture: "Unresolved retention decision\n\nProject: unresolved\n\n## Current state\n\nRetain plain Markdown.",
+      folder_path: inbox.relativePath, idempotency_key: "inbox-retention-fixture", project_memory: true,
+    });
+    const uncategorized = (await fresh<{ item: Item }>("read_item", { id: inboxNote.itemId })).item;
+    const correction = { id: uncategorized.id, path: uncategorized.path, if_match_hash: uncategorized.hash,
+      folder_path: ready.folder_path, idempotency_key: "file-retention-fixture", project_memory: true };
+    const filed = await fresh<{ relativePath: string }>("move_item", correction);
+    assert.deepEqual(await write("move_item", correction), filed);
+    const filedItem = (await fresh<{ item: Item }>("read_item", { id: inboxNote.itemId })).item;
+    assert.equal(filedItem.path, filed.relativePath);
+    const revise = { id: filedItem.id, if_match_hash: filedItem.hash,
+      body: `Project: ${project.project_id}\n\n## Current state\n\nSupersedes the earlier choice. Retain TextPack.`,
+      idempotency_key: "revise-retention-fixture", project_memory: true };
+    const revision = await fresh("update_item", revise);
+    assert.deepEqual(await write("update_item", revise), revision);
+    const revised = (await fresh<{ item: Item }>("read_item", { id: inboxNote.itemId })).item;
+    assert.equal(revised.body, revise.body);
+    assert.equal(revised.id, uncategorized.id);
+    await write("update_item", { ...revise, idempotency_key: "stale-retention-fixture", body: "Wrong stale body." }, true);
+
     const record = {
       title: "Keep the archive machine-readable",
       body: "Status: adopted. Reason: independent verification needs a portable format. Source: https://example.test/decision/81001",
@@ -191,9 +214,26 @@ async function main() {
       collaborationCalls++;
       assert.equal(opened.status, 200, `Open ${starterId}: ${await opened.clone().text()}`);
       const { update, epoch } = await opened.json() as { update: string; epoch: number };
+      let editedBody = record.content.body;
+      if (starterId === "decision-review") {
+        const peer = new Y.Doc();
+        try {
+          Y.applyUpdate(peer, Buffer.from(update, "base64"));
+          const before = Y.encodeStateVector(peer);
+          const text = documentText(peer, "body");
+          text.insert(text.length, " Additional live rationale.");
+          editedBody = text.toString();
+          const pushed = await fetch(collaborationUrl, { method: "POST", headers, signal: AbortSignal.timeout(8_000),
+            body: JSON.stringify({ epoch, operationId: "edit-independent-rationale", updates: [Buffer.from(Y.encodeStateAsUpdate(peer, before)).toString("base64")] }),
+          });
+          collaborationCalls++;
+          assert.equal(pushed.status, 200, await pushed.clone().text());
+        } finally { peer.destroy(); }
+      }
       const doc = new Y.Doc();
       try {
         Y.applyUpdate(doc, Buffer.from(update, "base64"));
+        if (starterId === "decision-review") doc.clientID = 1;
         const before = Y.encodeStateVector(doc);
         applyBoardFieldMove(doc, { itemId, path: relativePath, template: reference, field: "status", from, to });
         const pushed = await fetch(collaborationUrl, { method: "POST", headers, signal: AbortSignal.timeout(8_000),
@@ -204,8 +244,48 @@ async function main() {
       } finally { doc.destroy(); }
       const readBack = (await fresh<{ item: Item }>("read_item", { id: itemId })).item;
       assert.equal(readBack.document.content.fields.status, to);
-      assert.equal(readBack.body, record.content.body);
+      assert.equal(readBack.body, editedBody);
       assert.deepEqual(readBack.document.presentation.template, reference);
+
+      if (starterId === "decision-review") {
+        const stale = new Y.Doc();
+        try {
+          Y.applyUpdate(stale, Buffer.from(update, "base64"));
+          stale.clientID = 4_294_967_295;
+          const before = Y.encodeStateVector(stale);
+          applyBoardFieldMove(stale, { itemId, path: relativePath, template: reference, field: "status", from, to: "declined" });
+          const reply = await fetch(collaborationUrl, { method: "POST", headers, signal: AbortSignal.timeout(8_000),
+            body: JSON.stringify({ epoch, operationId: "late-decline", updates: [Buffer.from(Y.encodeStateAsUpdate(stale, before)).toString("base64")] }),
+          });
+          collaborationCalls++;
+          assert.equal(reply.status, 409, await reply.clone().text());
+          assert.equal((await reply.json()).code, "board_status_changed");
+          const current = (await fresh<{ item: Item }>("read_item", { id: itemId })).item;
+          assert.equal(current.document.content.fields.status, "adopted");
+          assert.equal(current.body, editedBody);
+        } finally { stale.destroy(); }
+
+        for (const [prior, next] of [["adopted", "open"], ["open", "adopted"]] as const) {
+          const latest = await fetch(collaborationUrl, { headers, signal: AbortSignal.timeout(8_000) });
+          collaborationCalls++;
+          assert.equal(latest.status, 200, await latest.clone().text());
+          const baseline = await latest.json() as { update: string; epoch: number };
+          const later = new Y.Doc();
+          try {
+            Y.applyUpdate(later, Buffer.from(baseline.update, "base64"));
+            const before = Y.encodeStateVector(later);
+            applyBoardFieldMove(later, { itemId, path: relativePath, template: reference, field: "status", from: prior, to: next });
+            const reply = await fetch(collaborationUrl, { method: "POST", headers, signal: AbortSignal.timeout(8_000),
+              body: JSON.stringify({ epoch: baseline.epoch, operationId: `correct-decision-${next}`, updates: [Buffer.from(Y.encodeStateAsUpdate(later, before)).toString("base64")] }),
+            });
+            collaborationCalls++;
+            assert.equal(reply.status, 200, await reply.clone().text());
+            const current = (await fresh<{ item: Item }>("read_item", { id: itemId })).item;
+            assert.equal(current.document.content.fields.status, next);
+            assert.equal(current.body, editedBody);
+          } finally { later.destroy(); }
+        }
+      }
 
       const portable = exportFolderDesign({ ...template, example: { title: "Private example", body: record.content.body, fields: { sourceItem: itemId }, tags: ["private-tag"] } });
       for (const privateValue of ["Private example", "private-tag", record.content.body, itemId]) assert(!portable.includes(privateValue));
@@ -225,8 +305,9 @@ async function main() {
       assert.deepEqual(readFolderView(openPack(persisted.bytes, persisted.relativePath, persisted.revision).file)?.template, portableTemplate);
     }
     console.log(JSON.stringify({ calls, accounts: 2, concurrentProvisionReceipts: 2, canonicalFolders: 1,
-      distinctForkMappings: 1, records: 1, createReplays: 1, restoreReplays: 1, wrongAccountReadsDenied: 2,
-      collaborationCalls, editablePageReadbacks: 2, portableDesignsReused: 2 }));
+      distinctForkMappings: 1, records: 2, createReplays: 1, restoreReplays: 1, wrongAccountReadsDenied: 2,
+      inboxCorrections: 1, moveReplays: 1, updateReplays: 1, staleMemoryUpdatesDenied: 1,
+      collaborationCalls, editablePageReadbacks: 2, staleBoardMovesDenied: 1, portableDesignsReused: 2 }));
   } finally {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));

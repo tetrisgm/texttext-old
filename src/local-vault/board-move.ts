@@ -1,4 +1,5 @@
 import { documentFields, documentSnapshotFromYDoc } from "@/lib/collab/document";
+import { recordBoardIntent } from "@/lib/collab/board-intent";
 import { captureVaultRequest, vaultRequest, type VaultFile } from "./bridge";
 import { acquireVaultDocument, type VaultSessionIdentity } from "./document-session";
 import { packIdentity } from "./pack";
@@ -23,7 +24,10 @@ export function applyBoardFieldMove(doc: Doc, move: BoardMove) {
   if (reference.id !== move.template.id || reference.version !== move.template.version || value !== move.from) {
     throw new Error("This task changed. Reload the board before moving it.");
   }
-  doc.transact(() => { documentFields(doc).set(move.field, move.to); }, "task-board-move");
+  doc.transact(() => {
+    recordBoardIntent(doc, move);
+    documentFields(doc).set(move.field, move.to);
+  }, "task-board-move");
 }
 
 /** Use the same live owner as the editor and write only the board field. */
@@ -50,6 +54,7 @@ export async function moveBoardCard(workspaceId: string, root: string, move: Boa
     await handle.ready;
     nativeScope?.assertCurrent();
     const client = handle.session.client;
+    if (client.hasPendingChanges) throw new Error("This item has a previous edit waiting to sync. Wait for it to finish before moving the card again.");
     if (!client.hasBaseline || !client.canEdit || client.status !== "ready") throw new Error("This task is not ready for editing.");
     if (client.relativePath && client.relativePath !== move.path) throw new Error("This task moved. Reload the board and try again.");
     if (nativeScope && (!isLocalHandoffCapability(handle.session.native?.localHandoff) || handle.session.native?.path !== move.path)) {
@@ -67,6 +72,9 @@ export async function moveBoardCard(workspaceId: string, root: string, move: Boa
     }
     const acknowledged = await client.flush() && !client.hasPendingChanges;
     nativeScope?.assertCurrent();
+    if (!acknowledged && handle.session.status === "recovery") {
+      throw new Error("This task changed before its status was confirmed. Open it to check the latest status and any saved edits.");
+    }
     if (!acknowledged && !nativeScope) {
       throw new Error("The move has not been confirmed. Reopen the task to check its status.");
     }
