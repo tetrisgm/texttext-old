@@ -38,6 +38,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var root: URL?
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
+    private var watcherGeneration = UUID()
     private var openError: String?
     private var pendingPath: String?
     private(set) var lastFlushDurability: [String: Any]?
@@ -60,6 +61,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         var policyFactory: LocalVaultConnectionController.MirrorPolicyFactory?
         var syncPass: (@MainActor (LocalVaultSync) async throws -> LocalVaultSyncReport)?
         var observesFiles = true
+        var createWatcher: ((String, @escaping () -> Void) -> WorkspaceFolderWatcher?)?
         var connectsAutomatically = true
         var didCreateConnection: ((LocalVaultConnectionController) -> Void)?
         var beforeNativeWrite: (@Sendable () -> Void)?
@@ -490,6 +492,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.stop(); connection = nil
         agent?.stop(); agent = nil
         watcher?.stop()
+        watcher = nil
+        watcherGeneration = UUID()
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
         root = url
@@ -497,9 +501,30 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // folder must not create another set of local starter identities.
         openError = nil
         window?.title = url.lastPathComponent + " · TextText"
-        watcher = testDependencies?.observesFiles == false ? nil : WorkspaceFolderWatcher(path: url.path, queue: .main, latency: 0.5) { [weak self] in
-            self?.emit("texttext:vault-changed", value: [:])
-            self?.connection?.schedule()
+        // FSEventStreamCreate can block in watch_all_parents on cloud-backed
+        // folders. It must never hold the first window's main thread hostage.
+        if testDependencies?.observesFiles != false {
+            let path = url.path
+            let generation = watcherGeneration
+            let createWatcher = testDependencies?.createWatcher
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let onChange = { [weak self] in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.watcherGeneration == generation else { return }
+                        self.emit("texttext:vault-changed", value: [:])
+                        self.connection?.schedule()
+                    }
+                }
+                let watcher = createWatcher?(path, onChange)
+                    ?? (createWatcher == nil ? WorkspaceFolderWatcher(path: path, queue: .main, latency: 0.5, onChange: onChange) : nil)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.watcherGeneration == generation else {
+                        watcher?.stop()
+                        return
+                    }
+                    self.watcher = watcher
+                }
+            }
         }
         connection = preparedConnection ?? LocalVaultConnectionController(root: url,
             session: testDependencies?.session ?? .shared, verifiedCredentials: self.credentials,

@@ -6,7 +6,7 @@ November 28 scope change: connector distribution is an initial-release gate (pla
 
 The [November 28 reachability check](verification/2026-11-28-connector-parity-reachability.md) found the public MCP discovery endpoint and Oracle SSH unreachable from this Mac. The NAS independently timed out reaching TextText, and Algorave on the same Oracle address timed out from the Mac. The shared host or upstream path needs recovery before hosted acceptance. Local Claude/Codex plugin paths exist; hosted parity still needs a reachable authorized workspace and real cross-machine acceptance.
 
-The signed Mac 0.205 (1300) local candidate is installed after the [first-install fix](verification/2026-11-28-mac-first-install.md). The stopped user-state backup is preserved. Runtime health warned on release attestation and workflow checks, and native window inspection timed out, so real open/edit/save/quit/reopen acceptance remains open. The public host and Oracle SSH are also unreachable from this Mac.
+The signed Mac 0.206 (1301) local candidate is installed after the [first-install fix](verification/2026-11-28-mac-first-install.md) and [startup watcher fix](verification/2026-11-28-mac-startup-watcher.md). The stopped user-state backup and prior 0.205 app are preserved. Runtime health still warns on release attestation and workflow checks. Real open/edit/save/quit/reopen acceptance remains open because desktop control found the Mac locked after installation. Unlock it and complete the real UI journey. The public host and Oracle SSH are also unreachable from this Mac.
 
 ## Current state
 

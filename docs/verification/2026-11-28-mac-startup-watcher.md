@@ -1,0 +1,7 @@
+# Mac startup watcher · November 28
+
+The installed 0.205 (1300) process ran for over 40 minutes without a usable first window. Two native stack samples, including a repeat, showed the main thread inside `FSEventStreamCreate` → `watch_all_parents` → `open`, called synchronously by `LocalVaultWindowController.selectRoot` while `AppDelegate.applicationDidFinishLaunching` built the first window. The selected root was an iCloud Drive workspace. The earlier three-second sample in the first-install receipt did not prove the absence of this hang.
+
+The watcher now starts on a utility queue. A generation check prevents an old root's watcher or callback from affecting the current root. The focused `LocalVaultStartupWatcherTests.testSlowFolderWatcherDoesNotBlockFirstWindow` stalls watcher creation and passed in 0.214 seconds; the relevant workspace-core suite passed. The signed arm64 local development bundle 0.206 (1301), with three extensions, built and installed through the normal installer. Signature, version, build and architecture verification passed. The installer preserved the prior 0.205 bundle at `~/Library/Application Support/TextTextPriorInstalls/20261128-1300/` and returned runtime-health warning for build attestation and workflow checks.
+
+The installed 0.206 process launched. Desktop control could not inspect its window because the Mac was locked and automatic unlock failed. The owner was asked to unlock it. Open, edit, save, normal quit and exact-content reopen remain unverified; this receipt does not close that acceptance gate.
