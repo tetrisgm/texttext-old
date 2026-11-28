@@ -13,9 +13,10 @@ import { getBuiltinTemplate, requireBuiltinTemplate, TEMPLATE_CATALOG } from "@/
 import { encodePack, openPack } from "./pack";
 import { writePayload } from "./model";
 
-export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
+export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onRevealBookmark?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
+  runFolderDefaultSave?: (save: () => Promise<void>) => Promise<void>;
   designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
   const [view, setView] = useState<FolderView | null>(null);
@@ -91,17 +92,16 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   const collectionDefaultKey = collectionDefault ? `${collectionDefault.id}@${collectionDefault.version}` : "";
   const currentDefaultKey = currentDefault ? `${currentDefault.template.id}@${currentDefault.template.version}` : "";
   const choice = defaultChoice ?? currentDefaultKey;
-  const keepDefault = async () => {
-    if (!editable || defaultChoice === null || saving || loading || busy || defaultError) return;
+  const saveDefault = async (choice: string) => {
     setSaving(true); setError("");
     try {
       const fresh = await vaultRequest<{ files: FolderViewMetadata[] }>("folderViews", { folder });
       const current = resolveFolderView(fresh.files, folder);
       if (current?.path !== view?.path || current?.hash !== view?.hash) throw new Error("The folder view changed. Reload it before saving a default.");
-      const [templateId, templateVersion] = defaultChoice.split("@");
-      const selected = defaultChoice === "" ? null : defaultChoice === collectionDefaultKey
+      const [templateId, templateVersion] = choice.split("@");
+      const selected = choice === "" ? null : choice === collectionDefaultKey
         ? collectionDefault : getBuiltinTemplate(templateId, Number(templateVersion));
-      if (defaultChoice && !selected) throw new Error("Choose an available template for new items.");
+      if (choice && !selected) throw new Error("Choose an available template for new items.");
       if (current) {
         const file = await vaultRequest<VaultFile>("read", { path: current.path });
         const saved = await vaultRequest<VaultFile>("write", folderDefaultPayload(file, current, selected));
@@ -124,6 +124,11 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       window.dispatchEvent(new Event("texttext:vault-changed"));
     } catch (error) { setError(error instanceof Error ? error.message : "The folder default could not be saved."); }
     finally { setSaving(false); }
+  };
+  const keepDefault = () => {
+    if (!editable || defaultChoice === null || saving || loading || busy || defaultError) return;
+    const save = () => saveDefault(defaultChoice);
+    return runFolderDefaultSave ? runFolderDefaultSave(save) : save();
   };
   return <section aria-label="Folder presentation">
     {designOpen && <div className="vault-folder-design-controls">

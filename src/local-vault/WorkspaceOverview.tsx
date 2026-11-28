@@ -4,7 +4,7 @@ import type { VaultListing } from "./bridge";
 import { VaultDocumentGrid } from "./VaultDocumentGrid";
 import type { NoteColor } from "@/lib/note-colors";
 import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
-export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
+export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard }: {
   listing: VaultListing; folder: string; busy: boolean; canCreate?: boolean; sharedView?: boolean;
   designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
@@ -17,10 +17,11 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
   onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void;
   onCustomize?: (path: string) => void;
   onCloseDesign?: () => void;
+  runFolderDefaultSave?: (save: () => Promise<void>) => Promise<void>;
 }) {
   return <div className={`vault-overview${folder === "Gallery" ? " vault-gallery-overview" : ""}`}>
     {sharedView ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} canUsePersonalBookmarks={false} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
       <FolderPresentation key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy} editable={canCreate}
-        designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onRevealBookmark={onRevealBookmark} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={onMoveBoardCard} />}
+        designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onRevealBookmark={onRevealBookmark} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} runFolderDefaultSave={runFolderDefaultSave} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={onMoveBoardCard} />}
   </div>;
 }

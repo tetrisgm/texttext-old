@@ -1909,6 +1909,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         designOpen={folderDesignOpen}
         onCustomize={(allowFolderPicker || webAssistant) && canCreate ? beginCustomize : undefined}
         onCloseDesign={() => setFolderDesignOpen(false)}
+        runFolderDefaultSave={operate}
         onRevealBookmark={(path) => void operate(async () => { setSelected(null); setPreferredBookmarkPath(path); setDestinationFolder("Bookmarks"); }, true)}
         onOpen={(path) => void operate(async () => { setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); }, true)} /></div> : <div className="vault-empty">
         <h2>{listing?.root ? "Your workspace" : allowFolderPicker ? "Open a workspace folder" : "Opening workspace"}</h2>
