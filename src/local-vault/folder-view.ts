@@ -147,6 +147,16 @@ export function folderCollectionTemplate(view: FolderView | null): TemplateDefin
   return view?.document.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] === "v1" ? undefined : view?.template;
 }
 
+/** A portable board carries its workflow but no source starter records. */
+export function boardItemDefault(template: TemplateDefinition | undefined): TemplateDefinition | null {
+  if (template?.collection.layout !== "board") return null;
+  const field = template.fields.find(field => `${FIELD_PREFIX}${field.id}` === template.collection.groupBy);
+  if (field?.type !== "enum" || field.multiple) return null;
+  const initial = field.workflow?.initial ?? field.options[0]?.value;
+  if (!initial) return null;
+  return { ...template, starter: { fields: { [field.id]: initial } } };
+}
+
 export function explicitFolderDesignPayload<T extends { documentJSON?: string | null }>(payload: T): T {
   if (!payload.documentJSON) throw new Error("Folder design document is missing");
   const document = validateDocumentSnapshot(JSON.parse(payload.documentJSON));

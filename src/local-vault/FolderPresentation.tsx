@@ -1,7 +1,7 @@
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
 import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultListing } from "./bridge";
-import { createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
+import { boardItemDefault, createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
 import { FOLDER_PRESETS } from "./folder-presets";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
@@ -87,6 +87,8 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   let defaultError = "";
   try { currentDefault = readFolderItemDefault(view); }
   catch (cause) { defaultError = cause instanceof Error ? cause.message : "This folder's default could not be read."; }
+  const collectionDefault = boardItemDefault(folderCollectionTemplate(view));
+  const collectionDefaultKey = collectionDefault ? `${collectionDefault.id}@${collectionDefault.version}` : "";
   const currentDefaultKey = currentDefault ? `${currentDefault.template.id}@${currentDefault.template.version}` : "";
   const choice = defaultChoice ?? currentDefaultKey;
   const keepDefault = async () => {
@@ -97,7 +99,8 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       const current = resolveFolderView(fresh.files, folder);
       if (current?.path !== view?.path || current?.hash !== view?.hash) throw new Error("The folder view changed. Reload it before saving a default.");
       const [templateId, templateVersion] = defaultChoice.split("@");
-      const selected = defaultChoice === "" ? null : getBuiltinTemplate(templateId, Number(templateVersion));
+      const selected = defaultChoice === "" ? null : defaultChoice === collectionDefaultKey
+        ? collectionDefault : getBuiltinTemplate(templateId, Number(templateVersion));
       if (defaultChoice && !selected) throw new Error("Choose an available template for new items.");
       if (current) {
         const file = await vaultRequest<VaultFile>("read", { path: current.path });
@@ -126,8 +129,13 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
     {designOpen && <div className="vault-folder-design-controls">
       {editable && <label>Default for new items <select aria-label="Default for new items" disabled={busy || loading || saving || Boolean(defaultError)} value={choice} onChange={(event) => setDefaultChoice(event.target.value)}>
         <option value="">No folder default</option>
-        {currentDefault && !TEMPLATE_CATALOG.some(({ id }) => id === currentDefault.template.id) && <option value={currentDefaultKey}>{currentDefault.template.name}</option>}
-        {TEMPLATE_CATALOG.map(({ id }) => { const template = getBuiltinTemplate(id); return template ? <option key={id} value={`${template.id}@${template.version}`}>{template.name}</option> : null; })}
+        {collectionDefault && <option value={collectionDefaultKey}>{collectionDefault.name} (folder design)</option>}
+        {currentDefault && currentDefaultKey !== collectionDefaultKey && !TEMPLATE_CATALOG.some(({ id }) => id === currentDefault.template.id) && <option value={currentDefaultKey}>{currentDefault.template.name}</option>}
+        {TEMPLATE_CATALOG.map(({ id }) => {
+          const template = getBuiltinTemplate(id);
+          const key = template && `${template.id}@${template.version}`;
+          return template && key !== collectionDefaultKey ? <option key={id} value={key}>{template.name}</option> : null;
+        })}
       </select></label>}
       {editable && defaultChoice !== null && defaultChoice !== currentDefaultKey && <><button disabled={busy || saving || Boolean(defaultError)} onClick={() => void keepDefault()}>{saving ? "Saving…" : "Keep default"}</button><button disabled={saving} onClick={() => setDefaultChoice(null)}>Cancel default</button></>}
       {editable && <label>Folder design <select aria-label="Folder design" disabled={busy || loading || saving} value={draft?.id ?? ""} onChange={(event) => { draftBase.current = view; setDraft(FOLDER_PRESETS.find((template) => template.id === event.target.value) ?? null); }}>

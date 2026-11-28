@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATES } from "@/lib/presentation/templates";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault, exportFolderDesign, parsePortableFolderDesign } from "./folder-view";
+import { boardItemDefault, createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault, exportFolderDesign, parsePortableFolderDesign } from "./folder-view";
 import { compileItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
 import { openPack } from "./pack";
 
@@ -46,6 +46,30 @@ describe("file-backed folder views", () => {
     expect(fixture().itemId).not.toBe(pack.itemId);
     expect(resolveFolderView([pack.file], "Gallery")).toEqual(view);
     expect(resolveFolderView([pack.file], "")).toBeNull();
+  });
+  it("pins a portable board for new records using only the layout's initial status", () => {
+    const source = compileItemTypeBlueprint({
+      name: "Production",
+      fields: [{
+        id: "status", label: "Status", type: "enum",
+        options: [{ value: "done", label: "Done" }, { value: "queued", label: "Queued" }],
+        workflow: { initial: "queued", completed: ["done"], transitions: [{ from: "queued", to: "done" }] },
+      }],
+      starter: { body: "Private working copy", fields: { status: "done" } },
+      collection: { layout: "board", groupBy: "status" },
+    }, { id: "portable-production" });
+    const portable = parsePortableFolderDesign(exportFolderDesign(source));
+    const pack = createFolderViewPack("Second project", portable);
+    const file = openPack(pack.bytes, pack.path, "revision-1").file;
+    const view = readFolderView(file)!;
+    const pinned = readFolderItemDefault(readFolderView({
+      ...file, ...folderDefaultPayload(file, view, boardItemDefault(view.template)),
+    }))?.template;
+    expect(pinned?.id).toBe(portable.id);
+    expect(pinned?.version).toBe(portable.version);
+    expect(pinned?.starter).toEqual({ fields: { status: "queued" } });
+    expect(exportFolderDesign(pinned!)).toBe(exportFolderDesign(portable));
+    expect(boardItemDefault(template)).toBeNull();
   });
   it("never recognizes or hides an ordinary file by its name", () => {
     const pack = fixture();
