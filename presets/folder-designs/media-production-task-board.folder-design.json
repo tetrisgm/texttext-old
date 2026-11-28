@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "engineVersion": 1,
+  "id": "local.ccacb6a3-e5f1-4302-8bc3-9de7c262ef2f",
+  "version": 1,
+  "name": "Media production task board",
+  "description": "Board for tracking editorial production tasks by status, due date and production stage.",
+  "fields": [
+    {
+      "id": "status",
+      "label": "Status",
+      "required": true,
+      "visibility": "public",
+      "type": "enum",
+      "options": [
+        {
+          "value": "not-started",
+          "label": "Not started",
+          "tone": "neutral"
+        },
+        {
+          "value": "in-progress",
+          "label": "In progress",
+          "tone": "info"
+        },
+        {
+          "value": "done",
+          "label": "Done",
+          "tone": "success"
+        }
+      ],
+      "multiple": false,
+      "semantic": "status",
+      "workflow": {
+        "initial": "not-started",
+        "completed": [
+          "done"
+        ],
+        "transitions": [
+          {
+            "from": "not-started",
+            "to": "done"
+          },
+          {
+            "from": "not-started",
+            "to": "in-progress"
+          },
+          {
+            "from": "in-progress",
+            "to": "done"
+          },
+          {
+            "from": "done",
+            "to": "in-progress"
+          }
+        ]
+      }
+    },
+    {
+      "id": "due",
+      "label": "Due",
+      "required": false,
+      "visibility": "public",
+      "help": "Date the task must be finished.",
+      "type": "date"
+    },
+    {
+      "id": "stage",
+      "label": "Production stage",
+      "required": false,
+      "visibility": "public",
+      "help": "Production stage this task belongs to.",
+      "type": "enum",
+      "options": [
+        {
+          "value": "script",
+          "label": "Script"
+        },
+        {
+          "value": "shoot",
+          "label": "Shoot"
+        },
+        {
+          "value": "edit",
+          "label": "Edit"
+        },
+        {
+          "value": "graphics",
+          "label": "Graphics"
+        },
+        {
+          "value": "delivery",
+          "label": "Delivery"
+        }
+      ],
+      "multiple": false
+    }
+  ],
+  "item": {
+    "type": "stack",
+    "direction": "vertical",
+    "gap": "lg",
+    "align": "stretch",
+    "children": [
+      {
+        "type": "group",
+        "gap": "sm",
+        "children": [
+          {
+            "type": "text",
+            "bind": "content.title",
+            "role": "title"
+          },
+          {
+            "showWhen": "content.subtitle",
+            "type": "text",
+            "bind": "content.subtitle",
+            "role": "subtitle"
+          },
+          {
+            "type": "metadata"
+          }
+        ]
+      },
+      {
+        "type": "facts",
+        "variant": "table",
+        "entries": [
+          {
+            "bind": "content.fields.status",
+            "label": "Status"
+          },
+          {
+            "bind": "content.fields.due",
+            "label": "Due"
+          },
+          {
+            "bind": "content.fields.stage",
+            "label": "Production stage"
+          }
+        ]
+      },
+      {
+        "type": "prose",
+        "bind": "content.body"
+      }
+    ]
+  },
+  "collection": {
+    "layout": "board",
+    "columns": 3,
+    "gap": "md",
+    "groupBy": "content.fields.status",
+    "sort": [
+      {
+        "field": "content.fields.due",
+        "direction": "asc"
+      }
+    ],
+    "filters": [],
+    "views": [],
+    "item": {
+      "type": "stack",
+      "direction": "vertical",
+      "gap": "sm",
+      "align": "stretch",
+      "children": [
+        {
+          "type": "text",
+          "bind": "content.title",
+          "role": "heading"
+        },
+        {
+          "showWhen": "content.subtitle",
+          "type": "text",
+          "bind": "content.subtitle",
+          "role": "caption"
+        },
+        {
+          "type": "badge",
+          "bind": "content.fields.stage",
+          "variant": "pill",
+          "showIcon": true
+        },
+        {
+          "type": "facts",
+          "variant": "pills",
+          "entries": [
+            {
+              "bind": "content.fields.due",
+              "label": "Due"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "theme": {
+    "typography": "editorial",
+    "density": "comfortable",
+    "measure": "reading",
+    "corners": "subtle",
+    "surface": "paper",
+    "titleScale": "standard",
+    "bodyScale": "standard",
+    "alignment": "start",
+    "media": "contained"
+  }
+}

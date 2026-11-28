@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "engineVersion": 1,
+  "id": "local.f1197250-5412-452f-82f2-7ebf8d2fbf96",
+  "version": 1,
+  "name": "Media production decision review",
+  "description": "Board for reviewing editorial production decisions and recording their impact.",
+  "fields": [
+    {
+      "id": "status",
+      "label": "Decision status",
+      "required": true,
+      "visibility": "public",
+      "type": "enum",
+      "options": [
+        {
+          "value": "open",
+          "label": "Open",
+          "tone": "warning"
+        },
+        {
+          "value": "adopted",
+          "label": "Adopted",
+          "tone": "success"
+        },
+        {
+          "value": "declined",
+          "label": "Declined",
+          "tone": "danger"
+        }
+      ],
+      "multiple": false,
+      "semantic": "status",
+      "workflow": {
+        "initial": "open",
+        "completed": [
+          "adopted",
+          "declined"
+        ],
+        "transitions": [
+          {
+            "from": "open",
+            "to": "adopted"
+          },
+          {
+            "from": "open",
+            "to": "declined"
+          },
+          {
+            "from": "adopted",
+            "to": "open"
+          },
+          {
+            "from": "declined",
+            "to": "open"
+          }
+        ]
+      }
+    },
+    {
+      "id": "impact",
+      "label": "Editorial impact",
+      "required": false,
+      "visibility": "public",
+      "help": "How this decision affects the edit, schedule or audience.",
+      "type": "text"
+    }
+  ],
+  "item": {
+    "type": "stack",
+    "direction": "vertical",
+    "gap": "lg",
+    "align": "stretch",
+    "children": [
+      {
+        "type": "group",
+        "gap": "sm",
+        "children": [
+          {
+            "type": "text",
+            "bind": "content.title",
+            "role": "title"
+          },
+          {
+            "showWhen": "content.subtitle",
+            "type": "text",
+            "bind": "content.subtitle",
+            "role": "subtitle"
+          },
+          {
+            "type": "metadata"
+          }
+        ]
+      },
+      {
+        "type": "facts",
+        "variant": "table",
+        "entries": [
+          {
+            "bind": "content.fields.status",
+            "label": "Decision status"
+          }
+        ]
+      },
+      {
+        "type": "prose",
+        "bind": "content.fields.impact"
+      },
+      {
+        "type": "prose",
+        "bind": "content.body"
+      }
+    ]
+  },
+  "collection": {
+    "layout": "board",
+    "columns": 3,
+    "gap": "md",
+    "groupBy": "content.fields.status",
+    "sort": [
+      {
+        "field": "updatedAt",
+        "direction": "desc"
+      }
+    ],
+    "filters": [],
+    "views": [],
+    "item": {
+      "type": "stack",
+      "direction": "vertical",
+      "gap": "sm",
+      "align": "stretch",
+      "children": [
+        {
+          "type": "text",
+          "bind": "content.title",
+          "role": "heading"
+        },
+        {
+          "showWhen": "content.subtitle",
+          "type": "text",
+          "bind": "content.subtitle",
+          "role": "caption"
+        },
+        {
+          "type": "facts",
+          "variant": "pills",
+          "entries": [
+            {
+              "bind": "content.fields.impact",
+              "label": "Editorial impact"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "theme": {
+    "typography": "editorial",
+    "density": "comfortable",
+    "measure": "reading",
+    "corners": "subtle",
+    "surface": "paper",
+    "titleScale": "standard",
+    "bodyScale": "standard",
+    "alignment": "start",
+    "media": "contained"
+  }
+}
