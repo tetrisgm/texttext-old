@@ -1,6 +1,7 @@
 // Live acceptance only. The caller owns the fixture, two private sessions and workspace cleanup.
 import assert from "node:assert/strict";
-import { lstatSync } from "node:fs";
+import { lstatSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { chromium } from "playwright";
 
 const origin = "https://texttext.app";
@@ -10,6 +11,7 @@ const selection = "Replace this passage only.";
 const ending = " The reference door is blue.";
 const original = opening + selection + ending;
 const [workspaceId, ownerState, editorState] = process.argv.slice(2);
+const withoutProvider = process.env.TEXTTEXT_VERIFY_NO_PROVIDER === "1";
 const body = page => page.getByRole("textbox", { name: "Document body", exact: true });
 const caret = page => body(page).locator('.tt-md-remote-caret[data-name="TextText assistant"]');
 const stop = page => page.getByRole("button", { name: "Stop", exact: true });
@@ -53,9 +55,24 @@ async function selectedAssistant(page) {
   for (let index = 0; index < selection.length; index++) await page.keyboard.press("Shift+ArrowRight");
   assert.equal(await page.evaluate(() => window.getSelection()?.toString()), selection);
   await page.getByRole("button", { name: "Edit selection with assistant", exact: true }).click();
+  if (withoutProvider) return;
   await page.getByRole("textbox", { name: "Message assistant" }).fill(
     "Replace only the selection with a fictional field report of about 500 words. Start with 'The field team' and write plain paragraphs without Markdown or lists. Keep streaming the report until it is complete.",
   );
+}
+
+async function fragment(page) {
+  const marker = caret(page);
+  if ((await marker.count()) !== 1) return null;
+  return marker.evaluate((node, edge) => {
+    const editor = node.closest('[aria-label="Document body"]');
+    if (!editor) return null;
+    const range = document.createRange();
+    range.setStart(editor, 0);
+    range.setEndBefore(node);
+    const prefix = range.toString();
+    return prefix.startsWith(edge) ? prefix.slice(edge.length) : prefix;
+  }, ownerMarker).catch(() => null);
 }
 
 function privateBrowserState(path) {
@@ -63,17 +80,45 @@ function privateBrowserState(path) {
   return info.isFile() && (info.mode & 0o077) === 0 && info.uid === process.getuid();
 }
 
+const oracleIp = process.env.TEXTTEXT_VERIFY_ORACLE_IP;
+const launchArgs = oracleIp ? [`--host-resolver-rules=MAP texttext.app ${oracleIp}`] : [];
+
+async function captureSession(path) {
+  const folder = lstatSync(dirname(path));
+  assert.ok(folder.isDirectory() && (folder.mode & 0o077) === 0 && folder.uid === process.getuid());
+  const browser = await chromium.launch({ headless: false, timeout: 12_000, args: launchArgs });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`${origin}/signin`, { waitUntil: "domcontentloaded" });
+    console.log("Sign in as the disposable user in Chromium and open your sign-in link in that browser.");
+    const cookies = await until(async () => {
+      const sessionCookies = (await context.cookies(origin)).filter(cookie =>
+        cookie.name.startsWith("__Secure-authjs.session-token") && cookie.secure && cookie.httpOnly
+        && ["texttext.app", ".texttext.app"].includes(cookie.domain));
+      return sessionCookies.length ? sessionCookies : false;
+    }, "No canonical browser session was established.", 240_000);
+    writeFileSync(path, JSON.stringify({ cookies, origins: [] }), { flag: "wx", mode: 0o600 });
+    console.log("Saved only the TextText session cookies in a private storage-state file.");
+  } finally {
+    await browser.close();
+  }
+}
+
 let browser;
 let stage = "validate disposable fixture inputs";
 try {
+  if (workspaceId === "--capture-session" && process.argv.length === 4) {
+    stage = "capture a disposable canonical browser session";
+    await captureSession(ownerState);
+    process.exit(0);
+  }
   if (process.argv.length !== 5 || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(workspaceId) ||
       ownerState === editorState || !privateBrowserState(ownerState) || !privateBrowserState(editorState)) {
     throw new Error("Provide a disposable workspace UUID and distinct owner-only Playwright storage files.");
   }
   stage = "open exact fixture from both authenticated browser contexts";
-  const args = process.env.TEXTTEXT_VERIFY_ORACLE_IP
-    ? [`--host-resolver-rules=MAP texttext.app ${process.env.TEXTTEXT_VERIFY_ORACLE_IP}`] : [];
-  browser = await chromium.launch({ timeout: 12_000, args });
+  browser = await chromium.launch({ timeout: 12_000, args: launchArgs });
   const contexts = await Promise.all([
     browser.newContext({ colorScheme: "light", storageState: ownerState }),
     browser.newContext({ colorScheme: "dark", storageState: editorState }),
@@ -98,20 +143,45 @@ try {
   });
   stage = "start one scoped provider turn";
   await selectedAssistant(owner);
+  if (withoutProvider) {
+    stage = "verify the selected passage offers setup without a provider";
+    const setup = owner.getByRole("button", { name: "Set up AI in Settings", exact: true });
+    await setup.waitFor();
+    await owner.getByRole("textbox", { name: "Message assistant" }).fill("This request must stay a draft.");
+    assert.ok(await owner.getByRole("button", { name: "Edit passage", exact: true }).isDisabled());
+    assert.equal(await stop(owner).count(), 0);
+    assert.equal(requests, 0);
+    assert.deepEqual(await Promise.all(pages.map(read)), [original, original]);
+    stage = "verify setup opens the web workspace's provider settings";
+    await setup.click();
+    await owner.getByRole("heading", { name: "AI on the web", exact: true }).waitFor();
+    await owner.getByRole("button", { name: "Connect provider", exact: true }).waitFor();
+    console.log("Two authenticated peers opened the live note. Selection offered provider setup and started no turn or edit.");
+    await browser.close();
+    browser = undefined;
+    process.exit(0);
+  }
   await owner.getByRole("button", { name: "Edit passage", exact: true }).click();
   await stop(owner).waitFor();
   stage = "observe named agent presence and the first accepted fragment while generation is active";
   await until(async () => await stop(owner).isVisible() && await collaborator.getByLabel(/TextText assistant/).count(),
     "Presence did not arrive during generation.");
-  await until(async () => await stop(owner).isVisible() && (await Promise.all(pages.map(async page => {
-    const text = await read(page);
-    return (await caret(page).count()) === 1 && text?.startsWith(opening) && text.endsWith(ending) && !text.includes(selection);
-  }))).every(Boolean), "Both editors did not receive a saved fragment with a named caret.");
+  const acceptedPrefix = async () => {
+    if (!await stop(owner).isVisible()) return false;
+    const [a, b] = await Promise.all(pages.map(fragment));
+    return a && a === b && a.startsWith(opening) && a.length > opening.length && !a.includes(selection) ? a : false;
+  };
+  const firstFragment = await until(acceptedPrefix, "Both editors did not receive a saved fragment with a named caret.");
   console.log("Both editors observed the named assistant and a saved fragment during generation.");
 
   stage = "edit opposite human text edges while the assistant is still running";
   await Promise.all([editEdge(owner, ownerMarker, true), editEdge(collaborator, editorMarker, false)]);
-  assert.ok(await stop(owner).isVisible());
+  stage = "observe a second saved fragment and a distinct shared caret offset during generation";
+  const secondFragment = await until(async () => {
+    const next = await acceptedPrefix();
+    return next && next.startsWith(firstFragment) && next.length > firstFragment.length ? next : false;
+  }, "The shared named caret did not advance as another saved fragment arrived.");
+  console.log(`Both editors observed two saved caret offsets (${firstFragment.length}, ${secondFragment.length}).`);
   stage = "stop the provider stream and remove the shared assistant caret";
   await stop(owner).click();
   await owner.getByText("Stopped. Saved changes are kept.", { exact: true }).waitFor();

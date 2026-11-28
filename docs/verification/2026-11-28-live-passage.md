@@ -20,34 +20,55 @@ A real model provider connected to the in-app assistant and a deployed browser s
 
 ## Canonical hosted verification setup
 
-Use a disposable workspace on `https://texttext.app` with one owner and one
-collaborator who can edit the same note. Create a note named `Disposable live
-assistant passage` with this exact body:
+Use two authorized disposable identities on `https://texttext.app`. Sign in
+as the owner, create a disposable workspace through `/start`, and use
+**Settings → Workspace → Invite members** to grant the other identity member
+access. Record the UUID from the owner's `/vault/<uuid>` URL. In that workspace,
+create a note named `Disposable live assistant passage` with this exact body:
 
 ```text
 The reference clock is green. Replace this passage only. The reference door is blue.
 ```
 
-The owner can configure a purpose-scoped Anthropic or OpenAI credential in
-**Workspace Settings → AI → AI provider keys → Add key**. Choose a model from
-the offered list. The setting reports **Ready** after a real provider
-generation check and stores the key encrypted. Remove the key from the
+From the selected-passage assistant, the owner can choose **Set up AI in
+Settings → AI on the web → Connect provider** and enter a purpose-scoped
+Anthropic or OpenAI credential. Choose a model from the offered list. The
+setting reports **Connected** after a real provider generation check and stores
+the key encrypted. Disconnect the provider from the
 workspace and revoke the disposable key with the provider after verification.
 For a Mac-only run, the [development setup](../AI-DEVELOPMENT.md) accepts its
 documented Keychain item. Native Codex and external MCP runs use different
 transports and do not exercise the hosted in-app provider path.
 
-Save the two disposable signed-in Chromium contexts as distinct user-owned
-Playwright storage-state files with mode 0600, outside the checkout. Run:
+Capture the two browser sessions without printing cookies or links. Each
+capture opens a new Chromium window. Request and open the login link in that
+window, using the authorized mailbox outside it to retrieve the message.
 
 ```sh
-node scripts/verify-hosted-live-passage.mjs <workspace-uuid> <owner-state> <collaborator-state>
+fixture_state_dir=$(mktemp -d "${TMPDIR:-/tmp}/texttext-fixture.XXXXXXXX")
+node scripts/verify-hosted-live-passage.mjs --capture-session "$fixture_state_dir/owner.json"
+node scripts/verify-hosted-live-passage.mjs --capture-session "$fixture_state_dir/collaborator.json"
+node scripts/verify-hosted-live-passage.mjs <workspace-uuid> \
+  "$fixture_state_dir/owner.json" "$fixture_state_dir/collaborator.json"
 ```
 
-The harness checks named presence, partial replacement, concurrent human edits,
-Stop, and exact reopening through the live app. The canonical server has a
-workspace credential-encryption secret configured. There is no authorized test
-provider key available for this run, so the hosted model checks remain open.
+The capture keeps only the canonical secure session cookies in mode-0600 files.
+After the run, remove both files and their temporary directory, revoke the
+collaborator's access and remove the disposable workspace.
+
+The harness checks named presence, two accepted fragments with distinct shared
+caret positions, concurrent human edits, Stop, and exact reopening through the
+live app. The canonical server has a workspace credential-encryption secret
+configured. There is no authorized test provider key available for this run,
+so the hosted model checks remain open.
+
+The canonical keyless check ran with `TEXTTEXT_VERIFY_NO_PROVIDER=1` before the
+same command. Separate owner and collaborator sessions opened the exact note.
+The owner selected the passage and typed a draft. **Edit passage** stayed
+disabled and no generation request started. **Set up AI in Settings** opened
+the workspace provider form. Both browsers still showed the original note.
+The fixture removed its synthetic identities, grant, workspace, and vault
+files, and removed the local session files.
 
 ## Connected Claude Code
 
