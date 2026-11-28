@@ -727,6 +727,26 @@
 .vault-app .vault-file-operation input { display: block; min-width: 260px; padding: 7px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 .vault-app .vault-file-operation p { margin: 0 0 6px; overflow-wrap: anywhere; }
 .vault-app .vault-document-presence { display: flex; justify-content: flex-end; padding: 8px 24px 0; color: var(--muted); font-size: 12px; }
+.vault-app .vault-passage-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px clamp(12px, 3vw, 24px);
+  color: var(--muted);
+  font-size: 13px;
+}
+.vault-app .vault-passage-tools p { margin: 0; }
+.vault-app .vault-passage-tools button {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  color: var(--tt-accent);
+}
+.vault-app .vault-context-header .vault-local-add-agent { color: var(--tt-accent); }
+@media (pointer: coarse) {
+  .vault-app .vault-passage-tools button,
+  .vault-app .vault-context-header .vault-local-add-agent { min-height: 44px; }
+}
 .vault-app .vault-folder > summary.selected { background: var(--selection); }
 @media (min-width: 1101px) {
   .vault-app.sidebar-collapsed.has-comments .post-top-action-bar { max-width: calc(100vw - 420px - 16px); }

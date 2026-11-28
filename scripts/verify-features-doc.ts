@@ -199,7 +199,7 @@ async function main() {
 
     // "Save as look in the editor takes the document's own presentation"
     await page
-      .locator('summary[aria-label="More actions"]')
+      .locator('summary[aria-label="Editor actions"]')
       .first()
       .click()
       .catch(() => undefined);

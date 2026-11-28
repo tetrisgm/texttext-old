@@ -4,10 +4,10 @@ export function ParticipantsRow({ postId }: { postId?: string | null; handle?: s
   if (!postId) return null;
   // Actual people/presence are owned by CollaborativeVaultEditor. An available
   // agent action does not establish an editing session or an active agent.
-  return <div className="vault-local-participants" role="group" aria-label="Item agent">
-    <button type="button" className="vault-local-add-agent" aria-label="Add agent" title="Add agent"
+  return <div className="vault-local-participants" role="group" aria-label="In-app assistant">
+    <button type="button" className="vault-local-add-agent" aria-label="Ask assistant"
       onClick={() => window.dispatchEvent(new CustomEvent(REQUEST_ADD_ITEM_AGENT_EVENT))}>
-      <span aria-hidden="true">+</span><span>Add agent</span>
+      Ask assistant
     </button>
   </div>;
 }

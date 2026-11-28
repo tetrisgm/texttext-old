@@ -126,7 +126,7 @@ describe("workspace simplification contract", () => {
     expect(landingSource).toContain("Example project notebook");
     expect(landingSource).toContain("Claude Code or Codex CLI");
     expect(landingSource).toContain('href="/connect"');
-    expect(landingSource).toContain('href="/docs/ai"');
+    expect(landingSource).toContain('href="/connect#project-memory-heading"');
     expect(landingSource).not.toContain("Claude, ChatGPT, Codex");
     expect(landingSource).not.toContain("Quick capture");
   });

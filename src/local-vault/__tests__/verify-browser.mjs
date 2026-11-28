@@ -284,7 +284,7 @@ try {
   const moreActionsMenu = page.locator(".vault-context-menu-items");
   const openMoreActions = async () => {
     const details = page.locator("details.vault-context-menu");
-    if (!(await details.evaluate((element) => element.open))) await details.getByLabel("More actions", { exact: true }).click();
+    if (!(await details.evaluate((element) => element.open))) await details.locator("summary").click();
     await moreActionsMenu.waitFor();
   };
   const chooseMoreAction = async (name) => {
@@ -616,13 +616,13 @@ try {
   await page.getByRole("button", { name: "Agent made look", exact: true }).click();
   await waitForFixture(() => JSON.parse(files.get(initial.path).templateJSON).id === "custom.agent-look", "saved look");
   assert.equal(JSON.parse(files.get(initial.path).templateJSON).id, "custom.agent-look");
-  await page.locator(".tt-editor-more").getByLabel("More actions", { exact: true }).click();
+  await page.locator(".tt-editor-more").getByLabel("Editor actions", { exact: true }).click();
   assert.equal(await page.getByRole("button", { name: "Save as look", exact: true }).count(), 0);
   await page.keyboard.press("Meta+k");
   const itemCommands = page.getByRole("dialog", { name: "Search and actions", exact: true });
   assert.match(await itemCommands.getByRole("option").first().getAttribute("id") || "", /^action:(edit-current|share-current|show-comments|publish-current|version-history)$/);
   await itemCommands.getByRole("option", { name: "Edit this item", exact: true }).waitFor();
-  await itemCommands.getByRole("option", { name: "Add agent to this item", exact: true }).waitFor();
+  await itemCommands.getByRole("option", { name: "Ask assistant about this item", exact: true }).waitFor();
   await itemCommands.getByRole("option", { name: "Version history", exact: true }).waitFor();
   if (await page.getByRole("button", { name: "Share", exact: true }).count()) await itemCommands.getByRole("option", { name: "Share this item", exact: true }).waitFor();
   if (await page.getByRole("button", { name: "Comments", exact: true }).count()) await itemCommands.getByRole("option", { name: "Show comments", exact: true }).waitFor();
@@ -634,9 +634,9 @@ try {
   await page.getByRole("dialog", { name: "Version history", exact: true }).waitFor();
   await page.getByRole("dialog", { name: "Version history", exact: true }).getByRole("button", { name: "Close recovery" }).click();
   await itemCommands.waitFor({ state: "hidden" });
-  let addAgent = page.getByRole("button", { name: "Add agent", exact: true });
+  let addAgent = page.getByRole("button", { name: "Ask assistant", exact: true });
   await addAgent.click();
-  let agentPanel = page.getByRole("complementary", { name: "Add agent", exact: true });
+  let agentPanel = page.getByRole("complementary", { name: "Ask assistant", exact: true });
   await agentPanel.waitFor();
   const expectAgentTarget = async (targetPath) => {
     await agentPanel.getByRole("group", { name: "Agent task target", exact: true }).getByText(targetPath, { exact: true }).waitFor();
@@ -661,10 +661,10 @@ try {
     localStorage.setItem(key, JSON.stringify({ ...task, phase: "submitted" }));
   });
   await page.reload();
-  addAgent = page.getByRole("button", { name: "Add agent", exact: true });
+  addAgent = page.getByRole("button", { name: "Ask assistant", exact: true });
   await addAgent.waitFor();
   await addAgent.click();
-  agentPanel = page.getByRole("complementary", { name: "Add agent", exact: true });
+  agentPanel = page.getByRole("complementary", { name: "Ask assistant", exact: true });
   await agentPanel.waitFor();
   assert.equal(await agentPanel.getByRole("textbox", { name: "Message assistant", exact: true }).inputValue(), "Read the selected file.");
   await agentPanel.getByText(/was not sent again/).waitFor();
@@ -704,9 +704,9 @@ try {
   await page.screenshot({ path: "/tmp/texttext-add-agent-narrow-dark.png" });
   await page.keyboard.press("Escape");
   await agentPanel.waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Add agent");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ask assistant");
   await page.keyboard.press("Enter");
-  agentPanel = page.getByRole("complementary", { name: "Add agent", exact: true });
+  agentPanel = page.getByRole("complementary", { name: "Ask assistant", exact: true });
   await agentPanel.waitFor();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
@@ -779,9 +779,9 @@ try {
   await designPreview.getByRole("button", { name: "Cancel design", exact: true }).click();
   assert.equal(JSON.parse(files.get(initial.path).templateJSON).name, "Refined design");
   await page.getByRole("button", { name: "Close assistant", exact: true }).click();
-  addAgent = page.getByRole("button", { name: "Add agent", exact: true });
+  addAgent = page.getByRole("button", { name: "Ask assistant", exact: true });
   await addAgent.click();
-  agentPanel = page.getByRole("complementary", { name: "Add agent", exact: true });
+  agentPanel = page.getByRole("complementary", { name: "Ask assistant", exact: true });
   await agentPanel.waitFor();
   agentState = "disconnected";
   await page.evaluate(() => {
@@ -1158,7 +1158,7 @@ try {
     return { left: box.left, right: box.right, width: box.width, scrollWidth: element.scrollWidth };
   });
   assert.deepEqual(narrowHeader, { left: 0, right: 390, width: 390, scrollWidth: 390 });
-  const contextMore = page.locator("details.vault-context-menu").getByLabel("More actions", { exact: true });
+  const contextMore = page.locator("details.vault-context-menu").getByLabel("File actions", { exact: true });
   await contextMore.focus();
   await page.keyboard.press("Enter");
   const narrowMenu = await moreActionsMenu.evaluate((element) => {
@@ -1169,7 +1169,7 @@ try {
   await page.screenshot({ path: "/tmp/texttext-quiet-shell-narrow-dark.png" });
   await page.keyboard.press("Escape");
   await moreActionsMenu.waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "More actions");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "File actions");
   await page.screenshot({ path: "/tmp/texttext-narrow-note-dark.png" });
   await page.getByRole("button", { name: "Show folders" }).click();
   assert.equal(await page.locator(".vault-sidebar").isVisible(), true);
@@ -1290,7 +1290,7 @@ try {
   const bookmarkQuestion = bookmarkReader.getByRole("textbox", { name: "Question about this link" });
   await bookmarkQuestion.fill("What evidence supports the main point of this saved link?");
   await bookmarkReader.getByRole("button", { name: "Review question with agent" }).click();
-  const bookmarkAgentPanel = page.getByRole("complementary", { name: "Add agent", exact: true });
+  const bookmarkAgentPanel = page.getByRole("complementary", { name: "Ask assistant", exact: true });
   await bookmarkAgentPanel.getByRole("textbox", { name: "Message assistant", exact: true }).waitFor();
   assert.equal(await bookmarkAgentPanel.getByRole("textbox", { name: "Message assistant", exact: true }).inputValue(), "What evidence supports the main point of this saved link?");
   assert.match(await bookmarkAgentPanel.getByRole("group", { name: "Agent task target", exact: true }).textContent(), /Bookmarks\//);
@@ -1657,9 +1657,9 @@ try {
   assert.equal(await page.locator(".vault-context-location h2").textContent(), "New story");
   assert.equal(await page.locator(".tt-look-button").count(), 0);
   assert.equal(await page.getByRole("region", { name: "Story topics" }).count(), 0);
-  await page.locator(".tt-editor-more").getByLabel("More actions", { exact: true }).click();
+  await page.locator(".tt-editor-more").getByLabel("Editor actions", { exact: true }).click();
   await page.getByRole("button", { name: "Change look" }).waitFor();
-  await page.locator(".tt-editor-more").getByLabel("More actions", { exact: true }).click();
+  await page.locator(".tt-editor-more").getByLabel("Editor actions", { exact: true }).click();
   await page.getByRole("button", { name: "Done", exact: true }).waitFor();
   assert.match(newStory.markdown, /kind: "article"/);
   await page.locator(".vault-context-actions > .vault-primary-action").getByText("Publish").waitFor();

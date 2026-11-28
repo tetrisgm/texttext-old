@@ -1,7 +1,7 @@
 "use client";
 import { HostedVaultEditor } from "./editor-surface-host";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { EditorImagePasteRequest, EditorImagePasteResult, LocalDocumentRebind } from "@/components/document/UnifiedDocumentEditor";
 import { DocumentRenderer } from "@/components/document/DocumentRenderer";
@@ -102,6 +102,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const [status, setStatus] = useState<FileCollaborationStatus>("reconnecting");
   const [detail, setDetail] = useState("");
   const [passageNotice, setPassageNotice] = useState("");
+  const passageHintId = useId();
   const [canEdit, setCanEdit] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [reading, setReading] = useState(() => !startEditing && Boolean(articleSource(snapshot) ||
@@ -515,8 +516,9 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
       {blocked ? <><button onClick={downloadRecovery}>Download recovery</button><button disabled={busy || client?.hasUnreadableJournal} onClick={() => void keepCopy()}>Save a recovery copy</button>{!client?.hasPendingChanges && <button onClick={() => void reset()}>Reopen file</button>}</> : status === "offline" && !waitingForExternalSync && <button onClick={() => void clientRef.current?.retry()}>Retry</button>}
     </div>}
     {ready && <>
-      {onEditPassage && editable && !reading && !inactiveHandoff && status === "ready" && <div>
-        <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
+      {onEditPassage && editable && !reading && !inactiveHandoff && status === "ready" && <div className="vault-passage-tools">
+        <p id={passageHintId}>Select text in the document body to edit just that passage.</p>
+        <button type="button" aria-describedby={passageHintId} onMouseDown={event => event.preventDefault()} onClick={() => {
           const draft = readOpenWorkspaceItemDraft(draftId);
           const selection = draft?.selection ?? draft?.writingSelection;
           if (selection?.field !== "body" || !selection.text.trim()) {

@@ -175,9 +175,9 @@ try {
   await page.getByRole("button", { name: "Open Web note" }).click();
   const openAssistant = async () => {
     await page.getByRole("button", {name:"Search and actions"}).click();
-    await page.getByRole("option", {name:"Add agent to this item",exact:true}).click();
+    await page.getByRole("option", {name:"Ask assistant about this item",exact:true}).click();
   };
-  await page.getByRole("button",{name:"Add agent",exact:true}).click();
+  await page.getByRole("button",{name:"Ask assistant",exact:true}).click();
   await page.getByRole("group",{name:"Agent task target"}).getByText("Web note",{exact:true}).waitFor();
   assert.equal(assistantRequests.length,0);
   await page.getByRole("button",{name:"Set up AI in Settings"}).waitFor();
@@ -228,6 +228,24 @@ try {
   await page.getByRole("button", { name: "Edit card" }).click();
   await page.getByRole("textbox", { name: "Document body", exact: true }).waitFor();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
+  for (const action of ["File actions", "Editor actions"]) {
+    assert.equal(await page.getByLabel(action, { exact: true }).count(), 1);
+    assert.ok(await page.getByLabel(action, { exact: true }).isVisible());
+  }
+  const passageEditor = page.getByRole("button", { name: "Edit selection with assistant", exact: true });
+  const passageHint = page.getByText("Select text in the document body to edit just that passage.", { exact: true });
+  assert.ok(await passageHint.isVisible());
+  await passageEditor.click();
+  await page.getByText("Select text in the document body first.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Message assistant" }).count(), 0);
+  const editorViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  for (const control of [passageEditor, passageHint]) {
+    const bounds = await control.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+  }
+  assert.ok(await page.getByRole("button", { name: "Share", exact: true }).isVisible());
   await body.focus();
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");
@@ -247,6 +265,8 @@ try {
   releasePassage();
   assert.equal(assistantRequests.filter(request => request.editSelectedPassage).length, 1);
   await page.getByRole("button", { name: "Close assistant" }).click();
+  await page.setViewportSize(editorViewport);
+  await page.emulateMedia({ colorScheme: "light" });
   await body.fill("Edited through the web");
   await page.waitForFunction(() => !localStorage.getItem("texttext:vault-draft:vault:workspace:Notes/Web.textpack"));
   await waitFor(() => strFromU8(unzipSync(files.get(id).bytes)[prefix + "text.md"]).includes("Edited through the web"));

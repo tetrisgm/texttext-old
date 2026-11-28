@@ -46,9 +46,7 @@ export default async function DownloadPage() {
         <p className="texttext-landing-kicker">The desktop app</p>
         <h1>Download TextText</h1>
         <p>
-          Download the Mac app for Apple silicon, open TextText, and sign in when
-          it launches. You get the same editor and folders as the web, backed
-          by Markdown files that sync both ways.
+          {macAvailable ? "Download the Mac app for Apple silicon and sign in to open your workspace." : "The public Mac download is currently unavailable. You can open your project notebook in the browser."}
         </p>
         {advertised && (
           <p className="texttext-download-version">
@@ -57,7 +55,7 @@ export default async function DownloadPage() {
         )}
       </section>
 
-      <section
+      {macAvailable && <section
         className="texttext-download-steps"
         aria-label="Download, open TextText, sign in"
       >
@@ -76,7 +74,7 @@ export default async function DownloadPage() {
           </li>
         </ol>
         <p>You sign in when you open it.</p>
-      </section>
+      </section>}
 
       <section className="texttext-download-grid" aria-label="Platforms">
         <article className="texttext-download-card">
@@ -87,17 +85,11 @@ export default async function DownloadPage() {
               Download for Apple silicon
             </a>
           ) : (
-            <button
-              className="texttext-landing-primary texttext-download-disabled"
-              type="button"
-              disabled
-            >
-              Download for Apple silicon
-            </button>
+            <a className="texttext-landing-primary" href="/start">Open the web app</a>
           )}
-          <p className="texttext-download-card-note">
-            Signed and notarized by Apple; macOS asks once.
-          </p>
+          {macAvailable && <p className="texttext-download-card-note">
+            Signed and notarized for macOS.
+          </p>}
         </article>
         {platforms.map((platform) => (
           <article
@@ -119,13 +111,13 @@ export default async function DownloadPage() {
         ))}
       </section>
 
-      <section className="texttext-download-note-block">
+      {macAvailable && <section className="texttext-download-note-block">
         <p>
           Open the zip, launch TextText, and keep it in Applications if you want
           it there. The app auto-updates itself once installed; your Markdown
           files land in a TextText folder in your home directory.
         </p>
-      </section>
+      </section>}
       <LandingFooter />
     </main>
   );

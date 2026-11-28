@@ -203,7 +203,7 @@ try {
     }, null, 2), { flag: "wx" });
     await page.getByRole("status").filter({ hasText: "Finish connecting this note before pasting an image. Your clipboard is unchanged." }).waitFor();
     assert.equal(await body.innerText(), acceptedBody, "Refused image paste must not alter accepted text");
-    await page.locator(".tt-editor-more").getByLabel("More actions", { exact: true }).click();
+    await page.locator(".tt-editor-more").getByLabel("Editor actions", { exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "Save as look", exact: true }).count(), 0);
     assert.equal(localWrites, writesAtPause); assert.equal(addedAssetRequests, assetsAtPause); assert.equal(creates, createsAtPause);
   }

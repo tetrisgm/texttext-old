@@ -1496,10 +1496,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   });
   if ((allowFolderPicker || webAssistant) && selected?.path) commandActions.push({
     id: "add-agent",
-    label: "Add agent to this item",
+    label: "Ask assistant about this item",
     description: webAssistant ? "Ask about this item or review a proposed change." : "Give Codex a task for the open item.",
     shortcut: "A",
-    keywords: ["assistant", "collaborate", "edit"],
+    keywords: ["agent", "collaborate", "edit"],
   });
   const contextualActions: VaultSearchAction[] = [];
   if (selected && !selectedFeed.subscription && canEditSelected) contextualActions.push({ id: "edit-current", label: "Edit this item", description: "Open the editor for this item.", shortcut: "E", keywords: ["write", "change"] });
@@ -1681,7 +1681,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             if (event.key !== "Escape" || !event.currentTarget.open) return;
             event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; moreActionsSummary.current?.focus();
           }}>
-            <summary ref={moreActionsSummary} aria-label="More actions">More</summary>
+            <summary ref={moreActionsSummary} aria-label={selected ? "File actions" : "More actions"} title={selected ? "File actions" : undefined}>{selected ? "File" : "More"}</summary>
             <div className="vault-context-menu-items">
               {selected ? <>
                 {selectedStory && canOpenComments && <button disabled={busy} onClick={() => { closeMoreActions(); setCommentsOpen(value => !value); }}>{commentsOpen ? "Hide comments" : "Comments"}</button>}

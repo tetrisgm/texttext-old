@@ -2277,7 +2277,7 @@ export function UnifiedDocumentEditor({
           )}
           {(
             <details className="tt-editor-more">
-            <summary aria-label="More actions" title="More actions">
+            <summary aria-label="Editor actions" title="Editor actions">
               <span aria-hidden="true">•••</span>
             </summary>
             <div className="tt-editor-more-menu">

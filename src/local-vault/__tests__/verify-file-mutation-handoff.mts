@@ -185,7 +185,7 @@ scenario: { try {
     console.log('PASS controlled supported recovery',dir);break scenario;
   }
   if(flags.has("--template")) {
-    await page.getByLabel('More actions',{exact:true}).click();
+    await page.getByLabel('Editor actions',{exact:true}).click();
     await page.getByRole('button',{name:'Change look',exact:true}).click();
     await page.getByRole('button',{name:'Gallery',exact:true}).click();
   } else {

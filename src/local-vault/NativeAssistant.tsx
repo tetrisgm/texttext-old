@@ -62,7 +62,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const queuedRetarget = useRef(false);
   const handledRequestId = useRef(0);
   const composer = useRef<HTMLTextAreaElement>(null);
-  useEscapeLayer(open, "Add agent", () => close());
+  useEscapeLayer(open, "Assistant", () => close());
   const storageKey = `texttext:design-preview:${root}`;
   const [proposal, setProposal] = useState<TemplateProposal | null>(() => {
     try { const text = localStorage.getItem(storageKey); if (!text || text.length > 2_100_000) return null;
@@ -377,7 +377,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const diagnosticReference = status.state === "failed" && status.diagnosticId && /^[A-Z0-9-]{4,64}$/.test(status.diagnosticId)
     ? status.diagnosticId : null;
   const proposalTarget = itemTask?.scope === "folder" ? itemTask.target : path;
-  const heading = customizing ? "Customize" : "Add agent";
+  const heading = customizing ? "Customize" : "Ask assistant";
   return <><aside className={`vault-assistant${proposal ? " has-design-preview" : ""}`} aria-label={heading}>
     <header><h2>{heading}</h2><button aria-label="Close assistant" onClick={close}>Close</button></header>
     {itemTask && <div className="vault-assistant-setup" role="group" aria-label="Agent task target">

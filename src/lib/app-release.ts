@@ -48,6 +48,14 @@ export function parseAdvertisedVersion(appcastXml: string): AdvertisedVersion | 
 /** The advertised version, read from the live appcast, or null. */
 export async function getAdvertisedVersion(): Promise<AdvertisedVersion | null> {
   if (!hasRelease()) return null;
+  const assets = [new URL(generatedAppRelease.zipUrl), new URL(generatedAppRelease.appcastUrl)];
+  const localAssets = assets.filter(url => url.origin === "https://texttext.app" && url.pathname.startsWith("/downloads/"));
+  if (localAssets.length) {
+    const { serveReleaseDownload } = await import("./release-download.server");
+    const files = await Promise.all(localAssets.map(url =>
+      serveReleaseDownload(url.pathname.slice("/downloads/".length), { method: "HEAD" })));
+    if (files.some(file => !file.ok)) return null;
+  }
   if (
     generatedAppRelease.version &&
     Number.isInteger(generatedAppRelease.buildNumber) &&

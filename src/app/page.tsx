@@ -62,7 +62,7 @@ export default async function Home() {
             <a className="texttext-landing-primary" href={signedIn ? "/start?to=home" : "/start"}>
               {signedIn ? "Open your workspace" : "Start a workspace"}
             </a>
-            <Link className={styles.secondary} href="/docs/ai">Connect an agent</Link>
+            <Link className={styles.secondary} href="/connect">Connect an agent</Link>
           </div>
         </div>
         <ProjectPreview />
@@ -73,7 +73,7 @@ export default async function Home() {
           <h2>Pick up where the project left off.</h2>
           <div>
             <p>Turn on project memory and give Claude Code or Codex CLI the standing instruction in TextText. A connected agent can record an agreed decision with its reason and source. A fresh session can find it again and update the same note when the decision changes.</p>
-            <Link className={styles.textLink} href="/connect">Set up project memory</Link>
+            <Link className={styles.textLink} href="/connect#project-memory-heading">Set up project memory</Link>
           </div>
         </article>
         <article>
@@ -87,8 +87,8 @@ export default async function Home() {
 
       <section className={styles.desktop} aria-label="TextText desktop and source">
         <div>
-          <h2>Take the notebook to your Mac.</h2>
-          <Link className={styles.textLink} href="/download">Download for Mac</Link>
+          <h2>TextText on desktop</h2>
+          <Link className={styles.textLink} href="/download">Desktop availability</Link>
         </div>
         <GitHubStarButton />
       </section>

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const manifest = vi.hoisted(() => ({ version: "1.2", buildNumber: 1200, appcastUrl: "https://downloads.example/downloads/appcast-1.2.xml", zipUrl: "https://downloads.example/downloads/TextText-1.2.zip" }));
 vi.mock("@/generated/app-release", () => ({ generatedAppRelease: manifest }));
 import { getAdvertisedVersion, parseAdvertisedVersion, releaseAppcastUrl, releaseZipUrl } from "@/lib/app-release";
+vi.mock("server-only", () => ({}));
 import { generatedAppRelease } from "@/generated/app-release";
 beforeEach(() => { manifest.appcastUrl = "https://downloads.example/downloads/appcast-1.2.xml"; manifest.zipUrl = "https://downloads.example/downloads/TextText-1.2.zip"; });
 describe("release URLs", () => {
@@ -52,6 +53,16 @@ describe("parseAdvertisedVersion", () => {
 });
 
 describe("getAdvertisedVersion", () => {
+  it("hides an unavailable Oracle release even when its generated manifest exists", async () => {
+    manifest.zipUrl = "https://texttext.app/downloads/TextText-1.2.zip";
+    manifest.appcastUrl = "https://texttext.app/downloads/appcast-1.2.xml";
+    vi.stubEnv("TEXTTEXT_RELEASE_ARTIFACT_ROOT", "/missing-texttext-test-root/release-artifacts");
+    try {
+      await expect(getAdvertisedVersion()).resolves.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("uses the generated release manifest without a network fetch", async () => {
     await expect(getAdvertisedVersion()).resolves.toEqual({
       version: generatedAppRelease.version,
