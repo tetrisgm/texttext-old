@@ -1,4 +1,5 @@
 import XCTest
+import TextTextFileProviderKit
 @testable import TextTextApp
 
 /// The two editions must land on the same bytes. These pin the resolution order
@@ -373,6 +374,19 @@ final class StateStoreLocationTests: XCTestCase {
         )
         XCTAssertNotEqual(local.credentialsURL, production.credentialsURL)
         XCTAssertNotEqual(local.accountURL, production.accountURL)
+        XCTAssertEqual(production.deviceStateBaseDir, production.baseDir)
+        XCTAssertNotEqual(local.deviceStateBaseDir, production.deviceStateBaseDir)
+        let workspace = root.appendingPathComponent("workspace", isDirectory: true)
+        XCTAssertNotEqual(
+            LocalVaultDeviceState.directory(root: workspace, base: local.deviceStateBaseDir),
+            LocalVaultDeviceState.directory(root: workspace, base: production.deviceStateBaseDir)
+        )
+        let reopenedLocal = StateStore(fileManager: fixtureFileManager, groupContainer: container,
+            cliCredentialsURL: nil, stateOrigin: URL(string: "http://localhost:3000"))
+        let otherPort = StateStore(fileManager: fixtureFileManager, groupContainer: container,
+            cliCredentialsURL: nil, stateOrigin: URL(string: "http://localhost:3001"))
+        XCTAssertEqual(reopenedLocal.deviceStateBaseDir, local.deviceStateBaseDir)
+        XCTAssertNotEqual(otherPort.deviceStateBaseDir, local.deviceStateBaseDir)
         XCTAssertNil(local.loadCredentials())
         XCTAssertNil(local.cachedWorkspace())
 

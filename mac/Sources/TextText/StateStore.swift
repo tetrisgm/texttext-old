@@ -5,9 +5,9 @@ import TextTextFileProviderKit
 ///   <app group container>/TextText/           (0700)
 ///     credentials.json  (0600)  the linked token
 ///     account.json               cached workspace (offline reuse)
-/// Local-origin builds use origin-suffixed credential and account filenames in
-/// the same container, so an installed development build cannot adopt a live
-/// device token or cached workspace.
+/// Local-origin builds use origin-suffixed credential and account filenames,
+/// and a separate device-state directory, so a development build cannot adopt
+/// a live token, cached workspace, or sync journal.
 /// The group container is used because it is the one place both the Developer
 /// ID and the Mac App Store editions can read; see AppGroupContainer. Without
 /// one (a development build with the placeholder unsubstituted) this falls back
@@ -173,6 +173,11 @@ final class StateStore {
 
     var credentialsURL: URL { baseDir.appendingPathComponent("credentials\(localStateSuffix).json") }
     var accountURL: URL { baseDir.appendingPathComponent("account\(localStateSuffix).json") }
+    /// A loopback build must not write its sync binding or pending journal into
+    /// the production device state for the same workspace folder.
+    var deviceStateBaseDir: URL {
+        localStateSuffix.isEmpty ? baseDir : baseDir.appendingPathComponent("DeviceState\(localStateSuffix)", isDirectory: true)
+    }
 
     // MARK: Credentials
 

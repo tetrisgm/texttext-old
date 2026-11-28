@@ -269,7 +269,7 @@ enum NativeStressActor {
             let store = StateStore()
             // AppDelegate normally installs the device-local journal base before
             // constructing the workspace controller. Reproduce that bootstrap.
-            LocalVaultDeviceState.configure(base: store.baseDir)
+            LocalVaultDeviceState.configure(base: store.deviceStateBaseDir)
             // Identical to AppDelegate.openLocalVaultAction: the production controller,
             // bundled entry, configured root (loaded by the controller itself) and the
             // real credential provider. It connects and syncs on its own.

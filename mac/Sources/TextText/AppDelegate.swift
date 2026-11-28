@@ -195,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
         if terminateIfAnotherInstanceIsAlreadyRunning() { return }
 
-        LocalVaultDeviceState.configure(base: store.baseDir)
+        LocalVaultDeviceState.configure(base: store.deviceStateBaseDir)
 
         WebAppWindowController.configureURLCacheForStartup()
 
