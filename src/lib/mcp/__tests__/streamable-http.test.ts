@@ -296,6 +296,22 @@ describe("dispatch", () => {
     expect((await json(response)).error.code).toBe(-32601);
   });
 
+  it.each(["2025-06-18", "2025-11-25"])("serves the authenticated %s tool catalog after initialization", async protocolVersion => {
+    const call = (method: string, params = {}, headers = {}) => handleMcpRequest(new Request(ENDPOINT, {
+      method: "POST", headers: { authorization: "Bearer wsk_test", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    }));
+    const hello = await call("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "codex", version: "1" } });
+    expect((await hello.json()).result.protocolVersion).toBe(protocolVersion);
+    const version = { "mcp-protocol-version": protocolVersion };
+    const list = await call("tools/list", {}, version);
+    const result = (await list.json()).result;
+    expect(result.tools.some((tool: {name: string}) => tool.name === "get_workspace")).toBe(true);
+    expect(result.resultType).toBeUndefined();
+    resolveApiToken.mockResolvedValueOnce(null);
+    expect((await call("tools/list", {}, version)).status).toBe(401);
+  });
+
   it("accepts a notification with 202 and no body", async () => {
     const response = await handleMcpRequest(
       post({ id: null, method: "notifications/progress" }),

@@ -1,12 +1,6 @@
-// MCP 2026-07-28 Streamable HTTP.
-//
-// The whole transport is one POST handler. This revision removed sessions, the
-// GET stream, `initialize`, and SSE resumability, so there is nothing to keep
-// between requests: read the headers, validate them against the body, dispatch,
-// answer. That is why this replaced `mcp-handler`, which implements the older
-// stateful shape and cannot express this one.
-//
-// Spec: /specification/2026-07-28/basic/transports/streamable-http
+// One authenticated HTTP endpoint serves self-describing requests and clients
+// that negotiate a protocol version with initialize. Both use the same
+// workspace dispatcher and check token scope on every request.
 
 import type { AuthInfo } from "./types";
 import { enforceMcpToolScope, verifyTextTextApiToken } from "./auth";
@@ -44,6 +38,7 @@ const JSON_HEADERS = {
   "Content-Type": "application/json",
   "Cache-Control": "no-store",
 };
+const INITIALIZE_VERSIONS = new Set(["2025-06-18", "2025-11-25"]);
 const MAX_MCP_BODY_BYTES = 1_100_000;
 
 type JsonRpcId = string | number;
@@ -352,7 +347,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   const auth = await verifyTextTextApiToken(request);
   if (!auth) return unauthorized(request);
   (request as Request & { auth?: AuthInfo }).auth = auth;
-if (decoded.tooLarge) {
+  if (decoded.tooLarge) {
     return errorResponse(
       null,
       JSONRPC_PARSE_ERROR,
@@ -381,11 +376,35 @@ if (decoded.tooLarge) {
   const params = asRecord(message.params);
 
   try {
-    const meta = parseRequestMeta(params);
-    validateHeaders(request, method, params, meta.protocolVersion);
+    const version = request.headers.get("mcp-protocol-version");
+    const modern = "io.modelcontextprotocol/protocolVersion" in asRecord(params._meta)
+      || request.headers.has("mcp-method") || request.headers.has("mcp-name");
+    const initialize = method === "initialize" && !modern && typeof params.protocolVersion === "string";
+    const compatibility = !modern && (initialize || INITIALIZE_VERSIONS.has(version ?? ""));
+    if (!compatibility) {
+      const meta = parseRequestMeta(params);
+      validateHeaders(request, method, params, meta.protocolVersion);
+    }
 
     const denied = enforceMcpToolScope(request, body);
     if (denied) return denied;
+
+    if (compatibility) {
+      if (initialize) {
+        return resultResponse(id, {
+          protocolVersion: INITIALIZE_VERSIONS.has(String(params.protocolVersion)) ? params.protocolVersion : "2025-11-25",
+          capabilities: { tools: {}, prompts: {}, resources: {} },
+          serverInfo: MCP_SERVER_INFO,
+        });
+      }
+      if (method === "ping") return resultResponse(id, {});
+      if (method === "subscriptions/listen" || method === "server/discover") throw methodNotFound(method);
+      const result = await dispatch(method, params, { authInfo: auth } as ToolContext);
+      delete result.resultType;
+      delete result.ttlMs;
+      delete result.cacheScope;
+      return resultResponse(id, result);
+    }
 
     if (method === "subscriptions/listen") return subscriptionResponse(id);
 

@@ -18,8 +18,8 @@ export const MCP_PROTOCOL_VERSION = "2026-07-28";
  * Versions this server will serve. `server/discover` advertises these, and
  * `UnsupportedProtocolVersionError` lists them.
  *
- * The initialize-era versions are served by a separate, deprecated adapter
- * (see legacy.ts) so clients that predate this revision keep working. They are
+ * The HTTP handler also negotiates the initialize-era wire contract
+ * for clients that request it. They are
  * NOT listed here: `supported` describes the stateless protocol, and a client
  * that reads this list should be speaking it.
  */
