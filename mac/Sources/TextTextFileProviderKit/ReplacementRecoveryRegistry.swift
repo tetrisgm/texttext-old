@@ -152,6 +152,42 @@ struct ReplacementRecoveryRegistry {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return (try encoder.encode(entry), true)
     }
+    /// Offline CLI files use the workspace volume for the atomic swap and
+    /// keep their authoritative index in private, process-configured state.
+    func validateOfflineWorkspaceStaging() throws {
+        let staging = root.appendingPathComponent(".texttext/retained-replacements", isDirectory: true)
+        _ = try completedHistoryInspection(principalHash: ownerHash())
+        var files = Set<String>(), folders = Set<String>()
+        for entry in try entries() {
+            guard entry.kind == nil, usesWorkspaceStaging(entry) else { throw Failure.invalidRegistry }
+            let retained = try RetainedFileReplacement.recovery(target: target(entry), operation: entry.operation)
+            let directory = retained.directory.path
+            guard directory.hasPrefix(staging.path + "/") else { throw Failure.invalidRegistry }
+            for name in ["manifest.json", "prepared", "exchange"] {
+                files.insert(retained.directory.appendingPathComponent(name).path)
+            }
+            var parent = retained.directory
+            while parent.path != staging.path {
+                folders.insert(parent.path)
+                parent.deleteLastPathComponent()
+            }
+        }
+        guard !files.isEmpty else { throw Failure.invalidRegistry }
+        func check(_ directory: URL) throws {
+            for entry in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]) {
+                let values = try entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isSymbolicLink != true else { throw Failure.invalidRegistry }
+                if values.isDirectory == true, folders.remove(entry.path) != nil {
+                    try check(entry)
+                } else if values.isRegularFile != true || files.remove(entry.path) == nil {
+                    throw Failure.invalidRegistry
+                }
+            }
+        }
+        try check(staging)
+        guard folders.isEmpty && files.isEmpty else { throw Failure.invalidRegistry }
+    }
+
     func captureLease(operation: UUID) -> URL {
         LocalVaultDeviceState.directory(root: root).appendingPathComponent("replacement-capture-leases/" + operation.uuidString + ".lock")
     }

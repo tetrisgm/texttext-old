@@ -14,6 +14,12 @@ public enum LocalVaultDeviceState {
         lock.unlock()
     }
 
+    public static func validateOfflineReplacementStaging(root: URL, base: URL) throws {
+        try withConfiguredBase(base) {
+            try ReplacementRecoveryRegistry(root: root).validateOfflineWorkspaceStaging()
+        }
+    }
+
     static func exchangeConfiguredBase(_ base: URL?) -> URL? {
         lock.lock(); defer { lock.unlock() }
         let previous = configuredBase; configuredBase = base?.standardizedFileURL.resolvingSymlinksInPath(); return previous

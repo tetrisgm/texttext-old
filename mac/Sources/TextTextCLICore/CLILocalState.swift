@@ -26,6 +26,9 @@ public enum CLILocalState {
         return base
     }
     public static func requireNoLegacyGuards(root: URL, fileManager: FileManager = .default) throws {
+        try requireNoLegacyGuards(root: root, fileManager: fileManager, verifiedPrivateBase: nil)
+    }
+    private static func requireNoLegacyGuards(root: URL, fileManager: FileManager, verifiedPrivateBase: URL?) throws {
         func inspect(_ directory: URL) throws {
             if fileManager.fileExists(atPath: directory.appendingPathComponent(".texttext-replacements").path) { throw legacyState() }
             let metadata = directory.appendingPathComponent(".texttext", isDirectory: true)
@@ -34,7 +37,11 @@ public enum CLILocalState {
             guard values.isSymbolicLink != true, values.isDirectory == true else { throw legacyState() }
             let allowed = Set(["workspace-binding.json", "history", "conflicts", "trash", "cli-creation-content", ".DS_Store"])
             for entry in try fileManager.contentsOfDirectory(at: metadata, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
-                guard allowed.contains(entry.lastPathComponent), try entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw legacyState() }
+                guard try entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { throw legacyState() }
+                if entry.lastPathComponent == "retained-replacements", directory == root, let verifiedPrivateBase {
+                    do { try LocalVaultDeviceState.validateOfflineReplacementStaging(root: root, base: verifiedPrivateBase) }
+                    catch { throw legacyState() }
+                } else if !allowed.contains(entry.lastPathComponent) { throw legacyState() }
             }
         }
         try inspect(root)
@@ -58,8 +65,8 @@ public enum CLILocalState {
     @discardableResult
     public static func configure(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
         applicationSupportDirectory: URL? = nil, fileManager: FileManager = .default) throws -> URL {
-        try requireNoLegacyGuards(root: root, fileManager: fileManager)
         let base = try baseDirectory(root: root, environment: environment, applicationSupportDirectory: applicationSupportDirectory, fileManager: fileManager)
+        try requireNoLegacyGuards(root: root, fileManager: fileManager, verifiedPrivateBase: base)
         try fileManager.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard base.resolvingSymlinksInPath().path == base.path else { throw legacyState() }
         LocalVaultDeviceState.configure(base: base)
