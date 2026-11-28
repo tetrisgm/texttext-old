@@ -33,7 +33,7 @@ On `main`, these source changes are pushed:
 - `f6158bc3`, `81a860a5`: verified direct TextPack edits can reconcile into the active Yjs document; unsafe representation changes fence and preserve history.
 - `617e3030`: Mac sync, outbox, and shared editing journals are device-local, with copy-only migration of older journals.
 - `4c5055c8`: a missing file in an iCloud/CloudStorage root cannot delete its remote counterpart without TextText's durable Trash intent; a restored file cancels the intent.
-- `dd34d904`: merged the recovered, attested picker timeout and parsed search-cache source from `8517b9ae`, plus its startup configuration and build fixture changes. The historical branch and receipts are in the [recovered handoff](/Users/shokunin/Documents/Codex/2026-10-04/task-27/TextText-recovered-patches/CODEX_HANDOFF.md).
+- `dd34d904`: merged the recovered, attested picker timeout and parsed search-cache source from `8517b9ae`, plus its startup configuration and build fixture changes. The historical branch and receipts were recorded in the former local path `~/Documents/Codex/2026-10-04/task-27/TextText-recovered-patches/CODEX_HANDOFF.md` (no longer present).
 - `5ea73f3b`: opening an existing folder no longer seeds starter files; Retry save re-reads the pack before clearing a stale file-operation warning.
 - `dd78e6fc`: browser regression for a read timeout after a successful save.
 - `e50be240`: ChatGPT OAuth for hosted MCP with pinned client metadata,
