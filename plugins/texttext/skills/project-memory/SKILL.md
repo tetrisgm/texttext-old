@@ -10,7 +10,9 @@ description: Recall and maintain private project memory in TextText. Use when st
 Honor the user's existing verified mapping first. For automatic filing on the
 hosted connection, use a verified immutable project ID. For GitHub, use
 `github.com/id/<numeric repository ID>` from trusted repository metadata.
-A rename keeps the same ID. A fork receives a different ID. A checkout path,
+In a GitHub checkout, an already authorized GitHub CLI can resolve it using
+`gh api 'repos/{owner}/{repo}' --jq '.id'`. Verify the selected repository is
+the project the user is working on. A rename keeps the same ID. A fork receives a different ID. A checkout path,
 repository basename or title alone cannot establish identity.
 
 Call `get_workspace` with `project_id`. Use the returned `project.folder_path`
