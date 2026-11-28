@@ -84,6 +84,10 @@ the compiled browser configuration matches the runtime. After the first verified
 deployment, enable `texttext.service` and enable and start
 `texttext-backup.timer`. Take a fresh backup and verify a scratch restore.
 
+If the existing runtime predates the hostname settings, run
+`sudo bash sync-runtime-root-domain.sh` on the host before deploying. It fills
+missing settings from `AUTH_URL` and stops if existing values conflict.
+
 Use the existing `ubuntu` identity and Node 22. The service example assumes
 `/usr/bin/node`; set its actual absolute path before installation. Prepare
 `/home/ubuntu/texttext/state` and the selected release's
