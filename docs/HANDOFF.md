@@ -2,6 +2,8 @@
 
 Execute the [TextText reboot](plans/texttext-reboot.md). The owner deferred Oracle setup and cross-machine cloud acceptance. Use the October implementation map as a reference for existing data and recovery behavior.
 
+November 28 scope change: connector distribution is an initial-release gate (plan step 4.5). Compare against [Obsidian's connector guide](https://obsidian.md/help/connectors): easy Claude and ChatGPT/Codex installation, portable local file/CLI guidance, and remote access while desktop apps are closed. Verify each advertised path in a fresh client; local trials alone do not close the cross-machine gate. Preserve the owner's earlier deferral of Oracle setup until they choose a reachable workspace.
+
 ## Current state
 
 November 28: account opt-in, first-save provisioning, private inbox correction, guarded automatic writes, editable task and decision views, and portable folder designs are on main. See the [MCP and page readback receipt](verification/2026-11-28-project-memory-mcp.md) and [local agent trial](verification/2026-11-28-agent-memory.md). Resume the hosted Claude/Codex Cloud round trip when the owner selects a reachable workspace.
