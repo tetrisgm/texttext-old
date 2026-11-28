@@ -16,8 +16,6 @@ The [browser fixture](../../scripts/verify-live-passage-browser.ts) ran against 
 
 The same full-app fixture ran with one light and one dark Chromium context. Generation showed the assistant's presence without a caret before any text was saved. Both browsers drew the named caret at the exact end of each accepted fragment, including after both humans edited outside the passage. The label met 4.5:1 text contrast, and the caret updates preserved both editors' focus. Stop removed the caret from both open notes.
 
-A real model provider connected to the in-app assistant and a deployed browser session remain unverified.
-
 ## Canonical hosted verification setup
 
 Use two authorized disposable identities on `https://texttext.app`. Sign in
@@ -56,12 +54,6 @@ The capture keeps only the canonical secure session cookies in mode-0600 files.
 After the run, remove both files and their temporary directory, revoke the
 collaborator's access and remove the disposable workspace.
 
-The harness checks named presence, two accepted fragments with distinct shared
-caret positions, concurrent human edits, Stop, and exact reopening through the
-live app. The canonical server has a workspace credential-encryption secret
-configured. There is no authorized test provider key available for this run,
-so the hosted model checks remain open.
-
 The canonical keyless check ran with `TEXTTEXT_VERIFY_NO_PROVIDER=1` before the
 same command. Separate owner and collaborator sessions opened the exact note.
 The owner selected the passage and typed a draft. **Edit passage** stayed
@@ -69,6 +61,31 @@ disabled and no generation request started. **Set up AI in Settings** opened
 the workspace provider form. Both browsers still showed the original note.
 The fixture removed its synthetic identities, grant, workspace, and vault
 files, and removed the local session files.
+
+## Real canonical provider and Stop
+
+On November 28, build `texttext-oracle-20261128T222900Z-51c472b0` passed
+with Claude Sonnet 5 and one temporary provider connection for an isolated
+two-account workspace. The normal canonical settings endpoint completed a
+real generation check before the browser trial.
+
+- Two signed-in Chromium editors saw the named TextText assistant. Both
+  observed two saved fragment boundaries at matching caret offsets, 205 and
+  483, while the turn was still active.
+- The two people edited opposite edges outside the selection during the turn.
+  Stop removed both assistant carets. Two fresh browser contexts reopened
+  the exact same content, and a direct canonical note read matched it.
+- The audit recorded 12 assistant writes and three human writes from two
+  distinct people. One selected-passage request completed with HTTP 200.
+- Before the fix, the live relay returned HTTP 503 during the turn and
+  neither client saw the assistant. Commit `7a17c278` avoids a nested
+  workspace writer lock during presence authorization. Commit `51c472b0`
+  adds bounded, redacted failure categories for interrupted passage writes.
+
+The fixture disconnected the provider through canonical settings and verified
+it was unset. It removed the disposable member grant, accounts, workspace,
+and underlying fixture files. The original development provider configuration
+was read through a read-only transaction.
 
 ## Connected Claude Code
 
