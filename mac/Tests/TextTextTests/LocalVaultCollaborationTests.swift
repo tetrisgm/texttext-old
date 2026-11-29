@@ -3,6 +3,27 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
+    func testNotebookInstructionsRelayPinsWorkspaceAndSendsGuardedRevision() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let revision = UUID().uuidString
+        let folder = "Projects/Design & review"
+        let params: [String: Any] = ["folderPath": folder, "text": NSNull(), "expectedRevision": revision]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookInstructionsSave", params: params)
+        let url = try XCTUnwrap(request.url)
+        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(url.path, "/api/agent/notebook-instructions")
+        XCTAssertEqual(query, [URLQueryItem(name: "workspaceId", value: workspaceId), URLQueryItem(name: "folderPath", value: folder)])
+        XCTAssertEqual(request.httpMethod, "PUT")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertTrue(body["text"] is NSNull)
+        XCTAssertEqual(body["expectedRevision"] as? String, revision)
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookInstructionsRead", params: ["workspaceId": "other"]))
+    }
+
     func testObservedBodyReplacementSendsTheBoundPathWithoutItsLocalHash() throws {
         let origin = URL(string: "https://texttext.test")!
         let replacement: [String: Any] = ["itemId": "item", "operationId": "observation-1", "epoch": 1,

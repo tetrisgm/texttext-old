@@ -425,6 +425,19 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (response.status === 204) throw new DOMException("Request canceled", "AbortError");
       return response.json();
     }
+    if (method === "notebookInstructionsRead" || method === "notebookInstructionsSave") {
+      const query = new URLSearchParams({ workspaceId });
+      if (typeof params.folderPath === "string") query.set("folderPath", params.folderPath);
+      const write = method === "notebookInstructionsSave";
+      const response = await request(`/api/agent/notebook-instructions?${query}`, {
+        method: write ? "PUT" : "GET", credentials: "same-origin", cache: "no-store", signal,
+        ...(write ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          text: params.text, expectedRevision: params.expectedRevision,
+        }) } : {}),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "decisionHistory" || method === "supersedeDecision") {
       const itemId = String(params.itemId ?? "");
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("Invalid decision identity.", "invalid_id");

@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { buildLocalVault } from "../../../scripts/build-local-vault.mjs";
+import { chromium } from "playwright";
+
+const fixture = `
+    import { createRoot } from "react-dom/client";
+    import { VaultApp } from "./src/local-vault/VaultApp";
+    import { setVaultTransport, VaultError } from "./src/local-vault/bridge";
+    const records = new Map([["", { text: "Cite the release receipt.", revision: "default-1", scope: "workspace", folderPath: null }]]);
+    window.calls = [];
+    const localOnly = new URLSearchParams(location.search).has("local");
+    const collaborator = new URLSearchParams(location.search).has("collaborator");
+    function readRules(folder) {
+      const local = records.get(folder) ?? null;
+      const inherited = folder && records.get("")?.text ? records.get("") : null;
+      return { local, inherited, effective: local?.text ? local : inherited };
+    }
+    setVaultTransport(async (method, params) => {
+      window.calls.push({ method, params });
+      if (method === "list") return { root: localOnly ? "/fixture/local" : "vault:workspace", folders: ["Projects/Release", "Projects/Design"], items: [] };
+      if (method === "workspaceAccess") return { fullAccess: true, isOwner: !collaborator, canEditContent: true, canCreateContent: true, canComment: true, canManageShares: !collaborator, grants: [] };
+      if (method === "agentStatus") return { state: "ready" };
+      if (method === "agentSend") {
+        window.dispatchEvent(new CustomEvent("texttext:vault-agent", { detail: { type: "turn-completed", taskId: params.taskId } }));
+        return {};
+      }
+      const path = params.folderPath ?? "";
+      if (method === "notebookInstructionsRead") return readRules(path);
+      if (method === "notebookInstructionsSave") {
+        const record = { scope: path ? "notebook" : "workspace", folderPath: path || null, revision: crypto.randomUUID(), text: params.text };
+        if (window.forceConflict) {
+          window.forceConflict = false;
+          records.set(path, { ...record, text: "An independent edit." });
+        }
+        if ((records.get(path)?.revision ?? null) !== params.expectedRevision) throw new VaultError("Instructions changed. Review the current revision.", "409");
+        records.set(path, record);
+        return readRules(path);
+      }
+      if (method === "connection") return { connected: false };
+      if (method === "templates" || method === "folderViews") return { files: [] };
+      return null;
+    });
+    createRoot(document.getElementById("root")).render(<VaultApp allowFolderPicker={localOnly} webAssistant={!localOnly} />);
+`;
+const directory = await mkdtemp(path.join(tmpdir(), "texttext-notebook-instructions-"));
+let browser;
+try {
+  await symlink(path.join(process.cwd(), "node_modules"), path.join(directory, "node_modules"));
+  const entry = path.join(directory, "entry.tsx");
+  await writeFile(entry, fixture.replaceAll('"./src/', '"' + process.cwd() + '/src/'));
+  await buildLocalVault({ entry, output: directory });
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1200, height: 760 } });
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("https://instructions.test/**", route => route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div>' }));
+  const app = async (query = "") => {
+    await page.goto("https://instructions.test/" + query);
+    await page.addStyleTag({ content: await readFile(path.join(directory, "app.css"), "utf8") });
+    await page.addScriptTag({ content: await readFile(path.join(directory, "app.js"), "utf8") });
+    await page.getByRole("navigation", { name: "Folders" }).waitFor();
+  };
+  const go = async label => {
+    const folders = page.getByRole("navigation", { name: "Folders" });
+    const target = folders.getByText(label, { exact: true });
+    if (!await target.isVisible()) await folders.getByText("Projects", { exact: true }).click();
+    await target.click();
+  };
+  const openMenu = () => page.locator('summary[aria-label="More actions"]').click();
+  const openRules = async () => {
+    await openMenu();
+    await page.getByRole("button", { name: "Agent instructions", exact: true }).click();
+    return page.getByRole("dialog", { name: "Agent instructions" });
+  };
+  const edit = async (dialog, text, button = "Save for this notebook") => {
+    await dialog.getByRole("textbox").fill(text);
+    await dialog.getByRole("button", { name: "Review changes", exact: true }).click();
+    await dialog.getByRole("region", { name: "Instruction changes" }).getByRole("button", { name: button, exact: true }).click();
+    await dialog.getByText("Instruction saved.", { exact: true }).waitFor();
+  };
+  await app();
+  await go("Release");
+  let dialog = await openRules();
+  await dialog.getByText("Source · Inherited from account default").waitFor();
+  await dialog.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();
+  await edit(dialog, "Cite the signed receipt.");
+  await dialog.getByText("Source · This notebook").waitFor();
+  await edit(dialog, "Cite the release manifest.");
+  await dialog.getByRole("button", { name: "Undo last change" }).click();
+  await dialog.getByText("Previous instruction restored.").waitFor();
+  const effective = dialog.getByRole("region", { name: "Effective instructions" });
+  await effective.getByText("Cite the signed receipt.").waitFor();
+  await dialog.getByRole("button", { name: "Disable notebook override" }).click();
+  await dialog.getByRole("region", { name: "Instruction changes" }).getByRole("button", { name: "Save for this notebook" }).click();
+  await effective.getByText("Source · Inherited from account default").waitFor();
+  await dialog.getByRole("button", { name: "Undo last change" }).click();
+  await effective.getByText("Cite the signed receipt.").waitFor();
+  await page.evaluate(() => { window.forceConflict = true; });
+  await dialog.getByRole("textbox").fill("A conflicting revision.");
+  await dialog.getByRole("button", { name: "Review changes", exact: true }).click();
+  await dialog.getByRole("region", { name: "Instruction changes" }).getByRole("button", { name: "Save for this notebook" }).click();
+  await dialog.getByRole("alert").waitFor();
+  await effective.getByText("An independent edit.").waitFor();
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "A conflicting revision.");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  await go("Design");
+  dialog = await openRules();
+  await dialog.getByText("Cite the release receipt.").first().waitFor();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await openMenu();
+  await page.getByRole("button", { name: "Add agent", exact: true }).click();
+  const composer = page.getByRole("textbox", { name: "Message assistant" });
+  const teach = page.getByRole("button", { name: "Teach an instruction" });
+  await composer.fill("For the design review, cite the sign-off.");
+  await teach.click();
+  await dialog.getByRole("button", { name: "Set account default", exact: true }).click();
+  await dialog.getByRole("textbox").waitFor();
+  assert.match(await dialog.getByRole("textbox").inputValue(), /Cite the release receipt\.\s+For the design review, cite the sign-off\./);
+  await edit(dialog, "Cite the matching sign-off.", "Set account default");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await composer.fill("Use the receipt from Tuesday.");
+  await teach.click();
+  await dialog.getByRole("button", { name: "Send once" }).click();
+  await page.waitForFunction(() => window.calls.some(call => call.method === "agentSend"));
+  const last = await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave" || call.method === "agentSend").slice(-2));
+  assert.equal(last[0].params.folderPath, undefined);
+  assert.equal(last[1].method, "agentSend");
+  assert.equal(last[1].params.prompt, "For this request only: Use the receipt from Tuesday.");
+  assert.equal(last[1].params.folderPath, "Projects/Design");
+
+  await app("?local");
+  await go("Release");
+  dialog = await openRules();
+  await dialog.getByText("Standing instructions require a connected TextText workspace you own.").waitFor();
+  assert.equal(await page.evaluate(() => window.calls.filter(call => call.method.startsWith("notebookInstructions")).length), 0);
+
+  await app("?collaborator");
+  await go("Release");
+  await openMenu();
+  assert.equal(await page.getByRole("button", { name: "Agent instructions", exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("PASS notebook instruction menu, inheritance, revision review, undo, conflict, chat teaching, use once and access states");
+} finally {
+  await browser?.close();
+  await rm(directory, { recursive: true, force: true });
+}

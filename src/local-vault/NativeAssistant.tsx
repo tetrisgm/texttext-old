@@ -1,3 +1,4 @@
+import { NotebookInstructions } from "./NotebookInstructions";
 import { agentTaskTitle, agentTaskTargetArguments } from "./agent-task";
 import { AssistantWriteProposals, type AssistantWriteProposal } from "./AssistantWriteProposals";
 import { AgentPresenceClient } from "./agent-presence-client";
@@ -31,7 +32,8 @@ function bounded(messages: Message[]): Message[] {
   return kept;
 }
 
-export function NativeAssistant({ open, path, folder, root, targetTitle, request, onClose, beforeSend, webAssistant = false }: {
+export function NativeAssistant({ open, path, folder, root, targetTitle, request, onClose, beforeSend, webAssistant = false, instructionContext }: {
+  instructionContext?: { key: string; folder?: string; label?: string; available: boolean; canTeach: boolean };
   targetTitle?: { path: string; title: string }; webAssistant?: boolean; root: string; open: boolean; path?: string; folder?: string; request: NativeAssistantRequest | null; onClose: () => void; beforeSend: () => Promise<boolean>;
 }) {
   const taskScope = request?.type === "agent" && request.scope === "folder" ? "folder" : "item";
@@ -49,6 +51,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const [status, setStatus] = useState<Status>({ state: "disconnected" });
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [teaching, setTeaching] = useState<{ key: string; target: string; correction: string; available: boolean } | null>(null);
   const [task, setTask] = useState<AgentTask | null>(null);
   const [notice, setNotice] = useState("");
   const [action, setAction] = useState("");
@@ -283,8 +286,8 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       setNotice(error instanceof Error ? error.message : "Could not connect Codex."); setStatus({ state: "failed" });
     }
   };
-  const send = async () => {
-    const text = prompt.trim();
+  const send = async (once?: string) => {
+    const text = (once ?? prompt).trim();
     if (!text || submitting || status.state !== "ready") return;
     const currentTask = taskRef.current;
     const taskFence = currentTask && currentTask.root === root && currentTask.target === taskTarget && (currentTask.scope ?? "item") === taskScope ? currentTask : null;
@@ -320,7 +323,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       requested.current = text;
       const refinement = proposal ? `\n\nRefine this pending design for the same file. It has not been saved. Baseline hash: ${proposal.hash}\nPending templateJSON: ${proposal.templateJSON}\nPending templateAuthoringSourceJSON: ${proposal.templateAuthoringSourceJSON ?? "none"}` : "";
       if (selectedPath && !webAssistant) void presence.current?.start(selectedPath, turnFence.taskId);
-      await vaultRequest("agentSend", { prompt: text + refinement,
+      await vaultRequest("agentSend", { prompt: (once === undefined ? text : `For this request only: ${text}`) + refinement,
         ...(taskFence ? agentTaskTargetArguments(taskFence) : { scope: "item", path: selectedPath }), customizing: !!customizing,
         ...(passage && selectedPath === path && !customizing ? { passage } : {}),
         ...(imageAssetId ? { imageAssetId } : {}), ...(image ? { imageUrl: image.dataUrl } : {}),
@@ -365,6 +368,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
     await vaultRequest("agentCancel", { scope: fence?.scope ?? "item", ...(fence ? { taskId: fence.taskId } : { customizing: true }) });
   };
   const close = () => {
+    setTeaching(null);
     if (activeTaskFence.current?.passage) void cancel().catch(() => {});
     onClose();
   };
@@ -414,6 +418,8 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
             if (current.phase === "submitted") setNotice("");
           }
         }} onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void send(); } }} /></label>
+      {!working && !customizing && itemTask && instructionContext?.canTeach && (status.state === "ready" || instructionContext.available) &&
+        <button type="button" onClick={() => setTeaching({ key: instructionContext.key, target: itemTask.target, correction: prompt.trim(), available: instructionContext.available })}>Teach an instruction</button>}
       {working ? <button key="stop" type="button" onClick={event => {
         event.preventDefault();
         void cancel().catch((error: Error) => setNotice(error.message));
@@ -421,6 +427,10 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
         : <button key="send" type="submit" disabled={status.state !== "ready" || !prompt.trim()}>{passage ? "Edit passage" : customizing ? "Send" : itemTask?.phase === "submitted" ? "Send again" : messages.length ? "Send" : "Start task"}</button>}
     </form>}
   </aside>
+    {teaching && instructionContext && teaching.key === instructionContext.key && teaching.target === itemTask?.target &&
+      <NotebookInstructions key={teaching.key} folder={instructionContext.folder} notebookLabel={instructionContext.label} available={teaching.available}
+        correction={teaching.correction} onClose={() => setTeaching(null)}
+        onUseOnce={status.state === "ready" ? text => { setTeaching(null); void send(text); } : undefined} />}
     {proposal && <TemplatePreview key={proposal.templateJSON + proposal.hash} proposal={proposal} working={working} beforeKeep={beforeSend}
       onKeep={() => { changeProposal(null); setCustomizing(null); setNotice("Design saved to the file. You can keep editing it normally."); }}
       onCancel={() => { changeProposal(null); setCustomizing(null); setNotice("Preview cancelled. The file is unchanged."); }} />}

@@ -38,10 +38,11 @@ import { VaultError, vaultRequest, type VaultFile, type VaultItem, type VaultLis
 import { asPost, localBlog, readDocument, readTemplate, writePayload, VaultRepresentationConflict, type VaultTemplateSelection } from "./model";
 import { WorkspaceTypeLibrary as LocalTemplateLibrary } from "./LocalTemplateLibrary";
 import { WorkspaceOverview } from "./WorkspaceOverview";
-import { isProjectMemoryNotebook, isUserNotebook, workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
+import { isProjectMemoryNotebook, isUserNotebook, notebookForFolder, workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
 import { NativeConnection } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
+import { NotebookInstructions } from "./NotebookInstructions";
 import { ParticipantsRow as LocalParticipantsRow } from "./LocalParticipants";
 import { FolderNavigation } from "./FolderNavigation";
 import { folderTree, folderPaths, folderForItem } from "./folders";
@@ -902,6 +903,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const nativeOpenRequested = useRef(false);
   const [destinationFolder, setDestinationFolder] = useState("");
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState<{ key: string; available: boolean } | null>(null);
   const [assistantRequest, setAssistantRequest] = useState<NativeAssistantRequest | null>(null);
   const [assistantTargetPath, setAssistantTargetPath] = useState<string | null>(null);
   const assistantRequestId = useRef(0);
@@ -1307,6 +1309,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const currentFolder = destinationFolder.trim();
   const connectHref = webAssistant ? "/connect" : allowFolderPicker ? "https://texttext.app/connect" : undefined;
   const notebookOpen = !selected && (isProjectMemoryNotebook(currentFolder) || isUserNotebook(currentFolder));
+  const instructionsFolder = notebookForFolder(selected ? folderForItem(selected.path) : currentFolder);
+  const instructionsAvailable = !inputDisabled && Boolean(sharingWorkspaceId && access?.isOwner);
+  const instructionsVisible = !inputDisabled && (instructionsAvailable || Boolean(allowFolderPicker && !sharingWorkspaceId));
+  const instructionContext = JSON.stringify([listing?.root, sharingWorkspaceId, nativeConnection?.accountId, instructionsFolder]);
+  const openInstructions = () => { closeMoreActions(); setInstructionsOpen({ key: instructionContext, available: instructionsAvailable }); };
   const showingWorkspaceStart = !selected && !currentFolder && canCreate && capabilities.fullAccess && !folderDesignOpen;
   const primaryLabel = currentFolder === "Bookmarks" ? "Save bookmark" : currentFolder === "Gallery" ? "Add images" : currentFolder === "Feeds" ? "Add source" : currentFolder === "Blog" ? "Write a story" : "New note";
   const focusBookmarkSave = () => {
@@ -1714,6 +1721,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           }}>
             <summary ref={moreActionsSummary} aria-label={selected ? "File actions" : "More actions"} title={selected ? "File actions" : undefined}>{selected ? "File" : "More"}</summary>
             <div className="vault-context-menu-items">
+              {instructionsVisible && (instructionsFolder || !selected && !currentFolder) && <button disabled={busy} onClick={openInstructions}>Agent instructions</button>}
               {selected ? <>
                 {selectedStory && canOpenComments && <button disabled={busy} onClick={() => { closeMoreActions(); setCommentsOpen(value => !value); }}>{commentsOpen ? "Hide comments" : "Comments"}</button>}
                 {selectedStory && canShare && sharingWorkspaceId && <button disabled={busy} onClick={() => { closeMoreActions(); shareCurrent(); }}>Share</button>}
@@ -1952,6 +1960,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     {importedGalleryPath && destinationFolder.trim() === "Gallery" && !selected && <VaultGalleryLightbox key={importedGalleryPath} entries={[{ path: importedGalleryPath, index: 0 }]} initialSelection={0} commentsAccess={galleryCommentsAccess} onAskAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
       onClose={() => { setImportedGalleryPath(null); refresh(); }}
       onEdit={(path) => void operate(async () => { setImportedGalleryPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Gallery"); }, true)} />}
-    {(allowFolderPicker || webAssistant) && <NativeAssistant folder={!selected ? destinationFolder.trim() : undefined} targetTitle={selected ? { path: selected.path, title: contextTitle } : undefined} webAssistant={webAssistant} key={listing?.root || "no-workspace"} open={assistantOpen} root={listing?.root ?? ""} path={assistantTargetPath ?? selected?.path ?? (folderTargetMatches ? folderAssistantTarget?.path : undefined)} request={folderAssistantTarget && !folderTargetMatches ? null : assistantRequest} onClose={closeAssistant} beforeSend={() => flushRef.current()} />}
+    {instructionsOpen?.key === instructionContext && !inputDisabled && <NotebookInstructions key={instructionContext}
+      folder={instructionsFolder} notebookLabel={instructionsFolder ? workspaceFolderLabel(instructionsFolder, folderLabels) : undefined}
+      available={instructionsOpen.available} onClose={() => { setInstructionsOpen(null); moreActionsSummary.current?.focus(); }} />}
+    {(allowFolderPicker || webAssistant) && <NativeAssistant instructionContext={!inputDisabled ? {
+      key: instructionContext, folder: instructionsFolder,
+      label: instructionsFolder ? workspaceFolderLabel(instructionsFolder, folderLabels) : undefined,
+      available: instructionsAvailable, canTeach: instructionsVisible,
+    } : undefined} folder={!selected ? destinationFolder.trim() : undefined} targetTitle={selected ? { path: selected.path, title: contextTitle } : undefined} webAssistant={webAssistant} key={listing?.root || "no-workspace"} open={assistantOpen} root={listing?.root ?? ""} path={assistantTargetPath ?? selected?.path ?? (folderTargetMatches ? folderAssistantTarget?.path : undefined)} request={folderAssistantTarget && !folderTargetMatches ? null : assistantRequest} onClose={closeAssistant} beforeSend={() => flushRef.current()} />}
   </div></WorkspaceFolderLabels.Provider>;
 }

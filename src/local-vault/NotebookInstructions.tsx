@@ -1,0 +1,168 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { VaultError, vaultRequest } from "./bridge";
+
+type Rule = { scope: "workspace" | "notebook"; folderPath: string | null; text: string | null; revision: string };
+type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null };
+type Scope = "notebook" | "workspace";
+type Undo = { scope: Scope; text: string | null; expectedRevision: string };
+const MAX_INSTRUCTION = 4000;
+
+export function NotebookInstructions({ folder, notebookLabel, available, correction, onUseOnce, onClose }: {
+  folder?: string;
+  notebookLabel?: string;
+  available: boolean;
+  correction?: string;
+  onUseOnce?: (text: string) => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const lifetime = useRef<AbortController | null>(null);
+  const titleId = useId();
+  const [scope, setScope] = useState<Scope>(folder ? "notebook" : "workspace");
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [once, setOnce] = useState(correction ?? "");
+  const [preview, setPreview] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [undo, setUndo] = useState<Undo | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [choice, setChoice] = useState<"once" | "standing">(correction !== undefined && onUseOnce ? "once" : "standing");
+  const target = scope === "notebook" ? folder : undefined;
+  const params = target ? { folderPath: target } : {};
+  const destination = scope === "notebook" ? notebookLabel ?? "This notebook" : "Account default";
+
+  useEffect(() => {
+    const element = dialog.current;
+    const focus = document.activeElement;
+    element?.showModal();
+    const active = new AbortController();
+    lifetime.current = active;
+    return () => {
+      active.abort();
+      element?.close();
+      if (focus instanceof HTMLElement && focus.isConnected) focus.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!available) return;
+    const controller = new AbortController();
+    void vaultRequest<Rules>("notebookInstructionsRead", target ? { folderPath: target } : {}, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setRules(result); })
+      .catch(reason => { if (!controller.signal.aborted) setError(readError(reason)); });
+    return () => controller.abort();
+  }, [available, target, retry]);
+
+  const review = (next: Scope) => {
+    setChoice("standing");
+    setDraft(null);
+    setPreview(false);
+    setNotice("");
+    if (scope !== next) {
+      setRules(null);
+      setError("");
+      setScope(next);
+    }
+  };
+  const initialDraft = correction === undefined ? rules?.effective?.text ?? ""
+    : [rules?.local?.text ?? rules?.effective?.text, correction].filter(Boolean).join("\n\n");
+  const proposed = draft ?? initialDraft;
+  const previousText = rules?.local?.text ?? null;
+
+  const save = async (text: string | null, undoing = false) => {
+    if (!rules || writing) return;
+    const signal = lifetime.current?.signal;
+    setWriting(true);
+    setError("");
+    setNotice("");
+    try {
+      const revision = undoing ? undo?.expectedRevision : rules.local?.revision ?? null;
+      const next = await vaultRequest<Rules>("notebookInstructionsSave", { ...params, text, expectedRevision: revision }, signal);
+      if (signal?.aborted) return;
+      setRules(next);
+      setDraft(next.local?.text ?? "");
+      setPreview(false);
+      setUndo(undoing || !next.local ? null : { scope, text: previousText, expectedRevision: next.local.revision });
+      setNotice(undoing ? "Previous instruction restored." : text === null ? target ? "Notebook override disabled." : "Account default cleared." : "Instruction saved.");
+    } catch (reason) {
+      if (signal?.aborted) return;
+      setError(readError(reason));
+      if (reason instanceof VaultError && (reason.code === "409" || reason.code === "conflict")) {
+        setRules(null);
+        setUndo(null);
+        setPreview(false);
+        setRetry(value => value + 1);
+      }
+    } finally {
+      if (!signal?.aborted) setWriting(false);
+    }
+  };
+
+  return <dialog ref={dialog} className="vault-notebook-instructions" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); if (!writing) onClose(); }}>
+    <header><h2 id={titleId}>Agent instructions</h2><button type="button" disabled={writing} onClick={onClose}>Close</button></header>
+    {folder && <p>{notebookLabel ?? folder}</p>}
+    {correction !== undefined && <div className="vault-instruction-actions">
+      {onUseOnce && <button type="button" aria-pressed={choice === "once"} disabled={writing} onClick={() => setChoice("once")}>Use this time</button>}
+      {available && folder && <button type="button" aria-pressed={choice === "standing" && scope === "notebook"} disabled={writing} onClick={() => review("notebook")}>Save for this notebook</button>}
+      {available && <button type="button" aria-pressed={choice === "standing" && scope === "workspace"} disabled={writing} onClick={() => review("workspace")}>Set account default</button>}
+    </div>}
+    {!available && <p>Standing instructions require a connected TextText workspace you own.</p>}
+    {choice === "once" && onUseOnce && <div className="vault-instruction-field">
+      <label>Instruction for this request<textarea value={once} maxLength={MAX_INSTRUCTION} rows={4} onChange={event => setOnce(event.currentTarget.value)} /></label>
+      {once.length > MAX_INSTRUCTION && <p>Keep the instruction to 4,000 characters.</p>}
+      <p>This sends the instruction to the current assistant conversation.</p>
+      <button type="button" className="vault-primary-action" disabled={!once.trim() || once.length > MAX_INSTRUCTION} onClick={() => onUseOnce(once.trim())}>Send once</button>
+    </div>}
+    {available && choice === "standing" && <>
+      {!rules && !error && <p role="status">Loading instructions…</p>}
+      {!rules && error && <button type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>Reload instructions</button>}
+      {rules && <>
+        <section aria-label="Effective instructions">
+          <h3>Effective instructions</h3>
+          <p>Enable project memory to use standing instructions automatically with supported agents.</p>
+          {rules.effective?.text ? <>
+            <p>{rules.effective.scope === "notebook" ? "Source · This notebook" : target ? "Source · Inherited from account default" : "Source · Account default"}</p>
+            <div className="vault-instruction-text">{rules.effective.text}</div>
+          </> : <p>No standing instruction has been set.</p>}
+          {rules.local?.text && rules.inherited?.text && <details>
+            <summary>Inherited account default</summary>
+            <div className="vault-instruction-text">{rules.inherited.text}</div>
+          </details>}
+        </section>
+        {notice && <p role="status">{notice}</p>}
+        {undo?.scope === scope && <button type="button" disabled={writing} onClick={() => void save(undo.text, true)}>Undo last change</button>}
+        {preview ? <section aria-label="Instruction changes">
+          <h3>Review changes</h3>
+          <p>Destination · {destination}</p>
+          <div className="vault-instruction-diff">
+            <div><strong>Before</strong><div className="vault-instruction-text">{previousText ?? (target && rules.inherited?.text ? "Inherited from account default" : "No instruction")}</div></div>
+            <div><strong>After</strong><div className="vault-instruction-text">{proposed.trim() || (target ? rules.inherited?.text ?? "No instruction" : "No instruction")}</div></div>
+          </div>
+          <div className="vault-instruction-actions">
+            <button type="button" disabled={writing} onClick={() => setPreview(false)}>Back to editing</button>
+            <button className="vault-primary-action" type="button" disabled={writing} onClick={() => void save(proposed.trim() || null)}>{writing ? "Saving…" : target ? "Save for this notebook" : "Set account default"}</button>
+          </div>
+        </section> : <div className="vault-instruction-field">
+          <label>{target ? rules.local?.text ? "Revise notebook instruction" : "New notebook instruction" : "Account default instruction"}
+            <textarea value={proposed} disabled={writing} maxLength={MAX_INSTRUCTION} rows={5} onChange={event => setDraft(event.currentTarget.value)} />
+          </label>
+          {proposed.length > MAX_INSTRUCTION && <p>Keep the proposed instruction to 4,000 characters.</p>}
+          {target && !rules.local?.text && rules.inherited?.text && <p>Saving here overrides the account default in this notebook.</p>}
+          <div className="vault-instruction-actions">
+            <button type="button" disabled={writing || proposed.length > MAX_INSTRUCTION || !proposed.trim() || proposed.trim() === previousText} onClick={() => setPreview(true)}>Review changes</button>
+            {rules.local?.text && <button type="button" disabled={writing} onClick={() => { setDraft(""); setPreview(true); }}>{target ? "Disable notebook override" : "Clear account default"}</button>}
+            {correction === undefined && folder && <button type="button" disabled={writing} onClick={() => review(scope === "notebook" ? "workspace" : "notebook")}>{scope === "notebook" ? "Manage account default" : "Return to notebook"}</button>}
+          </div>
+        </div>}
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </dialog>;
+}
+
+function readError(reason: unknown) {
+  return reason instanceof Error ? reason.message : "Agent instructions are unavailable.";
+}

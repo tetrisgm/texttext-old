@@ -953,3 +953,17 @@
 .vault-app .vault-start-form button { min-height: 40px; padding-inline: 14px; }
 .vault-app .vault-start-actions button:not(.vault-primary-action) { border: 1px solid var(--line); }
 .vault-start-connect a + a { margin-inline-start: 14px; }
+
+.vault-app .vault-notebook-instructions { width:min(560px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); }
+.vault-app .vault-notebook-instructions::backdrop { background:#0009; }
+.vault-app .vault-notebook-instructions header,.vault-app .vault-instruction-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.vault-app .vault-notebook-instructions header { justify-content:space-between; }
+.vault-app .vault-notebook-instructions h2,.vault-app .vault-notebook-instructions h3 { margin:0; }
+.vault-app .vault-notebook-instructions h2 { font-size:20px; }
+.vault-app .vault-notebook-instructions h3 { font-size:15px; }
+.vault-app .vault-notebook-instructions p { margin:8px 0; color:var(--muted); }
+.vault-app .vault-notebook-instructions section,.vault-app .vault-instruction-field { margin-top:16px; }
+.vault-app .vault-instruction-field textarea { display:block; width:100%; margin:6px 0 10px; resize:vertical; }
+.vault-app .vault-notebook-instructions button[aria-pressed="true"] { border-color:var(--tt-accent); }
+.vault-app .vault-instruction-text { margin:6px 0; padding:8px 10px; border-inline-start:2px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
+.vault-app .vault-instruction-diff { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:12px; margin:10px 0; }
