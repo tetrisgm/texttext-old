@@ -1,0 +1,7 @@
+# Mac notebook instructions, build 1317
+
+Installed signed arm64 TextText 0.211 (1317) locally. Its workspace JavaScript, CSS, HTML and mirror policy matched an independent bundle from the same source. App verification passed for the app, embedded Codex runtime and three extensions. The signed origin is `https://texttext.app`. The previous app and the owner’s SwiftPM pin were preserved. The local installer reported the existing release attestation and workflow proof warnings. No public Mac release ran.
+
+In the installed app, a local-only notebook displayed the connection requirement. A workspace opened through the signed-in account switcher displayed its inherited default in **More → Agent instructions**. The owner saved a notebook override, previewed and saved a revision, used **Undo last change** to restore the earlier override, then disabled it and saw the account default again. An independent authenticated read confirmed the final effective text. All four notebook writes passed through the native relay to the loopback service.
+
+The native relay request test passed. The app, loopback service and its PostgreSQL instance stopped. Disposable credentials, workspace files, profile and database were removed. The [browser regression](../../src/local-vault/__tests__/notebook-instructions.browser.mjs) covers the assistant teaching entry, use once, account defaults, conflicts and access controls.
