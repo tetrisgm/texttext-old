@@ -8,6 +8,8 @@ const bundle = await build({
     import { createRoot } from "react-dom/client";
     import { VaultDocumentGrid } from "./src/local-vault/VaultDocumentGrid";
     import { FolderPresentation } from "./src/local-vault/FolderPresentation";
+    import { WorkspaceOverview } from "./src/local-vault/WorkspaceOverview";
+    import { canViewVaultFolder } from "./src/local-vault/shared-vaults";
     import { FOLDER_PRESETS } from "./src/local-vault/folder-presets";
     import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign } from "./src/local-vault/folder-view";
     import { openPack } from "./src/local-vault/pack";
@@ -32,9 +34,12 @@ const bundle = await build({
     const folder = "Project";
     const view = createFolderViewPack(folder, media);
     const design = openPack(view.bytes, view.path, "design-revision").file;
+    const sharedView = createFolderViewPack(folder, taskTemplate);
+    const sharedDesign = openPack(sharedView.bytes, sharedView.path, "shared-design-revision").file;
     const old = { id: "original", path: "Project/Original.textpack", title: "Original policy", hash: "old-before-conflict" };
     const replacement = { id: "replacement", path: "Project/Replacement.textpack", title: "Replacement policy", hash: "new" };
     let mediaOpen = false;
+    let sharedOpen = false;
     let replacementStatus = "";
     let superseded = false;
     const changes = [];
@@ -45,7 +50,13 @@ const bundle = await build({
     const root = createRoot(document.getElementById("root"));
     let status = "todo";
     window.moves = [];
+    window.sharedDesignReads = [];
+    window.sharedOpens = [];
     setVaultTransport(async (method, params) => {
+      if (sharedOpen && method === "folderViews") {
+        window.sharedDesignReads.push(params.folder);
+        return { files: [sharedDesign] };
+      }
       if (mediaOpen) {
         if (method === "folderViews") return { files: [design] };
         if (method === "decisionHistory") {
@@ -100,6 +111,15 @@ const bundle = await build({
         decisionActions={{ open: id => window.openedDecisions.push(id), saved: renderMedia }} />);
     }
     window.openMediaReview = () => { mediaOpen = true; renderMedia(); };
+    window.openSharedFolder = (scopeType) => {
+      mediaOpen = false; sharedOpen = true; template = taskTemplate; status = "todo";
+      const access = { fullAccess: false, grants: [{ scopeType, scopeKey: scopeType === "folder" ? folder : "task", role: "viewer" }] };
+      const items = [{ ...editable, canEditContent: false }, ...(scopeType === "folder" ? [{ path: sharedDesign.path, title: "Folder view" }] : [])];
+      root.render(<WorkspaceOverview listing={{ root: "shared", fullAccess: false, items }} folder={folder}
+        sharedView canReadFolderDesign={canViewVaultFolder(access, folder)} canCreate={false}
+        busy={false} onOpen={path => window.sharedOpens.push(path)}
+        onMoveBoardCard={async move => { window.moves.push(move); return "server"; }} />);
+    };
     render();
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, outdir: "/tmp/texttext-task-board-fixture", jsx: "automatic",
@@ -180,6 +200,19 @@ try {
     { itemId: "original", replacementId: "replacement", hash: "old-before-conflict" },
     { itemId: "original", replacementId: "replacement", hash: "older-refreshed" },
   ]);
+  await page.evaluate(() => window.openSharedFolder("folder"));
+  const sharedBoard = page.getByRole("group", { name: "Project tasks" });
+  const sharedCard = sharedBoard.getByRole("region", { name: "To do", exact: true }).getByRole("button", { name: "Release notes" });
+  await sharedCard.click();
+  assert.deepEqual(await page.evaluate(() => window.sharedOpens), ["Project/Task.textpack"]);
+  assert.equal(await sharedBoard.getByRole("combobox").count(), 0);
+  assert.equal(await sharedBoard.locator('[draggable="true"]').count(), 0);
+  assert.equal(await page.getByRole("button", { name: /Folder view/ }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.sharedDesignReads), ["Project"]);
+  await page.evaluate(() => window.openSharedFolder("item"));
+  await sharedBoard.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: /Release notes/ }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.sharedDesignReads), ["Project"]);
   await page.setViewportSize({ width: 390, height: 700 });
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });
