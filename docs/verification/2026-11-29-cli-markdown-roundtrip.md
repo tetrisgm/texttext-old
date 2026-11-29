@@ -1,0 +1,7 @@
+# Installed CLI Markdown round-trip
+
+On the retained private reboot test account, the installed 0.211 (1318) Mac helper read a note containing custom frontmatter, two checkboxes, bold text, a fenced JavaScript sample and Unicode. On web build `1f8b7cf9` its guarded whole-document write failed with “Unsupported file command fields: markdown.” The fixture kept its original contents.
+
+On [server commit a7d8b295](https://github.com/tetrisgm/TextText/commit/a7d8b295), the same installed helper read the same item, checked one box and submitted the whole file with its current hash. A fresh invocation read back all 231 expected UTF-8 bytes and the original item ID. A signed-in Chromium editor then added a sentence through keyboard input. An independent CLI read observed that sentence. A write using the earlier version was rejected by the installed helper and again by the server when sent directly through the command endpoint. A final read returned the exact post-browser Markdown, hash and item ID.
+
+The uncached public endpoint identified the release as `texttext-oracle-20261129T101011Z-a7d8b295`. The web-only release passed the migration, sign-in, deployment-identity and authenticated scratch smoke checks. Item `ca3d0e6e-b6c0-46c0-82f6-3d8ded9998fb` remains in the test account. The [route regression](../../src/lib/mcp/__tests__/vault-mutations.test.ts) also covers CRLF, opaque asset bytes, protected identity and retry deduplication.
