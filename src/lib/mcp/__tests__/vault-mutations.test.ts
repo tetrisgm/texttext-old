@@ -22,8 +22,13 @@ vi.mock("@/lib/store", async () => {
   };
 });
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
+vi.mock("../auth", async importOriginal => ({
+  ...await importOriginal<typeof import("../auth")>(),
+  verifyTextTextApiToken: vi.fn(),
+}));
 vi.mock("../vault-agent-presence", () => ({ withVaultAgentPresence: async (_context: unknown, action: () => Promise<unknown>) => action() }));
 import { mutateVaultTool } from "../vault-mutations";
+import { vaultToolDefinitions } from "../vault-contract";
 let root: string, revision: string;
 const itemId = "11111111-1111-4111-8111-111111111111";
 const authorize = vi.fn(async () => {});
@@ -84,6 +89,58 @@ describe("durable file MCP commands through public input schemas", () => {
     expect(result.isError).not.toBe(true);
     expect(await body()).toBe("Human original\n\nPublic append");
     vi.unstubAllEnvs();
+  });
+  it("round-trips a guarded CLI Markdown replacement through hosted dispatch and raw readback", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { GET, POST } = await import("@/app/api/agent/commands/route");
+    const { verifyTextTextApiToken } = await import("../auth");
+    vi.mocked(verifyTextTextApiToken).mockResolvedValue({ token: "test", clientId: "test", scopes: ["sync"], extra: { sub: "subject", userId: "actor", connectionId: "test-connection" } });
+    const url = "https://texttext.app/api/agent/commands";
+    const command = async (name: string, args: Record<string, unknown>) => {
+      const response = await POST(new Request(url, { method: "POST", body: JSON.stringify({ name, arguments: args }) }));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const tool = vaultToolDefinitions().find(entry => entry.name === "update_item")!;
+    expect(tool.inputSchema.properties?.markdown).toMatchObject({ type: "string" });
+    expect(tool.inputSchema.required).toContain("if_match_hash");
+    const discovery = await GET(new Request(url));
+    expect((await discovery.json()).commands).toContainEqual(expect.objectContaining({ name: "update_item", inputSchema: tool.inputSchema }));
+
+    const relativePath = "Notes/A.textpack";
+    const header = `---\r\ntextTextId: ${itemId}\r\nfolderId: kept-folder\r\ncustom_source: "original record"\r\ntitle: "Original"\r\n---\r\n\r\n`;
+    const document = emptyDocumentSnapshot();
+    document.content.title = "Original";
+    document.content.body = "Human original";
+    document.content.fields = { sourceLabel: "Structured metadata" };
+    const asset = new Uint8Array([0, 255, 4]);
+    const saved = await writeVaultTextpack({ root, workspaceId: "workspace", itemId, operationId: "markdown-seed", relativePath, baseRevision: revision,
+      bytes: buildTextpack("Note", { document, markdown: header + document.content.body, files: { "assets/opaque.bin": asset } }) });
+    const editedBody = "\r\n- [x] Keep ✅  \r\n\r\n```js\r\nconst value = 1;\r\n```\r\n\r\n";
+    const markdown = header.replace('"Original"', '"Updated"') + editedBody;
+    const args = { id: itemId, markdown, if_match_hash: saved.revision, idempotency_key: "cli-write" };
+
+    const update = await command("update_item", args);
+    expect(update.isError).not.toBe(true);
+    const updated = await command("read_item", { id: itemId });
+    expect(updated.structuredContent).toMatchObject({
+      markdown, item: { id: itemId, path: relativePath, body: editedBody,
+        document: { content: { title: "Updated", body: editedBody, fields: document.content.fields } } },
+    });
+    expect(await body()).toBe(editedBody);
+    const pack = await readVaultTextpack({ root, workspaceId: "workspace", itemId });
+    expect(unzipSync(pack!.bytes)["Note.textbundle/assets/opaque.bin"]).toEqual(asset);
+    expect((await command("update_item", args)).structuredContent).toEqual(update.structuredContent);
+    expect((await command("update_item", { ...args, idempotency_key: "stale" })).isError).toBe(true);
+    expect((await command("update_item", {
+      ...args, if_match_hash: pack!.revision, idempotency_key: "identity", markdown: markdown.replace(itemId, "different-id"),
+    })).isError).toBe(true);
+    expect((await readVaultTextpack({ root, workspaceId: "workspace", itemId }))!.revision).toBe(pack!.revision);
+
+    const bodyOnly = "\n\n# Body-only replacement  \n";
+    await mutateVaultTool("update_item", { id: itemId, markdown: bodyOnly, if_match_hash: pack!.revision }, context());
+    const replaced = await command("read_item", { id: itemId });
+    expect(replaced.structuredContent).toMatchObject({ markdown: header.replace('"Original"', '"Updated"') + bodyOnly, item: { body: bodyOnly } });
   });
   it("replays a lost append acknowledgement exactly once despite the stale original hash", async () => {
     const args = parseWorkspaceToolInput("append_to_item", { id: itemId, markdown: "Agent append", if_match_hash: revision, idempotency_key: "event" });

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
-import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentTags, documentText } from "@/lib/collab/document";
+import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentTags, documentText, type DocumentMutation } from "@/lib/collab/document";
 import { MAX_UPDATE_CHARS } from "@/lib/collab/limits";
 import { documentAssetSchema, validateDocumentSnapshot } from "@/lib/documents/model";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { authoringSourceSchema } from "@/lib/presentation/authoring-source";
 import { openPack, encodePack } from "@/local-vault/pack";
-import { PROJECTION_BASELINE_ENTRY } from "@/lib/documents/projection-baseline";
+import { coherentProjection, parseProjectionMarkdown, PROJECTION_BASELINE_ENTRY } from "@/lib/documents/projection-baseline";
 import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { reconcileDocumentSnapshots } from "./reconcile";
 import { normalizeTags } from "@/lib/tags";
+import type { VaultFile } from "@/local-vault/bridge";
 import { BoardStatusChangedError, verifyBoardIntents } from "@/lib/collab/board-intent";
 
 export type VaultCollaborationState = { epoch: number; seq: number; revision: string; update: string };
@@ -162,7 +163,53 @@ export function replaceVaultCollaborationBody(state: VaultCollaborationState,
   } finally { doc.destroy(); }
 }
 
-export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack"): { state: VaultCollaborationState; bytes: Uint8Array } {
+const markdownHeader = /^---(\r?\n)((?:[^\n]*\n)*?)---([ \t]*)(\r?\n|$)/;
+const editableMarkdownKeys = new Set(["title", "excerpt", "tags"]);
+
+export function prepareVaultMarkdownReplacement(file: VaultFile, input: string): { markdown: string; mutation: DocumentMutation } {
+  const originalHeader = markdownHeader.exec(file.markdown);
+  if (!originalHeader) throw new Error("TextPack frontmatter is missing.");
+  const source = input.replace(/^\uFEFF/, "");
+  const incomingHeader = markdownHeader.exec(source);
+  const existing = new Map<string, string>();
+  const originalLines = originalHeader[2].split(/(?<=\n)/).filter(Boolean);
+  for (const line of originalLines) {
+    const key = line.match(/^([A-Za-z][A-Za-z0-9_-]*):/)?.[1];
+    if (key) existing.set(key, line.replace(/\r?\n$/, ""));
+  }
+  const changes = new Map<string, string>();
+  if (incomingHeader) {
+    parseProjectionMarkdown(source);
+    for (const line of incomingHeader[2].split(/\r?\n/)) {
+      const key = line.match(/^([A-Za-z][A-Za-z0-9_-]*):/)?.[1];
+      if (!key) continue;
+      if (!editableMarkdownKeys.has(key)) {
+        if (line !== existing.get(key)) throw new Error(`Markdown replacement cannot change frontmatter key ${key}.`);
+        continue;
+      }
+      if (changes.has(key)) throw new Error(`Markdown replacement repeats frontmatter key ${key}.`);
+      changes.set(key, line);
+    }
+  }
+  const newline = originalHeader[1];
+  const lines = originalLines.map(line => {
+    const key = line.match(/^([A-Za-z][A-Za-z0-9_-]*):/)?.[1];
+    const replacement = key ? changes.get(key) : undefined;
+    return replacement === undefined ? line : replacement + (line.endsWith("\r\n") ? "\r\n" : "\n");
+  });
+  for (const [key, line] of changes) if (!existing.has(key)) lines.push(line + newline);
+  const inputBody = incomingHeader ? source.slice(incomingHeader[0].length) : newline + source;
+  const markdown = `---${newline}${lines.join("")}---${originalHeader[3]}${originalHeader[4] || newline}${inputBody}`;
+  const parsed = parseProjectionMarkdown(markdown);
+  return { markdown, mutation: {
+    body: parsed.body,
+    ...(parsed.fields.title !== undefined && { title: parsed.fields.title }),
+    ...(parsed.fields.excerpt !== undefined && { subtitle: parsed.fields.excerpt }),
+    ...(parsed.fields.tags !== undefined && { tags: parsed.fields.tags }),
+  } };
+}
+
+export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack", authoredMarkdown?: string): { state: VaultCollaborationState; bytes: Uint8Array } {
   if (!Number.isSafeInteger(state.epoch) || state.epoch < 1 || !Number.isSafeInteger(state.seq) || state.seq < 0 || state.seq >= Number.MAX_SAFE_INTEGER || state.revision !== hash(currentPackBytes)) fail();
   if (!Array.isArray(updates) || updates.length < 1 || updates.length > 64) fail();
   const baseline = decode(state.update, Math.ceil(MAX_VAULT_COLLABORATION_BYTES / 3) * 4);
@@ -200,7 +247,13 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
     }
     readTemplate(pack.file, snapshot);
     let bytes = currentPackBytes;
-    if (canonicalDocument(before) !== canonicalDocument(snapshot)) {
+    if (authoredMarkdown !== undefined) {
+      const documentJSON = JSON.stringify(snapshot);
+      if (!coherentProjection(authoredMarkdown, documentJSON)) fail();
+      if (authoredMarkdown !== pack.file.markdown || canonicalDocument(before) !== canonicalDocument(snapshot)) {
+        bytes = encodePack(pack, { ...pack.file, markdown: authoredMarkdown, documentJSON });
+      }
+    } else if (canonicalDocument(before) !== canonicalDocument(snapshot)) {
       const payload = writePayload(pack.file, snapshot);
       // Keep the original template bytes and opaque authoring metadata intact.
       bytes = encodePack(pack, { ...payload, templateJSON: pack.file.templateJSON, templateAuthoringSourceJSON: pack.file.templateAuthoringSourceJSON });

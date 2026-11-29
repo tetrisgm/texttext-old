@@ -27,7 +27,7 @@ import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { openPack, encodePack, packIdentity, replacePackIdentity } from "@/local-vault/pack";
 import { validateDocumentSnapshot } from "@/lib/documents/model";
 import { reconcileTextpacks } from "./pack-reconcile";
-import { seedVaultCollaboration, applyVaultCollaboration, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
+import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
@@ -1875,6 +1875,7 @@ export async function readVaultDecisionHistory(input: VaultLocation & { itemId: 
 export async function mutateVaultDocument(input: VaultLocation & {
   itemId: string; operationId: string; expectedRevision: string; mutation: DocumentMutation;
   audit: NonNullable<VaultWrite["audit"]>;
+  markdown?: string;
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
@@ -1892,7 +1893,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
   if (input.presentation && Object.keys(input.mutation).length) throw new Error("Apply templates separately from content edits");
   if (input.attachment && (input.presentation || Object.keys(input.mutation).length)) throw new Error("Attach images separately from other changes");
   if (input.detachAssetId !== undefined && (!input.detachAssetId || input.attachment || input.presentation || Object.keys(input.mutation).length)) throw new Error("Detach one asset separately from other changes");
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  if (input.markdown !== undefined && (input.markdown.length > 1_000_000 || input.presentation || input.attachment || input.detachAssetId || input.decisionReplacement || Object.keys(input.mutation).length)) {
+    throw new Error("Replace Markdown separately from other document changes.");
+  }
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -1952,7 +1956,13 @@ export async function mutateVaultDocument(input: VaultLocation & {
       Y.applyUpdate(doc, Buffer.from(baseline.update, "base64"));
       const vector = Y.encodeStateVector(doc);
       let workingBytes: Uint8Array = item.bytes;
-      if (input.detachAssetId) {
+      let authoredMarkdown: string | undefined;
+      if (input.markdown !== undefined) {
+        const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
+        const replacement = prepareVaultMarkdownReplacement(current, input.markdown);
+        authoredMarkdown = replacement.markdown;
+        applyDocumentMutation(doc, replacement.mutation);
+      } else if (input.detachAssetId) {
         const pack = openPack(item.bytes, item.relativePath, item.revision, input.itemId);
         applyDocumentMutation(doc, detachDocumentAsset(readDocument(pack.file), input.detachAssetId, readTemplate(pack.file, readDocument(pack.file))));
       } else if (input.attachment && preparation.value) {
@@ -1986,7 +1996,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
       // SQL mutator adds a document-root operation map outside the file schema.
       doc.getMap("document").delete("agentOperations");
       const update = Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64");
-      next = applyVaultCollaboration({ ...baseline, revision: hash(workingBytes) }, workingBytes, [update], item.relativePath);
+      next = applyVaultCollaboration({ ...baseline, revision: hash(workingBytes) }, workingBytes, [update], item.relativePath, authoredMarkdown);
     } finally { doc.destroy(); }
     validatePack(next.bytes, input.itemId);
     if (decision && decisionTarget && (!await decision.allowed(input.itemId, item.relativePath) ||

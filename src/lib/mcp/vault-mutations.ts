@@ -102,7 +102,7 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
   }
   only(args, name === "append_to_item"
     ? ["id", "markdown", "markdown_fragment", "if_match_hash", "idempotency_key"]
-    : ["id", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key"]);
+    : ["id", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key"]);
   if (typeof args.id !== "string") throw new Error("Item not found.");
   const itemId = args.id;
   // authorize before opening content, then again under the commit lock.
@@ -134,6 +134,7 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
       } else if (typeof args.body === "string") mutation.body = args.body;
     }
     return mutateVaultDocument({ ...location, itemId, operationId, expectedRevision: args.if_match_hash,
-      mutation, actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
+      mutation, ...(typeof args.markdown === "string" && name === "update_item" ? { markdown: args.markdown } : {}),
+      actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
       beforeCommit: (path) => context.authorize(itemId, path, false) });
 }
