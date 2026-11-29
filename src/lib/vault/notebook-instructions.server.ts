@@ -1,8 +1,9 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { auditValues } from "@/lib/audit";
 import { db } from "@/lib/db/client";
-import { actionAudit, blogs, notebookInstructions, users } from "@/lib/db/schema";
+import { actionAudit, blogs, notebookInstructions, notebookMemoryPreferences, users } from "@/lib/db/schema";
 import { vaultFolderSignature } from "./folder-identity";
+import { notebookForFolder } from "./project-memory-path";
 
 type Target = {
   workspaceId: string;
@@ -36,9 +37,65 @@ const missingNotebook = () => new NotebookInstructionsError(404, "Notebook not f
 const missingWorkspace = () => new NotebookInstructionsError(404, "Workspace not found.");
 const unavailable = () => new NotebookInstructionsError(503, "Notebook instructions are unavailable.");
 const conflict = () => new NotebookInstructionsError(409, "Instructions changed. Refresh before saving.");
+const memoryConflict = () => new NotebookInstructionsError(409, "Project memory changed. Refresh before saving.");
 
 function ownerFilter(target: Target) {
   return and(eq(blogs.id, target.workspaceId), eq(blogs.ownerId, target.ownerId));
+}
+
+function memoryFilter(target: Target, key: string) {
+  return and(eq(notebookMemoryPreferences.workspaceId, target.workspaceId),
+    eq(notebookMemoryPreferences.ownerId, target.ownerId), eq(notebookMemoryPreferences.folderKey, key));
+}
+
+async function projectNotebookKey(target: Target) {
+  const notebook = target.folderPath && notebookForFolder(target.folderPath);
+  return notebook ? vaultFolderSignature(target.root, target.workspaceId, notebook) : null;
+}
+
+type MemoryPreference = { accountEnabled: boolean; paused: boolean; revision: string | null };
+type MemoryReader = Pick<Transaction, "select">;
+
+async function readMemoryPreference(store: MemoryReader, target: Target, key: string | null): Promise<MemoryPreference> {
+  const [state] = await store.select({ accountEnabled: users.projectMemoryEnabled,
+    paused: notebookMemoryPreferences.paused, revision: notebookMemoryPreferences.revision })
+    .from(users).leftJoin(notebookMemoryPreferences, memoryFilter(target, key ?? ""))
+    .where(eq(users.id, target.ownerId)).for("share", { of: users });
+  return { accountEnabled: state?.accountEnabled === true, paused: state?.paused ?? false, revision: state?.revision ?? null };
+}
+
+/** Reads effective automatic consent. Nested paths share their notebook's preference. */
+export async function readProjectMemoryPreference(target: Target): Promise<MemoryPreference> {
+  if (!db) throw unavailable();
+  return readMemoryPreference(db, target, await projectNotebookKey(target));
+}
+
+export async function saveProjectMemoryPreference(target: Target, input: { memoryPaused: boolean; expectedRevision: string | null }): Promise<MemoryPreference> {
+  if (!db) throw unavailable();
+  if (!target.folderPath || notebookForFolder(target.folderPath) !== target.folderPath) throw missingNotebook();
+  return db.transaction(async tx => {
+    const [workspace] = await tx.select({ deletedAt: blogs.deletedAt }).from(blogs)
+      .where(ownerFilter(target)).for("update");
+    if (!workspace || workspace.deletedAt !== null) throw missingWorkspace();
+    const key = await projectNotebookKey(target);
+    if (!key) throw missingNotebook();
+    const current = await readMemoryPreference(tx, target, key);
+    if (current.revision !== input.expectedRevision || await projectNotebookKey(target) !== key) throw memoryConflict();
+    if (current.paused === input.memoryPaused) return current;
+    const revision = crypto.randomUUID();
+    await tx.insert(notebookMemoryPreferences)
+      .values({ workspaceId: target.workspaceId, ownerId: target.ownerId, folderKey: key, paused: input.memoryPaused, revision })
+      .onConflictDoUpdate({
+        target: [notebookMemoryPreferences.workspaceId, notebookMemoryPreferences.ownerId, notebookMemoryPreferences.folderKey],
+        set: { paused: input.memoryPaused, revision },
+      });
+    await tx.insert(actionAudit).values(auditValues({
+      actorUserId: target.ownerId, actorType: "human", actionName: "notebook.project_memory",
+      targetType: "folder", targetId: `${target.workspaceId}:${target.folderPath}`,
+      outputSummary: input.memoryPaused ? "paused" : "follows account",
+    }));
+    return { ...current, paused: input.memoryPaused, revision };
+  });
 }
 
 async function folderKey({ root, workspaceId, folderPath }: Target) {
@@ -82,9 +139,8 @@ export async function readNotebookInstructions(target: Target, options?: { requi
       .where(ownerFilter(target)).for("share");
     if (!workspace || workspace.deletedAt !== null) throw missingWorkspace();
     if (options?.requireMemoryOptIn) {
-      const [owner] = await tx.select({ enabled: users.projectMemoryEnabled }).from(users)
-        .where(eq(users.id, target.ownerId)).for("share");
-      if (!owner?.enabled) return null;
+      const memory = await readMemoryPreference(tx, target, await projectNotebookKey(target));
+      if (!memory.accountEnabled || memory.paused) return null;
     }
 
     const key = await folderKey(target);

@@ -30,7 +30,7 @@ describe.skipIf(!enabled)("owner-authored notebook instructions in local Postgre
     schema = await import("@/lib/db/schema");
     store = await import("./notebook-instructions.server");
     root = await mkdtemp(path.join(os.tmpdir(), "texttext-notebook-instructions-"));
-    await Promise.all(["Build", "Other", "Ordinary.textpack"].map(folder => mkdir(path.join(root, workspaceId, folder), { recursive: true })));
+    await Promise.all(["Build", "Other", "Ordinary.textpack", "Projects/Release/Notes", "Projects/Design"].map(folder => mkdir(path.join(root, workspaceId, folder), { recursive: true })));
     await db.insert(schema.users).values([{ id: ownerId, projectMemoryEnabled: true }, { id: anotherOwnerId }]);
     await db.insert(schema.blogs).values({ id: workspaceId, ownerId, handle: `rules-${uid.slice(0, 16)}`, name: "Rules fixture" });
   });
@@ -122,6 +122,43 @@ describe.skipIf(!enabled)("owner-authored notebook instructions in local Postgre
     expect(await read.json()).toMatchObject({ effective: { text: "Confirm this owner edit." } });
     auth.session.mockResolvedValue({ userId: anotherOwnerId });
     expect((await route.GET(new Request(url))).status).toBe(404);
+  });
+
+  it("guards notebook preference revisions independently of rules and account consent", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    vi.stubEnv("AUTH_URL", "https://texttext.app");
+    const release = target("Projects/Release");
+    const names = { release: "Projects/Release", nested: "Projects/Release/Notes", sibling: "Projects/Design" };
+    await db.update(schema.users).set({ projectMemoryEnabled: true }).where(eq(schema.users.id, ownerId));
+    const route = await import("@/app/api/agent/notebook-instructions/route");
+    const resource = `https://texttext.app/api/agent/notebook-instructions?${new URLSearchParams({ workspaceId, folderPath: names.release })}`;
+    const put = (body: object, headers: Record<string, string> = {}) => route.PUT(new Request(resource, {
+      method: "PUT", headers: { Origin: "https://texttext.app", ...headers }, body: JSON.stringify(body),
+    }));
+    auth.session.mockResolvedValue({ userId: ownerId });
+    const before = await store.readNotebookInstructions(release);
+    expect(await (await route.GET(new Request(resource))).json()).toMatchObject({
+      memory: { accountEnabled: true, paused: false, revision: null },
+    });
+    const pause = { memoryPaused: true, expectedRevision: null };
+    auth.token.mockResolvedValue({ userId: ownerId, kind: "mcp", scopes: "sync" });
+    expect((await put(pause, { Authorization: "Bearer connector" })).status).toBe(403);
+    const results = await Promise.all([put(pause), put(pause)]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+    const paused = await results.find(result => result.status === 200)!.json();
+    expect(paused).toMatchObject({ accountEnabled: true, paused: true, revision: expect.any(String) });
+    expect(await store.readProjectMemoryPreference(target(names.nested))).toEqual(paused);
+    expect(await store.readProjectMemoryPreference(target(names.sibling))).toEqual({ accountEnabled: true, paused: false, revision: null });
+    expect(await store.readNotebookInstructions(release, { requireMemoryOptIn: true })).toBeNull();
+    expect(await store.readNotebookInstructions(release)).toEqual(before);
+    await db.update(schema.users).set({ projectMemoryEnabled: false }).where(eq(schema.users.id, ownerId));
+    const resumed = await put({ memoryPaused: false, expectedRevision: paused.revision });
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toMatchObject({ accountEnabled: false, paused: false });
+    expect(await store.readNotebookInstructions(release, { requireMemoryOptIn: true })).toBeNull();
+    await db.update(schema.users).set({ projectMemoryEnabled: true }).where(eq(schema.users.id, ownerId));
+    expect(await store.readNotebookInstructions(release, { requireMemoryOptIn: true })).toEqual(before);
+    expect((await put({ memoryPaused: true, expectedRevision: paused.revision })).status).toBe(409);
   });
 
 });

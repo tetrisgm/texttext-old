@@ -425,15 +425,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (response.status === 204) throw new DOMException("Request canceled", "AbortError");
       return response.json();
     }
-    if (method === "notebookInstructionsRead" || method === "notebookInstructionsSave") {
+    if (["notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].includes(method)) {
       const query = new URLSearchParams({ workspaceId });
       if (typeof params.folderPath === "string") query.set("folderPath", params.folderPath);
-      const write = method === "notebookInstructionsSave";
+      const write = method !== "notebookInstructionsRead";
+      const payload = method === "notebookMemorySave" ? { memoryPaused: params.memoryPaused, expectedRevision: params.expectedRevision }
+        : { text: params.text, expectedRevision: params.expectedRevision };
       const response = await request(`/api/agent/notebook-instructions?${query}`, {
         method: write ? "PUT" : "GET", credentials: "same-origin", cache: "no-store", signal,
-        ...(write ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-          text: params.text, expectedRevision: params.expectedRevision,
-        }) } : {}),
+        ...(write ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
       });
       if (!response.ok) throw await failure(response);
       return response.json();

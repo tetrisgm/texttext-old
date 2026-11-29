@@ -149,9 +149,11 @@ final class LocalVaultCollaboration {
     /// Pure request builder is shared by relay and validation tests.
     nonisolated static func request(origin: URL, workspaceId: String, token: String, method: String, params: [String: Any]) throws -> URLRequest {
         _ = try LocalVaultSyncBinding(origin: origin, workspaceId: workspaceId)
-        if method == "notebookInstructionsRead" || method == "notebookInstructionsSave" {
-            let write = method == "notebookInstructionsSave"
-            var keys: Set<String> = write ? ["text", "expectedRevision"] : []
+        if ["notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
+            let write = method != "notebookInstructionsRead"
+            let memory = method == "notebookMemorySave"
+            let payloadKey = memory ? "memoryPaused" : "text"
+            var keys: Set<String> = write ? [payloadKey, "expectedRevision"] : []
             var query = [URLQueryItem(name: "workspaceId", value: workspaceId)]
             if let folderPath = params["folderPath"] as? String {
                 guard !folderPath.isEmpty, folderPath.utf8.count <= 4096 else {
@@ -160,7 +162,7 @@ final class LocalVaultCollaboration {
                 keys.insert("folderPath")
                 query.append(URLQueryItem(name: "folderPath", value: folderPath))
             }
-            guard Set(params.keys) == keys else {
+            guard Set(params.keys) == keys, !memory || keys.contains("folderPath") else {
                 throw LocalVaultCollaborationError(code: "400", message: "Invalid notebook instruction request.")
             }
             let endpoint = origin.appendingPathComponent("api/agent/notebook-instructions")
@@ -170,12 +172,18 @@ final class LocalVaultCollaboration {
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             if write {
-                guard let text = params["text"], text is NSNull || (text as? String).map({ $0.utf16.count <= 4000 }) == true,
+                guard let payload = params[payloadKey],
                       let revision = params["expectedRevision"], revision is NSNull || (revision as? String).map({ $0.utf8.count <= 128 }) == true else {
                     throw LocalVaultCollaborationError(code: "400", message: "Invalid notebook instruction.")
                 }
+                let validPayload = memory
+                    ? (payload as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true
+                    : payload is NSNull || (payload as? String).map { $0.utf16.count <= 4000 } == true
+                guard validPayload else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Invalid notebook update.")
+                }
                 request.httpMethod = "PUT"
-                request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "expectedRevision": revision])
+                request.httpBody = try JSONSerialization.data(withJSONObject: [payloadKey: payload, "expectedRevision": revision])
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
             return request

@@ -10,6 +10,7 @@ const fixture = `
     import { VaultApp } from "./src/local-vault/VaultApp";
     import { setVaultTransport, VaultError } from "./src/local-vault/bridge";
     const records = new Map([["", { text: "Cite the release receipt.", revision: "default-1", scope: "workspace", folderPath: null }]]);
+    const memory = new Map();
     window.calls = [];
     const localOnly = new URLSearchParams(location.search).has("local");
     const collaborator = new URLSearchParams(location.search).has("collaborator");
@@ -17,7 +18,8 @@ const fixture = `
     function readRules(folder) {
       const local = records.get(folder) ?? null;
       const inherited = folder && records.get("")?.text ? records.get("") : null;
-      return { local, inherited, effective: local?.text ? local : inherited };
+      return { local, inherited, effective: local?.text ? local : inherited,
+        ...(folder && { memory: memory.get(folder) ?? { accountEnabled: true, paused: false, revision: null } }) };
     }
     setVaultTransport(async (method, params) => {
       window.calls.push({ method, params });
@@ -30,6 +32,12 @@ const fixture = `
       }
       const path = params.folderPath ?? "";
       if (method === "notebookInstructionsRead") return readRules(path);
+      if (method === "notebookMemorySave") {
+        if ((memory.get(path)?.revision ?? null) !== params.expectedRevision) throw new VaultError("Project memory changed.", "409");
+        const preference = { accountEnabled: true, paused: params.memoryPaused, revision: crypto.randomUUID() };
+        memory.set(path, preference);
+        return preference;
+      }
       if (method === "notebookInstructionsSave") {
         const record = { scope: path ? "notebook" : "workspace", folderPath: path || null, revision: crypto.randomUUID(), text: params.text };
         if (window.forceConflict) {
@@ -109,6 +117,21 @@ try {
   await dialog.getByRole("button", { name: "Return to notebook" }).click();
   assert.equal(await dialog.getByRole("textbox", { name: "Revise notebook instruction" }).inputValue(), "Cite the signed receipt.");
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave").length), 1);
+  await dialog.getByRole("button", { name: "Save only when asked" }).click();
+  await dialog.getByText("This notebook saves only when asked.", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.find(call => call.method === "notebookMemorySave").params),
+    { folderPath: "Projects/Release", memoryPaused: true, expectedRevision: null });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await go("Design");
+  dialog = await openRules();
+  await dialog.getByText("This notebook follows your account's automatic memory setting.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await go("Release");
+  dialog = await openRules();
+  await dialog.getByText("This notebook saves only when asked.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Follow account setting" }).click();
+  await dialog.getByText("This notebook follows your account's automatic memory setting.", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("textbox", { name: "Revise notebook instruction" }).inputValue(), "Cite the signed receipt.");
   await edit(dialog, "Cite the release manifest.");
   await dialog.getByRole("button", { name: "Undo last change" }).click();
   await dialog.getByText("Previous instruction restored.").waitFor();

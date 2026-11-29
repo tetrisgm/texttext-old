@@ -7,18 +7,25 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { vaultToolDefinitions } from "../vault-contract";
 import { parseWorkspaceToolInput } from "@/lib/ai/tools";
+import { notebookForFolder } from "@/lib/vault/project-memory-path";
 const readInstructions = vi.hoisted(() => vi.fn());
-const authority = vi.hoisted(() => ({ owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, sharedWorkspace: false, sharedItems: [] as string[], grants: [] as unknown[], sharedFolders: [] as string[] }));
+const onBeforeWrite = vi.hoisted(() => vi.fn());
+const authority = vi.hoisted(() => ({ owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, pausedFolders: [] as string[], sharedWorkspace: false, sharedItems: [] as string[], grants: [] as unknown[], sharedFolders: [] as string[] }));
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
   return {
     getUserIdBySub: async () => authority.user, getOwnedBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlogEditRecord: async () => ({ id: authority.workspace, ownerId: authority.owner }),
     readNotebookInstructions: readInstructions,
-    getAccountProjectMemory: async () => authority.projectMemory,
+    readProjectMemoryPreference: async ({ folderPath }: { folderPath: string }) => ({
+      accountEnabled: authority.projectMemory, paused: authority.pausedFolders.some(folder => notebookForFolder(folderPath) === folder),
+    }),
     readVaultProjectFolder: engine.readVaultProjectFolder,
     readVaultTextpack: engine.readVaultTextpack,
     readVaultTextpackIdentity: engine.readVaultTextpackIdentity,
-    writeVaultTextpack: (input: Parameters<typeof engine.writeVaultTextpack>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => engine.writeVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
+    writeVaultTextpack: (input: Parameters<typeof engine.writeVaultTextpack>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => {
+      onBeforeWrite(input.relativePath);
+      return engine.writeVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} });
+    },
     mutateVaultDocument: (input: Parameters<typeof engine.mutateVaultDocument>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => engine.mutateVaultDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
     moveVaultTextpack: (input: Parameters<typeof engine.moveVaultTextpack>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => engine.moveVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
     createVaultFolder: (input: Parameters<typeof engine.createVaultFolder>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => engine.createVaultFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
@@ -41,7 +48,7 @@ const authInfo = { token: "fixture", clientId: "fixture", scopes: ["sync"], extr
 beforeEach(async () => {
   vi.clearAllMocks();
   readInstructions.mockResolvedValue(null);
-  Object.assign(authority, { owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, sharedWorkspace: false, sharedItems: [], grants: [], sharedFolders: [] });
+  Object.assign(authority, { owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, pausedFolders: [], sharedWorkspace: false, sharedItems: [], grants: [], sharedFolders: [] });
   root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-folders-"));
 });
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(root, { recursive: true, force: true }); });
@@ -180,6 +187,62 @@ describe("canonical durable folder creation", () => {
       expect((await listVaultTextpacks(input())).items).toHaveLength(1);
     }
   );
+  it("blocks automatic lookup and writes in one paused notebook while explicit requests still work", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { callTool } = await import("../registry");
+    const project = { project_id: "github.com/id/1281" };
+    const sibling = { project_id: "github.com/id/1282" };
+    const paused = (await callTool("create_folder", project, { authInfo })).structuredContent!.relativePath as string;
+    const active = (await callTool("create_folder", sibling, { authInfo })).structuredContent!.relativePath as string;
+    const nested = `${paused}/Notes`;
+    await callTool("create_folder", { parent_path: paused, name: "Notes", idempotency_key: "nested" }, { authInfo });
+    authority.pausedFolders = [paused];
+    readInstructions.mockResolvedValue({ effective: { text: "Cite the release receipt." } });
+    expect((await callTool("get_workspace", project, { authInfo })).structuredContent?.project)
+      .toMatchObject({ status: "ready", private: true, memory_enabled: false, memory_paused: true, instructions: null });
+    expect((await callTool("get_workspace", sibling, { authInfo })).structuredContent?.project)
+      .toMatchObject({ memory_enabled: true, instructions: { text: "Cite the release receipt." } });
+    const create = { kind: "note", title: "Decision", body: "Use the receipt", folder_path: nested, idempotency_key: "paused-note" };
+    expect((await callTool("create_item", { ...create, project_memory: true }, { authInfo })).isError).toBe(true);
+    const saved = await callTool("create_item", create, { authInfo });
+    const item = saved.structuredContent!.item as { id: string; path: string; hash: string };
+    const update = { id: item.id, if_match_hash: item.hash, body: "Use the dated receipt" };
+    const human = { ...authInfo, extra: { ...authInfo.extra, actorType: "human" } };
+    expect((await callTool("update_item", { ...update, project_memory: true }, { authInfo })).isError).toBe(true);
+    expect((await callTool("update_item", update, { authInfo: human })).structuredContent).toMatchObject({ status: "written", itemId: item.id });
+    const revised = (await callTool("read_item", { id: item.id }, { authInfo })).structuredContent!.item as typeof item;
+    const move = { id: revised.id, if_match_hash: revised.hash, path: revised.path, folder_path: active, idempotency_key: "paused-move" };
+    expect((await callTool("move_item", { ...move, project_memory: true }, { authInfo })).isError).toBe(true);
+    expect((await callTool("move_item", move, { authInfo })).structuredContent).toMatchObject({ itemId: item.id, status: "moved" });
+    const moved = (await callTool("read_item", { id: item.id }, { authInfo })).structuredContent!.item as typeof item;
+    expect((await callTool("move_item", { id: moved.id, if_match_hash: moved.hash, path: moved.path,
+      folder_path: nested, idempotency_key: "move-into-pause", project_memory: true }, { authInfo })).isError).toBe(true);
+    const body = "Use the final dated receipt";
+    const updated = await callTool("update_item", { ...update, body, if_match_hash: moved.hash, project_memory: true }, { authInfo: human });
+    expect(updated.structuredContent, JSON.stringify(updated.content)).toMatchObject({ status: "written" });
+    expect((await callTool("read_item", { id: item.id }, { authInfo })).structuredContent).toMatchObject({ item: { body } });
+    authority.projectMemory = false;
+    expect((await callTool("get_workspace", sibling, { authInfo })).structuredContent?.project).toMatchObject({ memory_enabled: false, instructions: null });
+  });
+  it("rechecks notebook pause between preflight and commit, and before returning a completed retry", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { callTool } = await import("../registry");
+    const project = { project_id: "github.com/id/1283" };
+    const folder = (await callTool("create_folder", project, { authInfo })).structuredContent!.relativePath as string;
+    const create = { kind: "note", title: "Stable decision", body: "Use the verified receipt",
+      folder_path: folder, idempotency_key: "pause-during-write", project_memory: true };
+    const denied = { isError: true, content: [{ text: expect.stringContaining("paused for this notebook") }] };
+    onBeforeWrite.mockImplementationOnce(() => { authority.pausedFolders = [folder]; });
+    expect(await callTool("create_item", create, { authInfo })).toMatchObject(denied);
+    expect((await listVaultTextpacks(input())).items).toEqual([]);
+    authority.pausedFolders = [];
+    const accepted = await callTool("create_item", create, { authInfo });
+    expect(accepted.structuredContent).toMatchObject({ status: "written" });
+    expect((await callTool("create_item", create, { authInfo })).structuredContent).toEqual(accepted.structuredContent);
+    onBeforeWrite.mockImplementationOnce(() => { authority.pausedFolders = [folder]; });
+    expect(await callTool("create_item", create, { authInfo })).toMatchObject(denied);
+    expect((await listVaultTextpacks(input())).items).toHaveLength(1);
+  });
   it("looks up without creating and provisions once across concurrent clients", async () => {
     vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
     const { callTool } = await import("../registry");

@@ -86,6 +86,7 @@ export default async function ConnectPage() {
           <section className="connect-section connect-memory" aria-labelledby="project-memory-heading">
             <h2 className="connect-section-title" id="project-memory-heading">Project memory</h2>
             <p>{memoryEnabled ? "You allow connected agents to remember decisions and task changes across your projects. Each agent has its own setup." : "Let your agents bring back decisions and open work when you return to a project. Tentative ideas can stay in the conversation."}</p>
+            {memoryEnabled && <p>To save only when asked in a specific notebook, open its Agent instructions menu.</p>}
             {!accountId && <p>Enabling project memory also creates your TextText workspace.</p>}
             <form action={saveMemoryPreference}>
               <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>

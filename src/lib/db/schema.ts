@@ -308,6 +308,17 @@ export const notebookInstructions = pgTable("notebook_instructions", {
   check("notebook_instructions_text_check", sql`${t.text} is null or char_length(${t.text}) between 1 and 4000`),
 ]);
 
+export const notebookMemoryPreferences = pgTable("notebook_memory_preferences", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  folderKey: text("folder_key").notNull(),
+  paused: boolean("paused").notNull(),
+  revision: uuid("revision").defaultRandom().notNull(),
+}, t => [
+  primaryKey({ columns: [t.workspaceId, t.ownerId, t.folderKey] }),
+  check("notebook_memory_preferences_folder_key_check", sql`${t.folderKey} ~ '^[0-9a-f]{64}$'`),
+]);
+
 // Workspace-scoped cloud AI credentials. The raw key never enters this table:
 // workspace-ai-config.server.ts encrypts it with a server secret before storage
 // and is the only module that decrypts it for a provider request.

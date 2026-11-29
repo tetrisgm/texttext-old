@@ -44,6 +44,7 @@ const WORKSPACE_INSTRUCTIONS = [
   "TextText is a shared notes workspace for people and agents.",
   "On an identifiable project, use get_workspace with its verified immutable project_id (for GitHub, github.com/id/<numeric repository ID>).",
   "When project.memory_enabled and project.private are true, recall decisions from the returned folder and save agreed decisions or durable task changes there without a reminder. Skip tentative ideas.",
+  "If project.memory_paused is true, skip automatic recall and filing for that project. The owner can still ask for a read or save there.",
   "On first save, provision a missing folder with create_folder({project_id}). If the project is unclear, use the private project_inbox flow and ask the owner where the note belongs.",
   "Search the exact folder before creating. Save the reason and available source, retain superseded decisions, and use project_memory:true on automatic writes.",
   "For current project decisions, follow replacement links to the governing record. For a change of direction, read its predecessor too. Cite the dated decisions and any verification receipt. Flag unresolved links or conflicting sources.",

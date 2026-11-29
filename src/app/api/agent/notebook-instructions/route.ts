@@ -1,17 +1,20 @@
 import { z } from "zod";
 import { authorizeVaultWorkspaceOrScoped } from "@/app/api/vault/scoped-auth";
 import { readBoundedJson } from "@/lib/http/bounded-json";
-import { NotebookInstructionsError, readNotebookInstructions, saveNotebookInstructions } from "@/lib/store";
+import { NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference } from "@/lib/store";
 import { validVaultFolderPath } from "@/lib/vault/folder-identity";
+import { notebookForFolder } from "@/lib/vault/project-memory-path";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const headers = { "Cache-Control": "private, no-store" };
-const body = z.object({
+const ruleBody = z.object({
   text: z.string().trim().min(1).max(4000).refine(text => !text.includes("\0")).nullable(),
   expectedRevision: z.uuid().nullable(),
 }).strict();
+const memoryBody = z.object({ memoryPaused: z.boolean(), expectedRevision: z.uuid().nullable() }).strict();
+const body = z.union([ruleBody, memoryBody]);
 const fail = (status: number, error: string) => Response.json({ error }, { status, headers });
 
 async function handle(request: Request, write: boolean) {
@@ -25,15 +28,23 @@ async function handle(request: Request, write: boolean) {
   const folderPath = query.get("folderPath");
   if (folderPath !== null && !validVaultFolderPath(folderPath)) return fail(404, "Notebook not found.");
   const target = { workspaceId, ownerId: access.actorUserId, root: access.root, folderPath };
+  const isNotebook = folderPath !== null && notebookForFolder(folderPath) === folderPath;
   try {
+    let rules;
     if (write) {
       const decoded = await readBoundedJson(request, 25000);
       if ("error" in decoded) return fail(decoded.error === "too_large" ? 413 : 400, "Provide instructions and their current revision.");
       const parsed = body.safeParse(decoded.value);
-      if (!parsed.success) return fail(400, "Provide a valid revision and up to 4,000 characters of instructions.");
-      return Response.json(await saveNotebookInstructions(target, parsed.data), { headers });
+      if (!parsed.success) return fail(400, "Provide a valid notebook update and revision.");
+      if ("memoryPaused" in parsed.data) {
+        return Response.json(await saveProjectMemoryPreference(target, parsed.data), { headers });
+      }
+      rules = await saveNotebookInstructions(target, parsed.data);
+    } else {
+      rules = await readNotebookInstructions(target);
     }
-    return Response.json(await readNotebookInstructions(target), { headers });
+    const memory = isNotebook ? await readProjectMemoryPreference(target) : undefined;
+    return Response.json({ ...rules, memory }, { headers });
   } catch (error) {
     if (error instanceof NotebookInstructionsError) return fail(error.status, error.message);
     return fail(503, "Notebook instructions are unavailable.");

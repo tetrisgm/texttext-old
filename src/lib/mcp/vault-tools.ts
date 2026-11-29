@@ -4,7 +4,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -132,7 +132,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const authorizeMemoryWrite = async (folder: string, itemId?: string) => {
     await authorizeProject();
     if (!await isVaultMemoryPrivate(location.workspaceId, userId, folder, itemId)) throw new Error("Automatic project memory requires a private workspace, folder, and note.");
-    if (!await getAccountProjectMemory(userId)) throw new Error("Automatic project memory is disabled for this account.");
+    const memory = await readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: folder });
+    if (!memory.accountEnabled) throw new Error("Automatic project memory is disabled for this account.");
+    if (memory.paused) throw new Error("Automatic project memory is paused for this notebook.");
   };
   const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
   const projectInbox = args.project_inbox === true;
@@ -142,17 +144,19 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     try {
       await authorizeProject();
       if (name === "get_workspace") {
-        const [status, memory_enabled, isPrivate] = await Promise.all([
+        const [status, memory, isPrivate] = await Promise.all([
           readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
-          getAccountProjectMemory(userId),
+          readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: relativePath }),
           isVaultMemoryPrivate(location.workspaceId, userId, relativePath),
         ]);
+        const memory_enabled = memory.accountEnabled && !memory.paused;
         let instructions = projectId && status === "ready" && memory_enabled && isPrivate
           ? (await readNotebookInstructions({ root, workspaceId: identity.id, ownerId: userId, folderPath: relativePath },
             { requireMemoryOptIn: true }))?.effective ?? null : null;
         if (instructions && !await isVaultMemoryPrivate(location.workspaceId, userId, relativePath)) instructions = null;
         const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate,
           ...(projectId && { instructions }),
+          ...(memory.paused && { memory_paused: true }),
           ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath }) }) };
         return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });

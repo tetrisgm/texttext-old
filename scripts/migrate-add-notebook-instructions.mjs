@@ -25,7 +25,18 @@ try {
         CHECK (text IS NULL OR char_length(text) BETWEEN 1 AND 4000)
     )
   `);
+  await sql.query(`
+    CREATE TABLE IF NOT EXISTS notebook_memory_preferences (
+      workspace_id uuid NOT NULL REFERENCES blogs(id) ON DELETE CASCADE,
+      owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      folder_key text NOT NULL,
+      paused boolean NOT NULL,
+      revision uuid NOT NULL DEFAULT gen_random_uuid(),
+      PRIMARY KEY (workspace_id, owner_id, folder_key),
+      CONSTRAINT notebook_memory_preferences_folder_key_check CHECK (folder_key ~ '^[0-9a-f]{64}$')
+    )
+  `);
 } finally {
   await sql.close();
 }
-console.log("Notebook instructions table is ready.");
+console.log("Notebook instructions and memory preferences are ready.");

@@ -1,4 +1,4 @@
-export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError } from "./vault/notebook-instructions.server";
+export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
 import { folderMovePlanHash, type planFolderMove } from "@/sync/engine/folder-move-plan";
 import { freezeFolderMoveReview } from "./vault/folder-move-review";

@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { VaultError, vaultRequest } from "./bridge";
 
 type Rule = { scope: "workspace" | "notebook"; folderPath: string | null; text: string | null; revision: string };
-type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null };
+type MemoryPreference = { accountEnabled: boolean; paused: boolean; revision: string | null };
+type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null; memory?: MemoryPreference };
 type Scope = "notebook" | "workspace";
 type Undo = { scope: Scope; text: string | null; expectedRevision: string };
 const MAX_INSTRUCTION = 4000;
@@ -84,6 +85,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
   const proposed = draft ?? initialDraft;
   const previousText = rules?.local?.text ?? null;
   const effective = rules?.effective;
+  const memory = rules?.memory;
 
   const save = async (text: string | null, undoing = false) => {
     if (!rules || writing) return;
@@ -114,6 +116,26 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
     }
   };
 
+  const saveMemory = async (memory: MemoryPreference) => {
+    if (!target || !rules || writing) return;
+    const signal = lifetime.current?.signal;
+    setWriting(true);
+    setError("");
+    setNotice("");
+    try {
+      const next = await vaultRequest<MemoryPreference>("notebookMemorySave", {
+        folderPath: target, memoryPaused: !memory.paused, expectedRevision: memory.revision,
+      }, signal);
+      if (!signal?.aborted) setRules(current => current && { ...current, memory: next });
+    } catch (reason) {
+      if (signal?.aborted) return;
+      setError(readError(reason));
+      setRetry(value => value + 1);
+    } finally {
+      if (!signal?.aborted) setWriting(false);
+    }
+  };
+
   return <dialog ref={dialog} className="vault-notebook-instructions" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!writing) onClose(); }}>
     <header><h2 id={titleId}>Agent instructions</h2><button type="button" disabled={writing} onClick={onClose}>Close</button></header>
@@ -136,7 +158,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
       {rules && <>
         <section aria-label="Effective instructions">
           <h3>Effective instructions</h3>
-          <p>Enable project memory to use standing instructions automatically with supported agents.</p>
+          {!memory && <p>Enable project memory to use standing instructions automatically with supported agents.</p>}
           {effective?.text ? <>
             <p>{effective.scope === "notebook" ? "Source · This notebook" : target ? "Source · Inherited from account default" : "Source · Account default"}</p>
             <div className="vault-instruction-text">{effective.text}</div>
@@ -149,6 +171,14 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
             {correction === undefined && !preview && <button type="button" disabled={writing} onClick={() => openSource("workspace")}>Open account default rule</button>}
           </details>}
         </section>
+        {correction === undefined && memory && <section aria-label="Notebook memory">
+          <h3>Notebook memory</h3>
+          <p role="status">{memory.paused ? "This notebook saves only when asked." : memory.accountEnabled
+            ? "This notebook follows your account's automatic memory setting." : "Automatic memory is off for your account."}</p>
+          <button type="button" disabled={writing} onClick={() => void saveMemory(memory)}>
+            {memory.paused ? "Follow account setting" : "Save only when asked"}
+          </button>
+        </section>}
         {notice && <p role="status">{notice}</p>}
         {undo?.scope === scope && <button type="button" disabled={writing} onClick={() => void save(undo.text, true)}>Undo last change</button>}
         {preview ? <section aria-label="Instruction changes">

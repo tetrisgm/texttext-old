@@ -42,6 +42,25 @@ final class LocalVaultCollaborationTests: XCTestCase {
         }
     }
 
+    func testNotebookMemoryRelayRequiresABooleanAndPinsTheNotebook() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let folder = "Projects/Release"
+        let params: [String: Any] = ["folderPath": folder, "memoryPaused": true, "expectedRevision": NSNull()]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookMemorySave", params: params)
+        let query = try XCTUnwrap(URLComponents(url: XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(query, [URLQueryItem(name: "workspaceId", value: workspaceId), URLQueryItem(name: "folderPath", value: folder)])
+        XCTAssertEqual(request.httpMethod, "PUT")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["memoryPaused"] as? Bool, true)
+        XCTAssertTrue(body["expectedRevision"] is NSNull)
+        for bad in [params.filter { $0.key != "folderPath" }, params.merging(["memoryPaused": 1]) { _, value in value }] {
+            XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+                method: "notebookMemorySave", params: bad))
+        }
+    }
+
     func testRecoveryResponsePreservesHTTPStatusAndOnlyKnownRecoveryCodes() {
         for code in ["recovery_unavailable", "recovery_conflict", "recovery_lifecycle"] {
             let error = LocalVaultCollaborationError.response(status: 409, payload: ["code": code, "error": "Saved edits need review"])
