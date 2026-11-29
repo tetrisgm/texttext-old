@@ -139,7 +139,7 @@ async function syncDirectory(path: string): Promise<void> {
 
 async function metadataFor(config: Configuration, key: string): Promise<StoredMetadata | null> {
   try {
-    const raw = await readFile(containedPath(config.metadata, key, ".json"), "utf8");
+    const raw = await readFile(/* turbopackIgnore: true */ containedPath(config.metadata, key, ".json"), "utf8");
     if (raw.length > 1024) return null;
     const value = JSON.parse(raw) as Partial<StoredMetadata>;
     if (

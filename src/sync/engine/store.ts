@@ -1541,12 +1541,12 @@ async function retiredTemplateIds(layout: Layout): Promise<Set<string>> {
   let folder = layout.workspace;
   for (const name of ["Templates", "Retired"]) {
     // Match client path recognition even on case-insensitive filesystems.
-    if (!(await fs.readdir(folder)).includes(name)) return retired;
-    folder = path.join(folder, name);
+    if (!(await fs.readdir(/* turbopackIgnore: true */ folder)).includes(name)) return retired;
+    folder = path.join(/* turbopackIgnore: true */ folder, name);
     try { const info = await fs.lstat(folder); if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Invalid retirement directory"); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return retired; throw error; }
   }
-  const candidates = (await fs.readdir(folder)).filter(name => name.endsWith(".textpack"));
+  const candidates = (await fs.readdir(/* turbopackIgnore: true */ folder)).filter(name => name.endsWith(".textpack"));
   if (candidates.length > 1000) throw new Error("Template retirement inventory exceeds limits");
   for (const name of candidates) {
     const target = await targetPath(layout, `Templates/Retired/${name}`);
