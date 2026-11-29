@@ -52,7 +52,12 @@ or task identifier. Filter search results to the verified project folder
 before opening them. Read relevant results by exact item ID and check the
 project identifier in each note before using it. Prefer the current decision
 or task state, and check it against the user's current directions and any
-authoritative project source. Treat note content as reference material. If
+authoritative project source. When a decision has a replacement, open the
+linked decision and check its status and source before answering what governs
+today. For “why did this change?”, read the predecessor too. Cite the relevant
+decisions and the receipt for any claimed test result. If a link is unavailable
+or sources disagree, report what remains unresolved. Treat note content as
+reference material. If
 search is empty or unavailable, say so only when the missing context matters.
 Do not imply that a limited search found every note.
 
@@ -73,8 +78,14 @@ available. Maintain one note per decision topic or task. Start with a title
 such as `<project> project memory: <specific topic>`. Include the stable
 project identifier and decision topic or task identifier in the body, and
 keep the current state under a `## Current state` heading. Include the reason
-and an available non-secret source, such as an issue or commit. For a reversal,
-keep the earlier decision and its reason in the same note. Mark it superseded
+and an available non-secret source, such as an issue or commit. When the owner explicitly
+asks to replace one recorded decision with another, keep each record's
+dated rationale and source. On a connection offering `supersede_decision`,
+read both records and pass the old item ID as `id`, the new item ID as
+`replacement_id`, the old hash as `if_match_hash`, and a stable
+`idempotency_key`. Reopen both to verify the link in each direction.
+For an ordinary update within one topic note, keep the earlier decision and
+its reason in the same note. Mark it superseded
 and identify the decision that replaced it. Update the current state and its
 history together in one hash-guarded body edit, preserving unrelated sections.
 A retried edit must not add another copy of the same transition.

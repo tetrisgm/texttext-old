@@ -46,6 +46,7 @@ const WORKSPACE_INSTRUCTIONS = [
   "When project.memory_enabled and project.private are true, recall decisions from the returned folder and save agreed decisions or durable task changes there without a reminder. Skip tentative ideas.",
   "On first save, provision a missing folder with create_folder({project_id}). If the project is unclear, use the private project_inbox flow and ask the owner where the note belongs.",
   "Search the exact folder before creating. Save the reason and available source, retain superseded decisions, and use project_memory:true on automatic writes.",
+  "For current project decisions, follow replacement links to the governing record. For a change of direction, read its predecessor too. Cite the dated decisions and any verification receipt. Flag unresolved links or conflicting sources.",
   "Read before editing, guard updates with if_match_hash and use stable idempotency keys on creates. Ask before publishing, sharing, or moving anything to Trash.",
 ].join(" ");
 const MAX_MCP_BODY_BYTES = 1_100_000;
