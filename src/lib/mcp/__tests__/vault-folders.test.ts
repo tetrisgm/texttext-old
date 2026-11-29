@@ -7,11 +7,13 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { vaultToolDefinitions } from "../vault-contract";
 import { parseWorkspaceToolInput } from "@/lib/ai/tools";
+const readInstructions = vi.hoisted(() => vi.fn());
 const authority = vi.hoisted(() => ({ owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, sharedWorkspace: false, sharedItems: [] as string[], grants: [] as unknown[], sharedFolders: [] as string[] }));
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
   return {
     getUserIdBySub: async () => authority.user, getOwnedBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlogEditRecord: async () => ({ id: authority.workspace, ownerId: authority.owner }),
+    readNotebookInstructions: readInstructions,
     getAccountProjectMemory: async () => authority.projectMemory,
     readVaultProjectFolder: engine.readVaultProjectFolder,
     readVaultTextpack: engine.readVaultTextpack,
@@ -38,6 +40,7 @@ const input = () => ({ root, workspaceId: "workspace", operationId: "create-fold
 const authInfo = { token: "fixture", clientId: "fixture", scopes: ["sync"], extra: { sub: "subject", userId: "actor", connectionId: "test-connection" } };
 beforeEach(async () => {
   vi.clearAllMocks();
+  readInstructions.mockResolvedValue(null);
   Object.assign(authority, { owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, sharedWorkspace: false, sharedItems: [], grants: [], sharedFolders: [] });
   root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-folders-"));
 });
@@ -192,6 +195,23 @@ describe("canonical durable folder creation", () => {
     expect(created.structuredContent, JSON.stringify(created.content)).toEqual({ ...project, status: "folder_created", relativePath: folderPath });
     expect(confirmed.structuredContent, JSON.stringify(confirmed.content)).toEqual(created.structuredContent);
     expect((await callTool("get_workspace", project, { authInfo })).structuredContent).toMatchObject({ project: { ...project, status: "ready", folder_path: folderPath } });
+    const rule = { scope: "notebook", revision: "owner-revision", folderPath, text: "Cite the receipt." };
+    readInstructions.mockResolvedValue({ effective: rule });
+    expect((await callTool("get_workspace", project, { authInfo })).structuredContent?.project)
+      .toMatchObject({ instructions: rule });
+    expect(readInstructions).toHaveBeenLastCalledWith({ workspaceId: "workspace", ownerId: "actor", root, folderPath },
+      { requireMemoryOptIn: true });
+    readInstructions.mockClear();
+    authority.projectMemory = false;
+    expect((await callTool("get_workspace", project, { authInfo })).structuredContent?.project)
+      .toMatchObject({ instructions: null });
+    authority.projectMemory = true;
+    authority.sharedFolders = [folderPath];
+    expect((await callTool("get_workspace", project, { authInfo })).structuredContent?.project)
+      .toMatchObject({ instructions: null });
+    expect(readInstructions).not.toHaveBeenCalled();
+    authority.sharedFolders = [];
+
 
     const fork = await callTool("create_folder", { project_id: "github.com/id/1205" }, { authInfo });
     expect(fork.structuredContent?.relativePath).not.toBe(folderPath);

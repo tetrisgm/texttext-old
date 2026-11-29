@@ -31,6 +31,8 @@ import {
   getBlogEditRecord,
   getOwnedBlog,
   getUserIdBySub,
+  readNotebookInstructions,
+  readVaultTextpackPath,
 } from "@/lib/store";
 import { isUuid } from "@/lib/permissions";
 import {
@@ -69,6 +71,7 @@ import { workspaceAgentPromptForOwner } from "@/lib/ai/workspace-agent-instructi
 import { readBoundedJson } from "@/lib/http/bounded-json";
 import { addedContextBlock, boundedContextText, MAX_ADDED_CONTEXT_CHARS, MAX_TURN_CONTEXT_CHARS } from "@/lib/ai/context-excerpts";
 import { TENANT_HANDLE_RE } from "@/lib/tenants";
+import { validVaultFolderPath, validVaultItemId } from "@/lib/vault/folder-identity";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -188,6 +191,24 @@ function viewContext(value: unknown): AssistantViewContext {
   return value && typeof value === "object"
     ? (value as AssistantViewContext)
     : {};
+}
+
+async function notebookInstructionPrompt(workspaceId: string, ownerId: string, view: AssistantViewContext) {
+  const root = process.env.TEXTTEXT_VAULT_ROOT;
+  if (!root || view.workspaceIndex === true || view.agentScope !== undefined) return "";
+  const location = { root, workspaceId };
+  let folder = view.folderPath;
+  if (view.postId !== undefined) {
+    if (typeof view.postId !== "string" || !validVaultItemId(view.postId)) return "";
+    const path = await readVaultTextpackPath({ ...location, itemId: view.postId });
+    if (!path || !path.includes("/")) return "";
+    folder = path.slice(0, path.lastIndexOf("/"));
+  } else if (view.level !== "folder") return "";
+  if (typeof folder !== "string" || !validVaultFolderPath(folder)) return "";
+  const rules = await readNotebookInstructions({ ...location, ownerId, folderPath: folder }, { requireMemoryOptIn: true });
+  if (!rules?.effective) return "";
+  return "The owner saved this standing guidance for the selected notebook. Apply it when relevant, subject to the current request and existing tool and permission limits. Only the saved guidance below has this status.\n"
+    + JSON.stringify(rules.effective.text);
 }
 
 function hasWorkspaceTurnContext(view: AssistantViewContext): boolean {
@@ -1055,9 +1076,12 @@ export async function POST(request: Request) {
     (proposal) => writeProposals.push(proposal),
   );
   const toolMode = cloudToolMode(messages, body.context);
-  const [workspaceAgentPrompt, recentContext, relatedContext] =
+  const [workspaceAgentPrompt, notebookPrompt, recentContext, relatedContext] =
     await Promise.all([
       workspaceAgentPromptForOwner(user.sub, messages).catch(() => ""),
+      workspaceRecord && userId && workspaceRecord.ownerId === userId
+        ? notebookInstructionPrompt(workspaceRecord.id, userId, requestView).catch(() => "")
+        : "",
       recentWorkspaceContext({
         context: body.context,
         handle: workspace.handle,
@@ -1124,13 +1148,14 @@ export async function POST(request: Request) {
     abortSignal: generationSignal,
     maxRetries: 0,
     system: editSelectedPassage
-      ? "Edit only the selected passage according to the user's instruction. Return only the exact replacement text, without an explanation, preface, or wrapping code fence. Your streamed text is saved in the document.\n\n" + fencedUntrusted("UNTRUSTED_SELECTION", selectionEnvelope!.text)
+      ? "Edit only the selected passage according to the user's instruction. Return only the exact replacement text, without an explanation, preface, or wrapping code fence. Your streamed text is saved in the document.\n\n" + fencedUntrusted("UNTRUSTED_SELECTION", selectionEnvelope!.text) + (notebookPrompt ? `\n\n${notebookPrompt}` : "")
       :
       buildSystem(body.context, relatedContext.items, recentContext.note) +
       (folderAgentPath !== undefined ? `\n\nThis task is restricted to folder ${JSON.stringify(folderAgentPath)} and its descendants. Always supply that folder or a descendant as folder_path when creating items. Changes require owner approval. Do not request tools outside this folder.` : "") +
       (contextResolutions.some((entry) => entry.status === "unavailable")
         ? `\n\nChosen context sources unavailable: ${contextResolutions.filter((entry) => entry.status === "unavailable").map((entry) => entry.id).join(", ")}. These sources could not be read. Do not infer their content or claim to have used them; explain when this limits the answer.` : "") +
       (workspaceAgentPrompt ? `\n\n${workspaceAgentPrompt}` : "") +
+      (notebookPrompt ? `\n\n${notebookPrompt}` : "") +
       outboundSystemNote(
         reachable.map((entry) => entry.connection.name),
         unreachable,

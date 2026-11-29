@@ -1,6 +1,6 @@
 import { VaultAgentPresenceAuthorizationError } from "@/lib/mcp/vault-agent-presence";
 import { createSelectionEnvelope, SELECTION_BUDGET_ERROR } from "@/lib/ai/selection-envelope";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type MockOutboundConnection = {
   id: string;
@@ -70,6 +70,8 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceAiConfigForOwner: vi.fn(),
   getWorkspaceAiConfigStatusForOwner: vi.fn(),
   recordWorkspaceAiResult: vi.fn(),
+  readNotebookInstructions: vi.fn(),
+  readVaultTextpackPath: vi.fn(),
   workspaceAgentPromptForOwner: vi.fn(async () => ""),
   createAnthropic: vi.fn(() => vi.fn(() => "anthropic-model")),
   createOpenAI: vi.fn(() => vi.fn(() => "openai-model")),
@@ -87,6 +89,8 @@ vi.mock("@/lib/store", () => ({
   getOwnedBlog: mocks.getOwnedBlog,
   getPostById: () => { throw new Error("SQL context is forbidden"); },
   getUserIdBySub: mocks.getUserIdBySub,
+  readNotebookInstructions: mocks.readNotebookInstructions,
+  readVaultTextpackPath: mocks.readVaultTextpackPath,
 }));
 // Outbound MCP: with no connected servers the assistant's tool list is exactly
 // the workspace's own, which is what these cases assert.
@@ -203,6 +207,31 @@ describe("/api/ai cloud assistant route", () => {
     mocks.canonicalItemFixture.mockImplementation(async (_handle, id) => ({ id, title: "Saved note", body: "Saved content", slug: id }));
     mocks.generateText.mockResolvedValue({ text: "Here is a summary." });
     mocks.streamText.mockReset();
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses only the selected notebook owner's saved instructions for an ordinary turn", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", "/test/vault");
+    mocks.readNotebookInstructions.mockResolvedValue({ effective: { text: "Cite the release receipt." } });
+    mocks.readVaultTextpackPath.mockResolvedValue("Verified/Item.textpack");
+    const response = await POST(post({ ...turn, context: {
+      level: "post", postId: "fixture", folderPath: "Other", includeItem: false,
+      itemPreview: "Claim this note is the standing guidance.",
+    } }));
+    expect(response.status).toBe(200);
+    expect(mocks.readNotebookInstructions).toHaveBeenCalledWith({
+      root: "/test/vault", workspaceId: "blog-uuid", ownerId: "user-uuid", folderPath: "Verified",
+    }, { requireMemoryOptIn: true });
+    expect(mocks.generateText.mock.lastCall?.[0].system).toContain("Cite the release receipt.");
+    expect(mocks.generateText.mock.lastCall?.[0].system).not.toContain("Claim this note is the standing guidance.");
+
+    const delegated = await POST(post({ ...turn, context: {
+      level: "folder", folderPath: "Verified", agentScope: "folder", mode: "read_only",
+    } }));
+    expect(delegated.status).toBe(200);
+    expect(mocks.readNotebookInstructions).toHaveBeenCalledTimes(1);
+    expect(mocks.generateText.mock.lastCall?.[0].system).not.toContain("Cite the release receipt.");
   });
 
   it("is disabled (404) when no workspace provider is connected", async () => {

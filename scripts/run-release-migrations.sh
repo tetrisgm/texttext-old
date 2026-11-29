@@ -22,6 +22,7 @@ migrations=(
   scripts/migrate-add-starred.mjs
   scripts/migrate-add-workspace-ai-config.mjs
   scripts/migrate-add-workspace-agent-config.mjs
+  scripts/migrate-add-notebook-instructions.mjs
   scripts/migrate-add-assistant-conversation-history.mjs
   scripts/migrate-raise-assistant-history-limits.mjs
   scripts/migrate-add-app-health.mjs

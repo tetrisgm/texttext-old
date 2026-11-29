@@ -4,7 +4,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -147,7 +147,12 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           getAccountProjectMemory(userId),
           isVaultMemoryPrivate(location.workspaceId, userId, relativePath),
         ]);
+        let instructions = projectId && status === "ready" && memory_enabled && isPrivate
+          ? (await readNotebookInstructions({ root, workspaceId: identity.id, ownerId: userId, folderPath: relativePath },
+            { requireMemoryOptIn: true }))?.effective ?? null : null;
+        if (instructions && !await isVaultMemoryPrivate(location.workspaceId, userId, relativePath)) instructions = null;
         const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate,
+          ...(projectId && { instructions }),
           ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath }) }) };
         return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
@@ -362,7 +367,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         },
       })).catch(() => {});
     }
-    return json({ item: readItem, markdown: item.markdown, assets: item.document.content.assets,
+    const canEdit = canWrite && (!itemScope || itemScope.role === "edit")
+      && (owner || roleForVaultItem(grants, item.id, item.path) === "editor");
+    return json({ item: { ...readItem, can_edit: canEdit }, markdown: item.markdown, assets: item.document.content.assets,
       ...(decisionHistory?.hash === item.hash && { decision_history: { previous: decisionHistory.previous, next: decisionHistory.next, current: decisionHistory.current } }) });
   }
   const manifest = await listVaultTextpacks(location);
