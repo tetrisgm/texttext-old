@@ -22,6 +22,7 @@ export type VaultSessionView = {
 /** Owns persistence, transport and projection refresh independently of React. */
 export class VaultDocumentSession {
   private shared: FileCollaborationClient | null = null;
+  private nativeCheckpoint: Promise<unknown> | null = null;
   private observedReplacement: { hash: string; pending: Promise<boolean> } | null = null;
   private unpublishedOpen: HandoffNotOpenedError | null = null;
   get canRetryUnpublishedOpen() {
@@ -96,14 +97,20 @@ export class VaultDocumentSession {
         const active = this.native;
         if (!active) throw new Error("The local shared file session has closed. Your journal is kept.");
         const payload = writePayload({ ...this.file, ...journal.presentation }, document);
-        const saved = await this.request<{ path: string; hash: string }>("collaborationCheckpoint", {
+        const checkpoint = this.request<{ path: string; hash: string }>("collaborationCheckpoint", {
           itemId: identity.itemId, sessionToken: active.sessionToken, hash: this.file.hash,
           epoch: journal.epoch, seq: journal.seq, revision: journal.revision,
           journalGeneration: journal.journalGeneration, journal: JSON.stringify(journal),
           pending: Boolean(journal.batch || journal.pending.length || journal.unqueuedDirty),
           markdown: payload.markdown, documentJSON: payload.documentJSON,
         });
-        this.replaceFile({ ...this.file, ...journal.presentation, ...saved, markdown: payload.markdown, documentJSON: payload.documentJSON });
+        this.nativeCheckpoint = checkpoint;
+        try {
+          const saved = await checkpoint;
+          this.replaceFile({ ...this.file, ...journal.presentation, ...saved, markdown: payload.markdown, documentJSON: payload.documentJSON });
+        } finally {
+          this.nativeCheckpoint = null;
+        }
       } : undefined,
       request: async (method, params, signal) => {
         try { return await this.request(method === "read" ? "collaborationRead" : "collaborationPush", { ...params, itemId: identity.itemId }, signal); }
@@ -244,6 +251,14 @@ export class VaultDocumentSession {
           // A concurrent checkpoint may have saved newer bytes during the read.
           if (this.file !== before) { this.queued = true; continue; }
           if (latest.hash !== before.hash) {
+            const checkpoint = this.nativeCheckpoint;
+            if (checkpoint) {
+              // The watcher can see our saved projection before the native bridge
+              // returns its hash. Compare the file again after the write settles.
+              try { await checkpoint; } catch { /* The merge path can still see a real external write. */ }
+              this.queued = true;
+              continue;
+            }
             const refreshed = refreshBinaryOnlyFile(before, latest, this.identity.itemId, true);
             if (refreshed) this.replaceFile(refreshed);
             else {

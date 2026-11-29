@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VaultDocumentSession } from "./document-session";
 import type { VaultFile } from "./bridge";
+import { readDocument } from "./model";
 
 const itemId = "item-1";
 const before: VaultFile = {
@@ -114,6 +115,52 @@ describe("external file observation during shared editing", () => {
     expect(request).toHaveBeenCalledTimes(2);
     expect(reconcileExternalDocument).not.toHaveBeenCalled();
     expect(session.file).toBe(checkpoint);
+  });
+  it.each([false, true])("waits for an in-flight native checkpoint before classifying a changed file (external metadata: %s)", async externalMetadata => {
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
+    let confirm!: (file: { path: string; hash: string }) => void;
+    const settled = new Promise<{ path: string; hash: string }>(resolve => { confirm = resolve; });
+    let observed!: VaultFile;
+    const request = vi.fn(async (method, params) => {
+      if (method === "collaborationCheckpoint") {
+        observed = { ...before, hash: "checkpoint", markdown: params.markdown, documentJSON: params.documentJSON };
+        return settled;
+      }
+      return observed;
+    });
+    Reflect.set(session, "request", request);
+    Reflect.set(session, "native", { sessionToken: "fixture", capabilities: ["external-body-replacement"] });
+    Reflect.get(session, "createClient").call(session);
+    const client = session.client;
+    const replaceObservedBody = vi.spyOn(client, "replaceObservedBody").mockResolvedValue(true);
+    const reconcileExternalDocument = vi.spyOn(client, "reconcileExternalDocument").mockReturnValue(true);
+    Reflect.set(client, "initialized", true);
+    Reflect.set(session, "attached", true);
+    Reflect.set(session, "queued", true);
+    const document = readDocument(before);
+    try {
+      const saving = Reflect.get(client, "options").checkpoint({ journal: { presentation: {}, pending: [] },
+        document: { ...document, content: { ...document.content, body: "Accepted agent edit" } } });
+      const checking = Reflect.get(session, "checkFile").call(session);
+      await Promise.resolve();
+      expect(replaceObservedBody).not.toHaveBeenCalled();
+      expect(reconcileExternalDocument).not.toHaveBeenCalled();
+      if (externalMetadata) observed = { ...observed, hash: "external", markdown: observed.markdown.replace('title: "Shared"', 'title: "External title"') };
+      confirm({ path: before.path, hash: "checkpoint" });
+      await Promise.all([saving, checking]);
+      expect(request.mock.calls.map(([method]) => method)).toEqual(["collaborationCheckpoint", "read", "read"]);
+      expect(replaceObservedBody).not.toHaveBeenCalled();
+      if (externalMetadata) expect(reconcileExternalDocument).toHaveBeenCalledWith(
+        expect.objectContaining({ content: expect.objectContaining({ title: "Shared", body: "Accepted agent edit" }) }),
+        expect.objectContaining({ content: expect.objectContaining({ title: "External title", body: "Accepted agent edit" }) }),
+      );
+      else expect(reconcileExternalDocument).not.toHaveBeenCalled();
+      expect(session.file.hash).toBe(externalMetadata ? "external" : "checkpoint");
+    } finally {
+      Reflect.get(session, "presence").destroy();
+      session.awareness?.destroy();
+      client.destroy();
+    }
   });
   it("assigns a fresh identity to a later intentional save of identical bytes", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
