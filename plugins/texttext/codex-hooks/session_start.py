@@ -47,9 +47,8 @@ def executable_path():
     return os.pathsep.join(path for path in os.get_exec_path() if os.path.isabs(path))
 
 
-def resolve_project(run):
+def resolve_project(run, origin):
     # One exact GitHub origin, never an inferred project name or upstream.
-    origin = run("git", "config", "--local", "--get-all", "remote.origin.url")
     match = GITHUB_ORIGIN.fullmatch(origin)
     if not match or match[2] in (".", ".."):
         return None
@@ -61,6 +60,48 @@ def resolve_project(run):
     if type(repo_id) is not int or repo_id < 1:
         return None
     return f"github.com/id/{repo_id}"
+
+
+def has_ambiguous_origin(origin):
+    repositories = set()
+    for url in origin.splitlines():
+        match = GITHUB_ORIGIN.fullmatch(url)
+        if not match or match[2] in (".", ".."):
+            return False
+        repositories.add(tuple(component.lower() for component in match.groups()))
+    return len(repositories) > 1
+
+
+def inbox_context(run, cli):
+    result = json.loads(run(cli, "do", "get_workspace", "--args", '{"project_inbox":true}',
+                            "--as", "Codex", "--message", "Check project memory at session start"))
+    inbox = result.get("project_inbox", {})
+    workspace_id = result.get("workspace", {}).get("id")
+    if (
+        not isinstance(workspace_id, str) or not workspace_id
+        or inbox.get("private") is not True
+        or inbox.get("memory_enabled") is not True
+        or inbox.get("folder_path") != "Project Memory Inbox"
+        or inbox.get("status") not in ("ready", "missing")
+    ):
+        return None
+    return (
+        "TextText found multiple repository origins in this checkout, so the project "
+        "is unresolved. Do not pick an origin or look up its project records. "
+        "An ordinary question, tentative suggestion, or unrelated conversation "
+        "does not authorize an inbox save. If the user settles a durable decision "
+        "or task change for this checkout, open the installed project-memory skill "
+        f"at {json.dumps(str(SKILL_PATH))}. Use its inbox workflow through the "
+        f"signed-in helper at {json.dumps(cli)} with the do subcommand. "
+        "Recheck the private inbox and account consent before any write. Record "
+        "Project: unresolved, the agreed change and reason, and its safe source. "
+        "Use project_memory=true and a stable idempotency key. Verify the saved "
+        "note, then ask which project it belongs to. If the user names that "
+        "project, verify the named repository through GitHub metadata or use "
+        "their verified mapping. Follow the guarded inbox correction workflow "
+        "and verify the original note ID at its new destination. "
+        "Keep any unrelated inbox notes private."
+    )
 
 
 def effective_rule(project, folder):
@@ -282,14 +323,20 @@ def main():
         if not cli:
             return
         run = bounded_runner(cwd)
-        project_id = resolve_project(run)
-        context = memory_context(project_id, run, cli) if project_id else None
+        origin = run("git", "config", "--local", "--get-all", "remote.origin.url")
+        project_id = resolve_project(run, origin)
+        if project_id:
+            context = memory_context(project_id, run, cli)
+        elif has_ambiguous_origin(origin):
+            context = inbox_context(run, cli)
+        else:
+            context = None
         if context:
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "SessionStart", "additionalContext": context,
             }}))
     except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        # Unauthorized, offline, ambiguous and older clients remain tools-only.
+        # Unauthorized, offline and older clients remain tools-only.
         return
 
 

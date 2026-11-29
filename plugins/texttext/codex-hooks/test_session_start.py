@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
-from session_start import active_tasks, memory_context, resolve_project
+from session_start import active_tasks, has_ambiguous_origin, inbox_context, memory_context, resolve_project
 
 
 PROJECT = "github.com/id/123"
@@ -32,8 +32,8 @@ class ProjectIdentityTest(unittest.TestCase):
         for url in ("https://github.com/owner/old.git", "git@github.com:owner/old.git",
                     "ssh://git@github.com/owner/old.git"):
             with self.subTest(url=url):
-                run = Mock(side_effect=[url, json.dumps({"id": 123, "full_name": "owner/new"})])
-                self.assertEqual(resolve_project(run), PROJECT)
+                run = Mock(return_value=json.dumps({"id": 123, "full_name": "owner/new"}))
+                self.assertEqual(resolve_project(run, url), PROJECT)
                 run.assert_called_with("gh", "api", "--hostname", "github.com", "--method", "GET",
                                        "repos/owner/old")
 
@@ -42,14 +42,53 @@ class ProjectIdentityTest(unittest.TestCase):
                     "https://github.com.evil.test/owner/repo", "../repo",
                     "https://login:example@github.com/owner/repo"):
             with self.subTest(url=url):
-                run = Mock(return_value=url)
-                self.assertIsNone(resolve_project(run))
-                self.assertEqual(run.call_count, 1)
+                run = Mock()
+                self.assertIsNone(resolve_project(run, url))
+                run.assert_not_called()
 
     def test_fork_gets_its_own_numeric_id(self):
-        run = Mock(side_effect=["https://github.com/fork/repo",
-                                json.dumps({"id": 456, "parent": {"id": 123}})])
-        self.assertEqual(resolve_project(run), "github.com/id/456")
+        run = Mock(return_value=json.dumps({"id": 456, "parent": {"id": 123}}))
+        self.assertEqual(resolve_project(run, "https://github.com/fork/repo"), "github.com/id/456")
+
+    def test_requires_distinct_valid_github_origins_for_inbox_routing(self):
+        origin = "https://github.com/owner/repo"
+        self.assertTrue(has_ambiguous_origin(origin + "\ngit@github.com:fork/repo.git"))
+        for other in ("", "\ngit@github.com:Owner/Repo.git", "\n../repo",
+                      "\nhttps://login:example@github.com/fork/repo",
+                      "\nhttps://github.com/fork/.."):
+            with self.subTest(other=other):
+                self.assertFalse(has_ambiguous_origin(origin + other))
+
+
+class InboxContextTest(unittest.TestCase):
+    def test_only_checks_inbox_until_the_user_settles_project_work(self):
+        for status in ("ready", "missing"):
+            with self.subTest(status=status):
+                run = Mock(return_value=json.dumps({
+                    "workspace": {"id": "workspace-one"},
+                    "project_inbox": {
+                        "private": True, "memory_enabled": True,
+                        "status": status, "folder_path": "Project Memory Inbox",
+                    },
+                }))
+                context = inbox_context(run, "texttext")
+                self.assertIn("ordinary question, tentative suggestion, or unrelated conversation", context)
+                self.assertIn("project_memory=true", context)
+                self.assertIn("original note ID", context)
+                run.assert_called_once_with("texttext", "do", "get_workspace", "--args",
+                                            '{"project_inbox":true}', "--as", "Codex",
+                                            "--message", "Check project memory at session start")
+
+    def test_denied_inbox_never_produces_startup_guidance(self):
+        for changes in ({"private": False}, {"memory_enabled": False},
+                        {"status": "conflict"}, {"folder_path": "Another folder"}):
+            with self.subTest(changes=changes):
+                inbox = {"private": True, "memory_enabled": True, "status": "ready",
+                         "folder_path": "Project Memory Inbox", **changes}
+                run = Mock(return_value=json.dumps({
+                    "workspace": {"id": "workspace-one"}, "project_inbox": inbox,
+                }))
+                self.assertIsNone(inbox_context(run, "texttext"))
 
 
 class MemoryContextTest(unittest.TestCase):
