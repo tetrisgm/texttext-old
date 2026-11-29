@@ -46,9 +46,21 @@ describe("MCP agent surface", () => {
       "texttext-agent-guide",
       "texttext-workspace",
       "texttext-item",
+      "texttext-document-view",
     ]);
     expect(String(resources[0]?.target)).toBe("texttext://agent-guide");
     expect(String(resources[1]?.target)).toBe("texttext://workspace");
+  });
+
+  it("provides a static document surface for compatible MCP hosts", async () => {
+    const { resources } = registrations();
+    const view = resources.find(resource => resource.name === "texttext-document-view")!;
+    const result = await view.callback(new URL(String(view.target)), {}) as {
+      contents: { mimeType: string; text: string }[];
+    };
+    expect(result.contents[0].mimeType).toBe("text/html;profile=mcp-app");
+    expect(result.contents[0].text).toContain("ui/initialize");
+    expect(result.contents[0].text).toContain("if_match_hash:current.hash");
   });
 
   it("reads resource content through the same authenticated command dispatcher", async () => {

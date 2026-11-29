@@ -70,6 +70,6 @@ export function vaultToolDefinitions() {
       }
     }
     if (name === "append_to_item") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "if_match_hash"])];
-    return { name, title: name === "delete_item" ? "Delete file" : definition.title, description: descriptions[name] ?? definition.description, inputSchema, annotations: definition.annotations };
+    return { name, ...(name === "read_item" && { _meta: { ui: { resourceUri: "ui://texttext/document-v1" } } }), title: name === "delete_item" ? "Delete file" : definition.title, description: descriptions[name] ?? definition.description, inputSchema, annotations: definition.annotations };
   });
 }

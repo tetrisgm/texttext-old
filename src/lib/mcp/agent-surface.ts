@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { ResourceTemplate } from "./types";
 import type { CapabilityCollector } from "./types";
 import type { CallToolResult } from "./types";
@@ -160,6 +162,16 @@ export function registerAgentSurface(server: CapabilityCollector): void {
         ],
       };
     },
+  );
+
+  server.registerResource(
+    "texttext-document-view", "ui://texttext/document-v1",
+    { title: "TextText document", mimeType: "text/html;profile=mcp-app" },
+    async uri => ({ contents: [{
+      uri: uri.href, mimeType: "text/html;profile=mcp-app",
+      text: await readFile(path.join(process.cwd(), "public", "mcp", "document.html"), "utf8"),
+      _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } },
+    }] }),
   );
 
   server.registerPrompt(

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TextText document</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.5 system-ui}body{margin:0;padding:1rem;color:CanvasText;background:Canvas}
+h1{font-size:1.25rem;margin:0 0 .6rem}textarea{box-sizing:border-box;width:100%;min-height:11rem;resize:vertical;color:inherit;background:Field;font:inherit;padding:.65rem}
+footer{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:.5rem}button{font:inherit;color:ButtonText;background:ButtonFace;padding:.3rem .7rem;border:1px solid GrayText;border-radius:.35rem}
+p{margin:.4rem 0}button:disabled{opacity:.55}
+</style></head><body>
+<main hidden><h1></h1><textarea aria-label="Document text" readonly></textarea>
+<footer><button id="save" disabled>Save changes</button><button id="refresh">Refresh</button><button id="open" hidden>Open in TextText</button></footer></main>
+<p id="status" role="status">Waiting for the document.</p>
+<script>
+"use strict";
+const main = document.querySelector("main");
+const body = document.querySelector("textarea");
+const status = document.querySelector("#status");
+const save = document.querySelector("#save");
+const refresh = document.querySelector("#refresh");
+const open = document.querySelector("#open");
+const pending = new Map();
+let sequence = 0, parentOrigin = "*", initialized = false;
+let current, busy = false, retry;
+function send(message) {
+  window.parent.postMessage({jsonrpc:"2.0", ...message}, parentOrigin);
+}
+function request(method, params) {
+  const id = ++sequence;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error("The host did not reply.")); }, 15000);
+    pending.set(id, {resolve, reject, timer});
+    send({id, method, params});
+  });
+}
+function controls() {
+  body.readOnly = busy || current?.can_edit !== true;
+  save.hidden = current?.can_edit !== true;
+  save.disabled = body.readOnly || body.value === current.body;
+  refresh.disabled = busy;
+  refresh.textContent = current && body.value !== current.body ? "Discard edits and reload" : "Refresh";
+}
+function accept(result) {
+  if (result?.isError) throw new Error(result.content?.find(p => p.type === "text")?.text || "Access denied.");
+  const data = result?.structuredContent ?? JSON.parse(result?.content?.find(p => p.type === "text")?.text || "{}");
+  const item = data.item;
+  if (!item || typeof item.id !== "string" || typeof item.hash !== "string" || typeof item.body !== "string") throw new Error("Document unavailable.");
+  if (current && current.id !== item.id) throw new Error("The host returned a different document.");
+  current = item; retry = undefined; body.value = item.body;
+  document.querySelector("h1").textContent = item.title; main.hidden = false;
+  open.hidden = !item.url || !URL.canParse(item.url) || new URL(item.url).protocol !== "https:";
+  status.textContent = item.can_edit ? "" : "View only"; controls();
+}
+const read = () => request("tools/call", {name:"read_item", arguments:{id:current.id}});
+window.addEventListener("message", event => {
+  const msg = event.data;
+  if (event.source !== window.parent || !msg || msg.jsonrpc !== "2.0" || (parentOrigin !== "*" && event.origin !== parentOrigin)) return;
+  const waiting = pending.get(msg.id);
+  if (waiting && !msg.method) {
+    if (!initialized && event.origin !== "null") parentOrigin = event.origin;
+    clearTimeout(waiting.timer); pending.delete(msg.id);
+    if (msg.error) waiting.reject(new Error(msg.error.message || "Request failed.")); else waiting.resolve(msg.result);
+  } else if (initialized && msg.method === "ui/notifications/tool-result" && !busy && (!current || body.value === current.body)) {
+    try { accept(msg.params); } catch (e) { status.textContent = e.message; }
+  }
+});
+body.oninput = controls;
+save.onclick = async () => {
+  if (save.disabled) return;
+  busy = true; controls();
+  const attempted = body.value;
+  if (!retry || retry.body !== attempted) retry = {id:current.id, body:attempted, if_match_hash:current.hash, idempotency_key:crypto.randomUUID()};
+  try {
+    const result = await request("tools/call", {name:"update_item", arguments:retry});
+    if (result.isError) throw new Error(result.content?.[0]?.text || "Edit refused.");
+    const latest = await read();
+    accept(latest);
+    status.textContent = current.body === attempted ? "Saved." : "The document changed again. Showing the latest version.";
+  } catch (e) { status.textContent = "Save unconfirmed. " + e.message; }
+  finally { busy = false; controls(); }
+};
+refresh.onclick = async () => {
+  busy = true; controls();
+  try { accept(await read()); } catch (e) { status.textContent = e.message; }
+  finally { busy = false; controls(); }
+};
+open.onclick = () => request("ui/open-link", {url:current.url}).catch(e => { status.textContent = e.message; });
+if (window.parent !== window) request("ui/initialize", {protocolVersion:"2026-01-26", appInfo:{name:"TextText",version:"1.0.0"},appCapabilities:{}})
+  .then(result => { if (result.protocolVersion !== "2026-01-26") throw new Error("Unsupported host version."); initialized = true; send({method:"ui/notifications/initialized",params:{}}); })
+  .catch(e => { status.textContent = e.message; });
+</script></body></html>
