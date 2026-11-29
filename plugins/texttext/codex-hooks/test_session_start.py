@@ -96,6 +96,21 @@ class MemoryContextTest(unittest.TestCase):
                 run = Mock(side_effect=map(json.dumps, (scope(), {"results": []}, final_scope)))
                 self.assertIsNone(memory_context(PROJECT, run, "texttext"))
 
+    def test_only_the_effective_rule_for_the_verified_scope_is_loaded(self):
+        base = {"scope": "notebook", "folderPath": FOLDER, "text": "Cite the receipt.", "revision": "one"}
+        for override, applies in (({}, True), ({"folderPath": FOLDER + "2"}, False),
+                                  ({"scope": "workspace", "folderPath": None}, True),
+                                  ({"revision": None}, False)):
+            rule = {**base, **override}
+            state = scope(instructions=rule)
+            run = Mock(side_effect=map(json.dumps, (state, {"results": []}, state)))
+            data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
+            self.assertEqual("owner_rule" in data, applies)
+            if applies:
+                self.assertEqual(data["owner_rule"]["text"], base["text"])
+        run = Mock(side_effect=map(json.dumps, (scope(instructions=base), {"results": []}, scope())))
+        self.assertIsNone(memory_context(PROJECT, run, "texttext"))
+
     def test_malformed_event_is_a_silent_noop(self):
         run = subprocess.run(
             ["python3", __file__.replace("test_session_start.py", "session_start.py")],

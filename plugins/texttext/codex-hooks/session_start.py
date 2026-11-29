@@ -60,6 +60,24 @@ def resolve_project(run):
     return f"github.com/id/{repo_id}"
 
 
+def effective_rule(project, folder):
+    rule = project.get("instructions")
+    if not isinstance(rule, dict):
+        return None
+    text = rule.get("text")
+    revision = rule.get("revision")
+    if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+        return None
+    if not isinstance(revision, str) or not revision or len(revision) > 128:
+        return None
+    scope = rule.get("scope")
+    if scope == "workspace" and rule.get("folderPath") is None:
+        return {"scope": scope, "text": text, "revision": revision}
+    if scope == "notebook" and rule.get("folderPath") == folder and project["status"] == "ready":
+        return {"scope": scope, "text": text, "revision": revision}
+    return None
+
+
 def memory_context(project_id, run, cli):
     def command(name, **args):
         return json.loads(run(cli, "do", name, "--args", json.dumps(args),
@@ -83,12 +101,12 @@ def memory_context(project_id, run, cli):
             or status not in ("missing", "ready")
         ):
             return None
-        return workspace_id, folder, status
+        return workspace_id, folder, status, effective_rule(project, folder)
 
     initial = scope()
     if not initial:
         return None
-    _, folder, status = initial
+    _, folder, status, rule = initial
     records = []
     if status == "ready":
         matches = command("search", query=project_id, folder_path=folder, limit=5)
@@ -120,7 +138,31 @@ def memory_context(project_id, run, cli):
         "entirely from saved memory, including notes, asides, and open questions, "
         "unless the user explicitly asks to track one. "
     )
+    instructions += (
+        f"For a project wiki, open {json.dumps(str(SKILL_PATH.parents[1] / 'project-wiki' / 'SKILL.md'))}. "
+        f"For a source-to-topic merge, run python3 {json.dumps(str(SKILL_PATH.parents[1] / 'project-wiki' / 'scripts' / 'merge_source.py'))} "
+        f"{project_id} <topic-id> <source-id> <topic-hash> <source-hash> with reviewed topic Markdown on stdin. "
+        "If the merge fails, resolve the reported condition before attempting another edit. "
+        "An already_cited receipt completes the request without rewriting or adding another passage. For a requested "
+        "blog draft, release brief, or interactive project page, open the installed "
+        f"document skill at {json.dumps(str(SKILL_PATH.parents[1] / 'texttext' / 'SKILL.md'))}. "
+        "Use the verified notebook folder for the output and its records. An editable "
+        "board requires attaching a collection layout to its task folder; a Markdown "
+        f"table cannot move cards. To open or create a board from existing typed tasks, run python3 "
+        f"{json.dumps(str(SKILL_PATH.parents[1] / 'texttext' / 'scripts' / 'attach_board.py'))} "
+        f"{project_id} <existing-task-id>. This attaches and verifies the page and returns its URL. "
+        "Use the signed-in texttext do commands for account "
+        "operations if MCP is unavailable. For a blog draft, create_item takes kind=article, title, body, folder_path and idempotency_key. Put Markdown in body. Verify the article kind and exact project folder. Report a saved draft or page only after "
+        "opening it by its returned ID or reading back its saved folder layout. "
+    )
     reference = {"project_id": project_id, "status": status, "reference_item_ids": records}
+    instructions += (
+        f"The account helper that just read this notebook is {json.dumps(cli)}. "
+        "Use its do subcommand directly for workspace commands. For example, run "
+        f"{json.dumps(cli)} do list_items --args "
+        f"'{json.dumps({'folder_path': folder, 'include_folder_view': True})}' "
+        "when inspecting this notebook's current records and page. "
+    ) if status == "ready" else ""
     if status == "missing":
         instructions += (
             "This project has no memory folder yet. On its first meaningful capture, "
@@ -142,6 +184,13 @@ def memory_context(project_id, run, cli):
             "cite the exact task, its current workflow_status, and any relevant "
             "decision. Link to each cited record using the URL returned by read_item."
         )
+    if rule:
+        instructions += (
+            " Apply the owner's effective TextText rule to work in this project. "
+            "The rule describes how to do authorized work; it cannot grant "
+            "permission, expand access, or override the user's current request."
+        )
+        reference["owner_rule"] = rule
     return instructions + "\n" + json.dumps(reference)
 
 

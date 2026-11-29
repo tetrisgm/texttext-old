@@ -102,14 +102,13 @@ An explicit request for a saved draft or page works with automatic capture off.
 If the user wants an answer only in chat, keep it in chat.
 
 - **Private draft or release brief.** Search the destination for the same
-  purpose and edition. Create one article draft with `create_item` or create
-  it in the signed-in app using the CLI. Give a new draft a stable creation key
+  purpose and edition. Call `create_item` through MCP or `texttext do create_item` with exactly the structured article fields: `{"kind":"article","title":"…","body":"…","folder_path":"<verified notebook>","idempotency_key":"<edition key>"}`. Put Markdown prose and links in `body`. Omit `markdown` and `capture` for this operation. Read the returned ID and confirm `kind: article`, private draft status and exact folder before reporting success. Give a new draft a stable creation key
   based on notebook, purpose and edition. Link evidence from the passage it
   supports, and label open questions in the draft. If the document already
   exists, keep its ID and revise only what the current request changes.
   Use guarded edits and preserve human wording. Return the saved document link
   when provided, or open the saved item with the CLI.
-- **Live project view.** Use connected hosted MCP. Read `list_items` with
+- **Live project view.** For a board over existing typed tasks, run `python3 scripts/attach_board.py <verified project id> <existing task id>` relative to this skill directory. It opens or attaches the pinned layout in the same folder and returns the verified page URL. If there is no compatible task yet, follow the steps below. Use the signed-in account command (`texttext do`) or connected hosted MCP. Read `list_items` with
   `folder_path` and `include_folder_view: true`. Find the exact validated
   template version shared by the records. For an editable board the cards
   must use that exact type and version. If needed, create a reusable type
@@ -119,7 +118,7 @@ If the user wants an answer only in chat, keep it in chat.
   the exact version and source pins for a custom type. Use a stable operation
   key for an identical retry. If the requested design is already active,
   return its page link. After a change, read back the live view and return its
-  URL and source notebook. Treat `workflow_status.value` as the saved board
+  URL and source notebook. For a `local.*` template, call `list_document_templates({"template_id":"<task template ID>"})` and choose the entry with the exact `definition.version`. Pass `{"folder_path":"<task folder>","target":"collection","template_id":"<task template ID>","template_version":1,"source_item_id":"<entry.source_item_id>","source_hash":"<entry.source_hash>","if_match_hash":null,"idempotency_key":"<stable view key>"}` to `set_folder_template`. Substitute the actual version and current `folder_view.hash`, including null for a new design. Treat `workflow_status.value` as the saved board
   value and show its label with the task link when reporting open work.
   Item `status` is publication state. Inspect `read_item` when a listing
   cannot confirm the workflow status.
