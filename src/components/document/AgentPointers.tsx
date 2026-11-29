@@ -74,6 +74,7 @@ function placement(root: HTMLElement, target: AgentPointerTarget, replayFinished
     const point = { x: bounds.left + 6 + Math.floor(readSlot / 4) * 132, y: bounds.top + 6 + (readSlot % 4) * 22 };
     return clipped(point.x, point.y) ? null : { point, range: [] };
   }
+  if (target.from === undefined || target.to === undefined) return null;
   const id = CSS.escape(target.actorId);
   const mirror = field.querySelector<HTMLElement>("[data-agent-edit-replay]:not([hidden])");
   const active = mirror ?? field;
@@ -175,17 +176,20 @@ function AgentPointer({ root, target, readSlot }: { root: HTMLElement; target: A
   if (!position) return null;
   const arrived = settled === target.eventId;
   const style = { "--tt-pointer-color": target.color, "--tt-pointer-ink": peerLabelInk(target.color) } as CSSProperties;
-  return <div className="tt-agent-pointer-layer" aria-hidden="true" style={style}>
-    {arrived && position.range.map((box, index) => <div key={index} className="tt-agent-pointer-highlight"
+  const width = root.ownerDocument.documentElement.clientWidth;
+  const left = position.point.x > (target.workerName ? width / 2 : width - 175);
+  return <div className="tt-agent-pointer-layer" style={style}>
+    {arrived && position.range.map((box, index) => <div key={index} className="tt-agent-pointer-highlight" aria-hidden="true"
       data-agent-pointer-selection={target.actorId} style={{ left: box.x, top: box.y, width: box.width, height: box.height }} />)}
-    <div ref={pointer} className="tt-agent-pointer" data-agent-pointer="" data-actor-id={target.actorId}
-      data-side={position.point.x > root.ownerDocument.documentElement.clientWidth - 175 ? "left" : undefined}
+    <div ref={pointer} className="tt-agent-pointer" role="img" aria-label={`${target.name}${position.replaying ? " · edit replay" : ""}`}
+      data-agent-pointer="" data-actor-id={target.actorId} data-worker-label={target.workerName ? "" : undefined}
+      data-side={left ? "left" : undefined}
       data-replaying={position.replaying || undefined} data-event-id={target.eventId} data-action={target.action} data-phase={arrived ? "settled" : "travel"}
       style={{ transform: transform(position.point) }}>
       <svg width="17" height="19" viewBox="0 0 17 19" fill="currentColor" aria-hidden="true">
         <path d="M1 1 15 9l-6 1.3L6 17z" stroke="var(--tt-pointer-ink)" strokeWidth="1.15" strokeLinejoin="round" />
       </svg>
-      <span>{target.name}{position.replaying ? " · edit replay" : ""}</span>
+      <span title={target.name}>{target.workerName ?? target.name}{position.replaying ? " · edit replay" : ""}</span>
     </div>
   </div>;
 }

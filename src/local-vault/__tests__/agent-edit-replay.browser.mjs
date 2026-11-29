@@ -65,11 +65,11 @@ window.commit = ({start, removed, replacement, omitBase = false, receiptFirst = 
 window.point = (events) => {
   const target = documentText(window.fixtureClient.doc, "body");
   const position = (index, association) => toBase64(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(target, index, association)));
-  const peers = events.map(({ actorId, name, from, to, eventId, issuedAt }, index) => {
+  const peers = events.map(({ actorId, name, workerName, from, to, eventId, issuedAt, missing }, index) => {
     const clientId = "p-00000000-0000-4000-8000-00000000000" + (index + 4);
     const action = from === undefined ? "read" : "select";
-    const location = action === "read" ? {} : { field: "body", anchor: position(from, 0), head: position(to, -1) };
-    const agentPointer = { actorId, eventId, issuedAt, action, ...location };
+    const location = action === "read" ? {} : { field: "body", anchor: missing ? "AAAA" : position(from, 0), head: missing ? "AAAA" : position(to, -1) };
+    const agentPointer = { actorId, workerName, eventId, issuedAt, action, ...location };
     const awareness = encodePresenceAwareness(101 + index, 1, { user: { clientId, participantType: "agent" }, agentPointer });
     return { clientId, awareness, userName: name, color: index ? "#9d4bb1" : "#3970c5", role: "viewer" };
   });
@@ -146,19 +146,26 @@ try {
   await replace.page.close();
 
   const multi = await open("no-preference");
+  const parent = "Notebook Presence Fixture With a Shared and Deliberately Long Parent Name";
+  const worker = "Reviewing source references and evidence";
   const agents = [
-    { actorId: "research", name: "Codex / Research", eventId: "research-1", issuedAt: 200, from: 0, to: 7 },
-    { actorId: "copy", name: "Codex / Copy", eventId: "copy-1", issuedAt: 201, from: 26, to: 32 },
+    { actorId: "research", name: parent + " · Research", workerName: "Research", eventId: "research-1", issuedAt: 200, from: 0, to: 7 },
+    { actorId: "copy", name: parent + " · " + worker, workerName: worker, eventId: "copy-1", issuedAt: 201, from: 26, to: 32 },
   ];
-  await multi.page.evaluate(events => window.point(events), agents);
+  await multi.page.evaluate(events => window.point([...events, {
+    actorId: "missing", name: "Missing target", eventId: "missing-1", issuedAt: 200, from: 4, to: 7, missing: true,
+  }]), agents);
   const research = multi.page.locator('[data-agent-pointer][data-actor-id="research"]');
   const copy = multi.page.locator('[data-agent-pointer][data-actor-id="copy"]');
   await multi.page.waitForFunction(() => document.querySelectorAll('[data-agent-pointer][data-phase="travel"]').length === 2);
   assert.equal(await multi.page.locator("[data-agent-pointer-selection]").count(), 0);
   const departure = await research.boundingBox();
   await multi.page.waitForFunction(() => document.querySelectorAll('[data-agent-pointer][data-phase="settled"]').length === 2);
-  assert.equal(await research.innerText(), "Codex / Research");
-  assert.equal(await copy.innerText(), "Codex / Copy");
+  assert.equal(await research.innerText(), "Research");
+  assert.equal(await copy.innerText(), worker);
+  assert.equal(await multi.page.getByRole("img", { name: parent + " · " + worker, exact: true }).count(), 1);
+  assert.ok(await copy.locator("span").evaluate(label => label.scrollHeight <= label.clientHeight && label.scrollWidth <= label.clientWidth));
+  assert.equal(await multi.page.locator('[data-actor-id="missing"]').count(), 0);
   const arrived = await research.boundingBox();
   assert.ok(Math.abs(arrived.x - departure.x) > 5 || Math.abs(arrived.y - departure.y) > 5);
   assert.ok(Math.abs(arrived.x - (await copy.boundingBox()).x) > 60);

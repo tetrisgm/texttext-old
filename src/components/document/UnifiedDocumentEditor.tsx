@@ -2766,6 +2766,7 @@ export function UnifiedDocumentEditor({
         .tt-agent-pointer[data-side="left"]{flex-direction:row-reverse;translate:calc(-100% + 17px) 0}
         .tt-agent-pointer>span{max-width:10rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.16rem .32rem;border-radius:3px;background:var(--tt-pointer-color);color:var(--tt-pointer-ink);font:600 .68rem/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
         [data-agent-replay-pointer].tt-md-remote-caret::after{display:none}
+        .tt-agent-pointer[data-worker-label]>span{max-width:min(13rem,45vw);white-space:normal;overflow-wrap:anywhere}
         .tt-md-peer{background:color-mix(in srgb,var(--tt-peer) 26%,transparent);border-radius:2px}
         .tt-md-remote-caret{display:inline;position:relative;pointer-events:none;user-select:none}
         .tt-md-remote-caret::after{content:attr(data-name);position:absolute;left:-2px;bottom:100%;padding:0.125rem 0.3125rem;background:var(--tt-peer);color:var(--tt-peer-ink);font:600 0.625rem/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;white-space:nowrap;border-radius:3px}

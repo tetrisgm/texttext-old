@@ -7,6 +7,7 @@ export type AgentPointerAction = "read" | "select" | "edit";
 export type AgentPointerEvent = {
   actorId: string;
   eventId: string;
+  workerName?: string;
   issuedAt: number;
   action: AgentPointerAction;
   field?: ReplayField;
@@ -23,6 +24,8 @@ export function readAgentPointer(awareness: string | null, sessionId: string): A
     const value = state?.agentPointer as AgentPointerEvent | undefined;
     const token = (id: unknown) => typeof id === "string" && /^[\w:-]{1,128}$/.test(id);
     if (!value || !token(value.actorId) || !token(value.eventId) || !Number.isSafeInteger(value.issuedAt)) return null;
+    if (value.workerName !== undefined && (typeof value.workerName !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(value.workerName))) return null;
     if (value.action === "read" && value.field === undefined && value.anchor === undefined && value.head === undefined) return value;
     const position = (anchor: unknown) => typeof anchor === "string" && anchor.length > 0 && anchor.length <= 256;
     if ((value.action === "select" || value.action === "edit") &&

@@ -117,6 +117,8 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
   const review = namedRows.find(peer => peer.userName.includes("Review"))!;
   const researchPointer = decodePresenceAwareness(research.awareness!).state?.agentPointer as { actorId?: string } | undefined;
   const reviewPointer = decodePresenceAwareness(review.awareness!).state?.agentPointer;
+  expect(researchPointer).toMatchObject({ workerName: "Research" });
+  expect(reviewPointer).toMatchObject({ workerName: "Review" });
   expect(researchPointer).toMatchObject({ actorId: expect.any(String), eventId: expect.any(String), issuedAt: expect.any(Number),
     action: "select", field: "body", anchor: expect.any(String), head: expect.any(String) });
   expect(reviewPointer).toMatchObject({ action: "read", actorId: expect.any(String) });

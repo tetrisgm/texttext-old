@@ -51,14 +51,15 @@ function presenceActor(context: VaultAgentPresenceContext, role: "viewer" | "edi
   if (!actor?.awareness) throw new Error("Agent attribution is unavailable.");
   return {
     ...actor,
+    workerName: subagent,
     awareness: actor.awareness,
     color: subagent ? colorForSub(actor.clientId) : actor.color,
     userName: subagent ? `${actor.userName.slice(0, 118)} · ${subagent}` : actor.userName,
   };
 }
 
-function pointerEvent(actorId: string, action: "read" | "select" | "edit", selection?: AgentSelectionState) {
-  return { actorId, eventId: randomUUID(), issuedAt: Date.now(), action, ...selection };
+function pointerEvent(actor: { clientId: string; workerName?: string }, action: "read" | "select" | "edit", selection?: AgentSelectionState) {
+  return { actorId: actor.clientId, workerName: actor.workerName, eventId: randomUUID(), issuedAt: Date.now(), action, ...selection };
 }
 
 /** Presence is transient, mutations remain responsible for commit-time authorization. */
@@ -87,7 +88,7 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
   let running: Promise<void> = Promise.resolve();
   let caret = context.target && state.revision === context.target.revision
     ? editSelection(state.update, context.target.edit, false, context.target.onBaseline)?.selection : undefined;
-  const livePointer = context.connectionId && caret ? pointerEvent(actor.clientId, "select", caret) : undefined;
+  const livePointer = context.connectionId && caret ? pointerEvent(actor, "select", caret) : undefined;
   const pulse = async () => {
     await context.authorize(state.relativePath);
     await updateVaultPresence({ ...identity, awareness: encodePresenceAwareness(decoded.clientId, ++clock,
@@ -167,7 +168,7 @@ export async function recordRecentVaultAgentActivity(context: VaultAgentPresence
     ? editSelection(saved.update, { ...target, replacement_text: target.expected_text }, false)?.selection
     : undefined;
   const action = context.edit ? "edit" : selected ? "select" : "read";
-  const pointer = pointerEvent(actor.clientId, action, range ? { ...range.selection, anchor: range.start } : selected);
+  const pointer = pointerEvent(actor, action, range ? { ...range.selection, anchor: range.start } : selected);
   const decoded = decodePresenceAwareness(actor.awareness);
   const kind = context.edit ? "edit" : "read";
   const hash = createHash("sha256").update(kind === "edit" ? actor.clientId : `read:${actor.clientId}`).digest("hex");
