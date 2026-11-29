@@ -164,6 +164,30 @@ describe("workspace vault API", () => {
       actorType: "external_agent", baseRevision: "a".repeat(64) }));
   });
 
+  it("rechecks a shared app editor after receiving the local file but before reconciliation", async () => {
+    const relativePath = "Notes/A note.textpack";
+    const location = { actorUserId: "collaborator", actorType: "external_agent", canAttributeNativeEditor: true,
+      fullAccess: false, relativePath };
+    let canEdit = true;
+    mocks.auth.mockImplementation(async () => canEdit ? location : new Response(null, { status: 404 }));
+    const commit = vi.fn();
+    mocks.write.mockImplementationOnce(async input => {
+      expect(input.bytes).toEqual(Buffer.from("pending local pack"));
+      expect(input.liveReconcile).toBe(true);
+      canEdit = false;
+      await input.beforeCommit(relativePath);
+      return commit();
+    });
+    const localHeaders = { "X-TextText-Operation-Id": headers["X-TextText-Operation-Id"],
+      "X-TextText-Path": headers["X-TextText-Path"], "X-TextText-Edit-Origin": "local-file", "If-Match": `"${"a".repeat(64)}"` };
+    const request = () => new Request("https://texttext.test", { method: "PUT", headers: localHeaders, body: "pending local pack" });
+    expect((await PUT(request(), context())).status).toBe(404);
+    expect((await PUT(request(), context())).status).toBe(404);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.auth).toHaveBeenCalledTimes(3);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("rechecks the app token before committing a native editor upload", async () => {
     mocks.auth.mockResolvedValueOnce({ actorUserId: "user-1", actorType: "external_agent", canAttributeNativeEditor: true })
       .mockResolvedValueOnce({ actorUserId: "user-1", actorType: "external_agent", canAttributeNativeEditor: false });
