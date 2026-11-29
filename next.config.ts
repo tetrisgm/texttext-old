@@ -22,6 +22,8 @@ const buildId =
   "development";
 
 const nextConfig: NextConfig = {
+  // The installed native app can be rebuilt while the web release is packaging.
+  outputFileTracingExcludes: { "/*": ["./mac/build/**/*"] },
   outputFileTracingIncludes: { "/*": ["./presets/builtin/*.textpack"],
     "/api/vault/extract": ["./src/lib/reading/pdf-extraction.worker.mjs", "./node_modules/unpdf/dist/**/*", "./node_modules/unpdf/package.json"] },
   // The manual Oracle deployment packages this output with Linux ARM64 deps.
