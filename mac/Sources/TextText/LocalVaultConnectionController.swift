@@ -136,6 +136,12 @@ final class LocalVaultConnectionController {
         if let binding {
             value["workspaceId"] = binding.workspaceId
             value["webURL"] = binding.origin.appendingPathComponent("vault/\(binding.workspaceId)").absoluteString
+            if remoteVerified, !stopped, connectedCredentialGeneration == credentialGeneration,
+               schedulingWait != .authRequired, let current = credentials(),
+               current.origin == binding.origin, connectedAccount?.sameAccount(as: current) == true,
+               let accountId = current.accountId {
+                value["accountId"] = accountId
+            }
         }
         if let message { value["message"] = message }
         return value

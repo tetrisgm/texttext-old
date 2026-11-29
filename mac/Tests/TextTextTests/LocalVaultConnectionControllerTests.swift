@@ -31,7 +31,9 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
             return report
         })
         defer { connection.stop() }
+        XCTAssertNil(connection.status["accountId"])
         _ = try await connection.connect(startSync: false)
+        XCTAssertEqual(connection.status["accountId"] as? String, "account-a")
         connection.onChange = { status, _ in
             if (status["catalogIssues"] as? [[String: String]])?.first?["path"] == "Bad " { completed.fulfill() }
         }
@@ -40,7 +42,9 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
         XCTAssertFalse(connection.status["onlineReady"] as? Bool ?? true)
         XCTAssertEqual((connection.status["catalogIssues"] as? [[String: String]])?.first?["reason"], "nonportable-name")
         credential = LocalVaultAccountCredential(origin: credential.origin, token: "fixture-other", accountId: "account-b")
+        XCTAssertNil(connection.status["accountId"])
         connection.credentialsChanged()
+        XCTAssertNil(connection.status["accountId"])
         XCTAssertEqual((connection.status["catalogIssues"] as? [[String: String]])?.count, 0)
     }
 
