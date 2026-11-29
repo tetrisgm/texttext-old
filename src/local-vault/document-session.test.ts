@@ -25,6 +25,22 @@ describe("web editor detach", () => {
     return { session, client };
   }
 
+  it("keeps collaborators attached while a human save is pending", () => {
+    const { session, client } = detachedSession(true);
+    const presence = { setActive: vi.fn() };
+    Reflect.set(session, "presence", presence);
+    session.status = "saving";
+    session.setAttached(true);
+    expect(presence.setActive).toHaveBeenLastCalledWith(true);
+    client.hasBaseline = false;
+    session.setAttached(true);
+    expect(presence.setActive).toHaveBeenLastCalledWith(false);
+    client.hasBaseline = true;
+    session.status = "offline";
+    session.setAttached(true);
+    expect(presence.setActive).toHaveBeenLastCalledWith(false);
+  });
+
   it("keeps the transport active through local commit and final online acknowledgement", async () => {
     const { session, client } = detachedSession(true);
     let acknowledge!: (saved: boolean) => void;

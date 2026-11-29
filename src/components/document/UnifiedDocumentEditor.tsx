@@ -85,6 +85,8 @@ import { peerLabelInk } from "@/lib/collab/peer-color";
 import { downloadJsonCopy } from "@/lib/native-download";
 import { MarkdownSurface } from "./MarkdownSurface";
 import { AgentEditReplay, type AgentEditReplaySource } from "./AgentEditReplay";
+import { AgentPointers, resolveAgentPointers } from "./AgentPointers";
+import type { AgentPointerMarker } from "@/lib/collab/agent-pointer";
 import { WorkspaceTypeLibrary } from "./WorkspaceTypeLibrary";
 import {
   FieldInput,
@@ -110,6 +112,7 @@ type RemoteSelection = {
   field: EditableField;
   from: number;
   to: number;
+  pointer?: AgentPointerMarker;
 };
 
 type RelativeSelectionState = {
@@ -347,6 +350,7 @@ function selectionForField(
   doc: Y.Doc,
   field: EditableField,
   peers: readonly PresencePeer[] = [],
+  pointerSessions?: ReadonlySet<string>,
 ): RemoteSelection[] {
   const bySessionId = new Map(peers.map((peer) => [peer.clientId, peer]));
   const selections: RemoteSelection[] = [];
@@ -373,6 +377,7 @@ function selectionForField(
         typeof user?.clientId === "string"
           ? bySessionId.get(user.clientId)
           : undefined;
+      if (peer && pointerSessions?.has(peer.clientId)) continue;
       selections.push({
         clientId,
         userName:
@@ -413,6 +418,12 @@ function SelectionMirror({
     for (const selection of selections.filter(
       (candidate) => candidate.from === candidate.to && candidate.from === start,
     )) {
+      if (selection.pointer) {
+        output.push(<span className="tt-agent-pointer-target" aria-hidden="true"
+          key={`target-${selection.pointer.id}-${selection.pointer.edge}`}
+          {...{ [`data-agent-pointer-${selection.pointer.edge}`]: selection.pointer.id }} />);
+        continue;
+      }
       output.push(
         <span
           className="tt-remote-caret"
@@ -1849,18 +1860,25 @@ export function UnifiedDocumentEditor({
   }, [noteLink, currentLocalDocument, updateText]);
 
 
-  const remoteSelections = useMemo(
-    () => {
-      // Awareness mutates in place. Its event revision invalidates this cache.
-      void remoteRevision;
-      return {
-      title: selectionForField(awareness, doc, "title", visiblePeers),
-      subtitle: selectionForField(awareness, doc, "subtitle", visiblePeers),
-      body: selectionForField(awareness, doc, "body", visiblePeers),
-      };
-    },
-    [awareness, doc, document.content.body, document.content.title, document.content.subtitle, visiblePeers, remoteRevision],
+  const [agentPointerRoot, setAgentPointerRoot] = useState<HTMLElement | null>(null);
+  const { targets: agentTargets, sessions: pointerSessions } = useMemo(
+    () => resolveAgentPointers(doc, active && agentReplayReady ? visiblePeers : []),
+    [doc, active, agentReplayReady, visiblePeers, document.content.body, document.content.title, document.content.subtitle],
   );
+  const remoteSelections = useMemo(() => {
+    // Awareness mutates in place. Its event revision invalidates this cache.
+    void remoteRevision;
+    const fieldSelections = (field: EditableField) => {
+      const selections = selectionForField(awareness, doc, field, visiblePeers, pointerSessions);
+      agentTargets.forEach(({ actorId, color, name, from, to, field: targetField }, index) => {
+        if (targetField !== field || from === undefined || to === undefined) return;
+        selections.push({ clientId: -1 - index * 2, userName: name, color, field, from, to: from, pointer: { id: actorId, edge: "anchor" } });
+        if (to !== from) selections.push({ clientId: -2 - index * 2, userName: name, color, field, from: to, to, pointer: { id: actorId, edge: "head" } });
+      });
+      return selections;
+    };
+    return { title: fieldSelections("title"), subtitle: fieldSelections("subtitle"), body: fieldSelections("body") };
+  }, [awareness, doc, agentTargets, pointerSessions, visiblePeers, remoteRevision]);
 
   const stopEditing = useCallback(async () => {
     await flushMaterialization();
@@ -1964,7 +1982,7 @@ export function UnifiedDocumentEditor({
     } });
   }, [currentLocalDocument, updateDocumentSnapshot]);
   const agentReplay = useMemo(() => active && agentReplayReady && localPresence
-    ? { doc, peers: localPresence.peers } : undefined, [active, agentReplayReady, doc, localPresence]);
+    ? { doc, peers: localPresence.peers, pointerTargets: agentTargets } : undefined, [active, agentReplayReady, doc, localPresence, agentTargets]);
   const slots = useMemo(
     () => ({
       bindings: {
@@ -2238,7 +2256,7 @@ export function UnifiedDocumentEditor({
     className="tt-document-editor"
   />;
   return (
-    <section className="tt-unified-editor" role="main" aria-label="Edit item" data-ai-item-id={collab.postId} data-note-color={experience === "note" ? noteColor(document.content.fields.texttextNoteColor) : undefined} onKeyDown={handleKeyboard}>
+    <section ref={setAgentPointerRoot} className="tt-unified-editor" role="main" aria-label="Edit item" data-ai-item-id={collab.postId} data-note-color={experience === "note" ? noteColor(document.content.fields.texttextNoteColor) : undefined} onKeyDown={handleKeyboard}>
       {experience === "note" && <NoteIconControl value={document.content.fields.texttextNoteIcon} onChange={icon => updateField("texttextNoteIcon", icon)} />}
       {choosingTemplate && availableTemplates && availableTemplates.length > 0 && (
         // eslint-disable-next-line react-hooks/refs -- The injected library receives event handlers; it does not invoke them during render.
@@ -2577,6 +2595,7 @@ export function UnifiedDocumentEditor({
           </div>
         </details>
       )}
+      <AgentPointers root={agentPointerRoot} targets={agentTargets} />
       <style>{`
         .tt-unified-editor{min-height:100%;background:var(--paper,#fff)}
         .tt-document-editor{min-height:100vh;padding-bottom:3rem}
@@ -2739,6 +2758,14 @@ export function UnifiedDocumentEditor({
           .tt-collaborative-field:has(>.tt-agent-edit-replay:not([hidden]))>:is(textarea,.tt-collaborative-mirror,.tt-md-surface[role=textbox]){opacity:1}
           .tt-agent-edit-replay{display:none}
         }
+        .tt-agent-pointer-target{display:inline-block;width:0;height:1em;vertical-align:text-bottom;pointer-events:none;user-select:none}
+        .tt-agent-pointer-layer{position:fixed;inset:0;z-index:150;pointer-events:none;user-select:none}
+        .tt-agent-pointer-highlight{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--tt-pointer-color) 24%,transparent)}
+        .tt-agent-pointer{position:absolute;left:0;top:0;display:flex;align-items:center;color:var(--tt-pointer-color)}
+        @media(prefers-reduced-motion:no-preference){.tt-agent-pointer[data-replaying]{transition:transform 90ms linear}}
+        .tt-agent-pointer[data-side="left"]{flex-direction:row-reverse;translate:calc(-100% + 17px) 0}
+        .tt-agent-pointer>span{max-width:10rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.16rem .32rem;border-radius:3px;background:var(--tt-pointer-color);color:var(--tt-pointer-ink);font:600 .68rem/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+        [data-agent-replay-pointer].tt-md-remote-caret::after{display:none}
         .tt-md-peer{background:color-mix(in srgb,var(--tt-peer) 26%,transparent);border-radius:2px}
         .tt-md-remote-caret{display:inline;position:relative;pointer-events:none;user-select:none}
         .tt-md-remote-caret::after{content:attr(data-name);position:absolute;left:-2px;bottom:100%;padding:0.125rem 0.3125rem;background:var(--tt-peer);color:var(--tt-peer-ink);font:600 0.625rem/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;white-space:nowrap;border-radius:3px}

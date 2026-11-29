@@ -38,7 +38,7 @@ snapshot.content.body = "Before. Original passage. After.";
 window.snapshot = snapshot;
 const file = writePayload({ path: "Notes/Replay.textpack", hash: "fixture", markdown: "---\\ntextTextId: " + itemId + "\\n---\\n" }, snapshot);
 setVaultTransport(async () => null);
-window.commit = ({start, removed, replacement, omitBase = false, receiptFirst = false}) => {
+window.commit = ({start, removed, replacement, omitBase = false, receiptFirst = false, pointer = false}) => {
   const live = window.fixtureClient.doc;
   const server = new Y.Doc();
   Y.applyUpdate(server, Y.encodeStateAsUpdate(live));
@@ -52,12 +52,29 @@ window.commit = ({start, removed, replacement, omitBase = false, receiptFirst = 
   const clientId = "p-00000000-0000-4000-8000-000000000003";
   const receipt = { id, baseline: omitBase ? "3".repeat(64) : baseline, field: "body",
     start: position(start, 0), end: focus, removed, inserted: replacement.length };
-  const awareness = encodePresenceAwareness(55, 1, { user: { clientId }, selection: { field: "body", anchor: focus, head: focus }, agentEditReplay: receipt });
-  window.repeatReceipt = () => window.fixturePresence.onPresence([{ clientId, awareness, userName: "Codex · recent edit", color: "#3970c5", role: "editor", recentEdit: true }]);
+  const agentPointer = pointer ? { actorId: "codex-main", eventId: "edit-accepted", issuedAt: 500, action: "edit",
+    field: "body", anchor: receipt.start, head: receipt.end } : undefined;
+  const awareness = encodePresenceAwareness(55, 1, { user: { clientId, participantType: "agent" }, selection: { field: "body", anchor: focus, head: focus },
+    agentEditReplay: receipt, agentPointer });
+  window.repeatReceipt = () => window.fixturePresence.onPresence([...(window.fixtureAgentPeers ?? []), { clientId, awareness, userName: "Codex · recent edit", color: "#3970c5", role: "editor", recentEdit: true }]);
   if (receiptFirst) window.repeatReceipt();
   Y.applyUpdate(live, Y.encodeStateAsUpdate(server, vector));
   if (!receiptFirst) window.repeatReceipt();
   server.destroy();
+};
+window.point = (events) => {
+  const target = documentText(window.fixtureClient.doc, "body");
+  const position = (index, association) => toBase64(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(target, index, association)));
+  const peers = events.map(({ actorId, name, from, to, eventId, issuedAt }, index) => {
+    const clientId = "p-00000000-0000-4000-8000-00000000000" + (index + 4);
+    const action = from === undefined ? "read" : "select";
+    const location = action === "read" ? {} : { field: "body", anchor: position(from, 0), head: position(to, -1) };
+    const agentPointer = { actorId, eventId, issuedAt, action, ...location };
+    const awareness = encodePresenceAwareness(101 + index, 1, { user: { clientId, participantType: "agent" }, agentPointer });
+    return { clientId, awareness, userName: name, color: index ? "#9d4bb1" : "#3970c5", role: "viewer" };
+  });
+  window.fixtureAgentPeers = peers;
+  window.fixturePresence.onPresence(peers);
 };
 createRoot(document.getElementById("root")).render(<CollaborativeVaultEditor startEditing initial={file}
   root="fixture" config={{ namespace: "fixture", workspaceId: "fixture", itemId }}
@@ -79,6 +96,8 @@ const browser = await chromium.launch();
 try {
   async function open(reducedMotion) {
     const page = await browser.newPage({ reducedMotion });
+    page.setDefaultTimeout(4_000);
+    page.on("pageerror", error => console.error(error));
     await page.route("https://replay.test/**", route => route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }));
     await page.goto("https://replay.test/");
     await page.addScriptTag({ content: code.outputFiles[0].text });
@@ -94,11 +113,22 @@ try {
     const surface = document.querySelector(".tt-field-body [role=textbox]");
     getSelection().collapse(surface, 0);
   });
+  await replace.page.evaluate(() => window.point([
+    { actorId: "following", name: "Codex · Following", eventId: "following-1", issuedAt: 200, from: 26, to: 32 },
+  ]));
+  await replace.page.locator('[data-agent-pointer][data-actor-id="following"][data-phase="settled"]').waitFor();
   const replacement = "New e\u0301👩‍💻 prose";
-  await replace.page.evaluate(replacement => window.commit({ start: 8, removed: 16, replacement }), replacement);
+  await replace.page.evaluate(replacement => window.commit({ start: 8, removed: 16, replacement, pointer: true }), replacement);
+  const editingPointer = replace.page.locator('[data-agent-pointer][data-action="edit"]');
+  await replace.page.locator('[data-agent-pointer][data-action="edit"][data-phase="travel"]').waitFor();
+  assert.equal(await replace.replay.count(), 0);
+  await replace.page.locator('[data-agent-pointer][data-action="edit"][data-phase="settled"]').waitFor();
+  assert.match(await editingPointer.innerText(), /^Codex/);
   await replace.replay.locator(".tt-md-peer").waitFor({ timeout: 4_000 });
   assert.equal(await replace.replay.locator(".tt-md-peer").textContent(), "Original passage");
   assert.equal(await replace.replay.getAttribute("data-phase"), "selection");
+  assert.equal(await replace.replay.locator('[data-agent-pointer-anchor="following"]').count(), 1);
+  await replace.page.locator('[data-agent-pointer-selection="following"]').first().waitFor();
   assert.equal(await replace.body.textContent(), "Before. New e\u0301👩‍💻 prose. After.");
   assert.equal(await replace.body.evaluate(node => getComputedStyle(node).opacity), "0");
   const marker = replace.replay.locator('[data-name="Codex · edit replay"]');
@@ -114,6 +144,50 @@ try {
   await replace.page.evaluate(() => window.repeatReceipt());
   assert.equal(await replace.replay.count(), 0);
   await replace.page.close();
+
+  const multi = await open("no-preference");
+  const agents = [
+    { actorId: "research", name: "Codex / Research", eventId: "research-1", issuedAt: 200, from: 0, to: 7 },
+    { actorId: "copy", name: "Codex / Copy", eventId: "copy-1", issuedAt: 201, from: 26, to: 32 },
+  ];
+  await multi.page.evaluate(events => window.point(events), agents);
+  const research = multi.page.locator('[data-agent-pointer][data-actor-id="research"]');
+  const copy = multi.page.locator('[data-agent-pointer][data-actor-id="copy"]');
+  await multi.page.waitForFunction(() => document.querySelectorAll('[data-agent-pointer][data-phase="travel"]').length === 2);
+  assert.equal(await multi.page.locator("[data-agent-pointer-selection]").count(), 0);
+  const departure = await research.boundingBox();
+  await multi.page.waitForFunction(() => document.querySelectorAll('[data-agent-pointer][data-phase="settled"]').length === 2);
+  assert.equal(await research.innerText(), "Codex / Research");
+  assert.equal(await copy.innerText(), "Codex / Copy");
+  const arrived = await research.boundingBox();
+  assert.ok(Math.abs(arrived.x - departure.x) > 5 || Math.abs(arrived.y - departure.y) > 5);
+  assert.ok(Math.abs(arrived.x - (await copy.boundingBox()).x) > 60);
+  assert.equal(await multi.page.locator('[data-agent-pointer-selection="research"]').count(), 1);
+  assert.equal(await multi.page.locator('[data-agent-pointer-selection="copy"]').count(), 1);
+  await multi.page.evaluate(events => window.point([...events, {
+    actorId: "research", name: "Codex / Research", eventId: "readback", issuedAt: 203,
+  }]), agents);
+  assert.equal(await research.getAttribute("data-event-id"), "research-1");
+  await multi.page.evaluate(events => window.point([events[0], { ...events[1], from: 10, to: 16, eventId: "copy-2", issuedAt: 202 }]), agents);
+  await multi.page.locator('[data-agent-pointer][data-actor-id="copy"][data-phase="travel"]').waitFor();
+  assert.equal(await research.getAttribute("data-phase"), "settled");
+  await multi.body.focus();
+  await multi.page.keyboard.press("Home");
+  await multi.page.keyboard.type("Human ");
+  assert.match(await multi.body.textContent(), /Human /);
+  await multi.page.evaluate(() => window.fixtureClient.options.onStatus("saving"));
+  await research.waitFor();
+  await copy.waitFor();
+  await multi.page.evaluate(() => window.point([]));
+  await research.waitFor({ state: "detached" });
+  await copy.waitFor({ state: "detached" });
+  await multi.page.close();
+
+  const motionless = await open("reduce");
+  await motionless.page.evaluate(events => window.point(events), agents);
+  await motionless.page.waitForFunction(() => document.querySelectorAll('[data-agent-pointer][data-phase="settled"]').length === 2);
+  assert.equal(await motionless.page.locator("[data-agent-pointer]").evaluateAll(nodes => nodes.flatMap(node => node.getAnimations()).length), 0);
+  await motionless.page.close();
 
   for (const [kind, removed, inserted] of [["insert", 0, "Added "], ["delete", 16, ""]]) {
     const fixture = await open("no-preference");

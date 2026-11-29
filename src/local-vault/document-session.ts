@@ -154,7 +154,7 @@ export class VaultDocumentSession {
     });
     this.updatePresence();
   }
-  private updatePresence() { this.presence?.setActive(this.attached && !this.presencePaused && this.status === "ready" && currentVaultWindowActive()); }
+  private updatePresence() { this.presence?.setActive(this.attached && !this.presencePaused && this.connected && Boolean(this.shared?.hasBaseline) && currentVaultWindowActive()); }
   pausePresence(paused: boolean) { this.presencePaused = paused; this.updatePresence(); }
   setAttached(attached: boolean) { this.attached = attached; this.visibility(); }
   async start() {

@@ -1,5 +1,6 @@
 "use client";
 
+import type { AgentPointerMarker } from "@/lib/collab/agent-pointer";
 import { peerLabelInk } from "@/lib/collab/peer-color";
 
 // The writing surface for the body.
@@ -56,6 +57,7 @@ export type SurfaceSelection = {
   color: string;
   from: number;
   to: number;
+  pointer?: AgentPointerMarker;
 };
 
 export type Segment = { text: string; className?: string; line?: number };
@@ -247,7 +249,7 @@ export function lineOverlaySignatures(
     const from = Math.max(0, s.from);
     const first = lineAtOffset(starts, from);
     if (s.from === s.to) {
-      append(first, `c${s.clientId}:${s.from}:${s.color}:${s.userName};`);
+      append(first, `c${s.clientId}:${s.from}:${s.color}:${s.userName}:${s.pointer?.id ?? ""}:${s.pointer?.edge ?? ""};`);
       continue;
     }
     const last = lineAtOffset(starts, Math.max(from, s.to - 1));
@@ -771,11 +773,17 @@ export function MarkdownSurface({
       while (caretIndex < carets.length && carets[caretIndex].from <= limit) {
         const caret = carets[caretIndex];
         const mark = document.createElement("span");
-        mark.className = "tt-remote-caret tt-md-remote-caret";
         mark.contentEditable = "false";
-        mark.dataset.name = caret.userName;
-        mark.style.setProperty("--tt-peer", caret.color);
-        mark.style.setProperty("--tt-peer-ink", peerLabelInk(caret.color));
+        if (caret.pointer) {
+          mark.className = "tt-agent-pointer-target";
+          mark.setAttribute(`data-agent-pointer-${caret.pointer.edge}`, caret.pointer.id);
+          mark.setAttribute("aria-hidden", "true");
+        } else {
+          mark.className = "tt-remote-caret tt-md-remote-caret";
+          mark.dataset.name = caret.userName;
+          mark.style.setProperty("--tt-peer", caret.color);
+          mark.style.setProperty("--tt-peer-ink", peerLabelInk(caret.color));
+        }
         wrapper.appendChild(mark);
         caretIndex += 1;
       }
@@ -991,7 +999,7 @@ export function MarkdownSurface({
   // string that embedded the value copied the whole body every render) and
   // the selections rendered into it.
   const selectionsSignature = selections
-    .map((s) => `${s.clientId}:${s.from}:${s.to}:${s.color}:${s.userName}`)
+    .map((s) => `${s.clientId}:${s.from}:${s.to}:${s.color}:${s.userName}:${s.pointer?.id ?? ""}:${s.pointer?.edge ?? ""}`)
     .join("|");
   const imagesSignature = imageSources
     ? JSON.stringify([renderDividers, Object.entries(imageSources), Object.entries(imageCaptions ?? {}), Object.entries(imageAltTexts ?? {}), Object.entries(imagePlacements ?? {}), selectedImagePath, editingAltPath])

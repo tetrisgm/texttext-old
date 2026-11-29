@@ -5,17 +5,19 @@ import { fromBase64 } from "lib0/buffer";
 import * as Y from "yjs";
 import { documentText } from "@/lib/collab/document";
 import { decodePresenceAwareness } from "@/lib/collab/presence-awareness";
+import { AGENT_POINTER_TRAVEL_MS, readAgentPointer } from "@/lib/collab/agent-pointer";
 import { peerLabelInk } from "@/lib/collab/peer-color";
 import {
   isAgentEditReplayReceipt, REPLAY_FIELD_LIMIT, REPLAY_SELECTION_MS, REPLAY_TYPING_MS,
   replayBaseline, replayFrames, replayPassage, type ReplayField,
 } from "@/lib/collab/agent-edit-replay";
 import type { PresencePeer } from "@/lib/collab/provider";
+import type { AgentPointerTarget } from "./AgentPointers";
 import { segmentsForValue } from "./MarkdownSurface";
 
-export type AgentEditReplaySource = { doc: Y.Doc; peers: readonly PresencePeer[] };
+export type AgentEditReplaySource = { doc: Y.Doc; peers: readonly PresencePeer[]; pointerTargets: readonly AgentPointerTarget[] };
 type Passage = NonNullable<ReturnType<typeof replayPassage>>;
-type Frame = { passage: Passage; color: string; name: string; phase: "selection" | "typing"; letters: string };
+type Frame = { passage: Passage; color: string; name: string; phase: "selection" | "typing"; letters: string; pointer?: { actorId: string; eventId: string } };
 const beforeBaselines = new WeakMap<Y.Transaction, string>();
 
 /** Project an accepted remote edit into a separate, inert layer of this field.
@@ -125,7 +127,8 @@ export function AgentEditReplay({ source, field, value }: {
       } catch { continue; }
       if (!passage) continue;
       const name = peer.userName.replace(/ · recent edit$/, "");
-      const base = { passage, name, color: peer.color };
+      const pointer = readAgentPointer(peer.awareness, peer.clientId);
+      const base = { passage, name, color: peer.color, pointer: pointer?.action === "edit" ? pointer : undefined };
       let timer = 0;
       const selectionChanged = () => { if (hasLocalSelection()) stop(); };
       const stop = () => {
@@ -154,7 +157,6 @@ export function AgentEditReplay({ source, field, value }: {
       window.addEventListener("blur", stop);
       owner.addEventListener("visibilitychange", stop);
       motion.addEventListener("change", stop);
-      setFrame({ ...base, phase: "selection", letters: "" });
       const letters = replayFrames(passage.replacement);
       const delay = letters.length ? Math.min(65, REPLAY_TYPING_MS / letters.length) : 0;
       let next = 0;
@@ -164,7 +166,19 @@ export function AgentEditReplay({ source, field, value }: {
         setFrame({ ...base, phase: "typing", letters: visible });
         timer = window.setTimeout(next < letters.length ? tick : stop, next < letters.length ? delay : 320);
       };
-      timer = window.setTimeout(tick, REPLAY_SELECTION_MS);
+      const begin = () => {
+        setFrame({ ...base, phase: "selection", letters: "" });
+        timer = window.setTimeout(tick, REPLAY_SELECTION_MS);
+      };
+      if (pointer?.action === "edit") {
+        const deadline = performance.now() + AGENT_POINTER_TRAVEL_MS + 140;
+        const selector = `[data-agent-pointer][data-actor-id="${CSS.escape(pointer.actorId)}"][data-event-id="${CSS.escape(pointer.eventId)}"][data-phase="settled"]`;
+        const waitForArrival = () => {
+          if (performance.now() >= deadline || owner.querySelector(selector)) begin();
+          else timer = window.setTimeout(waitForArrival, 16);
+        };
+        timer = window.setTimeout(waitForArrival, 16);
+      } else begin();
       break;
     }
   }, [doc, field, peers, value]);
@@ -176,21 +190,39 @@ export function AgentEditReplay({ source, field, value }: {
   const changing = frame.phase === "selection" ? selected : frame.letters;
   const text = prefix + changing + suffix;
   const boundary = prefix.length + changing.length;
-  const marker = <span key="caret" className="tt-remote-caret tt-md-remote-caret" data-name={`${frame.name} · edit replay`} />;
+  const marker = <span key="caret" className="tt-remote-caret tt-md-remote-caret" data-name={`${frame.name} · edit replay`} data-agent-replay-pointer={frame.pointer?.actorId} data-event-id={frame.pointer?.eventId} />;
+  const marks = new Map<number, ReactNode[]>([[boundary, [marker]]]);
+  const savedEnd = prefix.length + frame.passage.replacement.length;
+  for (const target of source?.pointerTargets ?? []) {
+    if (target.field !== field || target.actorId === frame.pointer?.actorId ||
+        target.from === undefined || target.to === undefined) continue;
+    // Other pointers stay on the visible version of their own passage even
+    // while a neighboring replacement temporarily has a different length.
+    if (target.from < savedEnd && target.to > prefix.length) continue;
+    const place = (offset: number, edge: "anchor" | "head") => {
+      const projected = offset >= savedEnd ? offset + boundary - savedEnd : offset;
+      const node = <span key={`${target.actorId}-${edge}`} className="tt-agent-pointer-target"
+        {...{ [`data-agent-pointer-${edge}`]: target.actorId }} />;
+      marks.set(projected, [...(marks.get(projected) ?? []), node]);
+    };
+    place(target.from, "anchor");
+    if (target.to !== target.from) place(target.to, "head");
+  }
+  const boundaries = [...new Set([prefix.length, ...marks.keys()])].sort((first, second) => first - second);
   const draw = (segment: { text: string; className?: string }, from: number) => {
     const end = from + segment.text.length;
-    const cuts = [from, ...[prefix.length, boundary].filter((point, i, points) => point > from && point < end && points.indexOf(point) === i), end];
+    const cuts = [from, ...boundaries.filter(point => point > from && point < end), end];
     return cuts.slice(0, -1).flatMap((start, part) => {
       const selected = frame.phase === "selection" && start >= prefix.length && start < boundary;
       return [
-        ...(start === boundary ? [marker] : []),
+        ...(marks.get(start) ?? []),
         <span key={`${start}-${part}`} className={selected ? `${segment.className ?? ""} tt-md-peer` : segment.className}>
           {text.slice(start, cuts[part + 1])}
         </span>,
       ];
     });
   };
-  let pieces: ReactNode = <>{draw({ text }, 0)}{boundary === text.length && marker}</>;
+  let pieces: ReactNode = <>{draw({ text }, 0)}{marks.get(text.length)}</>;
   if (field === "body") {
     const rows = [];
     const lines = text.split("\n");
@@ -204,8 +236,8 @@ export function AgentEditReplay({ source, field, value }: {
       if (index < lines.length - 1) {
         content.push(...draw({ text: "\n", className: "tt-md-nl" }, offset));
         offset += 1;
-      } else if (boundary === text.length) {
-        content.push(marker);
+      } else {
+        content.push(...(marks.get(text.length) ?? []));
       }
       rows.push(<span key={index} data-tt-ln="">{content}{!line && <br />}</span>);
     }
