@@ -150,7 +150,12 @@ export async function listApiTokens(userId: string): Promise<ApiTokenSummary[]> 
       if (families.has(family.id)) return [];
       families.add(family.id);
     }
-    const expiresAt = family ? new Date(Math.min(family.absoluteExpiresAt.getTime(), family.inactivityExpiresAt.getTime())) : token.expiresAt;
+    // An OAuth client can use its current bearer until that bearer expires,
+    // even when its refresh grant has reached a deadline.
+    const expiresAt = family ? new Date(Math.max(
+      Math.min(family.absoluteExpiresAt.getTime(), family.inactivityExpiresAt.getTime()),
+      token.expiresAt?.getTime() ?? 0,
+    )) : token.expiresAt;
     return [{
       ...mapToken(token),
       authorizationExpired: expiresAt !== null && expiresAt.getTime() <= now,
