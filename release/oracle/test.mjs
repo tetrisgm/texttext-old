@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -139,8 +139,11 @@ test("packaging excludes environment files and refuses symlink escape", (t) => {
   writeFileSync(join(source, "server.js"), "server");
   writeFileSync(join(source, ".env.local"), "do not ship");
   writeFileSync(join(source, ".npmrc"), "do not ship");
-  copyWithoutSecrets(source, join(directory, "copy"));
-  assert.deepEqual(readdirSync(join(directory, "copy")), ["server.js"]);
+  mkdirSync(join(source, "mac/build"), { recursive: true });
+  writeFileSync(join(source, "mac/build/native.json"), "native only");
+  copyWithoutSecrets(source, join(directory, "copy"), ["mac/build"]);
+  assert.equal(existsSync(join(directory, "copy/mac/build")), false);
+  assert.deepEqual(readdirSync(join(directory, "copy")).sort(), ["mac", "server.js"]);
   writeFileSync(join(directory, "outside"), "private");
   symlinkSync(join(directory, "outside"), join(source, "escape"));
   assert.throws(() => copyWithoutSecrets(source, join(directory, "copy2")), /symlink outside/);

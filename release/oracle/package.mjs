@@ -18,7 +18,7 @@ export function relativeBuildDirectory(projectRoot, directory) {
   return value;
 }
 
-export function copyWithoutSecrets(source, destination) {
+export function copyWithoutSecrets(source, destination, excludedPaths = []) {
   const sourceRoot = realpathSync(source);
   cpSync(source, destination, {
     recursive: true,
@@ -26,6 +26,7 @@ export function copyWithoutSecrets(source, destination) {
     filter(path) {
       const name = path.split(sep).at(-1);
       if (name === ".env" || name.startsWith(".env.") || name === ".npmrc" || name === ".git") return false;
+      if (excludedPaths.includes(relative(source, path))) return false;
       const target = realpathSync(path);
       const local = relative(sourceRoot, target);
       if (local === ".." || local.startsWith(`..${sep}`) || isAbsolute(local)) {
@@ -100,7 +101,8 @@ export function packageBuild({ projectRoot = root, distDirectory = ".next", migr
   const temporary = mkdtempSync(join(dirname(target), ".oracle-package-"));
   const app = join(temporary, "app");
   try {
-    copyWithoutSecrets(standalone, app);
+    // The middleware tracer can retain native outputs even when page traces exclude them.
+    copyWithoutSecrets(standalone, app, ["mac/build", "windows/build", "error.log", "scripts/.probe-editor.ts"]);
     copyWithoutSecrets(join(projectRoot, dist, "static"), join(app, dist, "static"));
     if (existsSync(join(projectRoot, "public"))) copyWithoutSecrets(join(projectRoot, "public"), join(app, "public"));
     mkdirSync(join(app, dist, "cache"), { recursive: true });
