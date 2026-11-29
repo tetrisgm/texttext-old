@@ -14,12 +14,14 @@ import { folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolder
 import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
-import { PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
+import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
+import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 
 import { VAULT_TOOL_NAMES } from "./vault-contract";
+import { isReadOnlyScope } from "./scope-access";
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
   const template = document.presentation.template.id;
   const kind = template === "texttext.article" ? "article" : template === "texttext.bookmark" ? "bookmark" : template === "texttext.gallery" ? "media_post" : template === "texttext.talk" ? "talk" : "note";
@@ -65,7 +67,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const scopes = auth?.scopes ?? [];
   const itemScope = itemAgentAccess(scopes);
   if (hasItemAgentScope(scopes) && !itemAgentAllows(scopes, name, args)) return error("This connection can only access its granted item.");
-  if (!itemScope && !scopes.some((scope) => scope === "sync" || /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()))) return error("This token has no supported workspace scope.");
+  const readOnly = scopes.some(isReadOnlyScope);
+  if (!itemScope && !scopes.includes("sync") && !readOnly) return error("This token has no supported workspace scope.");
   if (!(VAULT_TOOL_NAMES as readonly string[]).includes(name)) return error(`The file workspace does not support ${name} through this connection yet.`);
   const root = process.env.TEXTTEXT_VAULT_ROOT;
   if (!root) return error("File workspace storage is not configured.");
@@ -97,11 +100,14 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultFolder(await activeVaultGrants({ ...location, userId: currentUser }), folder));
   }
   if (!owner && !grants.length) return error("Workspace not found.");
-  const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
   const connectionName = typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent";
   const connectionId = typeof auth?.extra?.presenceConnectionId === "string" ? auth.extra.presenceConnectionId
     : typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined;
+  const memoryConnection = owner && !itemScope && !folderScoped && actorType === "external_agent" && !location.receiptOnly
+    ? connectionId : undefined;
+  const recordMemoryActivity = (field: Parameters<typeof recordProjectMemoryConnectionActivity>[2]) =>
+    memoryConnection && recordProjectMemoryConnectionActivity(userId, memoryConnection, field).catch(() => {});
   const subagent = typeof args.subagent === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(args.subagent) ? args.subagent : undefined;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
   const decisionAllowed = async (itemId: string, relativePath: string) => {
@@ -154,6 +160,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           ? (await readNotebookInstructions({ root, workspaceId: identity.id, ownerId: userId, folderPath: relativePath },
             { requireMemoryOptIn: true }))?.effective ?? null : null;
         if (instructions && !await isVaultMemoryPrivate(location.workspaceId, userId, relativePath)) instructions = null;
+        if (auth?.extra?.codexMemoryStartup === true && memory_enabled && isPrivate && (status === "ready" || status === "missing")) {
+          await recordMemoryActivity("startupAt");
+        }
         const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate,
           ...(projectId && { instructions }),
           ...(memory.paused && { memory_paused: true }),
@@ -297,6 +306,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         if (!current || !await allowedNow({ itemId: receipt.itemId, relativePath: current.relativePath })) throw new Error("Item not found.");
         const document = readDocument(openPack(current.bytes, current.relativePath, current.revision, receipt.itemId).file);
         if (!await allowedNow({ itemId: receipt.itemId, relativePath: current.relativePath })) throw new Error("Item not found.");
+        if (projectMemory) await recordMemoryActivity("saveAt");
         const item = { ...summary(receipt.itemId, current.relativePath, current.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(current.bytes))),
           url: workspaceLink(identity.id, { item: receipt.itemId }) };
         return { ...receipt, item, ...((name === "create_item" || name === "add_feed") ? { receipt: { item_id: item.id, kind: item.kind, saved_to: item.folder_path, title: item.title, path: item.path, url: item.url } } : {}) };
@@ -362,6 +372,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       delete item.document.content.fields.supersededBy;
     }
     if (!await allowedNow({ itemId: item.id, relativePath: item.path })) return error("Item not found.");
+    if (memoryConnection && item.status === "draft" && isReservedProjectMemoryFolder(item.folder_path.split("/")[0])
+      && await isVaultMemoryPrivate(location.workspaceId, userId, item.folder_path, item.id).catch(() => false)) {
+      await recordMemoryActivity("recallAt");
+    }
     if (actorType === "external_agent" && connectionId && !location.receiptOnly) {
       await import("./vault-agent-presence").then(({ recordRecentVaultAgentActivity }) => recordRecentVaultAgentActivity({
         ...location, itemId: item.id, actorUserId: userId, connectionId, revision: item.hash,

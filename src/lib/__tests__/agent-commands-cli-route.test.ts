@@ -79,6 +79,18 @@ describe("POST /api/agent/commands", () => {
     );
   });
 
+  it.each(["Codex", "Other client"])("only attributes the Codex startup check to the reported Codex client (%s)", async name => {
+    const args = { project_id: "github.com/id/457" };
+    await POST(command("get_workspace", args, {
+      "x-texttext-agent-name": name,
+      "x-texttext-agent-intent": "Check project memory at session start",
+    }));
+    expect(runWorkspaceToolForAuth).toHaveBeenCalledExactlyOnceWith("get_workspace", args,
+      expect.objectContaining({ authInfo: expect.objectContaining({
+        extra: expect.objectContaining({ codexMemoryStartup: name === "Codex" }),
+      }) }));
+  });
+
   it("stages explicit retirement with trusted local origin and never directly executes", async () => {
     stageAgentToolProposal.mockResolvedValue({ structuredContent: { approvalRequired: true, proposalId: "proposal-1", reviewUrl: "https://texttext.app/proposals/proposal-1" } });
     const args = { template_id: "local.test", source_item_id: "source", source_hash: "a".repeat(64), idempotency_key: "key" };

@@ -157,6 +157,9 @@ import {
   renderItemFile,
   searchSnippet,
 } from "./items";
+import { resolveMcpScopeAccess } from "./scope-access";
+
+export { resolveMcpScopeAccess } from "./scope-access";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -164,28 +167,6 @@ const CLIENT_SAVE_ERRORS = new Set(["That URL is already used", SELECTION_STALE_
 
 export type ToolContext = { authInfo?: AuthInfo };
 type ToolTargetType = "workspace" | "folder" | "item" | "mode";
-type McpScopeAccess = "full" | "read-only" | "none";
-
-function isReadOnlyScope(scope: string): boolean {
-  const normalized = scope.trim().toLowerCase();
-  return (
-    normalized === "read" ||
-    normalized === "readonly" ||
-    normalized === "read-only" ||
-    /(?:^|[:./_-])read(?:[-_]?only)?$/.test(normalized)
-  );
-}
-
-export function resolveMcpScopeAccess(
-  scopes: readonly string[] | undefined,
-): McpScopeAccess {
-  const values = scopes ?? [];
-  // Item grants never become workspace authority in other routes or proposal services.
-  if (hasItemAgentScope(values)) return "none";
-  if (values.some(isReadOnlyScope)) return "read-only";
-  if (values.includes("sync")) return "full";
-  return "none";
-}
 
 function textResult(text: string): CallToolResult {
   return { content: [{ type: "text", text }] };

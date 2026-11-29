@@ -71,7 +71,7 @@ try {
   assert.equal(after.file_representation, "textpack");
   assert.equal((await scratch.query("SELECT name FROM users WHERE id = $1", [user.id])).rows[0].name, "Keep this owner");
   assert.ok(BigInt((await scratch.query("SELECT change_seq FROM blogs WHERE id = $1", [workspace.id])).rows[0].change_seq) >= BigInt(cursor));
-  console.log("Bootstrap verification passed: fresh schema, all 46 release steps, protections, refusal on nonempty DB, and migration retry preserve content.");
+  console.log("Bootstrap verification passed: fresh schema, ordered release steps, protections, refusal on nonempty DB, and migration retry preserve content.");
 } finally {
   if (connected) await scratch.end();
   if (created) await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);

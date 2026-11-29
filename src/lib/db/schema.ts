@@ -634,6 +634,14 @@ export const apiTokens = pgTable(
   ],
 );
 
+export const projectMemoryConnectionActivity = pgTable("project_memory_connection_activity", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").notNull(),
+  startupAt: timestamp("startup_at", { withTimezone: true }),
+  recallAt: timestamp("recall_at", { withTimezone: true }),
+  saveAt: timestamp("save_at", { withTimezone: true }),
+}, (t) => [primaryKey({ columns: [t.userId, t.connectionId] })]);
+
 // OAuth 2.1 authorization-code + PKCE grants for public connector clients.
 // The raw authorization code is shown only in the redirect response; only its
 // SHA-256 hash is stored here. Rows are single-use and short-lived.

@@ -9,7 +9,7 @@ import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
 import { auditInsertQuery, type AuditEntry } from "./audit";
 import { sql } from "drizzle-orm";
 import { db, executeAtomicBatch } from "./db/client";
-import { apiTokens, oauthAccessTokens, oauthRefreshTokenFamilies, users } from "./db/schema";
+import { apiTokens, oauthAccessTokens, oauthRefreshTokenFamilies, projectMemoryConnectionActivity, users } from "./db/schema";
 import {
   API_TOKEN_KINDS,
   type ApiTokenKind,
@@ -49,6 +49,14 @@ export type ApiTokenSummary = {
   lastUsedAt: string | null;
   scopes?: string;
   expiresAt?: string | null;
+  authorizationExpiresAt?: string;
+  authorizationExpired?: boolean;
+  projectMemory?: {
+    enabled: boolean;
+    startupAt: string | null;
+    recallAt: string | null;
+    saveAt: string | null;
+  };
 };
 
 function mapToken(row: typeof apiTokens.$inferSelect): ApiTokenSummary {
@@ -124,18 +132,36 @@ export async function createApiToken(
 export async function listApiTokens(userId: string): Promise<ApiTokenSummary[]> {
   if (!db) return [];
   const rows = await db
-    .select({ token: apiTokens, familyId: oauthAccessTokens.refreshTokenFamilyId })
+    .select({ token: apiTokens, family: oauthRefreshTokenFamilies, memory: projectMemoryConnectionActivity, memoryEnabled: users.projectMemoryEnabled })
     .from(apiTokens)
+    .innerJoin(users, eq(users.id, apiTokens.userId))
     .leftJoin(oauthAccessTokens, eq(oauthAccessTokens.apiTokenId, apiTokens.id))
-    .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)))
+    .leftJoin(oauthRefreshTokenFamilies, eq(oauthRefreshTokenFamilies.id, oauthAccessTokens.refreshTokenFamilyId))
+    .leftJoin(projectMemoryConnectionActivity, and(
+      eq(projectMemoryConnectionActivity.userId, apiTokens.userId),
+      eq(projectMemoryConnectionActivity.connectionId, sql`coalesce(${oauthRefreshTokenFamilies.id}, ${apiTokens.id})`),
+    ))
+    .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt), isNull(oauthRefreshTokenFamilies.revokedAt)))
     .orderBy(desc(apiTokens.createdAt));
   const families = new Set<string>();
-  return rows.flatMap(({ token, familyId }) => {
-    if (familyId) {
-      if (families.has(familyId)) return [];
-      families.add(familyId);
+  const now = Date.now();
+  return rows.flatMap(({ token, family, memory, memoryEnabled }) => {
+    if (family) {
+      if (families.has(family.id)) return [];
+      families.add(family.id);
     }
-    return [mapToken(token)];
+    const expiresAt = family ? new Date(Math.min(family.absoluteExpiresAt.getTime(), family.inactivityExpiresAt.getTime())) : token.expiresAt;
+    return [{
+      ...mapToken(token),
+      authorizationExpired: expiresAt !== null && expiresAt.getTime() <= now,
+      ...(family && expiresAt && { authorizationExpiresAt: expiresAt.toISOString() }),
+      projectMemory: {
+        enabled: memoryEnabled,
+        startupAt: memory?.startupAt?.toISOString() ?? null,
+        recallAt: memory?.recallAt?.toISOString() ?? null,
+        saveAt: memory?.saveAt?.toISOString() ?? null,
+      },
+    }];
   });
 }
 

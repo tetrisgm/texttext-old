@@ -10,6 +10,8 @@ import { parseWorkspaceToolInput } from "@/lib/ai/tools";
 import { notebookForFolder } from "@/lib/vault/project-memory-path";
 const readInstructions = vi.hoisted(() => vi.fn());
 const onBeforeWrite = vi.hoisted(() => vi.fn());
+const recordMemoryActivity = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/lib/vault/project-memory-connection-activity", () => ({ recordProjectMemoryConnectionActivity: recordMemoryActivity }));
 const authority = vi.hoisted(() => ({ owner: "actor", user: "actor", workspace: "workspace", projectMemory: true, pausedFolders: [] as string[], sharedWorkspace: false, sharedItems: [] as string[], grants: [] as unknown[], sharedFolders: [] as string[] }));
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
@@ -53,6 +55,38 @@ beforeEach(async () => {
 });
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(root, { recursive: true, force: true }); });
 describe("canonical durable folder creation", () => {
+  it("records only confirmed startup, guarded save and private recall for the authenticated connection", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { callTool } = await import("../registry");
+    const args = { project_id: "github.com/id/457" };
+    const client = { authInfo: { ...authInfo, extra: { ...authInfo.extra, codexMemoryStartup: true, presenceConnectionId: "oauth-family" } } };
+    await callTool("get_workspace", args, { authInfo });
+    authority.projectMemory = false;
+    await callTool("get_workspace", args, client);
+    expect(recordMemoryActivity).not.toHaveBeenCalled();
+    authority.projectMemory = true;
+    await callTool("get_workspace", args, client);
+    expect(recordMemoryActivity).toHaveBeenCalledExactlyOnceWith("actor", "oauth-family", "startupAt");
+
+    const folder = await callTool("create_folder", args, client);
+    const capture = { capture: "Relay agreement\n\nKeep the slow retry.", folder_path: folder.structuredContent!.relativePath,
+      idempotency_key: "relay-agreement", project_memory: true };
+    const rejected = await callTool("create_item", capture, { authInfo: { ...client.authInfo, scopes: ["read"] } });
+    expect(rejected.isError).toBe(true);
+    expect(recordMemoryActivity).toHaveBeenCalledTimes(1);
+    const created = await callTool("create_item", capture, client);
+    expect(created.isError).toBeUndefined();
+    expect(recordMemoryActivity).toHaveBeenLastCalledWith("actor", "oauth-family", "saveAt");
+    const id = created.structuredContent!.itemId as string;
+    expect((await callTool("read_item", { id: "11111111-1111-4111-8111-111111111111" }, client)).isError).toBe(true);
+    authority.sharedItems = [id];
+    await callTool("read_item", { id }, client);
+    expect(recordMemoryActivity).toHaveBeenCalledTimes(2);
+    authority.sharedItems = [];
+    await callTool("read_item", { id }, client);
+    expect(recordMemoryActivity).toHaveBeenLastCalledWith("actor", "oauth-family", "recallAt");
+    expect(recordMemoryActivity).toHaveBeenCalledTimes(3);
+  });
   it("dispatches public creation against files and enforces read-only and parent grants", async () => {
     vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
     const { executeMcpTool } = await import("../tools");

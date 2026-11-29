@@ -15,6 +15,7 @@ import {
 } from "@/lib/agent-integrations";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
 import { apiTokenKindLabel } from "@/lib/api-token-kinds";
+import { ProjectMemoryConnectionStatus } from "@/components/ProjectMemoryConnectionStatus";
 import {
   nativeAssistantAvailable,
   nativeEmbeddedAssistantAvailable,
@@ -117,11 +118,13 @@ export function ProjectMemoryInstruction() {
 export function ConnectPanel({
   initialTokens,
   origin,
+  memoryEnabled,
   children,
 }: {
   children: ReactNode;
   initialTokens: ApiTokenSummary[];
   origin: string;
+  memoryEnabled: boolean;
 }) {
   const [tokens, setTokens] = useState<ApiTokenSummary[]>(initialTokens);
   const [name, setName] = useState("");
@@ -504,6 +507,7 @@ export function ConnectPanel({
                       ? ` · Last used ${formatDay(token.lastUsedAt)}`
                       : " · Never used"}
                   </div>
+                  <ProjectMemoryConnectionStatus token={token} memoryEnabled={memoryEnabled} className="connect-row-meta" />
                 </div>
                 <div className="connect-row-actions">
                   {confirming === `token:${token.id}` ? (

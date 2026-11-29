@@ -203,6 +203,7 @@ export async function POST(request: Request) {
         ...auth.extra,
         actorType: "external_agent",
         connectionName,
+        codexMemoryStartup: requestedName === "Codex" && requestedIntent === "Check project memory at session start",
         // Presence of this trusted key tells the executor to include the local
         // agent in its atomic audit row. Empty means no intent was supplied.
         actorIntent: requestedIntent ?? "",

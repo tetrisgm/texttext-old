@@ -21,6 +21,7 @@ import {
   type ApiTokenClient,
 } from "@/lib/api-token-clients";
 import { apiTokenKindLabel } from "@/lib/api-token-kinds";
+import { ProjectMemoryConnectionStatus } from "@/components/ProjectMemoryConnectionStatus";
 import {
   CLOUD_AI_CATALOG,
   defaultCloudAiModel,
@@ -90,6 +91,7 @@ export function WorkspaceSettings({
   const [nativeConnection, setNativeConnection] =
     useState<AiConnectionSnapshot | null>(null);
   const tokenClients = useMemo(() => groupApiTokenClients(tokens), [tokens]);
+  const tokensById = useMemo(() => new Map(tokens.map(token => [token.id, token])), [tokens]);
 
   function formatTokenDate(value: string | null): string {
     if (!value) return "Never used";
@@ -606,12 +608,17 @@ export function WorkspaceSettings({
                         {client.name}
                       </span>
                       <span className={styles.connectionMeta}>
-                        {apiTokenKindLabel(client.kind)} · Connected{" "}
+                        {apiTokenKindLabel(client.kind)} · Added{" "}
                         {formatTokenDate(client.createdAt)} · Last used{" "}
                         {client.lastUsedAt
                           ? formatTokenDate(client.lastUsedAt)
                           : "never"}
                       </span>
+                      {client.tokenIds.map(id => {
+                        const token = tokensById.get(id);
+                        return token && <ProjectMemoryConnectionStatus key={id} token={token}
+                          className={styles.connectionMeta} showIssued={client.tokenIds.length > 1} />;
+                      })}
                     </div>
                     <div className={styles.connectionActions}>
                       {confirmingTokenId === client.key ? (

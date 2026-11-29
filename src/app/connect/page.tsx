@@ -82,7 +82,7 @@ export default async function ConnectPage() {
         <p className="connect-lede">
           Work in Claude Code or Codex CLI and keep the decisions, sources, and next steps in your workspace.
         </p>
-        <ConnectPanel initialTokens={tokens} origin={origin}>
+        <ConnectPanel initialTokens={tokens} origin={origin} memoryEnabled={memoryEnabled}>
           <section className="connect-section connect-memory" aria-labelledby="project-memory-heading">
             <h2 className="connect-section-title" id="project-memory-heading">Project memory</h2>
             <p>{memoryEnabled ? "You allow connected agents to remember decisions and task changes across your projects. Each agent has its own setup." : "Let your agents bring back decisions and open work when you return to a project. Tentative ideas can stay in the conversation."}</p>
