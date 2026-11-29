@@ -19,6 +19,7 @@ vi.mock("@/lib/store", async () => {
     retireVaultTemplate: (input: Parameters<typeof engine.retireVaultTemplate>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.retireVaultTemplate({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
     readVaultTextpack: engine.readVaultTextpack,
     listVaultFolderViews: engine.listVaultFolderViews,
+    readVaultHumanBoardMoveTimes: async () => new Map<string, string>(),
     setVaultFolderTemplate: (input: Parameters<typeof engine.setVaultFolderTemplate>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.setVaultFolderTemplate({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
     writeVaultTextpack: (input: Parameters<typeof engine.writeVaultTextpack>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.writeVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }),
     readVaultPreview: async (input: { root: string; workspaceId: string; itemId: string; metadataOnly?: boolean }) => {

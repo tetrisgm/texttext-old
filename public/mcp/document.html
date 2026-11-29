@@ -44,13 +44,14 @@ function accept(result) {
   const data = result?.structuredContent ?? JSON.parse(result?.content?.find(p => p.type === "text")?.text || "{}");
   const item = data.item;
   if (!item || typeof item.id !== "string" || typeof item.hash !== "string" || typeof item.body !== "string") throw new Error("Document unavailable.");
-  if (current && current.id !== item.id) throw new Error("The host returned a different document.");
+  if (current && (current.id !== item.id || current.workspace_id !== item.workspace_id)) throw new Error("The host returned a different document.");
   current = item; retry = undefined; body.value = item.body;
   document.querySelector("h1").textContent = item.title; main.hidden = false;
   open.hidden = !item.url || !URL.canParse(item.url) || new URL(item.url).protocol !== "https:";
   status.textContent = item.can_edit ? "" : "View only"; controls();
 }
-const read = () => request("tools/call", {name:"read_item", arguments:{id:current.id}});
+const selection = () => ({id:current.id, ...(current.workspace_id && {workspace_id:current.workspace_id})});
+const read = () => request("tools/call", {name:"read_item", arguments:selection()});
 window.addEventListener("message", event => {
   const msg = event.data;
   if (event.source !== window.parent || !msg || msg.jsonrpc !== "2.0" || (parentOrigin !== "*" && event.origin !== parentOrigin)) return;
@@ -68,7 +69,7 @@ save.onclick = async () => {
   if (save.disabled) return;
   busy = true; controls();
   const attempted = body.value;
-  if (!retry || retry.body !== attempted) retry = {id:current.id, body:attempted, if_match_hash:current.hash, idempotency_key:crypto.randomUUID()};
+  if (!retry || retry.body !== attempted) retry = {...selection(), body:attempted, if_match_hash:current.hash, idempotency_key:crypto.randomUUID()};
   try {
     const result = await request("tools/call", {name:"update_item", arguments:retry});
     if (result.isError) throw new Error(result.content?.[0]?.text || "Edit refused.");

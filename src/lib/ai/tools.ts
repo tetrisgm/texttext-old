@@ -105,6 +105,7 @@ const projectId = z.string().min(3).max(260)
 const projectInbox = z.literal(true).describe("Use the private project memory inbox for agreed records whose project is unresolved.");
 const projectMemoryWrite = z.literal(true).optional().describe("Require current account opt-in and private source and destination for an automatic project memory write.");
 const id = z.string().trim().min(1).max(128).describe("The workspace item id.");
+const documentWorkspaceId = z.uuid().optional().describe("Workspace ID from the TextText document link. Omit to use your own workspace.");
 const folderId = z
   .string()
   .trim()
@@ -352,6 +353,7 @@ const agentTarget = z.object({
 const updateItemInput = z
   .object({
     id,
+    workspace_id: documentWorkspaceId,
     subagent,
     project_memory: projectMemoryWrite,
     asset_metadata: documentAssetMetadataPatchSchema.optional().describe("Update one image's summary or tags by stable asset id. Null summary clears it. Other photos and original bytes stay unchanged. Requires the current if_match_hash."),
@@ -576,7 +578,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Read item",
     description:
       "Read one item's markdown, metadata, tags, outbound links, backlinks, and assets by id.",
-    inputSchema: z.object({ id, subagent, agent_target: agentTarget }).strict(),
+    inputSchema: z.object({ id, workspace_id: documentWorkspaceId, subagent, agent_target: agentTarget }).strict(),
   }),
   supersede_decision: defineTool("supersede_decision", {
     title: "Supersede a decision",

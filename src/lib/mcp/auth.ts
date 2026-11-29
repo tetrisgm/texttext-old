@@ -1,7 +1,7 @@
 // Bearer auth for the MCP server: the same wsk_ tokens as the sync API,
 // verified through resolveApiToken and applied by the Streamable HTTP handler.
-// The token owner's OWNED blog is the workspace, so no tool below can ever
-// cross tenants.
+// The token authenticates a person. Their own workspace is the default.
+// Explicit document selections are authorized against live sharing grants.
 
 import { hasItemAgentScope, itemAgentAllows } from "@/lib/item-agent-access";
 import type { AuthInfo } from "./types";

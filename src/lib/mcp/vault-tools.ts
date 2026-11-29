@@ -4,7 +4,8 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, getVaultWorkspaceIdentity, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { resolveWorkspaceAccess, type ItemShareRole } from "@/lib/permissions";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -75,23 +76,41 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const userId = await getUserIdBySub(sub);
   if (!userId) return error("Account not found.");
   const requestedHandle = auth?.extra?.workspaceHandle;
-  const blog = typeof requestedHandle === "string" && requestedHandle ? await getBlog(requestedHandle) : await getOwnedBlog(sub);
+  const workspaceId = typeof args.workspace_id === "string" ? args.workspace_id : undefined;
+  if (workspaceId && (itemScope || folderScoped || requestedHandle || (name !== "read_item" && name !== "update_item"))) {
+    return error("This connection cannot choose another workspace.");
+  }
+  const selectedWorkspace = workspaceId ? await getVaultWorkspaceIdentity(workspaceId) : null;
+  if (workspaceId && !selectedWorkspace) return error("Workspace not found.");
+  const blog = selectedWorkspace ?? (typeof requestedHandle === "string" && requestedHandle ? await getBlog(requestedHandle) : await getOwnedBlog(sub));
   if (!blog) return error("Workspace not found.");
-  const identity = await getBlogEditRecord(blog.handle);
+  const identity = selectedWorkspace ?? await getBlogEditRecord(blog.handle);
   if (!identity) return error("Workspace not found.");
   const location = { root, workspaceId: identity.id, receiptOnly: auth?.extra?.receiptOnly === true };
+  const workspaceSelection = selectedWorkspace ? { workspace_id: identity.id } : {};
   const owner = identity.ownerId === userId;
-  const grants = owner ? [] : await activeVaultGrants({ ...location, userId });
-  const allowed = (item: { itemId: string; relativePath: string }) =>
-    withinFolder(item.relativePath) && (!itemScope || itemScope.itemId === item.itemId) && (owner || Boolean(roleForVaultItem(grants, item.itemId, item.relativePath)));
-  async function allowedNow(item: { itemId: string; relativePath: string }) {
-    if (!withinFolder(item.relativePath) || itemScope && itemScope.itemId !== item.itemId) return false;
-    const currentUser = await getUserIdBySub(sub as string);
-    if (!currentUser || currentUser !== userId) return false;
-    const currentWorkspace = await getBlogEditRecord(blog!.handle);
-    if (!currentWorkspace || currentWorkspace.id !== location.workspaceId) return false;
-    return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultItem(await activeVaultGrants({ ...location, userId: currentUser }), item.itemId, item.relativePath));
+  async function workspaceRole(snapshot: { id: string; ownerId: string | null }): Promise<ItemShareRole | null> {
+    if (snapshot.ownerId === userId) return "editor";
+    if (!selectedWorkspace) return null;
+    const membership = await resolveWorkspaceAccess({
+      handle: selectedWorkspace.handle, user: { sub: String(sub), userId }, fresh: true, workspaceSnapshot: snapshot,
+    });
+    if (membership.userId !== userId || membership.blogId !== snapshot.id || !membership.canView) return null;
+    return membership.canEditContent ? "editor" : membership.canComment ? "commenter" : "viewer";
   }
+  const member = await workspaceRole(identity);
+  const grants = member ? [] : await activeVaultGrants({ ...location, userId });
+  const allowed = (item: { itemId: string; relativePath: string }) =>
+    withinFolder(item.relativePath) && (!itemScope || itemScope.itemId === item.itemId) && (member || roleForVaultItem(grants, item.itemId, item.relativePath));
+  async function itemRoleNow(item: { itemId: string; relativePath: string }) {
+    if (!withinFolder(item.relativePath) || itemScope && itemScope.itemId !== item.itemId) return null;
+    const currentUser = await getUserIdBySub(sub as string);
+    if (!currentUser || currentUser !== userId) return null;
+    const currentWorkspace = await getBlogEditRecord(blog!.handle);
+    if (!currentWorkspace || currentWorkspace.id !== location.workspaceId) return null;
+    return await workspaceRole(currentWorkspace) ?? roleForVaultItem(await activeVaultGrants({ ...location, userId: currentUser }), item.itemId, item.relativePath);
+  }
+  const allowedNow = async (item: { itemId: string; relativePath: string }) => Boolean(await itemRoleNow(item));
   async function canReadFolder(folder: string) {
     if (itemScope || !withinFolder(folder)) return false;
     const currentUser = await getUserIdBySub(sub as string);
@@ -99,7 +118,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (!currentUser || currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return false;
     return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultFolder(await activeVaultGrants({ ...location, userId: currentUser }), folder));
   }
-  if (!owner && !grants.length) return error("Workspace not found.");
+  if (!member && !grants.length) return error("Workspace not found.");
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
   const connectionName = typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent";
   const connectionId = typeof auth?.extra?.presenceConnectionId === "string" ? auth.extra.presenceConnectionId
@@ -243,6 +262,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const projectMemory = args.project_memory === true;
     const fileArgs = { ...args };
     delete fileArgs.project_memory;
+    delete fileArgs.workspace_id;
     if (fileArgs.fields && typeof fileArgs.fields === "object" && "supersededBy" in fileArgs.fields) {
       return error("Use supersede_decision to link decision records.");
     }
@@ -256,7 +276,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       if (!currentPath || !withinFolder(currentPath)) throw new Error("This task can only work in its selected folder.");
       const slash = currentPath.lastIndexOf("/");
       if (projectMemory) await authorizeMemoryWrite(slash < 0 ? "" : currentPath.slice(0, slash), itemId);
-      if (currentWorkspace.ownerId === currentUser) return;
+      const member = await workspaceRole(currentWorkspace);
+      if (member === "editor") return;
+      if (member) throw new Error("Item editing is not allowed.");
       const currentGrants = await activeVaultGrants({ ...location, userId });
       const role = creating ? roleForVaultFolder(currentGrants, slash < 0 ? "" : currentPath.slice(0, slash)) : roleForVaultItem(currentGrants, itemId, currentPath);
       if (role !== "editor") throw new Error("Item editing is not allowed.");
@@ -307,7 +329,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         const document = readDocument(openPack(current.bytes, current.relativePath, current.revision, receipt.itemId).file);
         if (!await allowedNow({ itemId: receipt.itemId, relativePath: current.relativePath })) throw new Error("Item not found.");
         if (projectMemory) await recordMemoryActivity("saveAt");
-        const item = { ...summary(receipt.itemId, current.relativePath, current.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(current.bytes))),
+        const item = { ...summary(receipt.itemId, current.relativePath, current.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(current.bytes))), ...workspaceSelection,
           url: workspaceLink(identity.id, { item: receipt.itemId }) };
         return { ...receipt, item, ...((name === "create_item" || name === "add_feed") ? { receipt: { item_id: item.id, kind: item.kind, saved_to: item.folder_path, title: item.title, path: item.path, url: item.url } } : {}) };
       };
@@ -371,7 +393,6 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (decisionTemplate && (decisionHistory?.hash !== item.hash || decisionHistory.next?.id !== item.document.content.fields.supersededBy)) {
       delete item.document.content.fields.supersededBy;
     }
-    if (!await allowedNow({ itemId: item.id, relativePath: item.path })) return error("Item not found.");
     if (memoryConnection && item.status === "draft" && isReservedProjectMemoryFolder(item.folder_path.split("/")[0])
       && await isVaultMemoryPrivate(location.workspaceId, userId, item.folder_path, item.id).catch(() => false)) {
       await recordMemoryActivity("recallAt");
@@ -385,9 +406,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         },
       })).catch(() => {});
     }
-    const canEdit = canWrite && (!itemScope || itemScope.role === "edit")
-      && (owner || roleForVaultItem(grants, item.id, item.path) === "editor");
-    return json({ item: { ...readItem, can_edit: canEdit }, markdown: item.markdown, assets: item.document.content.assets,
+    const currentRole = await itemRoleNow({ itemId: item.id, relativePath: item.path });
+    if (!currentRole) return error("Item not found.");
+    const canEdit = canWrite && currentRole === "editor";
+    return json({ item: { ...readItem, ...workspaceSelection, can_edit: canEdit }, markdown: item.markdown, assets: item.document.content.assets,
       ...(decisionHistory?.hash === item.hash && { decision_history: { previous: decisionHistory.previous, next: decisionHistory.next, current: decisionHistory.current } }) });
   }
   const manifest = await listVaultTextpacks(location);

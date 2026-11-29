@@ -120,8 +120,12 @@ A mutation attempted with a `read` token returns `403 insufficient_scope` and
 advertises `sync` as the required scope. The separate sync HTTP API requires
 `sync` for every endpoint, including its reads.
 
-Each token resolves only its owner's workspace. Tools do not accept a tenant
-or workspace selector that could cross that boundary.
+By default, tools use the token owner's workspace. To open a document shared
+with the signed-in account, pass the workspace ID and item ID from its TextText
+link as `workspace_id` and `id` to `read_item`. Pass the same selection and
+current hash to `update_item` if the account has editing permission and the
+connection has `sync` scope. Search and listing use the connection's default
+workspace. One-item tokens keep the item scope issued by the owner.
 
 ## Content model
 
@@ -151,12 +155,12 @@ or workspace selector that could cross that boundary.
 | `get_workspace` | `read` or `sync` | Return workspace capabilities. Pass a verified project_id or project_inbox: true to look up the corresponding folder without creating it. |
 | `list_folders` | `read` or `sync` | List every folder you can see with its id, path, mode, and item count. |
 | `create_folder` | `sync` | Provision a private project memory folder on first capture by passing project_id or project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key. |
-| `list_items` | `read` or `sync` | List accessible files, optionally restricted to an exact folder path. Omit folder_path to list the workspace. Returns titles, links, paths and hashes. For one exact folder, include_folder_view returns its current view hash, live page link and typed board column values as workflow_status, separately from publication status. |
+| `list_items` | `read` or `sync` | List accessible files, optionally restricted to an exact folder path. Omit folder_path to list the workspace. Returns titles, links, paths and hashes. For one exact folder, include_folder_view returns its view hash, live page link, typed workflow_status, workflow_stage when the board defines a status workflow, and last_human_board_move_at when the latest recorded human move matches the current column. Publication status is separate. |
 | `read_item` | `read` or `sync` | Read an accessible file’s complete DocumentSnapshot, editable body, Markdown projection, path, link and current content hash. Typed task status appears as workflow_status, separately from publication status. After reading, pass agent_target with the current hash, exact text and UTF-16 range to point to that passage without changing the note. Supply subagent only for an actual delegated agent. |
 | `supersede_decision` | `sync` | Mark one accepted decision superseded by a different accepted record in the same private notebook. Requires explicit user direction, the earlier record's current hash and a stable retry key. |
 | `search` | `read` or `sync` | Search item titles, excerpts, and bodies you can access, and return matches with snippets. |
 | `create_item` | `sync` | Create a private file using title, body, excerpt, kind and optional fields. Uses Notes, Blog, Bookmarks, Gallery or Presentations unless folder_path is supplied. Pass idempotency_key for retry safety. Pass capture for text or a standalone URL, or markdown for a complete Markdown file with frontmatter. These are alternatives to structured fields. Pass template_id to create from the latest accessible template artifact, or template_version to pin a version. Explicit fields override starter defaults. |
-| `update_item` | `sync` | Edit title, body, excerpt, tags, declared template fields (null clears one), one exact text_edit range, one guarded Markdown section, or one image's summary and tags via asset_metadata with its stable asset id. A text_edit uses UTF-16 offsets and the exact expected and replacement text. Null image summary clears it; original bytes and neighboring photos remain unchanged. Requires the current if_match_hash from read_item. An actual subagent can use its same subagent name to carry editor attribution from its read or selection into the edit. |
+| `update_item` | `sync` | Pass markdown to replace the whole Markdown file, preserving its identity and protected metadata. Supplied title, excerpt and tags can change. Or edit title, body, excerpt, tags, declared template fields (null clears one), one exact text_edit range, one guarded Markdown section, or one image's summary and tags via asset_metadata with its stable asset id. A text_edit uses UTF-16 offsets and the exact expected and replacement text. Null image summary clears it; original bytes and neighboring photos remain unchanged. Requires the current if_match_hash from read_item. An actual subagent can use its same subagent name to carry editor attribution from its read or selection into the edit. |
 | `append_to_item` | `sync` | Append markdown or markdown_fragment to a file using the current if_match_hash from read_item. Pass a stable idempotency_key so a lost response can be retried exactly once. |
 | `add_item_asset` | `sync` | Import one public image URL into TextText and attach it as cover, body, or gallery. |
 | `remove_item_asset` | `sync` | Detach one asset by its ID from document references and gallery. Requires current hash and stable idempotency key. Original archive bytes are retained for recovery; this is not permanent media deletion. |
