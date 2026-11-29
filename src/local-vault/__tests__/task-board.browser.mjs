@@ -200,6 +200,11 @@ try {
     { itemId: "original", replacementId: "replacement", hash: "old-before-conflict" },
     { itemId: "original", replacementId: "replacement", hash: "older-refreshed" },
   ]);
+  await page.setViewportSize({ width: 390, height: 700 });
+  for (const theme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: theme });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
   await page.evaluate(() => window.openSharedFolder("folder"));
   const sharedBoard = page.getByRole("group", { name: "Project tasks" });
   const sharedCard = sharedBoard.getByRole("region", { name: "To do", exact: true }).getByRole("button", { name: "Release notes" });
@@ -213,12 +218,7 @@ try {
   await sharedBoard.waitFor({ state: "detached" });
   await page.getByRole("button", { name: /Release notes/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.sharedDesignReads), ["Project"]);
-  await page.setViewportSize({ width: 390, height: 700 });
-  for (const theme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme: theme });
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  }
-  console.log("PASS task drag, focusable status select, decision resolution, workflow restrictions, read-only cards and narrow light/dark layout.");
+  console.log("PASS board edits, decision resolution, shared folder viewing, item-only isolation, and narrow light/dark layout.");
 } finally {
   await browser.close();
 }
