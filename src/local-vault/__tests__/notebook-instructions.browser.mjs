@@ -103,6 +103,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
   assert.match(await dialog.getByRole("link", { name: "Agent skills guide" }).getAttribute("href"), /\/docs\/ai#local-agent$/);
   assert.match(await dialog.getByRole("link", { name: "Set up an agent" }).getAttribute("href"), /\/connect#connect-native-cli$/);
+  assert.match(await dialog.getByRole("link", { name: "Check TextText skills in Codex" }).getAttribute("href"), /\/connect#codex-skill-check$/);
   await dialog.getByRole("button", { name: "Return to notebook" }).click();
   assert.equal(await dialog.getByRole("textbox", { name: "New notebook instruction" }).inputValue(), "Cite the release receipt.");
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave").length), 0);

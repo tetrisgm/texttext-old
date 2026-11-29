@@ -211,6 +211,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
     </>}
     {correction === undefined && <nav className="vault-instruction-help" aria-label="Agent setup and guides">
       <a href="https://texttext.app/docs/ai#local-agent" target="_blank" rel="noreferrer">Agent skills guide</a>
+      <a href="https://texttext.app/connect#codex-skill-check" target="_blank" rel="noreferrer">Check TextText skills in Codex</a>
       <a href="https://texttext.app/connect#connect-native-cli" target="_blank" rel="noreferrer">Set up an agent</a>
     </nav>}
   </dialog>;

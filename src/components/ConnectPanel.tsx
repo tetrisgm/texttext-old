@@ -368,6 +368,18 @@ export function ConnectPanel({
             value={`codex mcp add texttext --url ${remoteMcpUrl}`}
             copiedKey={copiedKey} onCopy={copy} />
         </details>
+        <details className="connect-provider" id="codex-skill-check">
+          <summary>Check TextText skills in Codex</summary>
+          <p className="connect-body">
+            <a href="/check-codex-skills.py" download>Download the skill checker</a>.
+            Run it in Terminal from your project checkout using the same Codex profile.
+            It prints the enabled TextText skills locally.
+          </p>
+          <CodeRecipe copyKey="codex-skill-check"
+            copyLabel="Copy Codex skill check command"
+            value="python3 ~/Downloads/check-codex-skills.py"
+            copiedKey={copiedKey} onCopy={copy} />
+        </details>
       </section>
       <section
         className="connect-section connect-verification"
