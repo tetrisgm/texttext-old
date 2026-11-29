@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { REPLAY_FIELD_LIMIT, REPLAY_RANGE_LIMIT, replayBaseline, type AgentEditReplayReceipt, type ReplayField } from "@/lib/collab/agent-edit-replay";
 import { documentText } from "@/lib/collab/document";
-import type { AgentSelectionState } from "@/lib/collab";
+import { colorForSub, type AgentSelectionState } from "@/lib/collab";
 import { buildAgentPresence } from "@/lib/collab/agent-presence.server";
 import { decodePresenceAwareness, encodePresenceAwareness } from "@/lib/collab/presence-awareness";
 import { joinVaultPresence, leaveVaultPresence, readVaultCollaboration, updateVaultPresence } from "@/lib/store";
@@ -10,10 +10,13 @@ import type { VaultTextEdit } from "./vault-mutations";
 
 export class VaultAgentPresenceAuthorizationError extends Error {}
 
+export type VaultAgentReadTarget = Pick<VaultTextEdit, "field" | "start" | "end" | "expected_text"> & { if_match_hash: string };
+
 export type VaultAgentPresenceContext = {
   root: string; workspaceId: string; itemId: string; actorUserId: string;
   /** Authenticated connection metadata, never tool arguments. */
   connectionName: string; connectionId?: string; ownerDisplayName?: string;
+  subagent?: string;
   authorize: (path: string) => Promise<void>;
   role?: "viewer" | "editor";
   signal?: AbortSignal;
@@ -39,6 +42,25 @@ function editSelection(update: string, edit: VaultTextEdit, saved: boolean, onBa
   } finally { doc.destroy(); }
 }
 
+function presenceActor(context: VaultAgentPresenceContext, role: "viewer" | "editor") {
+  const subagent = context.connectionId ? context.subagent : undefined;
+  const scopedId = subagent ? JSON.stringify([context.connectionId, subagent]) : context.connectionId;
+  const actor = buildAgentPresence({ userId: context.actorUserId, connectionName: context.connectionName, connectionId: scopedId }, {
+    role, ownerDisplayName: context.ownerDisplayName,
+  });
+  if (!actor?.awareness) throw new Error("Agent attribution is unavailable.");
+  return {
+    ...actor,
+    awareness: actor.awareness,
+    color: subagent ? colorForSub(actor.clientId) : actor.color,
+    userName: subagent ? `${actor.userName.slice(0, 118)} · ${subagent}` : actor.userName,
+  };
+}
+
+function pointerEvent(actorId: string, action: "read" | "select" | "edit", selection?: AgentSelectionState) {
+  return { actorId, eventId: randomUUID(), issuedAt: Date.now(), action, ...selection };
+}
+
 /** Presence is transient, mutations remain responsible for commit-time authorization. */
 export async function startVaultAgentPresence(context: VaultAgentPresenceContext): Promise<{
   close(): Promise<void>;
@@ -49,8 +71,7 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
   const location = { root: context.root, workspaceId: context.workspaceId, itemId: context.itemId };
   const state = await readVaultCollaboration(location);
   if (!state) throw new Error("Item not found.");
-  const actor = buildAgentPresence({ userId: context.actorUserId, connectionName: context.connectionName, connectionId: context.connectionId }, { role: context.role ?? "editor", ownerDisplayName: context.ownerDisplayName });
-  if (!actor?.awareness) throw new Error("Agent attribution is unavailable.");
+  const actor = presenceActor(context, context.role ?? "editor");
   const decoded = decodePresenceAwareness(actor.awareness);
   // Separate session per operation: an earlier command's cleanup cannot remove a later peer.
   const session = randomUUID();
@@ -59,17 +80,18 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
     epoch: state.epoch, awarenessClientId: decoded.clientId, sessionExpiresAt: Date.now() + 5 * 60_000,
     userName: actor.userName, color: actor.color, role: context.role ?? "editor", beforeCommit: context.authorize };
   // The browser only applies awareness whose identity matches its trusted row.
-  const awareness = { ...decoded.state, user: { ...decoded.state?.user as Record<string, unknown>, clientId: identity.clientId } };
+  const awareness = { ...decoded.state, user: { ...decoded.state?.user as Record<string, unknown>, clientId: identity.clientId, name: actor.userName, color: actor.color } };
   let clock = decoded.clock;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> = Promise.resolve();
   let caret = context.target && state.revision === context.target.revision
     ? editSelection(state.update, context.target.edit, false, context.target.onBaseline)?.selection : undefined;
+  const livePointer = context.connectionId && caret ? pointerEvent(actor.clientId, "select", caret) : undefined;
   const pulse = async () => {
     await context.authorize(state.relativePath);
     await updateVaultPresence({ ...identity, awareness: encodePresenceAwareness(decoded.clientId, ++clock,
-      caret ? { ...awareness, selection: caret } : awareness) });
+      caret ? { ...awareness, selection: caret, ...(livePointer && { agentPointer: livePointer }) } : awareness) });
   };
   function queuePulse() {
     running = running.then(async () => { if (!stopped) await pulse(); }).catch(error => {
@@ -125,6 +147,7 @@ export async function recordRecentVaultAgentActivity(context: VaultAgentPresence
   revision: string;
   edit?: VaultTextEdit;
   baseline?: string;
+  readTarget?: VaultAgentReadTarget;
 }) {
   if (!context.connectionId || context.edit && context.edit.expected_text === context.edit.replacement_text) return;
   const location = { root: context.root, workspaceId: context.workspaceId, itemId: context.itemId };
@@ -138,17 +161,23 @@ export async function recordRecentVaultAgentActivity(context: VaultAgentPresence
     removed: context.edit.expected_text.length, inserted: context.edit.replacement_text.length,
   } : undefined;
   const role = context.edit ? "editor" : "viewer";
-  const actor = buildAgentPresence({ userId: context.actorUserId, connectionName: context.connectionName, connectionId: context.connectionId }, { role });
-  if (!actor?.awareness) return;
+  const actor = presenceActor({ ...context, ownerDisplayName: undefined }, role);
+  const target = context.readTarget;
+  const selected = target && target.if_match_hash === saved.revision
+    ? editSelection(saved.update, { ...target, replacement_text: target.expected_text }, false)?.selection
+    : undefined;
+  const action = context.edit ? "edit" : selected ? "select" : "read";
+  const pointer = pointerEvent(actor.clientId, action, range ? { ...range.selection, anchor: range.start } : selected);
   const decoded = decodePresenceAwareness(actor.awareness);
   const kind = context.edit ? "edit" : "read";
   const hash = createHash("sha256").update(kind === "edit" ? actor.clientId : `read:${actor.clientId}`).digest("hex");
   const clientId = `p-${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
-  const userName = `${actor.userName} · ${kind === "edit" ? "recent edit" : "read this note"}`;
-  const awareness = range ? encodePresenceAwareness(decoded.clientId, decoded.clock, { ...decoded.state, selection: range.selection,
+  const userName = `${actor.userName} · ${action === "edit" ? "recent edit" : action === "select" ? "selected a passage" : "read this note"}`;
+  const awareness = encodePresenceAwareness(decoded.clientId, decoded.clock, { ...decoded.state, agentPointer: pointer,
+    ...(range && { selection: range.selection }),
     ...(replay && { agentEditReplay: replay }),
-    user: { ...decoded.state?.user as Record<string, unknown>, clientId, name: userName },
-  }) : null;
+    user: { ...decoded.state?.user as Record<string, unknown>, clientId, name: userName, color: actor.color },
+  });
   await joinVaultPresence({ ...location, clientId, epoch: saved.epoch, awarenessClientId: decoded.clientId,
     sessionExpiresAt: Date.now() + 16_000, userName, color: actor.color, role,
     principal: `native-agent:${JSON.stringify([context.actorUserId, kind === "edit" ? "Recent edit" : "Recent read", actor.clientId])}`,

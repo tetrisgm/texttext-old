@@ -127,3 +127,17 @@ describe("MCP agent surface", () => {
     expect(text).toContain("mutation conflicts");
   });
 });
+
+it("advertises optional subagent attribution and guarded selection on the hosted MCP surface", async () => {
+  const { vaultToolDefinitions } = await import("@/lib/mcp/vault-contract");
+  const { parseWorkspaceToolInput } = await import("@/lib/ai/tools");
+  const definitions = vaultToolDefinitions();
+  const read = definitions.find(tool => tool.name === "read_item")!;
+  const update = definitions.find(tool => tool.name === "update_item")!;
+  expect(read.inputSchema.properties).toMatchObject({ subagent: expect.any(Object), agent_target: expect.any(Object) });
+  expect(update.inputSchema.properties).toMatchObject({ subagent: expect.any(Object) });
+  expect(read.inputSchema.required).toEqual(["id"]);
+  expect(update.inputSchema.required).not.toContain("subagent");
+  expect(parseWorkspaceToolInput("read_item", { id: "item" })).toEqual({ id: "item" });
+  expect(() => parseWorkspaceToolInput("read_item", { id: "item", subagent: "bad\nname" })).toThrow();
+});

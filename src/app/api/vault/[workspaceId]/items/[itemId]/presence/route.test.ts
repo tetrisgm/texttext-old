@@ -78,9 +78,10 @@ describe("file vault human presence route", () => {
 
   it("sanitizes awareness identity and closes the exact registered session", async () => {
     const session = await join();
-    const response = await POST(post({ ...session, awareness: encodePresenceAwareness(42, 1, { user: { name: "Impostor" } }) }), context);
+    const response = await POST(post({ ...session, awareness: encodePresenceAwareness(42, 1, { user: { name: "Impostor" }, agentPointer: { actorId: "forged", action: "read" } }) }), context);
     expect(response.status).toBe(200);
     const submitted = mocks.update.mock.calls[0][0];
+    expect(decodePresenceAwareness(submitted.awareness).state).not.toHaveProperty("agentPointer");
     expect(decodePresenceAwareness(submitted.awareness).state?.user).toMatchObject({ name: "Ava", role: "editor", color: "#3c7de0" });
     expect((await POST(post({ ...session, awareness: encodePresenceAwareness(99, 1, {}) }), context)).status).toBe(400);
     expect((await POST(post({ ...session, leave: true }), context)).status).toBe(200);

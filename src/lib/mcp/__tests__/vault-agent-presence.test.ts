@@ -103,9 +103,31 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
   const initial = (await engine.readVaultCollaboration(input))!;
   await recordRecentVaultAgentActivity({ ...input, revision: initial.revision });
   expect((await engine.readVaultPresence(input))?.presence).toEqual([
-   expect.objectContaining({ userName: "Codex · read this note", role: "viewer", recentRead: true, recentEdit: true, awareness: null }),
+   expect.objectContaining({ userName: "Codex · read this note", role: "viewer", recentRead: true, recentEdit: true, awareness: expect.any(String) }),
   ]);
+  const legacy = (await engine.readVaultPresence(input))!.presence[0];
+  expect(decodePresenceAwareness(legacy.awareness!).state).not.toHaveProperty("selection");
   const edit = { field: "body" as const, start: 10, end: 17, expected_text: "passage", replacement_text: "section" };
+  const readTarget = { ...edit, if_match_hash: initial.revision };
+  await recordRecentVaultAgentActivity({ ...input, subagent: "Research", revision: initial.revision, readTarget });
+  await recordRecentVaultAgentActivity({ ...input, subagent: "Review", revision: initial.revision,
+    readTarget: { ...readTarget, expected_text: "missing" } });
+  const namedRows = (await engine.readVaultPresence(input))!.presence;
+  const research = namedRows.find(peer => peer.userName.includes("Research"))!;
+  const review = namedRows.find(peer => peer.userName.includes("Review"))!;
+  const researchPointer = decodePresenceAwareness(research.awareness!).state?.agentPointer as { actorId?: string } | undefined;
+  const reviewPointer = decodePresenceAwareness(review.awareness!).state?.agentPointer;
+  expect(researchPointer).toMatchObject({ actorId: expect.any(String), eventId: expect.any(String), issuedAt: expect.any(Number),
+    action: "select", field: "body", anchor: expect.any(String), head: expect.any(String) });
+  expect(reviewPointer).toMatchObject({ action: "read", actorId: expect.any(String) });
+  expect(reviewPointer).not.toHaveProperty("anchor");
+  expect(reviewPointer).not.toHaveProperty("actorId", researchPointer?.actorId);
+  await recordRecentVaultAgentActivity({ ...input, subagent: "Research", revision: initial.revision, readTarget });
+  const latest = (await engine.readVaultPresence(input))!.presence.find(peer => peer.clientId === research.clientId)!;
+  expect(latest.color).toBe(research.color);
+  expect(decodePresenceAwareness(latest.awareness!).state?.user).toMatchObject({ color: research.color });
+  expect(decodePresenceAwareness(latest.awareness!).state?.agentPointer).toMatchObject({ actorId: researchPointer?.actorId });
+
   let baseline: string | undefined;
   await withVaultAgentPresence({ ...input, target: { edit, revision: initial.revision, onBaseline: value => { baseline = value; } } }, async () => {
    const active = (await engine.readVaultPresence(input))!.presence.find(peer => !peer.recentEdit)!;
@@ -117,24 +139,47 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
     expect([index(selection.anchor), index(selection.head)]).toEqual([10, 17]);
    } finally { doc.destroy(); }
   });
-  await write("Read this section.", "write", initial.revision);
+  const mutate = (operationId: string, revision: string, textRange: {
+   field: "body"; start: number; end: number; expectedText: string; replacementText: string;
+  }) => engine.mutateVaultDocument({ ...input, operationId, expectedRevision: revision, mutation: { textRange },
+   audit: { actorUserId: input.actorUserId, actorType: "external_agent" }, onReceipt: async () => {},
+  });
+  await mutate("write", initial.revision, { field: "body", start: 10, end: 17, expectedText: "passage", replacementText: "section" });
   const saved = (await engine.readVaultCollaboration(input))!;
   expect(baseline).toMatch(/^[a-f0-9]{64}$/);
   await recordRecentVaultAgentActivity({ ...input, edit, baseline, revision: saved.revision });
   await recordRecentVaultAgentActivity({ ...input, revision: saved.revision });
   const rows = (await engine.readVaultPresence(input))!.presence;
-  expect(rows).toHaveLength(2);
+  expect(rows).toHaveLength(4);
   const caret = rows.find(peer => peer.recentEdit && !peer.recentRead)!;
   expect(caret.userName).toBe("Codex · recent edit");
   const awareness = decodePresenceAwareness(caret.awareness!).state;
   expect(awareness?.selection).toMatchObject({ field: "body", anchor: expect.any(String), head: expect.any(String) });
+  const firstEditPointer = awareness?.agentPointer as { anchor: string; head: string };
+  expect(firstEditPointer.anchor).not.toBe(firstEditPointer.head);
+  expect(awareness?.selection).toMatchObject({ anchor: firstEditPointer.head, head: firstEditPointer.head });
   expect(awareness?.agentEditReplay).toEqual({
    id: saved.revision, baseline, field: "body", removed: 7, inserted: 7,
    start: expect.any(String), end: expect.any(String),
   });
   expect(JSON.stringify(awareness)).not.toMatch(/passage|section/);
+  const otherEdit = { field: "body" as const, start: 0, end: 4, expected_text: "Read", replacement_text: "Browse" };
+  await mutate("other-write", saved.revision, { field: "body", start: 0, end: 4, expectedText: "Read", replacementText: "Browse" });
+  const second = (await engine.readVaultCollaboration(input))!;
+  expect(second.epoch).toBe(saved.epoch);
+  await recordRecentVaultAgentActivity({ ...input, subagent: "Review", edit: otherEdit, revision: second.revision });
+  const editingRows = (await engine.readVaultPresence(input))!.presence.filter(peer => peer.recentEdit && !peer.recentRead);
+  expect(editingRows.map(peer => peer.userName).sort()).toEqual(["Codex · Review · recent edit", "Codex · recent edit"]);
+  const currentDoc = new Y.Doc();
+  try {
+   Y.applyUpdate(currentDoc, Buffer.from(second.update, "base64"));
+   const firstPointer = decodePresenceAwareness(editingRows.find(peer => peer.clientId === caret.clientId)!.awareness!).state?.agentPointer as { head: string };
+   const position = Y.decodeRelativePosition(Buffer.from(firstPointer.head, "base64"));
+   expect(Y.createAbsolutePositionFromRelativePosition(position, currentDoc)?.index).toBe(19);
+  } finally { currentDoc.destroy(); }
+
   const notAuthorized = vi.fn().mockRejectedValue(Error("revoked"));
-  await expect(recordRecentVaultAgentActivity({ ...input, revision: saved.revision, authorize: notAuthorized })).rejects.toThrow("revoked");
+  await expect(recordRecentVaultAgentActivity({ ...input, revision: second.revision, authorize: notAuthorized })).rejects.toThrow("revoked");
   expect(notAuthorized).toHaveBeenCalledWith(path);
   const stale = vi.fn();
   await recordRecentVaultAgentActivity({ ...input, revision: initial.revision, authorize: stale });
@@ -143,5 +188,10 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
   const clock = vi.spyOn(Date, "now").mockReturnValue(now + 17_000);
   try { expect((await engine.readVaultPresence(input))?.presence).toHaveLength(0); }
   finally { clock.mockRestore(); }
+  await recordRecentVaultAgentActivity({ ...input, revision: second.revision });
+  expect((await engine.readVaultPresence(input))!.presence.length).toBeGreaterThan(0);
+  await write("Replace with a new file epoch.", "replace-epoch", second.revision);
+  expect((await engine.readVaultCollaboration(input))!.epoch).toBeGreaterThan(second.epoch);
+  expect((await engine.readVaultPresence(input))!.presence).toEqual([]);
  } finally { await rm(root, { recursive: true, force: true }); }
 });

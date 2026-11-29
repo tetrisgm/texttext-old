@@ -44,6 +44,7 @@ export async function verifyTextTextApiToken(
     extra: {
       userId: identity.userId,
       connectionId: identity.id,
+      ...(identity.oauthFamilyId && { presenceConnectionId: identity.oauthFamilyId }),
       sub: identity.sub,
       ...(connectionName ? { connectionName } : {}),
     },

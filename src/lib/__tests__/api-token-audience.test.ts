@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ row: null as Record<string, unknown> | null }));
 vi.mock("@/lib/db/client", () => ({
   db: {
-    select: () => ({ from: () => ({ innerJoin: () => ({ where: () => ({
+    select: () => ({ from: () => ({ leftJoin: () => ({ innerJoin: () => ({ where: () => ({
       limit: async () => mock.row ? [mock.row] : [],
-    }) }) }) }),
+    }) }) }) }) }),
   },
   executeAtomicBatch: vi.fn(),
 }));
@@ -16,7 +16,7 @@ const bearer = `Bearer wsk_${"a".repeat(43)}`;
 const resource = "https://texttext.app/api/mcp";
 
 beforeEach(() => {
-  mock.row = { id: "token-id", userId: "user-id", name: "ChatGPT", kind: "mcp",
+  mock.row = { id: "token-id", oauthFamilyId: "connector-grant", userId: "user-id", name: "ChatGPT", kind: "mcp",
     scopes: "sync", audience: resource, expiresAt: new Date(Date.now() + 60_000),
     lastUsedAt: new Date(), sub: "apple-sub" };
 });
@@ -26,11 +26,11 @@ describe("OAuth access token audience", () => {
     expect(await resolveApiToken(bearer)).toBeNull();
     expect(await resolveApiToken(bearer, "https://other.example/api/mcp")).toBeNull();
     expect(await resolveApiToken(bearer, resource)).toMatchObject({ audience: resource,
-      userId: "user-id", scopes: "sync" });
+      userId: "user-id", oauthFamilyId: "connector-grant", scopes: "sync" });
   });
 
   it("preserves manually issued tokens without an audience", async () => {
-    mock.row = { ...mock.row, audience: null, kind: "manual" };
+    mock.row = { ...mock.row, audience: null, oauthFamilyId: null, kind: "manual" };
     expect(await resolveApiToken(bearer)).toMatchObject({ audience: null, kind: "manual" });
   });
 });

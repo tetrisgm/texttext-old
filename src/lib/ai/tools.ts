@@ -337,9 +337,22 @@ const fieldValues = z
     "Custom field values keyed by the template's declared field ids. Merged into the item's existing fields; null clears one.",
   );
 
+const subagent = z.string().trim().min(1).max(40)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/)
+  .optional().describe("Name of the actual subagent making this hosted call. Reuse the same name on later calls from that subagent and omit for the parent agent.");
+
+const agentTarget = z.object({
+  field: z.enum(["title", "excerpt", "body"]),
+  start: z.number().int().min(0).max(1_000_000),
+  end: z.number().int().min(0).max(1_000_000),
+  expected_text: z.string().min(1).max(512),
+  if_match_hash: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict().optional().describe("Highlight a passage from a previous read of this item. Use its hash, editable text and UTF-16 offsets. This does not modify the note.");
+
 const updateItemInput = z
   .object({
     id,
+    subagent,
     project_memory: projectMemoryWrite,
     asset_metadata: documentAssetMetadataPatchSchema.optional().describe("Update one image's summary or tags by stable asset id. Null summary clears it. Other photos and original bytes stay unchanged. Requires the current if_match_hash."),
     idempotency_key: z.string().trim().min(1).max(500).optional(),
@@ -562,7 +575,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     title: "Read item",
     description:
       "Read one item's markdown, metadata, tags, outbound links, backlinks, and assets by id.",
-    inputSchema: z.object({ id }).strict(),
+    inputSchema: z.object({ id, subagent, agent_target: agentTarget }).strict(),
   }),
   review_brief_sources: defineTool("review_brief_sources", {
     title: "Review brief sources",

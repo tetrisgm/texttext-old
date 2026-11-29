@@ -27,6 +27,7 @@ const LAST_USED_TOUCH_MS = 60 * 60 * 1000;
 
 export type ApiTokenIdentity = {
   id: string;
+  oauthFamilyId?: string;
   userId: string;
   /** user-visible connection name supplied when the capability is created */
   name: string;
@@ -212,6 +213,7 @@ export async function resolveApiToken(
   const rows = await db
     .select({
       id: apiTokens.id,
+      oauthFamilyId: oauthAccessTokens.refreshTokenFamilyId,
       userId: apiTokens.userId,
       name: apiTokens.name,
       kind: apiTokens.kind,
@@ -222,6 +224,7 @@ export async function resolveApiToken(
       sub: users.appleSub,
     })
     .from(apiTokens)
+    .leftJoin(oauthAccessTokens, eq(oauthAccessTokens.apiTokenId, apiTokens.id))
     .innerJoin(users, eq(apiTokens.userId, users.id))
     .where(
       and(
@@ -253,6 +256,7 @@ export async function resolveApiToken(
 
   return {
     id: row.id,
+    ...(row.oauthFamilyId && { oauthFamilyId: row.oauthFamilyId }),
     userId: row.userId,
     name: row.name,
     kind: normalizeTokenKind(row.kind),

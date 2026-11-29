@@ -62,6 +62,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   if (!owner && !grants.length) return error("Workspace not found.");
   const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
+  const connectionName = typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent";
+  const connectionId = typeof auth?.extra?.presenceConnectionId === "string" ? auth.extra.presenceConnectionId
+    : typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined;
+  const subagent = typeof args.subagent === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(args.subagent) ? args.subagent : undefined;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
   const authorizeProject = async () => {
     if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
@@ -160,6 +164,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const projectMemory = args.project_memory === true;
     const fileArgs = { ...args };
     delete fileArgs.project_memory;
+    delete fileArgs.subagent;
     const { mutateVaultTool } = await import("./vault-mutations");
     const authorize = async (itemId: string, path: string, creating: boolean) => {
       const currentUser = await getUserIdBySub(sub as string);
@@ -227,8 +232,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       const edit = args.text_edit as import("./vault-mutations").VaultTextEdit | undefined;
       let replayBaseline: string | undefined;
       const presence = { ...location, itemId: String(args.id), actorUserId: userId,
-        connectionName: typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent",
-        connectionId: typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined,
+        connectionName, connectionId, subagent,
         authorize: (path: string) => authorize(String(args.id), path, false),
         target: edit && typeof args.if_match_hash === "string" ? { edit, revision: args.if_match_hash, onBaseline: (value: string) => { replayBaseline = value; } } : undefined };
       const before = edit ? await readVaultTextpackIdentity(presence) : null;
@@ -269,11 +273,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (!identity || !allowed(identity)) return error("Item not found.");
     const item = await read(identity);
     if (!item) return error("Item not found.");
-    const connectionId = auth?.extra?.connectionId;
-    if (actorType === "external_agent" && typeof connectionId === "string" && connectionId && !location.receiptOnly) {
+    if (actorType === "external_agent" && connectionId && !location.receiptOnly) {
       await import("./vault-agent-presence").then(({ recordRecentVaultAgentActivity }) => recordRecentVaultAgentActivity({
         ...location, itemId: item.id, actorUserId: userId, connectionId, revision: item.hash,
-        connectionName: typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent",
+        connectionName, subagent, readTarget: args.agent_target as import("./vault-agent-presence").VaultAgentReadTarget | undefined,
         authorize: async relativePath => {
           if (!await allowedNow({ itemId: item.id, relativePath })) throw new Error("Item not found.");
         },

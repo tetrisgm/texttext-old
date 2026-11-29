@@ -22,6 +22,13 @@ describe("authenticated agent history identity", () => {
     expect((await verifyTextTextApiToken(request))?.extra?.connectionId).toBe("connection-a");
     expect((await verifyTextTextApiToken(request))?.extra?.connectionId).toBe("connection-b");
   });
+  it("keeps presence attributed to the same OAuth grant across token refresh without changing the audit credential", async () => {
+    const identity = { userId: "owner-id", sub: "owner-sub", name: "Claude", scopes: "sync", expiresAt: null, oauthFamilyId: "grant" };
+    resolveApiToken.mockResolvedValueOnce({ ...identity, id: "access-a" }).mockResolvedValueOnce({ ...identity, id: "access-b" });
+    const request = new Request("https://texttext.test/api/mcp");
+    expect((await verifyTextTextApiToken(request))?.extra).toMatchObject({ connectionId: "access-a", presenceConnectionId: "grant" });
+    expect((await verifyTextTextApiToken(request))?.extra).toMatchObject({ connectionId: "access-b", presenceConnectionId: "grant" });
+  });
   it("cannot attribute or execute through a revoked connection", async () => {
     resolveApiToken.mockResolvedValue(null);
     expect(await verifyTextTextApiToken(new Request("https://texttext.test/api/mcp"))).toBeUndefined();
