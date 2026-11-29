@@ -61,6 +61,12 @@ describe("sanitizeCallbackUrl: absolute URLs (the Auth.js round trip)", () => {
     ).toBe("/start?to=home#top");
   });
 
+  it("returns a signed-out agent setup to the chooser after the Auth.js round trip", () => {
+    const chooser = "/connect#connect-native-cli";
+    expect(sanitizeCallbackUrl(chooser, HOST)).toBe(chooser);
+    expect(sanitizeCallbackUrl(`https://${HOST}${chooser}`, HOST)).toBe(chooser);
+  });
+
   it("accepts scheme and host case-insensitively", () => {
     expect(sanitizeCallbackUrl("HTTP://LOCALHOST:3000/connect", HOST)).toBe(
       "/connect",

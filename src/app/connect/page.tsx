@@ -32,7 +32,7 @@ export default async function ConnectPage() {
             Give Claude Code or Codex CLI access to your project notes. A new session can pick up a decision where the last one left off.
           </p>
           <form action="/api/auth/signin" method="get">
-            <input type="hidden" name="callbackUrl" value="/connect" />
+            <input type="hidden" name="callbackUrl" value="/connect#connect-native-cli" />
             <button className="ac-btn ac-btn-filled" type="submit">
               Sign in to connect
             </button>
