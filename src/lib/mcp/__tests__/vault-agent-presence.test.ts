@@ -106,7 +106,8 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
    expect.objectContaining({ userName: "Codex · read this note", role: "viewer", recentRead: true, recentEdit: true, awareness: null }),
   ]);
   const edit = { field: "body" as const, start: 10, end: 17, expected_text: "passage", replacement_text: "section" };
-  await withVaultAgentPresence({ ...input, target: { edit, revision: initial.revision } }, async () => {
+  let baseline: string | undefined;
+  await withVaultAgentPresence({ ...input, target: { edit, revision: initial.revision, onBaseline: value => { baseline = value; } } }, async () => {
    const active = (await engine.readVaultPresence(input))!.presence.find(peer => !peer.recentEdit)!;
    const selection = decodePresenceAwareness(active.awareness!).state?.selection as { anchor: string; head: string };
    const doc = new Y.Doc();
@@ -118,13 +119,20 @@ it("shows a guarded passage before saving and keeps the saved caret after readba
   });
   await write("Read this section.", "write", initial.revision);
   const saved = (await engine.readVaultCollaboration(input))!;
-  await recordRecentVaultAgentActivity({ ...input, edit, revision: saved.revision });
+  expect(baseline).toMatch(/^[a-f0-9]{64}$/);
+  await recordRecentVaultAgentActivity({ ...input, edit, baseline, revision: saved.revision });
   await recordRecentVaultAgentActivity({ ...input, revision: saved.revision });
   const rows = (await engine.readVaultPresence(input))!.presence;
   expect(rows).toHaveLength(2);
   const caret = rows.find(peer => peer.recentEdit && !peer.recentRead)!;
   expect(caret.userName).toBe("Codex · recent edit");
-  expect(decodePresenceAwareness(caret.awareness!).state?.selection).toMatchObject({ field: "body", anchor: expect.any(String), head: expect.any(String) });
+  const awareness = decodePresenceAwareness(caret.awareness!).state;
+  expect(awareness?.selection).toMatchObject({ field: "body", anchor: expect.any(String), head: expect.any(String) });
+  expect(awareness?.agentEditReplay).toEqual({
+   id: saved.revision, baseline, field: "body", removed: 7, inserted: 7,
+   start: expect.any(String), end: expect.any(String),
+  });
+  expect(JSON.stringify(awareness)).not.toMatch(/passage|section/);
   const notAuthorized = vi.fn().mockRejectedValue(Error("revoked"));
   await expect(recordRecentVaultAgentActivity({ ...input, revision: saved.revision, authorize: notAuthorized })).rejects.toThrow("revoked");
   expect(notAuthorized).toHaveBeenCalledWith(path);

@@ -84,6 +84,7 @@ import { noteCardHref } from "@/lib/note-card-links";
 import { peerLabelInk } from "@/lib/collab/peer-color";
 import { downloadJsonCopy } from "@/lib/native-download";
 import { MarkdownSurface } from "./MarkdownSurface";
+import { AgentEditReplay, type AgentEditReplaySource } from "./AgentEditReplay";
 import { WorkspaceTypeLibrary } from "./WorkspaceTypeLibrary";
 import {
   FieldInput,
@@ -145,6 +146,8 @@ export type UnifiedDocumentEditorProps = {
   localDocument?: Y.Doc;
   /** A file-vault session owns awareness beyond edit mode, including reading. */
   localPresence?: { awareness: Awareness; peers: PresencePeer[] };
+  /** Start recording replay baselines once the authoritative initial state is visible. */
+  agentReplayReady?: boolean;
   /** Live epoch adoption. The owner registers a handle that swaps the bound
    * `localDocument` and awareness without remounting this editor; the
    * returned promise settles once the editor, caret and history are rebound.
@@ -449,6 +452,7 @@ function CollaborativeTextarea({
   value,
   placeholder,
   selections,
+  replay,
   onChange,
   onSelection,
   inputRef,
@@ -461,6 +465,7 @@ function CollaborativeTextarea({
   value: string;
   placeholder: string;
   selections: RemoteSelection[];
+  replay?: AgentEditReplaySource;
   onChange: (value: string) => void;
   onSelection: (field: EditableField, anchor: number, head: number) => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
@@ -534,6 +539,7 @@ function CollaborativeTextarea({
         onScroll={syncScroll}
         onBlur={() => onSelection(field, -1, -1)}
       />
+      {replay && <AgentEditReplay source={replay} field={field} value={value} />}
     </div>
   );
 }
@@ -544,6 +550,7 @@ export function UnifiedDocumentEditor({
   externalDocument,
   localDocument,
   localPresence,
+  agentReplayReady,
   registerLocalRebind,
   resolveDocumentAssets,
   renderTemplateLibrary,
@@ -1956,6 +1963,8 @@ export function UnifiedDocumentEditor({
       assets: current.content.assets.map((asset) => asset.src === path ? { ...asset, placement } : asset),
     } });
   }, [currentLocalDocument, updateDocumentSnapshot]);
+  const agentReplay = useMemo(() => active && agentReplayReady && localPresence
+    ? { doc, peers: localPresence.peers } : undefined, [active, agentReplayReady, doc, localPresence]);
   const slots = useMemo(
     () => ({
       bindings: {
@@ -1965,6 +1974,7 @@ export function UnifiedDocumentEditor({
             placeholder="Untitled"
             value={document.content.title}
             selections={remoteSelections.title}
+            replay={agentReplay}
             onChange={(value) => updateText("title", value)}
             onSelection={updateSelection}
             inputRef={titleRef}
@@ -2015,6 +2025,7 @@ export function UnifiedDocumentEditor({
             placeholder={experience === "article" ? "Title" : "Untitled"}
             value={document.content.title}
             selections={remoteSelections.title}
+            replay={agentReplay}
             onChange={(value) => updateText("title", value)}
             onSelection={updateSelection}
             inputRef={titleRef}
@@ -2030,6 +2041,7 @@ export function UnifiedDocumentEditor({
                   placeholder={experience === "article" ? "Add a subtitle" : "Add a description"}
                   value={document.content.subtitle ?? ""}
                   selections={remoteSelections.subtitle}
+                  replay={agentReplay}
                   onChange={(value) => updateText("subtitle", value)}
                   onSelection={updateSelection}
                   inputRef={subtitleRef}
@@ -2126,11 +2138,12 @@ export function UnifiedDocumentEditor({
               renderDividers={experience === "article"}
               disabled={imagePastePending}
             />
+            {agentReplay && <AgentEditReplay source={agentReplay} field="body" value={document.content.body} />}
           </div>
         ),
       },
     }),
-    [activeTemplate.fields, experience, displayDocument.content.fields, document.content.body, document.content.fields, document.content.subtitle, document.content.title, bodyImageSources, bodyImageCaptions, updateImageCaption, imagePastePending, noteInsertOpen, noteEmojiOpen, renderNoteTemplatePicker, currentLocalDocument, insertNoteEmoji, onPasteImages, openNoteLink, openNoteCardLink, renderNoteCardLinkPicker, insertNoteChecklist, pasteImages, referenceChoices, documentReferences, onOpenReference, remoteSelections, resolveBodySelection, showSubtitle, updateField, updateSelection, updateText],
+    [agentReplay, activeTemplate.fields, experience, displayDocument.content.fields, document.content.body, document.content.fields, document.content.subtitle, document.content.title, bodyImageSources, bodyImageCaptions, updateImageCaption, imagePastePending, noteInsertOpen, noteEmojiOpen, renderNoteTemplatePicker, currentLocalDocument, insertNoteEmoji, onPasteImages, openNoteLink, openNoteCardLink, renderNoteCardLinkPicker, insertNoteChecklist, pasteImages, referenceChoices, documentReferences, onOpenReference, remoteSelections, resolveBodySelection, showSubtitle, updateField, updateSelection, updateText],
   );
 
   /** Declared fields the template does not bind anywhere in its item spec.
@@ -2718,6 +2731,14 @@ export function UnifiedDocumentEditor({
         .tt-md-h3{font-size:1.2em;font-weight:700;line-height:1.3}
         .tt-md-h4{font-size:1.05em;font-weight:700}
         .tt-md-quote{color:color-mix(in srgb,currentColor 76%,transparent);font-style:italic}
+        .tt-collaborative-field:has(>.tt-agent-edit-replay:not([hidden])){display:grid}
+        .tt-collaborative-field:has(>.tt-agent-edit-replay:not([hidden]))>:is(textarea,.tt-md-surface,.tt-agent-edit-replay){grid-area:1/1}
+        .tt-collaborative-field:has(>.tt-agent-edit-replay:not([hidden]))>:is(textarea,.tt-collaborative-mirror,.tt-md-surface[role=textbox]){opacity:0}
+        .tt-agent-edit-replay{align-self:start;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;user-select:none}
+        @media(prefers-reduced-motion:reduce){
+          .tt-collaborative-field:has(>.tt-agent-edit-replay:not([hidden]))>:is(textarea,.tt-collaborative-mirror,.tt-md-surface[role=textbox]){opacity:1}
+          .tt-agent-edit-replay{display:none}
+        }
         .tt-md-peer{background:color-mix(in srgb,var(--tt-peer) 26%,transparent);border-radius:2px}
         .tt-md-remote-caret{display:inline;position:relative;pointer-events:none;user-select:none}
         .tt-md-remote-caret::after{content:attr(data-name);position:absolute;left:-2px;bottom:100%;padding:0.125rem 0.3125rem;background:var(--tt-peer);color:var(--tt-peer-ink);font:600 0.625rem/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;white-space:nowrap;border-radius:3px}

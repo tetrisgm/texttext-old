@@ -225,15 +225,16 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       if (name === "create_item" || name === "add_feed" || actorType === "human" || location.receiptOnly) return json(await action());
       const agentPresence = await import("./vault-agent-presence");
       const edit = args.text_edit as import("./vault-mutations").VaultTextEdit | undefined;
+      let replayBaseline: string | undefined;
       const presence = { ...location, itemId: String(args.id), actorUserId: userId,
         connectionName: typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent",
         connectionId: typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined,
         authorize: (path: string) => authorize(String(args.id), path, false),
-        target: edit && typeof args.if_match_hash === "string" ? { edit, revision: args.if_match_hash } : undefined };
+        target: edit && typeof args.if_match_hash === "string" ? { edit, revision: args.if_match_hash, onBaseline: (value: string) => { replayBaseline = value; } } : undefined };
       const before = edit ? await readVaultTextpackIdentity(presence) : null;
       const result = await agentPresence.withVaultAgentPresence(presence, action);
       if (edit && before && before.revision === args.if_match_hash && typeof result.revision === "string" && result.revision !== before.revision) {
-        await agentPresence.recordRecentVaultAgentActivity({ ...presence, edit, revision: result.revision }).catch(() => {});
+        await agentPresence.recordRecentVaultAgentActivity({ ...presence, edit, revision: result.revision, baseline: replayBaseline }).catch(() => {});
       }
       return json(result);
     }

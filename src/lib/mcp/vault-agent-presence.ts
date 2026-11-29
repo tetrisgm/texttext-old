@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { REPLAY_FIELD_LIMIT, REPLAY_RANGE_LIMIT, replayBaseline, type AgentEditReplayReceipt, type ReplayField } from "@/lib/collab/agent-edit-replay";
 import { documentText } from "@/lib/collab/document";
 import type { AgentSelectionState } from "@/lib/collab";
 import { buildAgentPresence } from "@/lib/collab/agent-presence.server";
@@ -17,21 +18,24 @@ export type VaultAgentPresenceContext = {
   role?: "viewer" | "editor";
   signal?: AbortSignal;
   onAuthorizationLost?: () => void;
-  target?: { edit: VaultTextEdit; revision: string };
+  target?: { edit: VaultTextEdit; revision: string; onBaseline: (baseline: string) => void };
 };
 
-function editSelection(update: string, edit: VaultTextEdit, saved: boolean): AgentSelectionState | undefined {
+function editSelection(update: string, edit: VaultTextEdit, saved: boolean, onBaseline?: (value: string) => void) {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, Buffer.from(update, "base64"));
-    const field = edit.field === "excerpt" ? "subtitle" : edit.field;
+    const field: ReplayField = edit.field === "excerpt" ? "subtitle" : edit.field;
     const target = documentText(doc, field);
     const text = saved ? edit.replacement_text : edit.expected_text;
     const end = edit.start + text.length;
     if ((!saved && end !== edit.end) || edit.start < 0 || end > target.length || target.toString().slice(edit.start, end) !== text) return;
     const position = (index: number, association: number) =>
       Buffer.from(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(target, index, association))).toString("base64");
-    return { field, anchor: position(saved ? end : edit.start, saved ? -1 : 0), head: position(end, -1) };
+    if (onBaseline && target.length <= REPLAY_FIELD_LIMIT && edit.expected_text.length <= REPLAY_RANGE_LIMIT &&
+        edit.replacement_text.length <= REPLAY_RANGE_LIMIT) onBaseline(replayBaseline(doc));
+    return { selection: { field, anchor: position(saved ? end : edit.start, saved ? -1 : 0), head: position(end, -1) },
+      start: position(edit.start, 0) };
   } finally { doc.destroy(); }
 }
 
@@ -61,7 +65,7 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> = Promise.resolve();
   let caret = context.target && state.revision === context.target.revision
-    ? editSelection(state.update, context.target.edit, false) : undefined;
+    ? editSelection(state.update, context.target.edit, false, context.target.onBaseline)?.selection : undefined;
   const pulse = async () => {
     await context.authorize(state.relativePath);
     await updateVaultPresence({ ...identity, awareness: encodePresenceAwareness(decoded.clientId, ++clock,
@@ -120,13 +124,19 @@ export async function withVaultAgentPresence<T>(context: VaultAgentPresenceConte
 export async function recordRecentVaultAgentActivity(context: VaultAgentPresenceContext & {
   revision: string;
   edit?: VaultTextEdit;
+  baseline?: string;
 }) {
   if (!context.connectionId || context.edit && context.edit.expected_text === context.edit.replacement_text) return;
   const location = { root: context.root, workspaceId: context.workspaceId, itemId: context.itemId };
   const saved = await readVaultCollaboration(location);
   if (!saved || saved.revision !== context.revision) return;
-  const selection = context.edit ? editSelection(saved.update, context.edit, true) : undefined;
-  if (context.edit && !selection) return;
+  const range = context.edit ? editSelection(saved.update, context.edit, true) : undefined;
+  if (context.edit && !range) return;
+  const replay: AgentEditReplayReceipt | undefined = context.edit && context.baseline && range ? {
+    id: saved.revision, baseline: context.baseline, field: range.selection.field,
+    start: range.start, end: range.selection.head,
+    removed: context.edit.expected_text.length, inserted: context.edit.replacement_text.length,
+  } : undefined;
   const role = context.edit ? "editor" : "viewer";
   const actor = buildAgentPresence({ userId: context.actorUserId, connectionName: context.connectionName, connectionId: context.connectionId }, { role });
   if (!actor?.awareness) return;
@@ -135,7 +145,8 @@ export async function recordRecentVaultAgentActivity(context: VaultAgentPresence
   const hash = createHash("sha256").update(kind === "edit" ? actor.clientId : `read:${actor.clientId}`).digest("hex");
   const clientId = `p-${hash.slice(0,8)}-${hash.slice(8,12)}-${hash.slice(12,16)}-${hash.slice(16,20)}-${hash.slice(20,32)}`;
   const userName = `${actor.userName} · ${kind === "edit" ? "recent edit" : "read this note"}`;
-  const awareness = selection ? encodePresenceAwareness(decoded.clientId, decoded.clock, { ...decoded.state, selection,
+  const awareness = range ? encodePresenceAwareness(decoded.clientId, decoded.clock, { ...decoded.state, selection: range.selection,
+    ...(replay && { agentEditReplay: replay }),
     user: { ...decoded.state?.user as Record<string, unknown>, clientId, name: userName },
   }) : null;
   await joinVaultPresence({ ...location, clientId, epoch: saved.epoch, awarenessClientId: decoded.clientId,
