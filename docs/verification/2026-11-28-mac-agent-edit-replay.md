@@ -1,0 +1,7 @@
+# Mac external-agent edit replay, build 1312
+
+Installed signed arm64 TextText 0.211 (1312) locally from [49f97728](https://github.com/tetrisgm/TextText/commit/49f97728). Independent workspace JavaScript, CSS, HTML and mirror policy matched the installed bytes. The app, embedded Codex runtime and three extensions passed signature verification. The installed origin is `https://texttext.app`, the 1311 app was retained, and the owner SwiftPM pin kept its exact SHA-256. The local installer warned on release attestations and workflow proofs. No public Mac release ran.
+
+Two guarded passage replacements used an authenticated disposable MCP client while the installed WebKit editor was open. Captured frames showed the old passage selected across wrapped lines and increasingly long replacement text under a moving **edit replay** caret. In the second run the full committed text appeared before the delayed presence receipt triggered the labeled replay. The human body kept focus, and a later typed sentence saved alongside the exact replacement. Both an independent MCP read and the local TextPack confirmed the combined text.
+
+Fourteen focused replay and presence tests passed. Ingress verified keyboard cancellation and reduced motion in Chromium. This Mac test used the OS's existing motion preference and direct loopback MCP calls. The native app, loopback service and Postgres stopped, and the disposable account, WebKit profile, credentials and workspace were removed.
