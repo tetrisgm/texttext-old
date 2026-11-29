@@ -19,6 +19,7 @@ final class CanonicalFinderDomainController {
     private var binding: Binding?
     private var registration: Task<Void, Never>?
     private var generation = UUID()
+    private var provisionalDomain: (id: String, generation: UUID)?
     private var manager: NSFileProviderManager?
 
     func refresh(credentials: Credentials, origin: URL) {
@@ -53,7 +54,7 @@ final class CanonicalFinderDomainController {
                 guard let self, workspace.accountId == accountId else { return }
                 let descriptor = FileProviderWorkspace(name: "TextText Workspace", handle: workspace.workspaceId,
                     origin: origin.absoluteString, token: credentials.token, accountId: accountId)
-                try await self.register(descriptor)
+                try await self.register(descriptor, generation: generation)
             } catch {
                 // Keep previously registered files available offline.
                 // Another successful sync or sign-in may retry discovery.
@@ -67,23 +68,47 @@ final class CanonicalFinderDomainController {
         return value
     }
 
-    private func register(_ descriptor: FileProviderWorkspace) async throws {
+    nonisolated static func newDomainDisplayName(for identifier: String) -> String {
+        // macOS derives the mount directory from the display name. Previously
+        // registered domains keep their names and may still have pending edits.
+        "TextText Workspace " + identifier.suffix(12)
+    }
+
+    private func register(_ descriptor: FileProviderWorkspace, generation: UUID) async throws {
         guard let value = CanonicalFinderWorkspace.domainIdentifier(for: descriptor) else { return }
         let id = NSFileProviderDomainIdentifier(rawValue: value)
         let domains = try await NSFileProviderManager.domains()
         try Task.checkCancellation()
+        guard self.generation == generation else { throw CancellationError() }
         if let active = activeIdentifier, active != value { FileProviderHandoffStore.clear(domain: active) }
         let handoff = FileProviderHandoff(workspaces: [descriptor])
         let changed = FileProviderHandoffStore.load(domain: value) != handoff
         if changed, !FileProviderHandoffStore.save(handoff, domain: value) { return }
-        UserDefaults.standard.set(value, forKey: Self.registrationKey)
-        let domain = domains.first(where: { $0.identifier == id }) ?? NSFileProviderDomain(identifier: id, displayName: descriptor.name)
-        if !domains.contains(where: { $0.identifier == id }) {
-            try await NSFileProviderManager.add(domain)
+        if activeIdentifier != value { provisionalDomain = (value, generation) }
+
+        let domain: NSFileProviderDomain
+        if let registered = domains.first(where: { $0.identifier == id }) {
+            domain = registered
+        } else {
+            domain = NSFileProviderDomain(identifier: id, displayName: Self.newDomainDisplayName(for: value))
+            do { try await NSFileProviderManager.add(domain) }
+            catch {
+                clearProvisionalDomain(generation: generation)
+                throw error
+            }
         }
         try Task.checkCancellation()
+        guard self.generation == generation else { throw CancellationError() }
+        provisionalDomain = nil
+        UserDefaults.standard.set(value, forKey: Self.registrationKey)
         manager = NSFileProviderManager(for: domain)
         signal()
+    }
+
+    private func clearProvisionalDomain(generation: UUID) {
+        guard let provisionalDomain, provisionalDomain.generation == generation else { return }
+        self.provisionalDomain = nil
+        FileProviderHandoffStore.clear(domain: provisionalDomain.id)
     }
 
     func workspaceId(for scope: String) -> String? {
@@ -101,6 +126,7 @@ final class CanonicalFinderDomainController {
     }
 
     private func stopRegistration() {
+        clearProvisionalDomain(generation: generation)
         generation = UUID()
         registration?.cancel()
         registration = nil
