@@ -705,6 +705,17 @@
 .vault-app .vault-context-location h2 { margin: 0; font-size: 16px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vault-app .vault-context-header .vault-sidebar-open { flex: none; margin: 0; padding-left: 0; }
 .vault-app .vault-context-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; max-width: 100%; }
+.vault-app .vault-connect-agent {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 7px 8px;
+  color: var(--tt-accent);
+  text-underline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .vault-app .vault-connect-agent { min-height: 44px; }
+}
 .vault-app .vault-editor-actions { display: contents; }
 .vault-app .vault-editor-actions > .workspace-action-bar-slot.is-right { display: contents; }
 .vault-app .vault-context-actions .post-top-action-bar { position: static !important; inset: auto !important; z-index: auto; max-width: none; }

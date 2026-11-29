@@ -90,11 +90,14 @@ export default async function ConnectPage() {
             <form action={saveMemoryPreference}>
               <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
             </form>
-            <p className="connect-body">
-              Give your agent the <Link href="/docs/ai#local-agent">TextText project-memory skill</Link>{" "}
-              or save the instruction below in its standing instructions. Your agent can then use its judgment about what to remember.
-            </p>
-            <ProjectMemoryInstruction />
+            <details className="connect-provider">
+              <summary>Optional instructions for your agent</summary>
+              <p className="connect-body">
+                If your client needs standing instructions, copy this instruction or install the{" "}
+                <Link href="/docs/ai#local-agent">TextText project-memory skill</Link>.
+              </p>
+              <ProjectMemoryInstruction />
+            </details>
           </section>
         </ConnectPanel>
       </main>

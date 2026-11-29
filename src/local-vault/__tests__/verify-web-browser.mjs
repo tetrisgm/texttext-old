@@ -12,6 +12,32 @@ const output = await mkdtemp(path.join(tmpdir(), "texttext-web-vault-"));
 let browser;
 try {
   await buildLocalVault({ entry: "src/local-vault/__tests__/web-entry.tsx", output });
+  await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: "tsx",
+      contents: `import {createRoot} from 'react-dom/client';
+import {ConnectPanel} from './src/components/ConnectPanel';
+import './src/styles/apple.css';
+import './src/styles/connect.css';
+createRoot(document.getElementById('root')).render(<div className="applecms connect-shell">
+ <main className="connect-main connect-onboarding">
+  <ConnectPanel initialTokens={[]} origin="https://texttext.app">{null}</ConnectPanel>
+ </main></div>);`,
+    },
+    outfile: path.join(output, "notebook-connect.js"),
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    jsx: "automatic",
+    plugins: [{
+      name: "connect-server-actions-fixture",
+      setup(builder) {
+        builder.onResolve({ filter: /^@\/app\/editor\/token-actions$/ }, () => ({ path: "token-actions", namespace: "fixture" }));
+        builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: "export const createApiTokenAction = () => null, listApiTokensAction = () => [], revokeApiTokenAction = () => null;" }));
+      },
+    }],
+  });
   await build({ entryPoints: ["src/lib/vault/collaboration.ts"], outfile: path.join(output, "collaboration.mjs"), bundle: true, platform: "node", format: "esm" });
   const { seedVaultCollaboration, applyVaultCollaboration, reconcileVaultCollaborationEpoch } = await import(path.join(output, "collaboration.mjs"));
   const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -93,7 +119,7 @@ try {
       const items = [...files].map(([itemId, file]) => ({ itemId, relativePath: file.path, revision: digest(file.bytes) }));
       const revision = digest(JSON.stringify(items));
       if (request.headers()["if-none-match"] === `"${revision}"`) await route.fulfill({ status: 304 });
-      else await route.fulfill({ json: { items, revision } });
+      else await route.fulfill({ json: { items, revision, folders: ["Projects", "Projects/Editorial"] } });
       return;
     }
     if (url.pathname.startsWith("/api/vault/workspace/items/")) {
@@ -160,12 +186,48 @@ try {
       const leaf = url.pathname.split("/").at(-1);
       await route.fulfill({ body: await readFile(path.join(output, leaf)), contentType: leaf.endsWith(".js") ? "application/javascript" : "text/css" }); return;
     }
+    if (url.pathname === "/connect") {
+      await route.fulfill({ contentType: "text/html", body: '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/notebook-connect.css"><div id="root"></div><script src="/notebook-connect.js"></script>' });
+      return;
+    }
+    if (["/notebook-connect.js", "/notebook-connect.css"].includes(url.pathname)) {
+      await route.fulfill({ body: await readFile(path.join(output, path.basename(url.pathname))), contentType: url.pathname.endsWith(".js") ? "application/javascript" : "text/css" });
+      return;
+    }
     if (url.pathname === "/vault/workspace") {
       const html = (await readFile(path.join(output, "index.html"), "utf8")).replace("connect-src 'none'", "connect-src 'self'");
       await route.fulfill({ body: html, contentType: "text/html" }); return;
     }
     unexpected.push(url.pathname); await route.abort();
   });
+  await page.goto("https://vault.test/vault/workspace");
+  await page.getByRole("navigation", { name: "Folders" }).waitFor();
+  const sidebar = page.getByRole("navigation", { name: "Folders" });
+  await sidebar.locator("summary").filter({ hasText: /^Editorial$/ }).click();
+  const connectAgent = page.getByRole("link", { name: "Connect your agent", exact: true });
+  assert.equal(await connectAgent.getAttribute("href"), "/connect#connect-native-cli");
+  await connectAgent.click();
+  await page.waitForURL("https://vault.test/connect#connect-native-cli");
+  const chooser = page.getByRole("region", { name: "Choose your agent" });
+  await chooser.getByText("Claude Code", { exact: true }).click();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://vault.test" });
+  await chooser.getByRole("button", { name: "Copy Claude setup command" }).click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext https://texttext.app/api/mcp");
+  await chooser.getByRole("button", { name: "Copy Claude sign-in command" }).click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "claude mcp login texttext");
+  const connectViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await chooser.getByText("Codex CLI", { exact: true }).click();
+  assert.equal(await chooser.getByRole("button", { name: "Copy Claude setup command" }).count(), 0);
+  const codexCopy = chooser.getByRole("button", { name: "Copy Codex setup command" });
+  const codexBounds = await codexCopy.boundingBox();
+  assert.ok(codexBounds && codexBounds.x >= 0 && codexBounds.x + codexBounds.width <= 390);
+  await codexCopy.click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "codex mcp add texttext --url https://texttext.app/api/mcp");
+  assert.ok(await page.getByText(/In a fresh session, ask it to find the decision/).isVisible());
+  await page.setViewportSize(connectViewport);
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("https://vault.test/vault/workspace");
   await page.getByRole("navigation", { name: "Folders" }).waitFor();
   await page.getByRole("button", { name: /test@example.com Signed in/ }).click();

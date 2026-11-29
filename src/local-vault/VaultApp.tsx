@@ -1301,6 +1301,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     refresh();
   });
   const currentFolder = destinationFolder.trim();
+  const connectHref = webAssistant ? "/connect" : allowFolderPicker ? "https://texttext.app/connect" : undefined;
+  const notebookOpen = !selected && (isProjectMemoryNotebook(currentFolder) || isUserNotebook(currentFolder));
   const showingWorkspaceStart = !selected && !currentFolder && canCreate && capabilities.fullAccess && !folderDesignOpen;
   const primaryLabel = currentFolder === "Bookmarks" ? "Save bookmark" : currentFolder === "Gallery" ? "Add images" : currentFolder === "Feeds" ? "Add source" : currentFolder === "Blog" ? "Write a story" : "New note";
   const focusBookmarkSave = () => {
@@ -1676,7 +1678,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <div className="vault-context-actions">
           {selectedStory ? <button className="vault-primary-action" disabled={busy || !canPublish} title={canPublish ? "Review public access for this story" : "Connect your workspace to publish this story"} onClick={openPublish}>Publish</button>
             : canCreate && !showingWorkspaceStart && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>{primaryLabel}</button>}
-          {!selected && canCreate && (isProjectMemoryNotebook(currentFolder) || isUserNotebook(currentFolder)) && <button disabled={busy} onClick={openFolderDesign}>Choose project layout</button>}
+          {notebookOpen && canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose project layout</button>}
+          {notebookOpen && connectHref && (access?.isOwner || allowFolderPicker && !sharingWorkspaceId) &&
+            <a className="vault-connect-agent" href={connectHref + "#connect-native-cli"}>Connect your agent</a>}
           {selected && <div className="vault-editor-actions workspace-action-bar-host">
             <div className="workspace-action-bar-slot is-right" />
           </div>}
@@ -1913,7 +1917,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onOpenFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}
         onCreateNotebook={canCreate ? (folder, title) => createForFolder(folder, "Note", title) : undefined}
         onNotebookLabels={saveNotebookLabels}
-        connectHref={webAssistant ? "/connect" : allowFolderPicker ? "https://texttext.app/connect" : undefined}
+        connectHref={connectHref}
         onQuickSaveBookmark={canCreate ? quickSaveBookmark : undefined}
         onAskBookmarkAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
         onAskGalleryAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}

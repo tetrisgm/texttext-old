@@ -70,11 +70,13 @@ function errorMessage(error: unknown, fallback: string): string {
 
 function CodeRecipe({
   copyKey,
+  copyLabel,
   value,
   copiedKey,
   onCopy,
 }: {
   copyKey: string;
+  copyLabel?: string;
   value: string;
   copiedKey: string | null;
   onCopy: (value: string, copyKey: string) => void;
@@ -85,6 +87,7 @@ function CodeRecipe({
       <button
         className="ac-btn ac-btn-gray connect-code-copy"
         type="button"
+        aria-label={copiedKey === copyKey ? undefined : copyLabel}
         onClick={() => onCopy(value, copyKey)}
       >
         {copiedKey === copyKey ? "Copied" : "Copy"}
@@ -338,20 +341,24 @@ export function ConnectPanel({
         <p className="connect-sub">Open the instructions for the app where you work.</p>
         <details className="connect-provider" name="cli-provider">
           <summary>Claude Code</summary>
-          <p className="connect-body">Run this in Terminal. Then run <code>claude mcp login texttext</code> and approve the workspace in your browser.</p>
+          <p className="connect-body">Add TextText in Terminal.</p>
           <CodeRecipe copyKey="claude-oauth"
+            copyLabel="Copy Claude setup command"
             value={`claude mcp add --transport http --scope user --client-id texttext-native-cli --callback-port 42675 texttext ${remoteMcpUrl}`}
+            copiedKey={copiedKey} onCopy={copy} />
+          <p className="connect-body">Sign in and approve workspace access in your browser.</p>
+          <CodeRecipe copyKey="claude-oauth-login" copyLabel="Copy Claude sign-in command" value="claude mcp login texttext"
             copiedKey={copiedKey} onCopy={copy} />
         </details>
         <details className="connect-provider" name="cli-provider">
           <summary>Codex CLI</summary>
           <p className="connect-body">Run this in Terminal and approve workspace access in your browser. If sign-in does not open, run <code>codex mcp login texttext</code>.</p>
           <CodeRecipe copyKey="codex-oauth"
+            copyLabel="Copy Codex setup command"
             value={`codex mcp add texttext --url ${remoteMcpUrl}`}
             copiedKey={copiedKey} onCopy={copy} />
         </details>
       </section>
-      {children}
       <section
         className="connect-section connect-verification"
         aria-labelledby="connect-verification"
@@ -377,7 +384,12 @@ export function ConnectPanel({
             {copiedKey === "connection-check" ? "Prompt copied" : "Copy prompt"}
           </button>
         </div>
+        <p className="connect-sub">
+          To edit an existing note, give the agent its notebook and note name, then describe the change.
+          In a fresh session, ask it to find the decision and report its source.
+        </p>
       </section>
+      {children}
 
       <details className="connect-section connect-advanced">
         <summary className="connect-section-title">
