@@ -70,3 +70,13 @@ A skill teaches the agent when and how to use these capabilities. The connector 
 4. **Prove an external rendering path.** On a supported host, demonstrate a rendering of a TextText page and a host-designed interface reading and updating the same records. Exercise a stale edit, revoked access and a second viewer. Publish a per-client support matrix with actual outcomes. Use Codex first; native Claude selection and Artifact writeback need their own later receipts.
 
 Use disposable identities, the TextText reboot notebook, and actual host clients for acceptance. This specification does not change shipped behavior.
+
+
+## Verified client support
+
+| Client | Verified behavior | Remaining acceptance |
+|---|---|---|
+| Codex CLI on Mac, with trusted plugin and signed-in helper | Fresh sessions used the notebook rule and its revision, integrated a linked wiki receipt, saved a private article, and attached an editable board over the original task. Independent reads confirmed repeat requests preserved human edits and card status. | Installed model trials used disposable loopback workspaces. [Fresh-session receipt](../verification/2026-11-29-codex-notebook-workflows.md) |
+| Standalone Mac app | Signed build 1317 showed inherited rules, saved and revised an override, restored an earlier revision, and returned to the default. | Verified on this Mac against a disposable service. [Installed receipt](../verification/2026-11-29-mac-notebook-instructions.md) |
+| Hosted MCP with a link-capable client | Production verified an authenticated board URL and cross-interface updates to the same records. | On the new candidate, an MCP Apps host can render a document in chat and submit guarded edits. Live host and permission tests await deployment. [Live board receipt](../verification/2026-11-29-live-agent-project-layout.md) |
+| Claude Code, Claude chat and Artifacts | Earlier CLI capture and cross-agent recall have receipts. | Claude usage remains paused; the new teaching workflow and native Artifact rendering have no acceptance receipt. [Earlier CLI receipt](../verification/2026-11-28-hosted-memory-onboarding.md) |
