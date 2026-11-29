@@ -1,3 +1,4 @@
+import { safeTemplateFilename } from "@/lib/presentation/template-library";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { DecisionActions } from "./DecisionHistory";
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
@@ -78,10 +79,11 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   };
   const downloadDesign = (definition: TemplateDefinition) => {
     try {
-      const url = URL.createObjectURL(new Blob([exportFolderDesign(definition)], { type: "application/json" }));
+      const archive = exportFolderDesign(definition);
+      const url = URL.createObjectURL(new Blob([archive], { type: "application/json" }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${definition.id}.folder-design.json`;
+      link.download = safeTemplateFilename(definition.name).replace(/\.texttext-look\.json$/, ".folder-design.json");
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (reason) {

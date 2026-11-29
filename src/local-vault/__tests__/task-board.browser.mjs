@@ -9,7 +9,7 @@ const bundle = await build({
     import { VaultDocumentGrid } from "./src/local-vault/VaultDocumentGrid";
     import { FolderPresentation } from "./src/local-vault/FolderPresentation";
     import { FOLDER_PRESETS } from "./src/local-vault/folder-presets";
-    import { createFolderViewPack } from "./src/local-vault/folder-view";
+    import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign } from "./src/local-vault/folder-view";
     import { openPack } from "./src/local-vault/pack";
     import { folderStarter } from "./src/local-vault/folder-item-default";
     import { setVaultTransport } from "./src/local-vault/bridge";
@@ -23,6 +23,9 @@ const bundle = await build({
       ] }],
       collection: { layout: "board", groupBy: "status" }
     }, { id: "tasks" });
+    const privateTask = { ...taskTemplate, id: "local.2b5924ef-0f74-4da4-a7fe-5b7f41d5376a" };
+    const originalTask = { ...taskTemplate, id: "local.d72c3af4-5bcd-4d09-8a6e-91fcc2206266" };
+    const portableTask = parsePortableFolderDesign(exportFolderDesign(privateTask));
     const decisionTemplate = compileItemTypeBlueprint(ITEM_TYPE_STARTERS.find(starter => starter.id === "decision-review").blueprint, { id: "decision-review" });
     let template = taskTemplate;
     const media = FOLDER_PRESETS.find(preset => preset.name === "Media production decision review");
@@ -72,10 +75,12 @@ const bundle = await build({
           return { title: record.title, document, excerpt: "" };
         }
       }
+      if (method === "template" && template === portableTask) return { templateJSON: JSON.stringify(originalTask) };
       if (method !== "preview") throw new Error("Unexpected request: " + method);
-      const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
-      const title = params.path === editable.path ? template === taskTemplate ? "Release notes" : "Use a portable format" : "Read-only task";
-      document.content = { ...document.content, title, fields: { status: params.path === editable.path ? status : template === taskTemplate ? "todo" : "open" } };
+      const itemTemplate = template === portableTask ? originalTask : template;
+      const document = emptyDocumentSnapshot({ id: itemTemplate.id, version: itemTemplate.version });
+      const title = params.path === editable.path ? template === taskTemplate || template === portableTask ? "Release notes" : "Use a portable format" : "Read-only task";
+      document.content = { ...document.content, title, fields: { status: params.path === editable.path ? status : template === taskTemplate || template === portableTask ? "todo" : "open" } };
       return { title, document, excerpt: "" };
     });
     function render() {
@@ -83,6 +88,7 @@ const bundle = await build({
         folder="Project" busy={false} folderTemplate={template} onOpen={() => {}}
         onMoveBoardCard={async move => { window.moves.push(move); status = move.to; render(); }} />);
     }
+    window.openPortableBoard = () => { template = portableTask; status = "todo"; render(); };
     window.openDecisionReview = () => { template = decisionTemplate; status = "open"; render(); };
     function renderMedia() {
       const entries = replacementStatus ? [old, replacement] : [old];
@@ -129,6 +135,12 @@ try {
     { itemId: "task", field: "status", from: "todo", to: "done" },
     { itemId: "task", field: "status", from: "done", to: "todo" },
   ]);
+  await page.evaluate(() => window.openPortableBoard());
+  await todo.getByRole("combobox", { name: "Status for Release notes" }).selectOption("done");
+  await done.getByRole("button", { name: "Release notes" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.moves.at(-1)), {
+    itemId: "task", path: "Project/Task.textpack", template: { id: "local.d72c3af4-5bcd-4d09-8a6e-91fcc2206266", version: 1 }, field: "status", from: "todo", to: "done",
+  });
   await page.evaluate(() => window.openDecisionReview());
   const openDecision = page.getByRole("region", { name: "Open", exact: true });
   const decision = openDecision.getByRole("combobox", { name: "Decision status for Use a portable format" });

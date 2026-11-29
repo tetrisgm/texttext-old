@@ -1,3 +1,4 @@
+import { isPortableFolderDesign } from "./folder-view";
 import type { DecisionActions } from "./DecisionHistory";
 import { previewLabels, rememberPreviewLabel } from "./preview-labels";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
@@ -516,7 +517,9 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
           try {
             let preview = await requestPreview(item.path, () => active, template?.collection.layout === "board");
             const reference = preview?.document?.presentation.template;
-            if (active && preview && folder === "Notes" && reference && !getBuiltinTemplate(reference.id, reference.version)) {
+            const checkPortable = template?.collection.layout === "board" && isPortableFolderDesign(template.id);
+            if (active && preview && reference && (checkPortable && reference.id !== template.id ||
+              folder === "Notes" && !getBuiltinTemplate(reference.id, reference.version))) {
               try {
                 const source = await vaultRequest<{ templateJSON?: string }>("template", { path: item.path });
                 if (source.templateJSON?.length && source.templateJSON.length <= 256 * 1024) {
@@ -542,7 +545,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
     // Listing identity changes on file/permission notifications even when paths
     // are unchanged. The visible key also tracks pagination/query results.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, listing, visibleKey, folder, template?.collection.layout]);
+  }, [busy, listing, visibleKey, folder, template?.id, template?.collection.layout]);
   const requestedLayout = template?.collection.layout || "cards";
   const supported = ["cards", "list", "index", "board"].includes(requestedLayout);
   const layout = supported ? requestedLayout : "list";

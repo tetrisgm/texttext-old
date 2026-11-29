@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import type { AuthoringSource } from "@/lib/presentation/authoring-source";
 import { emptyDocumentSnapshot, validateDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
@@ -16,7 +18,7 @@ export type FolderViewMetadata = Pick<VaultFile, "path" | "hash" | "documentJSON
 
 const MAX_PORTABLE_DESIGN_BYTES = 256 * 1024;
 
-export function parsePortableFolderDesign(source: string): TemplateDefinition {
+export function parseFolderCollectionDesign(source: string): TemplateDefinition {
   if (new TextEncoder().encode(source).byteLength > MAX_PORTABLE_DESIGN_BYTES) {
     throw new Error("Folder designs can be up to 256 KB.");
   }
@@ -41,6 +43,37 @@ export function parsePortableFolderDesign(source: string): TemplateDefinition {
   definition.collection.filters = definition.collection.filters.filter(portableFilter);
   for (const view of definition.collection.views) view.filters = view.filters.filter(portableFilter);
   return definition;
+}
+
+const PRIVATE_TEMPLATE_ID = /^local\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const PORTABLE_TEMPLATE_ID = /^portable\.[0-9a-f]{64}$/;
+
+export function isPortableFolderDesign(id: string): boolean {
+  return PORTABLE_TEMPLATE_ID.test(id);
+}
+
+function portableIdentity(design: TemplateDefinition): string {
+  const { id: _sourceId, version: _sourceVersion, ...layout } = design;
+  return `portable.${bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(layout))))}`;
+}
+
+export function parsePortableFolderDesign(source: string): TemplateDefinition {
+  const design = parseFolderCollectionDesign(source);
+  if (PRIVATE_TEMPLATE_ID.test(design.id) || isPortableFolderDesign(design.id)) {
+    design.id = portableIdentity(design);
+    design.version = 1;
+  }
+  return design;
+}
+
+export function matchesPortableFolderDesign(
+  layout: Pick<TemplateDefinition, "id" | "version">, reference: Pick<TemplateDefinition, "id" | "version">, templateJSON?: string | null,
+): boolean {
+  if (!isPortableFolderDesign(layout.id) || !templateJSON) return false;
+  try {
+    const template = parseFolderCollectionDesign(templateJSON);
+    return template.id === reference.id && template.version === reference.version && portableIdentity(template) === layout.id;
+  } catch { return false; }
 }
 
 export function exportFolderDesign(definition: TemplateDefinition): string {

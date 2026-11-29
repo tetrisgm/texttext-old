@@ -1,3 +1,4 @@
+import { matchesPortableFolderDesign } from "./folder-view";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import { DecisionHistory, hasDecisionReplacement, type DecisionActions } from "./DecisionHistory";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -48,17 +49,18 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
     const complete = preview?.incompleteFields
       ? !preview.incompleteFields.some(key => key === "*" || key === `${FIELD_PREFIX}${field.id}`)
       : !preview?.metadataTruncated;
-    const fields = reference?.id === template.id && reference.version === template.version && complete
+    const matching = reference && (reference.id === template.id && reference.version === template.version ||
+      matchesPortableFolderDesign(template, reference, preview?.templateJSON));
+    const fields = matching && complete
       ? document?.content.fields ?? {} : {};
     const value = fields[field.id];
     const destinations = (statusWorkflowOptions(field, value)?.next ?? field.options).filter(option => option.value !== value);
     const decision = Boolean(reference && isDecisionTemplate(reference.id,
-      reference.id === template.id && reference.version === template.version ? template : undefined));
+      matching ? { ...template, id: reference.id } : undefined));
     const archived = decision && hasDecisionReplacement(document?.content.fields.supersededBy) &&
       !preview?.incompleteFields?.some(key => key === "*" || key === `${FIELD_PREFIX}supersededBy`);
-    return { item, decision, archived, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
-      editable: Boolean(!archived && onMove && item.itemId && item.canEditContent && reference?.id === template.id &&
-        reference.version === template.version && complete && (typeof value === "string" || value == null)),
+    return { item, reference, decision, archived, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
+      editable: Boolean(!archived && onMove && item.itemId && item.canEditContent && matching && complete && (typeof value === "string" || value == null)),
       destinations, value: typeof value === "string" ? value : null };
   });
   const groups = collectionBoardGroups(rows.filter(row => !row.archived), template.collection, template.fields);
@@ -66,12 +68,12 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
   const move = async (path: string, value: string) => {
     const row = rows.find(row => row.item.path === path);
     const option = row?.destinations.find(option => option.value === value);
-    if (busy || pending.current || !onMove || !row?.editable || !row.item.itemId || !option || value === row.value) return;
+    if (busy || pending.current || !onMove || !row?.editable || !row.item.itemId || !row.reference || !option || value === row.value) return;
     pending.current = true;
     setMoving(true);
     setFeedback(null);
     try {
-      const outcome = await onMove({ path, itemId: row.item.itemId, template: { id: template.id, version: template.version }, field: field.id, from: row.value, to: value });
+      const outcome = await onMove({ path, itemId: row.item.itemId, template: row.reference, field: field.id, from: row.value, to: value });
       const text = outcome === "local"
         ? `${row.title} moved to ${option.label} on this device. Sync is pending.`
         : `${row.title} moved to ${option.label}.`;

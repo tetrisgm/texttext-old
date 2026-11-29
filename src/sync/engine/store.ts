@@ -10,7 +10,7 @@ import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asse
 import { extractFolderViewMetadata, FolderViewMetadataCache } from "@/local-vault/folder-view-metadata";
 import { buildTemplateRetirement, templateRetirementIdentity } from "@/lib/presentation/vault-template-retirement";
 import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
-import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parsePortableFolderDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
+import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
 import * as Y from "yjs";
@@ -1713,7 +1713,7 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
     const snapshot = readDocument(pack.file);
     let workingBytes: Uint8Array | undefined;
     if (input.target === "collection") {
-      const design = parsePortableFolderDesign(json(template));
+      const design = parseFolderCollectionDesign(json(template));
       delete snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD];
       snapshot.presentation.template = { id: design.id, version: design.version };
       pack.file.templateJSON = json(design);

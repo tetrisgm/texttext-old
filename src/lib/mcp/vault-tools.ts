@@ -4,13 +4,13 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { readDocument, readTemplate } from "@/local-vault/model";
-import { folderCollectionTemplate, resolveFolderView } from "@/local-vault/folder-view";
+import { folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolderDesign, resolveFolderView } from "@/local-vault/folder-view";
 import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
@@ -430,9 +430,19 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const current = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
     if (!preview || !current || current.relativePath !== entry.relativePath || current.revision !== entry.revision || !await allowedNow(current)) continue;
     const reference = preview.document.presentation.template;
-    const workflow = group && reference.id === layout?.id && reference.version === layout.version
-      && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)
-      ? workflowStatus(preview.document, group) : undefined;
+    let workflow: ReturnType<typeof workflowStatus>;
+    if (group && layout && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)) {
+      if (reference.id === layout.id && reference.version === layout.version) {
+        workflow = workflowStatus(preview.document, group);
+      } else if (isPortableFolderDesign(layout.id)) {
+        const pinned = await readVaultTemplate({ ...location, itemId: entry.itemId }).catch(() => null);
+        if (!await allowedNow(current)) continue;
+        if (pinned?.hash === current.revision && pinned.path === current.relativePath
+          && matchesPortableFolderDesign(layout, reference, pinned.templateJSON)) {
+          workflow = workflowStatus(preview.document, group);
+        }
+      }
+    }
     const stage = workflow?.value && group?.workflow && group.options.some(option => option.value === workflow.value)
       ? group.workflow.completed.includes(workflow.value) ? "completed"
         : group.workflow.initial === workflow.value ? "initial" : "active"

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
-import { createFolderViewPack } from "@/local-vault/folder-view";
+import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign } from "@/local-vault/folder-view";
 import { openPack } from "@/local-vault/pack";
 import boardDesign from "../../../../presets/folder-designs/media-production-task-board.folder-design.json";
 const mock = vi.hoisted(() => ({ list: vi.fn(), folderViews: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
@@ -59,6 +59,24 @@ describe("canonical file MCP read adapter", () => {
     const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes" } };
     expect((await executeVaultReadTool("list_items", { folder_path: "Private", include_folder_view: true }, scoped)).isError).toBe(true);
     expect(mock.folderViews).toHaveBeenCalledTimes(1);
+  });
+  it("includes a destination task under an equivalent portable board and checks its template revision", async () => {
+    const workspaceId = "99607127-b93b-4cec-be08-e7511645a582";
+    const source = validateTemplateDefinition({ ...boardDesign, id: `local.${secret}` });
+    const destination = { ...source, id: `local.${id}` };
+    const imported = parsePortableFolderDesign(exportFolderDesign(source));
+    const pack = createFolderViewPack("Notes", imported);
+    mock.folderViews.mockResolvedValue({ files: [openPack(pack.bytes, pack.path, "board-hash").file] });
+    const document = emptyDocumentSnapshot({ id: destination.id, version: destination.version });
+    document.content.fields.status = "in-progress";
+    mock.owner.mockResolvedValue({ id: workspaceId, ownerId: "owner" });
+    mock.preview.mockResolvedValue({ title: "Existing task", excerpt: "Current work", document, incompleteFields: [] });
+    const pinned = { path: "Notes/Note.textpack", hash: "hash", templateJSON: JSON.stringify(destination) };
+    mock.template.mockResolvedValueOnce(pinned).mockResolvedValueOnce({ ...pinned, hash: "stale" });
+    moveTimes.mockResolvedValue(new Map());
+    const list = async () => result(await executeVaultReadTool("list_items", { folder_path: "Notes", include_folder_view: true }, auth));
+    expect((await list()).items).toMatchObject([{ id, workflow_status: { field: "status", value: "in-progress" } }]);
+    expect((await list()).items[0].workflow_status).toBeUndefined();
   });
   it("narrows owner reads, search and folders to the server-issued task folder", async () => {
     const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes" } };

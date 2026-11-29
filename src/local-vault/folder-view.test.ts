@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATES } from "@/lib/presentation/templates";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { boardItemDefault, createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault, exportFolderDesign, parsePortableFolderDesign } from "./folder-view";
+import { boardItemDefault, createFolderViewPack, readFolderView, resolveFolderView, folderViewMembers, updateFolderViewPack, folderViewPath, folderDefaultPayload, readFolderItemDefault, exportFolderDesign, matchesPortableFolderDesign, parsePortableFolderDesign } from "./folder-view";
 import { compileItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
 import { openPack } from "./pack";
 
@@ -36,6 +36,24 @@ describe("file-backed folder views", () => {
     expect(imported.collection.views[0].filters).toEqual([{ field: "content.fields.status", op: "eq", value: "open" }]);
     const packed = createFolderViewPack("Separate project", imported);
     expect(readFolderView(openPack(packed.bytes, packed.path, "new").file)?.template).toEqual(imported);
+  });
+  it("exports a private design identity as a stable identity derived from public layout", () => {
+    const privateId = "local.2b5924ef-0f74-4da4-a7fe-5b7f41d5376a";
+    const alternateId = "local.d72c3af4-5bcd-4d09-8a6e-91fcc2206266";
+    const source = { ...template, id: privateId, version: 4, starter: { body: "Private draft" } };
+    const destination = { ...source, id: alternateId, version: 1, starter: { body: "Other private draft" } };
+    const exported = exportFolderDesign(source);
+    expect(exported).not.toContain(privateId.slice(6));
+    expect(exported).not.toContain("Private draft");
+    const portable = parsePortableFolderDesign(exported);
+    expect(portable.id).toMatch(/^portable\.[0-9a-f]{64}$/);
+    expect(portable.version).toBe(1);
+    expect(exportFolderDesign(destination)).toBe(exported);
+    expect(exportFolderDesign(portable)).toBe(exported);
+    expect(parsePortableFolderDesign(JSON.stringify(source))).toEqual(portable);
+    expect(matchesPortableFolderDesign(portable, destination, JSON.stringify(destination))).toBe(true);
+    expect(matchesPortableFolderDesign(portable, source, JSON.stringify(destination))).toBe(false);
+    expect(matchesPortableFolderDesign(portable, destination, JSON.stringify({ ...destination, name: "Different" }))).toBe(false);
   });
   it("creates a self-contained definition with a real identity and complete template", () => {
     const pack = fixture();
