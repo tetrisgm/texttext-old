@@ -55,3 +55,16 @@ reconcile only the intended section, and retry with its new hash.
 
 Open TextText editors and agent mutations share the same collaborative document.
 Do not create a detached replacement because the document is currently open.
+
+### When several agents share a connection
+
+On hosted servers that advertise `subagent`, each delegated worker passes its
+own stable name on `read_item` and `update_item`. The parent omits this field.
+For example, if Research and Editor are both working in one note, each keeps
+its own name while choosing passages and making edits.
+
+To point to a passage before changing it, pass `agent_target` on a subsequent
+`read_item` for that item. Include the field, UTF-16 start and end offsets,
+exact `expected_text`, and `if_match_hash` from your previous read. Use this
+when you have a real passage to inspect. If a collaborator changes the note,
+use the fresh read to locate the passage again before sending a guarded edit.
