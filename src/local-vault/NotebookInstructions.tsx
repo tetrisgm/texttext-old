@@ -6,6 +6,7 @@ type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | nul
 type Scope = "notebook" | "workspace";
 type Undo = { scope: Scope; text: string | null; expectedRevision: string };
 const MAX_INSTRUCTION = 4000;
+const EXAMPLE_INSTRUCTION = "When marking a release check as passed, link to the verification receipt.";
 
 export function NotebookInstructions({ folder, notebookLabel, available, correction, onUseOnce, onClose }: {
   folder?: string;
@@ -16,6 +17,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const lifetime = useRef<AbortController | null>(null);
   const titleId = useId();
   const [scope, setScope] = useState<Scope>(folder ? "notebook" : "workspace");
@@ -28,6 +30,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [focusEditor, setFocusEditor] = useState(false);
   const [choice, setChoice] = useState<"once" | "standing">(correction !== undefined && onUseOnce ? "once" : "standing");
   const target = scope === "notebook" ? folder : undefined;
   const params = target ? { folderPath: target } : {};
@@ -55,6 +58,12 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
     return () => controller.abort();
   }, [available, target, retry]);
 
+  useEffect(() => {
+    if (!focusEditor || !editor.current) return;
+    editor.current.focus();
+    setFocusEditor(false);
+  }, [focusEditor, rules, preview]);
+
   const review = (next: Scope) => {
     setChoice("standing");
     setDraft(null);
@@ -66,10 +75,15 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
       setScope(next);
     }
   };
+  const openSource = (source: Scope) => {
+    if (source !== scope) review(source);
+    setFocusEditor(true);
+  };
   const initialDraft = correction === undefined ? rules?.effective?.text ?? ""
     : [rules?.local?.text ?? rules?.effective?.text, correction].filter(Boolean).join("\n\n");
   const proposed = draft ?? initialDraft;
   const previousText = rules?.local?.text ?? null;
+  const effective = rules?.effective;
 
   const save = async (text: string | null, undoing = false) => {
     if (!rules || writing) return;
@@ -123,13 +137,16 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
         <section aria-label="Effective instructions">
           <h3>Effective instructions</h3>
           <p>Enable project memory to use standing instructions automatically with supported agents.</p>
-          {rules.effective?.text ? <>
-            <p>{rules.effective.scope === "notebook" ? "Source · This notebook" : target ? "Source · Inherited from account default" : "Source · Account default"}</p>
-            <div className="vault-instruction-text">{rules.effective.text}</div>
+          {effective?.text ? <>
+            <p>{effective.scope === "notebook" ? "Source · This notebook" : target ? "Source · Inherited from account default" : "Source · Account default"}</p>
+            <div className="vault-instruction-text">{effective.text}</div>
+            {correction === undefined && !preview && <button type="button" disabled={writing}
+              onClick={() => openSource(effective.scope)}>{effective.scope === "notebook" ? "Open notebook rule" : "Open account default rule"}</button>}
           </> : <p>No standing instruction has been set.</p>}
           {rules.local?.text && rules.inherited?.text && <details>
             <summary>Inherited account default</summary>
             <div className="vault-instruction-text">{rules.inherited.text}</div>
+            {correction === undefined && !preview && <button type="button" disabled={writing} onClick={() => openSource("workspace")}>Open account default rule</button>}
           </details>}
         </section>
         {notice && <p role="status">{notice}</p>}
@@ -147,19 +164,25 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
           </div>
         </section> : <div className="vault-instruction-field">
           <label>{target ? rules.local?.text ? "Revise notebook instruction" : "New notebook instruction" : "Account default instruction"}
-            <textarea value={proposed} disabled={writing} maxLength={MAX_INSTRUCTION} rows={5} onChange={event => setDraft(event.currentTarget.value)} />
+            <textarea ref={editor} value={proposed} disabled={writing} maxLength={MAX_INSTRUCTION} rows={5} onChange={event => setDraft(event.currentTarget.value)} />
           </label>
           {proposed.length > MAX_INSTRUCTION && <p>Keep the proposed instruction to 4,000 characters.</p>}
           {target && !rules.local?.text && rules.inherited?.text && <p>Saving here overrides the account default in this notebook.</p>}
           <div className="vault-instruction-actions">
             <button type="button" disabled={writing || proposed.length > MAX_INSTRUCTION || !proposed.trim() || proposed.trim() === previousText} onClick={() => setPreview(true)}>Review changes</button>
             {rules.local?.text && <button type="button" disabled={writing} onClick={() => { setDraft(""); setPreview(true); }}>{target ? "Disable notebook override" : "Clear account default"}</button>}
-            {correction === undefined && folder && <button type="button" disabled={writing} onClick={() => review(scope === "notebook" ? "workspace" : "notebook")}>{scope === "notebook" ? "Manage account default" : "Return to notebook"}</button>}
+            {correction === undefined && !effective && !proposed && <button type="button" disabled={writing}
+              onClick={() => { setDraft(EXAMPLE_INSTRUCTION); setFocusEditor(true); }}>Use example</button>}
+            {correction === undefined && folder && (scope === "workspace" || !rules.inherited?.text) && <button type="button" disabled={writing} onClick={() => review(scope === "notebook" ? "workspace" : "notebook")}>{scope === "notebook" ? "Manage account default" : "Return to notebook"}</button>}
           </div>
         </div>}
       </>}
       {error && <p role="alert">{error}</p>}
     </>}
+    {correction === undefined && <nav className="vault-instruction-help" aria-label="Agent setup and guides">
+      <a href="https://texttext.app/docs/ai#local-agent" target="_blank" rel="noreferrer">Agent skills guide</a>
+      <a href="https://texttext.app/connect#connect-native-cli" target="_blank" rel="noreferrer">Set up an agent</a>
+    </nav>}
   </dialog>;
 }
 

@@ -967,3 +967,6 @@
 .vault-app .vault-notebook-instructions button[aria-pressed="true"] { border-color:var(--tt-accent); }
 .vault-app .vault-instruction-text { margin:6px 0; padding:8px 10px; border-inline-start:2px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
 .vault-app .vault-instruction-diff { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:12px; margin:10px 0; }
+.vault-app .vault-instruction-help { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:16px; }
+.vault-app .vault-instruction-help a { display:inline-flex; align-items:center; min-height:36px; color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
+.vault-app .vault-instruction-help a:focus-visible { outline:2px solid var(--tt-accent); outline-offset:2px; }

@@ -13,6 +13,7 @@ const fixture = `
     window.calls = [];
     const localOnly = new URLSearchParams(location.search).has("local");
     const collaborator = new URLSearchParams(location.search).has("collaborator");
+    if (new URLSearchParams(location.search).has("empty")) records.clear();
     function readRules(folder) {
       const local = records.get(folder) ?? null;
       const inherited = folder && records.get("")?.text ? records.get("") : null;
@@ -87,8 +88,27 @@ try {
   let dialog = await openRules();
   await dialog.getByText("Source · Inherited from account default").waitFor();
   await dialog.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();
+  await dialog.getByRole("button", { name: "Open account default rule" }).click();
+  const accountRule = dialog.getByRole("textbox", { name: "Account default instruction" });
+  await accountRule.waitFor();
+  assert.equal(await accountRule.inputValue(), "Cite the release receipt.");
+  await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+  assert.match(await dialog.getByRole("link", { name: "Agent skills guide" }).getAttribute("href"), /\/docs\/ai#local-agent$/);
+  assert.match(await dialog.getByRole("link", { name: "Set up an agent" }).getAttribute("href"), /\/connect#connect-native-cli$/);
+  await dialog.getByRole("button", { name: "Return to notebook" }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "New notebook instruction" }).inputValue(), "Cite the release receipt.");
+  assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave").length), 0);
   await edit(dialog, "Cite the signed receipt.");
   await dialog.getByText("Source · This notebook").waitFor();
+  await dialog.getByRole("button", { name: "Open notebook rule" }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "Revise notebook instruction" }).inputValue(), "Cite the signed receipt.");
+  await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+  await dialog.getByText("Inherited account default", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Open account default rule" }).click();
+  assert.equal(await accountRule.inputValue(), "Cite the release receipt.");
+  await dialog.getByRole("button", { name: "Return to notebook" }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "Revise notebook instruction" }).inputValue(), "Cite the signed receipt.");
+  assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave").length), 1);
   await edit(dialog, "Cite the release manifest.");
   await dialog.getByRole("button", { name: "Undo last change" }).click();
   await dialog.getByText("Previous instruction restored.").waitFor();
@@ -133,6 +153,17 @@ try {
   assert.equal(last[1].params.prompt, "For this request only: Use the receipt from Tuesday.");
   assert.equal(last[1].params.folderPath, "Projects/Design");
 
+  await app("?empty");
+  await go("Release");
+  dialog = await openRules();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await dialog.getByRole("button", { name: "Use example" }).click();
+  assert.equal(await dialog.getByRole("textbox", { name: "New notebook instruction" }).inputValue(), "When marking a release check as passed, link to the verification receipt.");
+  assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "notebookInstructionsSave").length), 0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  dialog = await openRules();
+  assert.equal(await dialog.getByRole("textbox", { name: "New notebook instruction" }).inputValue(), "");
+  await page.emulateMedia({ colorScheme: "light" });
   await app("?local");
   await go("Release");
   dialog = await openRules();
