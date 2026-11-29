@@ -70,6 +70,6 @@ Regression coverage:
 ## Operational checks
 
 The installed app reports `finder.provider` as part of its content-blind app
-health suite. Finder also presents native progress and error decorations from
-File Provider. TextText keeps every document downloaded and does not offer
-online-only files or selective sync.
+health suite. Finder also presents native progress and error decorations from File Provider.
+The extension asks macOS to keep materialized documents downloaded. The
+canonical Location can display placeholders before the first local read.
