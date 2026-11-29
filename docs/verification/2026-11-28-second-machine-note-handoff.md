@@ -1,0 +1,7 @@
+# Second-machine private note handoff
+
+After normal email sign-in and hosted OAuth consent for the retained disposable workspace, the Mac authoring browser closed. A fresh tool session running on the existing Oracle ARM64 host used Claude Sonnet 5 through the Messages API. Its initial prompt asked only for the board lesson and why a shared design should omit private records. The model chose two searches, read the source and retrieved the workspace identity. It stated both reasons and cited the exact same item ID and signed-in URL. [Claude tool call protocol](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)
+
+The first guarded-write attempt did not change the file. A follow-up verified the prior body digest before trying again. A separate fresh remote session then read the note, applied one hash-guarded append recording this test, and read it back. It kept every byte of the prior 2,782-byte body. An independent NAS read returned the identical revised 2,937-byte body and item ID. Anonymous read returned HTTP 401. Temporary grants from both runs were revoked and refresh was rejected. The private workspace and source note remain available.
+
+This exercised a second host with a real Claude model and the canonical TextText MCP endpoint. It used the Claude Messages API with client-side tools. The installed Claude Code and Codex Cloud interfaces were outside this run. See the [earlier Codex CLI handoff](2026-11-28-hosted-note-handoff.md).
