@@ -70,6 +70,14 @@ final class LocalVaultHTTPContractTests: XCTestCase {
         XCTAssertEqual(first, second) // Dedicated evidence still requires HTTP 200.
         let downloaded = try await transport.download(itemId: item)
         XCTAssertEqual(downloaded.data, bytes); XCTAssertEqual(TextTextStableDigest.sha256Hex(downloaded.data), revision)
+        let finderTransport = try HTTPLocalVaultSyncTransport(origin: origin, workspaceId: workspaceId, token: token,
+            accountId: "generation-fixture-owner", includeByteSizes: true)
+        let finder = CanonicalFinderWorkspace(scope: "fixture", transport: finderTransport, verifyAccess: {})
+        let projected = try await finder.items().first(where: { $0.serverId == item })
+        XCTAssertEqual(projected?.documentSize, bytes.count)
+        let (materialized, exactBytes) = try await finder.download(.file(handle: "fixture", id: item))
+        XCTAssertEqual(materialized.documentSize, bytes.count)
+        XCTAssertEqual(exactBytes, downloaded.data)
     }
     func testKnownLifecycleDeleteAcrossTwoNativeHTTPClients() async throws { try await twoNativeVaults(knownLifecycle: true) }
     private func twoNativeVaults(knownLifecycle: Bool) async throws {

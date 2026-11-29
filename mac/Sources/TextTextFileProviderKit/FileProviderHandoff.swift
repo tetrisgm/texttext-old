@@ -13,11 +13,14 @@ public struct FileProviderWorkspace: Codable, Equatable, Sendable {
     /// The workspace-scoped `wsk_` bearer token.
     public var token: String
 
-    public init(name: String, handle: String, origin: String, token: String) {
+    public var accountId: String?
+
+    public init(name: String, handle: String, origin: String, token: String, accountId: String? = nil) {
         self.name = name
         self.handle = handle
         self.origin = origin
         self.token = token
+        self.accountId = accountId
     }
 }
 

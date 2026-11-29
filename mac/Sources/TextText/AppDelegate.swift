@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private static let loginItemDefaultAppliedKey = "TextTextLoginItemDefaultApplied"
 
     private let store: StateStore
+    private let canonicalFinderDomain = CanonicalFinderDomainController()
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) { self.store = store; self.localVaultWindow = localVaultWindow; super.init() }
     private var changeListener: ChangeListener!
@@ -251,7 +252,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         configureShareInbox()
         // Warm account.json for a returning user so the File Provider domain can
         // register on launch. Best effort and file-free.
-        if localVaultWindow != nil { refreshLegacyAccountIdentityIfNeeded() }
+        if localVaultWindow != nil {
+            refreshLegacyAccountIdentityIfNeeded()
+            refreshCanonicalFinderDomain()
+        } else if accountGateWindow != nil, canonicalFinderAllowed {
+            canonicalFinderDomain.suspend()
+        }
         if localVaultWindow == nil && accountGateWindow == nil {
             seedCachedWorkspaceIfNeeded()
             configureSpotlightIndexing()
@@ -351,8 +357,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private func openExternalOrFileProviderItem(_ url: URL) {
         if let localVaultWindow {
             if localVaultWindow.openFile(url) { return }
-            localVaultWindow.chooseFolder(directory: url.deletingLastPathComponent()) { [weak localVaultWindow] result in
-                if case .success = result { _ = localVaultWindow?.openFile(url) }
+            NSFileProviderManager.getIdentifierForUserVisibleFile(at: url) { [weak self, weak localVaultWindow] identifier, domain, _ in
+                DispatchQueue.main.async {
+                    guard let self, let localVaultWindow, self.localVaultWindow === localVaultWindow else { return }
+                    if let scope = domain?.rawValue, scope.hasPrefix(CanonicalFinderWorkspace.domainPrefix) {
+                        guard let identifier, case let .file(handle, itemId)? = TextTextItemIdentifier(rawValue: identifier.rawValue),
+                              handle == scope, let workspaceId = self.canonicalFinderDomain.workspaceId(for: scope),
+                              localVaultWindow.openMirroredFile(itemId: itemId, workspaceId: workspaceId) else {
+                            self.appendActivity("Open the matching TextText workspace and wait for the file to sync.")
+                            return
+                        }
+                    } else {
+                        localVaultWindow.chooseFolder(directory: url.deletingLastPathComponent()) { [weak localVaultWindow] result in
+                            if case .success = result { _ = localVaultWindow?.openFile(url) }
+                        }
+                    }
+                }
             }
             return
         }
@@ -659,6 +679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         lastBackgroundRecoveryUptime = uptime
         guard localVaultWindow == nil else {
             refreshLegacyAccountIdentityIfNeeded()
+            refreshCanonicalFinderDomain()
             return
         }
         // Recover a domain that never registered (e.g. a transient sign-in fetch);
@@ -1082,9 +1103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             guard let self, self.shareInboxContainerURL() != nil else { return }
             DispatchQueue.main.async {
                 self.configureShareInbox()
-                // The container now exists: (re)publish the handoff so the
-                // File Provider extension can read the token.
-                self.syncFileProviderDomain()
+                // The container now exists: (re)publish the matching handoff.
+                if self.localVaultWindow != nil { self.refreshCanonicalFinderDomain() }
+                else if self.accountGateWindow == nil { self.syncFileProviderDomain() }
             }
         }
     }
@@ -1743,6 +1764,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         if let localVaultWindow {
             refreshLegacyAccountIdentityIfNeeded()
+            refreshCanonicalFinderDomain()
             localVaultWindow.credentialsChanged()
             localVaultWindow.present()
             refreshUI()
@@ -1813,7 +1835,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         store.deleteCredentials()
         spotlightQueue.async { [weak self] in self?.clearSpotlightIndex() }
-        removeFileProviderDomain()
+        if localVaultWindow != nil || accountGateWindow != nil {
+            if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
+        } else {
+            removeFileProviderDomain()
+        }
         appendActivity("Signed out; local files kept")
         if let localVaultWindow {
             localVaultWindow.shutdown()
@@ -1876,6 +1902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     guard self.store.cacheVerifiedAccountId(verifiedAccountId, for: credentials) else { return }
                     self.localVaultWindow?.credentialsChanged()
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: true)
+                    self.refreshCanonicalFinderDomain()
                 } else if current.accountId == nil {
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: false)
                 }
@@ -1887,6 +1914,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 self.scheduleSpotlightReindex()
                 self.refreshUI()
             }
+        }
+    }
+
+    private var canonicalFinderAllowed: Bool {
+        // Preview bundles must not mutate the installed provider's account.
+        Bundle.main.bundleIdentifier == Self.productionBundleIdentifier
+            && ProcessInfo.processInfo.environment["TEXTTEXT_SERVER"] == nil
+    }
+
+    private func refreshCanonicalFinderDomain() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.canonicalFinderAllowed, self.localVaultWindow != nil,
+                  let credentials = self.store.loadCredentials() else { return }
+            self.canonicalFinderDomain.refresh(credentials: credentials, origin: resolveServerOrigin(credentials: credentials))
         }
     }
 
@@ -1977,6 +2018,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             }
             return
         }
+        guard localVaultWindow == nil, accountGateWindow == nil else { return }
         guard Self.fileProviderDomainWritesAllowed(
             environment: ProcessInfo.processInfo.environment
         ) else {
@@ -3179,6 +3221,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             localVaultWindow?.onVerifyAccount = { [weak self] in
                 self?.refreshLegacyAccountIdentityIfNeeded()
                 return self?.store.loadCredentials()?.accountId != nil
+            }
+            localVaultWindow?.onRemoteFilesChanged = { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.canonicalFinderAllowed else { return }
+                    if !self.canonicalFinderDomain.signal() { self.refreshCanonicalFinderDomain() }
+                }
             }
             localVaultWindow?.onSignIn = { [weak self] in self?.signIn() }
             localVaultWindow?.onSignOut = { [weak self] in self?.signOut() }

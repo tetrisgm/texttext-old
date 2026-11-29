@@ -25,12 +25,14 @@ public struct LocalVaultRemoteItem: Codable, Sendable, Equatable {
     public let itemId: String
     public let relativePath: String
     public let revision: String
+    public let byteSize: Int?
     public let canEditContent: Bool?
     public let deleted: Bool?
     public let lifecycle: String?
     public let restoreFromRevision: String?
     public var isDeleted: Bool { deleted == true }
-    public init(itemId: String, relativePath: String, revision: String, deleted: Bool = false, canEditContent: Bool? = nil, lifecycle: String? = nil, restoreFromRevision: String? = nil) {
+    public init(itemId: String, relativePath: String, revision: String, deleted: Bool = false, canEditContent: Bool? = nil, lifecycle: String? = nil, restoreFromRevision: String? = nil, byteSize: Int? = nil) {
+        self.byteSize = byteSize
         self.canEditContent = canEditContent
         self.itemId = itemId; self.relativePath = relativePath; self.revision = revision; self.deleted = deleted; self.lifecycle = lifecycle; self.restoreFromRevision = restoreFromRevision
     }
@@ -149,6 +151,7 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     private let protectedRenameScope: LocalVaultProtectedRenameScope
     public nonisolated var protectedRenameBinding: LocalVaultProtectedRenameScope? { protectedRenameScope }
     private let accountId: String?
+    private let includeByteSizes: Bool
     private var token: String
     private var credentialEpoch = UUID()
     private let session: URLSession
@@ -206,12 +209,13 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     }
     private var cachedManifest: [LocalVaultRemoteItem] = []
 
-    public init(origin: URL, workspaceId: String, token: String, session: URLSession = .shared, accountId: String? = nil) throws {
+    public init(origin: URL, workspaceId: String, token: String, session: URLSession = .shared, accountId: String? = nil, includeByteSizes: Bool = false) throws {
         try LocalVaultSyncBinding.validate(origin: origin, workspaceId: workspaceId)
         self.endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("items")
         self.protectedRenameScope = .init(origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), workspaceId: workspaceId, accountId: accountId)
         if let accountId { _ = try LocalVaultAccountIdentity.validate(accountId) }
         self.accountId = accountId
+        self.includeByteSizes = includeByteSizes
         self.token = token; self.session = session
     }
 
@@ -270,9 +274,12 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
             let syncCapabilities: [String]?
         }
         var url = endpoint
-        if wait {
+        if wait || includeByteSizes {
             var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-            components.queryItems = [URLQueryItem(name: "wait", value: "25")]
+            var options: [URLQueryItem] = []
+            if wait { options.append(URLQueryItem(name: "wait", value: "25")) }
+            if includeByteSizes { options.append(URLQueryItem(name: "fileProvider", value: "1")) }
+            components.queryItems = options
             url = components.url!
         }
         var request = request(url)

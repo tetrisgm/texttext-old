@@ -13,9 +13,10 @@ import TextTextFileProviderBridge
 /// missing snapshot falls back to the full syncAnchorExpired re-list.
 final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
     private let container: TextTextItemIdentifier
-    private let core: WorkspaceEnumerator
+    private let children: (TextTextItemIdentifier) async -> Result<[TextTextItem], TextTextSyncError>
     private let snapshots: AnchorSnapshotStore?
     private let sizes: MaterializedSizeStore?
+    private let expiresAnchorOnFailure: Bool
 
     init(
         container: TextTextItemIdentifier, core: WorkspaceEnumerator,
@@ -23,9 +24,19 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         sizes: MaterializedSizeStore? = nil
     ) {
         self.container = container
-        self.core = core
+        self.children = { await core.children(of: $0) }
         self.snapshots = snapshots
         self.sizes = sizes
+        self.expiresAnchorOnFailure = true
+    }
+
+    init(container: TextTextItemIdentifier, snapshots: AnchorSnapshotStore?, sizes: MaterializedSizeStore?,
+         children: @escaping (TextTextItemIdentifier) async -> Result<[TextTextItem], TextTextSyncError>) {
+        self.container = container
+        self.children = children
+        self.snapshots = snapshots
+        self.sizes = sizes
+        self.expiresAnchorOnFailure = false
     }
 
     func invalidate() {
@@ -37,10 +48,10 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         startingAt page: NSFileProviderPage
     ) {
         let container = self.container
-        let core = self.core
+        let children = self.children
         let sizes = self.sizes
         Task {
-            switch await core.children(of: container) {
+            switch await children(container) {
             case .success(let items):
                 observer.didEnumerate(items.map { TextTextFileProviderItem(sizes?.itemWithExactSize($0) ?? $0) })
                 observer.finishEnumerating(upTo: nil) // one page, no continuation
@@ -54,11 +65,11 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void
     ) {
         let container = self.container
-        let core = self.core
+        let children = self.children
         let snapshots = self.snapshots
         let sizes = self.sizes
         Task {
-            switch await core.children(of: container) {
+            switch await children(container) {
             case .success(let items):
                 let items = items.map { sizes?.itemWithExactSize($0) ?? $0 }
                 let anchor = WorkspaceEnumerator.fingerprint(items)
@@ -81,14 +92,14 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
         // stored snapshot matching the system's anchor we emit a precise delta;
         // without one we still expire so deletions reconcile via a full re-list.
         let container = self.container
-        let core = self.core
+        let children = self.children
         let snapshots = self.snapshots
         let sizes = self.sizes
         Task {
             let expired = NSError(
                 domain: NSFileProviderErrorDomain,
                 code: NSFileProviderError.syncAnchorExpired.rawValue)
-            switch await core.children(of: container) {
+            switch await children(container) {
             case .success(let items):
                 let items = items.map { sizes?.itemWithExactSize($0) ?? $0 }
                 let anchor = WorkspaceEnumerator.fingerprint(items)
@@ -113,9 +124,10 @@ final class TextTextEnumeratorAdapter: NSObject, NSFileProviderEnumerator {
                 snapshots?.save(container: container, anchor: anchor, items: items)
                 observer.finishEnumeratingChanges(
                     upTo: NSFileProviderSyncAnchor(anchor), moreComing: false)
-            case .failure:
-                // Cursor unknown: fall back to the deletion-correct full reconcile.
-                observer.finishEnumeratingWithError(expired)
+            case .failure(let error):
+                // The canonical domain can distinguish authorization loss
+                // from an unknown anchor without discarding a replica.
+                observer.finishEnumeratingWithError(expiresAnchorOnFailure ? expired : Self.bridge(error))
             }
         }
     }

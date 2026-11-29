@@ -50,6 +50,7 @@ final class LocalVaultConnectionController {
     private var connectRetry: Task<Void, Never>?
     private var connectFailures = 0
     var onChange: (([String: Any], Bool) -> Void)?
+    var onServerManifestChange: (() -> Void)?
 
     init(root: URL, workspaceId: String? = nil, session: URLSession = .shared, credentials: @escaping CredentialsProvider = { nil }, verifiedCredentials: VerifiedCredentialsProvider? = nil, mirrorPolicyFactory: MirrorPolicyFactory? = nil, syncPass: (@MainActor (LocalVaultSync) async throws -> LocalVaultSyncReport)? = nil) {
         self.requestedWorkspaceId = workspaceId
@@ -387,7 +388,10 @@ final class LocalVaultConnectionController {
                     let changed = try await transport.waitForChange()
                     if Task.isCancelled { break }
                     self?.watchDidSucceed()
-                    if changed { self?.schedule() }
+                    if changed {
+                        self?.onServerManifestChange?()
+                        self?.schedule()
+                    }
                     failures = 0
                 } catch {
                     guard !Task.isCancelled, let self, generation == self.credentialGeneration else { break }
@@ -473,6 +477,7 @@ final class LocalVaultConnectionController {
                 if !report.conflicts.isEmpty { self.recordSyncMessage("Conflicting edits were kept in this folder's recovery copies.") }
                 else { self.recordSyncMessage(report.errors.first) }
                 self.notifyCompletedSync(downloaded: report.downloaded, capabilityChanged: capabilityChanged)
+                if report.uploaded > 0 { self.onServerManifestChange?() }
                 let outcome: LocalVaultMirrorScheduleOutcome = report.failureOutcomes.contains(.storage) ? .storage :
                     report.failureOutcomes.contains(.policyUnavailable) ? .policyUnavailable :
                     report.failureOutcomes.contains(.transient) ? .transient :

@@ -84,6 +84,9 @@ public final class FileProviderExtension: NSObject,
         "app.texttext.fileprovider.manage-access")
 
     private let domain: NSFileProviderDomain
+    private let canonicalCacheDirectory: URL?
+    private let canonicalDescriptorProvider: @Sendable () -> FileProviderWorkspace?
+    private let canonicalTransportFactory: (FileProviderWorkspace) throws -> any LocalVaultSyncTransport
     private let apiFactory: (String) -> TextTextSyncAPI?
     private let descriptorsProvider: () -> [FileProviderWorkspace]
     private let temporaryDirectoryProvider: (() -> URL?)?
@@ -91,7 +94,9 @@ public final class FileProviderExtension: NSObject,
     private let openURLHandler: (URL) -> Bool
 
     public required convenience init(domain: NSFileProviderDomain) {
-        self.init(domain: domain, apiFactory: { FileProviderExtension.handoffAPI(for: $0) })
+        let identifier = domain.identifier.rawValue
+        self.init(domain: domain, apiFactory: { FileProviderExtension.handoffAPI(for: $0) },
+            canonicalDescriptorProvider: { FileProviderHandoffStore.load(domain: identifier)?.workspaces.first })
     }
 
     /// Test seam: inject the API (keyed by workspace handle) instead of reading
@@ -103,10 +108,20 @@ public final class FileProviderExtension: NSObject,
             FileProviderHandoffStore.load()?.workspaces ?? []
         },
         temporaryDirectoryProvider: (() -> URL?)? = nil,
+        canonicalCacheDirectory: URL? = nil,
+        canonicalDescriptorProvider: @escaping @Sendable () -> FileProviderWorkspace? = { nil },
+        canonicalTransportFactory: @escaping (FileProviderWorkspace) throws -> any LocalVaultSyncTransport = { descriptor in
+            guard let origin = URL(string: descriptor.origin) else { throw LocalVaultSyncFailure.invalidBinding }
+            return try HTTPLocalVaultSyncTransport(origin: origin, workspaceId: descriptor.handle,
+                token: descriptor.token, session: CanonicalFinderWorkspace.session, accountId: descriptor.accountId, includeByteSizes: true)
+        },
         copyLinkHandler: @escaping (String) -> Bool = FileProviderExtension.copyToPasteboard,
         openURLHandler: @escaping (URL) -> Bool = FileProviderExtension.openURL
     ) {
         self.domain = domain
+        self.canonicalCacheDirectory = canonicalCacheDirectory
+        self.canonicalDescriptorProvider = canonicalDescriptorProvider
+        self.canonicalTransportFactory = canonicalTransportFactory
         self.apiFactory = apiFactory
         self.descriptorsProvider = descriptorsProvider
         self.temporaryDirectoryProvider = temporaryDirectoryProvider
@@ -119,6 +134,40 @@ public final class FileProviderExtension: NSObject,
     public func invalidate() {
         // Nothing extension-owned to tear down: API clients are lightweight and
         // share the process-wide session managed by LiveTextTextSyncAPI.
+    }
+
+    private var isCanonical: Bool {
+        domain.identifier.rawValue.hasPrefix(CanonicalFinderWorkspace.domainPrefix)
+    }
+
+    private func canonicalWorkspace() throws -> CanonicalFinderWorkspace {
+        guard let descriptor = canonicalDescriptorProvider(),
+              CanonicalFinderWorkspace.domainIdentifier(for: descriptor) == domain.identifier.rawValue else {
+            throw LocalVaultSyncFailure.httpStatus(401)
+        }
+        return try CanonicalFinderWorkspace(scope: domain.identifier.rawValue,
+            transport: canonicalTransportFactory(descriptor)) { [canonicalDescriptorProvider] in
+                guard canonicalDescriptorProvider() == descriptor else { throw LocalVaultSyncFailure.httpStatus(401) }
+            }
+    }
+
+    private func canonicalCache(_ name: String) -> URL? {
+        (canonicalCacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)?
+            .appendingPathComponent(domain.identifier.rawValue, isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+    }
+
+    private var canonicalSizes: MaterializedSizeStore? {
+        canonicalCache("sizes").map(MaterializedSizeStore.init(directory:))
+    }
+
+    private static func canonicalError(_ error: Error) -> TextTextSyncError {
+        switch error {
+        case LocalVaultSyncFailure.httpStatus(404): return .notFound
+        case LocalVaultSyncFailure.httpStatus(let status): return .http(status, "")
+        case LocalVaultSyncFailure.conflict: return .conflict
+        default: return .network("")
+        }
     }
 
     // MARK: Metadata
@@ -137,6 +186,21 @@ public final class FileProviderExtension: NSObject,
         }
         guard let wid = TextTextItemIdentifier(identifier) else {
             finish(nil, Self.fpError(.noSuchItem))
+            return requestState.progress
+        }
+        if isCanonical {
+            if wid == .rootContainer {
+                finish(Self.syntheticRootItem(name: domain.displayName), nil)
+            } else {
+                let task = Task {
+                    do {
+                        guard let item = try await canonicalWorkspace().items().first(where: { $0.identifier == wid })
+                        else { throw LocalVaultSyncFailure.httpStatus(404) }
+                        finish(TextTextFileProviderItem(canonicalSizes?.itemWithExactSize(item) ?? item), nil)
+                    } catch { finish(nil, Self.nsError(from: Self.canonicalError(error))) }
+                }
+                requestState.install(task)
+            }
             return requestState.progress
         }
         switch wid {
@@ -214,6 +278,27 @@ public final class FileProviderExtension: NSObject,
         }
         guard let requestedIdentifier = TextTextItemIdentifier(itemIdentifier) else {
             _ = finish(nil, nil, Self.fpError(.noSuchItem))
+            return requestState.progress
+        }
+        if isCanonical {
+            let tempDir = fpTemporaryDirectory()
+            let task = Task {
+                do {
+                    let (fetched, data) = try await canonicalWorkspace().download(requestedIdentifier)
+                    let item = TextTextFileProviderItem(fetched)
+                    if let requestedVersion, !Self.requestedVersion(requestedVersion, matches: item.itemVersion) {
+                        _ = finish(nil, nil, Self.fpError(.versionNoLongerAvailable))
+                        return
+                    }
+                    guard let tempDir else { throw LocalVaultSyncFailure.invalidResponse }
+                    try Task.checkCancellation()
+                    let destination = tempDir.appendingPathComponent(UUID().uuidString)
+                    try data.write(to: destination, options: .atomic)
+                    canonicalSizes?.record(fetched, exactSize: data.count)
+                    if !finish(destination, item, nil) { try? FileManager.default.removeItem(at: destination) }
+                } catch { _ = finish(nil, nil, Self.nsError(from: Self.canonicalError(error))) }
+            }
+            requestState.install(task)
             return requestState.progress
         }
         if case .attachmentFile(let handle, let postId, let filename) = requestedIdentifier {
@@ -448,6 +533,21 @@ public final class FileProviderExtension: NSObject,
         guard let wid = TextTextItemIdentifier(containerItemIdentifier) else {
             throw Self.fpError(.noSuchItem)
         }
+        if isCanonical {
+            switch wid {
+            case .rootContainer, .workingSet, .folder: break
+            case .trashContainer: throw Self.readOnlyError()
+            default: throw Self.fpError(.noSuchItem)
+            }
+            return TextTextEnumeratorAdapter(container: wid,
+                snapshots: canonicalCache("anchors").map(AnchorSnapshotStore.init(directory:)), sizes: canonicalSizes) { [weak self] container in
+                guard let self else { return .failure(.network("")) }
+                do {
+                    let items = try await self.canonicalWorkspace().items()
+                    return .success(container == .workingSet ? items : items.filter { $0.parentIdentifier == container })
+                } catch { return .failure(Self.canonicalError(error)) }
+            }
+        }
         switch wid {
         case .rootContainer:
             // The only cross-workspace container: one folder per workspace.
@@ -493,7 +593,7 @@ public final class FileProviderExtension: NSObject,
             requestState?.cancel { completionHandler(Self.cancelledError()) }
         }
 
-        guard itemIdentifiers.count == 1,
+        guard !isCanonical, itemIdentifiers.count == 1,
               case .file(let handle, let postId)? = TextTextItemIdentifier(itemIdentifiers[0]) else {
             finish(Self.readOnlyError())
             return requestState.progress
@@ -585,6 +685,10 @@ public final class FileProviderExtension: NSObject,
         }
         let done: (NSFileProviderItem?, (any Error)?) -> Void = { item, error in
             finish(item, [], false, error)
+        }
+        if isCanonical {
+            done(nil, Self.readOnlyError())
+            return requestState.progress
         }
         requestState.progress.cancellationHandler = { [weak requestState] in
             requestState?.cancel {
@@ -971,6 +1075,37 @@ public final class FileProviderExtension: NSObject,
                 completionHandler(nil, [], false, Self.cancelledError())
             }
         }
+        if isCanonical {
+            guard changedFields.contains(.contents), changedFields.intersection([.filename, .parentItemIdentifier]).isEmpty,
+                  let newContents, let identifier = TextTextItemIdentifier(item.itemIdentifier),
+                  let baseRevision = TextTextFileProviderItem.serverHash(from: version.contentVersion),
+                  baseRevision.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+            else {
+                finish(nil, changedFields, false, Self.readOnlyError())
+                return requestState.progress
+            }
+            let task = Task {
+                do {
+                    let data = try StableFileSnapshot.read(newContents)
+                    try Task.checkCancellation()
+                    let (uploaded, shouldFetch) = try await canonicalWorkspace().upload(identifier, data: data, baseRevision: baseRevision)
+                    if let exactSize = uploaded.documentSize { canonicalSizes?.record(uploaded, exactSize: exactSize) }
+                    finish(TextTextFileProviderItem(uploaded), [], shouldFetch, nil)
+                } catch LocalVaultSyncFailure.conflict {
+                    // Preserve the dirty replica on a stale base. Finder can
+                    // surface the conflict without discarding local bytes.
+                    if #available(macOS 26.0, *) {
+                        finish(nil, changedFields, false, Self.fpError(.localVersionConflictingWithServer))
+                    } else {
+                        finish(nil, changedFields, false, Self.fpError(.cannotSynchronize))
+                    }
+                } catch {
+                    finish(nil, changedFields, false, Self.nsError(from: Self.canonicalError(error)))
+                }
+            }
+            requestState.install(task)
+            return requestState.progress
+        }
         let fields = [
             changedFields.contains(.filename) ? "name" : nil,
             changedFields.contains(.parentItemIdentifier) ? "parent" : nil,
@@ -1312,6 +1447,10 @@ public final class FileProviderExtension: NSObject,
         }
         requestState.progress.cancellationHandler = { [weak requestState] in
             requestState?.cancel { completionHandler(Self.cancelledError()) }
+        }
+        if isCanonical {
+            done(Self.readOnlyError())
+            return requestState.progress
         }
         // Only files delete; folder delete is deferred (not advertised).
         guard case .file(let handle, let postId)? = TextTextItemIdentifier(identifier) else {

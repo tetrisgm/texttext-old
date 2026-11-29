@@ -32,7 +32,7 @@ public enum FileProviderHandoffStore {
         return group
     }
 
-    private static func baseQuery(_ group: String) -> [String: Any] {
+    private static func baseQuery(_ group: String, account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -49,12 +49,12 @@ public enum FileProviderHandoffStore {
     /// TextText (or replace) the handoff. Returns false if there is no access group
     /// or the keychain rejected the item.
     @discardableResult
-    public static func save(_ handoff: FileProviderHandoff) -> Bool {
+    public static func save(_ handoff: FileProviderHandoff, domain: String? = nil) -> Bool {
         guard let group = accessGroup(), let data = handoff.encoded() else {
             handoffLog.error("save: no access group or encode failed")
             return false
         }
-        let base = baseQuery(group)
+        let base = baseQuery(group, account: domain ?? account)
         let updateStatus = SecItemUpdate(
             base as CFDictionary,
             [kSecValueData as String: data] as CFDictionary)
@@ -87,12 +87,12 @@ public enum FileProviderHandoffStore {
     }
 
     /// Read the handoff, or nil if not signed in / not present.
-    public static func load() -> FileProviderHandoff? {
+    public static func load(domain: String? = nil) -> FileProviderHandoff? {
         guard let group = accessGroup() else {
             handoffLog.error("load: no access group")
             return nil
         }
-        var query = baseQuery(group)
+        var query = baseQuery(group, account: domain ?? account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
@@ -108,8 +108,8 @@ public enum FileProviderHandoffStore {
     }
 
     /// Remove the handoff (sign-out).
-    public static func clear() {
+    public static func clear(domain: String? = nil) {
         guard let group = accessGroup() else { return }
-        SecItemDelete(baseQuery(group) as CFDictionary)
+        SecItemDelete(baseQuery(group, account: domain ?? account) as CFDictionary)
     }
 }

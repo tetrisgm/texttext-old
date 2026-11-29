@@ -110,15 +110,17 @@ const server = createServer(async (request, response) => {
       const manifest = url.searchParams.has("wait") && previous
         ? await waitVaultTextpacks({ ...location, revision: previous.replaceAll('"', ""), waitMs: 25_000, signal: controller.signal })
         : await listVaultTextpacks(location);
+      const includeByteSizes = url.searchParams.get("fileProvider") === "1";
       const etag = `"${manifest.revision}${folderCaseEnabled ? "-folder-case-v1" : ""}"`;
+      const { byteSizes, ...fields } = manifest;
       if (previous === etag) { response.writeHead(304, { ETag: etag }); response.end(); }
       else send(200, {
-        ...manifest,
+        ...fields,
         ...(folderCaseEnabled ? {manifestRevision:manifest.revision,syncCapabilities:["folder-case-moves-v1"]} : {}),
         fullAccess: true,
         canCreateContent: true,
         writableFolders: [],
-        items: manifest.items.map((item) => ({ ...item, canEditContent: true })),
+        items: manifest.items.map((item) => ({ ...item, canEditContent: true, ...(includeByteSizes ? { byteSize: byteSizes[item.itemId] } : {}) })),
         tombstones: manifest.tombstones.map((item) => ({ ...item, canEditContent: true })),
       }, { ETag: etag });
       return;

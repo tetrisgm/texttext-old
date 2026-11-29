@@ -1,4 +1,5 @@
 import AppKit
+import FileProvider
 import ImageIO
 import WebKit
 import UniformTypeIdentifiers
@@ -112,6 +113,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var agent: LocalVaultAgentController?
     var onSelectedFolder: (() -> Void)?
     var onVerifyAccount: (() -> Bool)?
+    var onRemoteFilesChanged: (() -> Void)?
     var onSignIn: (() -> Void)?
     var onSignOut: (() -> Void)?
     var onSettings: (() -> Void)?
@@ -270,6 +272,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if loaded { emit("texttext:vault-open", value: ["path": pendingPath!]); pendingPath = nil }
         present(); return true
     }
+    func openMirroredFile(itemId: String, workspaceId: String) -> Bool {
+        guard !switchingWorkspace, accountFence == nil,
+              let root, let profileAccount, let current = credentials(), profileAccount.sameAccount(as: current),
+              connection?.status["workspaceId"] as? String == workspaceId else { return false }
+        let store = LocalVaultDocumentStore(root: root)
+        guard let path = try? store.path(forItemId: itemId), let url = try? store.url(for: path) else { return false }
+        return openFile(url)
+    }
+
     func credentialsChanged() {
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
@@ -291,6 +302,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             self?.emit("texttext:vault-sync-status", value: state)
             if changed { self?.emit("texttext:vault-changed", value: [:]) }
         }
+        connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
         emit("texttext:vault-sync-status", value: connection?.status ?? [:])
         connection?.connectAutomatically()
     }
@@ -562,6 +574,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             self?.emit("texttext:vault-sync-status", value: state)
             if filesChanged { self?.emit("texttext:vault-changed", value: [:]) }
         }
+        connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
         if preparedConnection != nil { connection?.activate() } else if testDependencies?.connectsAutomatically != false { connection?.connectAutomatically() }
     }
 
@@ -610,10 +623,26 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 _ = try? LocalVaultConfiguration.openSelection(root: nil)
                 completion?(.failure(CocoaError(.userCancelled))); return
             }
-            if let requestID { self.startNativeOperation(requestID) }
-            do {
-                let bookmark = try selected.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-                try self.selectRoot(selected, persist: {
+            NSFileProviderManager.getIdentifierForUserVisibleFile(at: selected) { [weak self] _, domain, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if domain?.rawValue.hasPrefix(CanonicalFinderWorkspace.domainPrefix) == true {
+                        completion?(.failure(VaultBridgeError("Choose a workspace folder outside TextText’s Finder Location.")))
+                        return
+                    }
+                    self.acceptFolderSelection(selected, requestID: requestID, completion: completion)
+                }
+            }
+        }
+        if let requestID { beginNativePicker(requestID) }
+    }
+
+    private func acceptFolderSelection(_ selected: URL, requestID: String?,
+                                       completion: ((Result<[String: Any], Error>) -> Void)?) {
+        if let requestID { self.startNativeOperation(requestID) }
+        do {
+            let bookmark = try selected.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+            try selectRoot(selected, persist: {
                 do {
                     _ = try LocalVaultConfiguration.openSelection(root: selected, bookmarkData: bookmark)
                 } catch let error as LocalVaultConfigurationError {
@@ -633,15 +662,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         replacingUnreadableConfiguration: true
                     )
                 }
-                })
-                self.onSelectedFolder?()
-                self.io.async {
-                    let result = Result { try Self.list(root: selected) }
-                    DispatchQueue.main.async { completion?(result); self.emit("texttext:vault-changed", value: [:]) }
-                }
-            } catch { completion?(.failure(error)) }
-        }
-        if let requestID { beginNativePicker(requestID) }
+            })
+            self.onSelectedFolder?()
+            self.io.async {
+                let result = Result { try Self.list(root: selected) }
+                DispatchQueue.main.async { completion?(result); self.emit("texttext:vault-changed", value: [:]) }
+            }
+        } catch { completion?(.failure(error)) }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
