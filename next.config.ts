@@ -1,9 +1,45 @@
 import type { NextConfig } from "next";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 // Cross-origin dev access (a tunnel or LAN hostname) is opt-in via env so no
 // personal domain lands in the repo. The wildcard covers tenant subdomains.
 const devOrigin = process.env.TEXTTEXT_DEV_ORIGIN;
 const tsconfigPath = process.env.TEXTTEXT_NEXT_TSCONFIG_PATH;
+const standalone = process.env.TEXTTEXT_STANDALONE === "1";
+const desktopRoots = new Set(["mac", "windows", ".build"]);
+
+async function excludeDesktopProxyFiles({ projectDir, distDir }: { projectDir: string; distDir: string }) {
+  // Next's route exclusions do not reach the Node proxy trace. Filter it
+  // before standalone output opens traced paths from a concurrent native build.
+  for (const name of ["proxy.js.nft.json", "middleware.js.nft.json"]) {
+    const manifest = join(distDir, "server", name);
+    const raw = await readFile(manifest, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (raw === null) continue;
+    const trace = JSON.parse(raw) as {
+      files: string[];
+      fileHashes?: (string | null)[];
+      symlinks?: [fileIndex: number, target: string, rootIndex?: number][];
+    };
+    const keptIndexes = new Map<number, number>();
+    const files = trace.files.filter((file, index) => {
+      const root = relative(projectDir, resolve(dirname(manifest), file)).split(sep, 1)[0];
+      if (desktopRoots.has(root)) return false;
+      keptIndexes.set(index, keptIndexes.size);
+      return true;
+    });
+    if (files.length === trace.files.length) continue;
+    const fileHashes = trace.fileHashes?.filter((_, index) => keptIndexes.has(index));
+    const symlinks = trace.symlinks?.flatMap(([oldIndex, ...target]) => {
+      const index = keptIndexes.get(oldIndex);
+      return index === undefined ? [] : [[index, ...target]];
+    });
+    await writeFile(manifest, JSON.stringify({ ...trace, files, fileHashes, symlinks }));
+  }
+}
 
 /**
  * Which build this is, for both halves of the app.
@@ -23,11 +59,11 @@ const buildId =
 
 const nextConfig: NextConfig = {
   // The installed native app can be rebuilt while the web release is packaging.
-  outputFileTracingExcludes: { "/*": ["./mac/build/**/*"] },
+  outputFileTracingExcludes: { "/*": [...desktopRoots].map(root => `./${root}/**/*`) },
   outputFileTracingIncludes: { "/*": ["./presets/builtin/*.textpack"],
     "/api/vault/extract": ["./src/lib/reading/pdf-extraction.worker.mjs", "./node_modules/unpdf/dist/**/*", "./node_modules/unpdf/package.json"] },
   // The manual Oracle deployment packages this output with Linux ARM64 deps.
-  ...(process.env.TEXTTEXT_STANDALONE === "1" ? { output: "standalone" as const } : {}),
+  ...(standalone ? { output: "standalone" as const, compiler: { runAfterProductionCompile: excludeDesktopProxyFiles } } : {}),
   // Live client evaluations use an isolated build directory so a stopped
   // evaluator cannot leave stale development route manifests for normal work.
   distDir: process.env.TEXTTEXT_NEXT_DIST_DIR ?? ".next",
