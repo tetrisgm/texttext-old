@@ -178,7 +178,7 @@ type PresenceIdentity = {
   color: string; role: "editor" | "viewer";
   beforeCommit?: (relativePath: string) => Promise<void>;
 };
-export function joinVaultPresence(input: Omit<VaultLocation, "onReceipt"> & PresenceIdentity & { recentEdit?: { revision: string; awareness: string } }) {
+export function joinVaultPresence(input: Omit<VaultLocation, "onReceipt"> & PresenceIdentity & { recentActivity?: { kind: "read" | "edit"; revision: string; awareness: string | null } }) {
   if (!db) throw new Error(NO_DATABASE);
   return joinDirectoryPresence({ ...input, ...folderMoveCoordinator(input.root) });
 }

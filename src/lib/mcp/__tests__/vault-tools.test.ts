@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-const mock = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn() }));
+const mock = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn() }));
 vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate }));
 vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
-vi.mock("../vault-agent-presence", () => ({ withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
+vi.mock("../vault-agent-presence", () => ({ recordRecentVaultAgentActivity: mock.recent, withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
 import { executeVaultReadTool } from "../vault-tools";
 const id = "11111111-1111-4111-8111-111111111111", secret = "22222222-2222-4222-8222-222222222222";
@@ -37,6 +37,21 @@ describe("canonical file MCP read adapter", () => {
     expect((await executeVaultReadTool("get_workspace", {}, scoped)).isError).toBe(true);
     mock.identity.mockResolvedValue({itemId: id, relativePath: "Private/Moved.textpack", revision: "hash"});
     expect((await executeVaultReadTool("read_item", {id}, scoped)).isError).toBe(true);
+  });
+  it("records only a successful authenticated external read, and rechecks access at the actual path", async () => {
+    const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes", connectionId: "authenticated", connectionName: "Codex" } };
+    mock.recent.mockImplementationOnce(async (input: { authorize: (path: string) => Promise<void> }) => {
+      await input.authorize("Notes/Note.textpack");
+      await expect(input.authorize("Private/Moved.textpack")).rejects.toThrow("Item not found.");
+    });
+    expect(result(await executeVaultReadTool("read_item", { id }, scoped)).item.id).toBe(id);
+    expect(mock.recent).toHaveBeenCalledWith(expect.objectContaining({
+      itemId: id, revision: "hash", actorUserId: "owner", connectionId: "authenticated", connectionName: "Codex",
+    }));
+    await executeVaultReadTool("read_item", { id: secret }, scoped);
+    await executeVaultReadTool("read_item", { id }, { ...scoped, extra: { ...scoped.extra, actorType: "human" } });
+    await executeVaultReadTool("read_item", { id }, auth);
+    expect(mock.recent).toHaveBeenCalledOnce();
   });
   it("rejects malformed folder boundaries before accessing files", async () => {
     for (const folderAgentPath of ["../Notes", "Notes/", "Notes\\Other", null]) {

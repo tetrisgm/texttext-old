@@ -112,8 +112,8 @@ async function main() {
     let pushes = 0;
     for (const page of [alice, bob]) page.on("request", request => { if (request.method() === "POST" && request.url().endsWith("/collaboration")) pushes++; });
     await signIn(alice, emails[0]); await signIn(bob, emails[1]);
-    await until(async () => (await alice.getByLabel(/1 person here:/).count()) > 0 &&
-      (await bob.getByLabel(/1 person here:/).count()) > 0,
+    await until(async () => (await alice.getByLabel(/1 collaborator here:/).count()) > 0 &&
+      (await bob.getByLabel(/1 collaborator here:/).count()) > 0,
     "both authenticated editors show the other active participant", 35000);
     const timing = await measureSmallEdits(alice, bob);
     for (const page of [alice, bob]) await page.getByRole("button", { name: "Comments", exact: true }).click();

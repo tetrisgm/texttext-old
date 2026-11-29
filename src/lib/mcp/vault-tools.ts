@@ -224,15 +224,16 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       };
       if (name === "create_item" || name === "add_feed" || actorType === "human" || location.receiptOnly) return json(await action());
       const agentPresence = await import("./vault-agent-presence");
+      const edit = args.text_edit as import("./vault-mutations").VaultTextEdit | undefined;
       const presence = { ...location, itemId: String(args.id), actorUserId: userId,
         connectionName: typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent",
         connectionId: typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined,
-        authorize: (path: string) => authorize(String(args.id), path, false) };
-      const edit = args.text_edit as import("./vault-mutations").VaultTextEdit | undefined;
+        authorize: (path: string) => authorize(String(args.id), path, false),
+        target: edit && typeof args.if_match_hash === "string" ? { edit, revision: args.if_match_hash } : undefined };
       const before = edit ? await readVaultTextpackIdentity(presence) : null;
       const result = await agentPresence.withVaultAgentPresence(presence, action);
       if (edit && before && before.revision === args.if_match_hash && typeof result.revision === "string" && result.revision !== before.revision) {
-        await agentPresence.recordRecentVaultAgentCaret({ ...presence, edit, revision: result.revision }).catch(() => {});
+        await agentPresence.recordRecentVaultAgentActivity({ ...presence, edit, revision: result.revision }).catch(() => {});
       }
       return json(result);
     }
@@ -266,7 +267,18 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const identity = await readVaultTextpackIdentity({ ...location, itemId: args.id });
     if (!identity || !allowed(identity)) return error("Item not found.");
     const item = await read(identity);
-    return item ? json({ item, markdown: item.markdown, assets: item.document.content.assets }) : error("Item not found.");
+    if (!item) return error("Item not found.");
+    const connectionId = auth?.extra?.connectionId;
+    if (actorType === "external_agent" && typeof connectionId === "string" && connectionId && !location.receiptOnly) {
+      await import("./vault-agent-presence").then(({ recordRecentVaultAgentActivity }) => recordRecentVaultAgentActivity({
+        ...location, itemId: item.id, actorUserId: userId, connectionId, revision: item.hash,
+        connectionName: typeof auth?.extra?.connectionName === "string" ? auth.extra.connectionName : "Connected agent",
+        authorize: async relativePath => {
+          if (!await allowedNow({ itemId: item.id, relativePath })) throw new Error("Item not found.");
+        },
+      })).catch(() => {});
+    }
+    return json({ item, markdown: item.markdown, assets: item.document.content.assets });
   }
   const manifest = await listVaultTextpacks(location);
   const visible = manifest.items.filter(allowed);

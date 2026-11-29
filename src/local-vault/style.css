@@ -737,7 +737,7 @@
 .vault-app .vault-file-operation form { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
 .vault-app .vault-file-operation input { display: block; min-width: 260px; padding: 7px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 .vault-app .vault-file-operation p { margin: 0 0 6px; overflow-wrap: anywhere; }
-.vault-app .vault-document-presence { display: flex; justify-content: flex-end; padding: 8px 24px 0; color: var(--muted); font-size: 12px; }
+.vault-app .vault-document-presence { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: flex-end; padding: 8px 24px 0; color: var(--muted); font-size: 12px; }
 .vault-app .vault-passage-tools {
   display: flex;
   flex-wrap: wrap;

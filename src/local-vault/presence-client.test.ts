@@ -58,6 +58,25 @@ describe("file vault presence client", () => {
     expect([...awareness.getStates().values()].some(value => value.user?.clientId === other)).toBe(false);
   });
 
+  it("clears a recent read when refreshing fails while retaining the live collaborator", async () => {
+    const doc = new Y.Doc(), awareness = new Awareness(doc);
+    const read = { clientId: "p-00000000-0000-4000-8000-000000000003", userName: "Codex · read this note",
+      color: "#151515", role: "viewer" as const, awareness: null, recentRead: true, recentEdit: true };
+    const request: FilePresenceRequest = async method => {
+      if (method === "presenceRead") throw Error("Temporary offline");
+      return { epoch: 1, presence: [peer, read], ...(method === "presenceJoin" && { session }) };
+    };
+    const onPresence = vi.fn();
+    const client = new FilePresenceClient({ itemId: "item-1", awareness, request, onPresence });
+    cleanup.push(() => { client.destroy(); awareness.destroy(); doc.destroy(); });
+    client.setActive(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onPresence).toHaveBeenLastCalledWith([peer, read]);
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(onPresence).toHaveBeenLastCalledWith([peer]);
+    expect([...awareness.getStates().values()].some(value => value.user?.clientId === other)).toBe(true);
+  });
+
   it("stops a revoked session and does not retain remote selections when hidden", async () => {
     const doc = new Y.Doc(), awareness = new Awareness(doc);
     const calls: FilePresenceMethod[] = [];

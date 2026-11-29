@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const store=vi.hoisted(()=>({joinVaultPresence:vi.fn(),leaveVaultPresence:vi.fn(),readVaultCollaboration:vi.fn(),updateVaultPresence:vi.fn()}));
 vi.mock("@/lib/store",()=>store);
-import { startVaultAgentPresence, VaultAgentPresenceAuthorizationError, withVaultAgentPresence } from "../vault-agent-presence";
+import { recordRecentVaultAgentActivity, startVaultAgentPresence, VaultAgentPresenceAuthorizationError, withVaultAgentPresence } from "../vault-agent-presence";
 import { decodePresenceAwareness } from "@/lib/collab/presence-awareness";
 const context=()=>({root:"/fixture",workspaceId:"workspace",itemId:"item",actorUserId:"trusted-owner",connectionName:"Codex",connectionId:"authenticated-connection",ownerDisplayName:"Owner",authorize:vi.fn().mockResolvedValue(undefined)});
 beforeEach(()=>{vi.clearAllMocks();store.readVaultCollaboration.mockResolvedValue({epoch:4,relativePath:"Notes/Item.textpack"});store.joinVaultPresence.mockResolvedValue({});store.updateVaultPresence.mockResolvedValue({});store.leaveVaultPresence.mockResolvedValue({});});
@@ -75,4 +75,65 @@ it("does not abort a turn for a transient heartbeat failure and retries boundedl
  vi.useFakeTimers();const lost=vi.fn();const lease=await startVaultAgentPresence({...context(),onAuthorizationLost:lost});
  store.updateVaultPresence.mockRejectedValueOnce(Error("temporary disk error"));await vi.advanceTimersByTimeAsync(10_000);expect(lost).not.toHaveBeenCalled();
  await vi.advanceTimersByTimeAsync(10_000);expect(store.updateVaultPresence).toHaveBeenCalledTimes(3);await lease.close();expect(vi.getTimerCount()).toBe(0);
+});
+
+it("shows a guarded passage before saving and keeps the saved caret after readback", async () => {
+ const engine = await import("@/lib/vault/server-store");
+ const { mkdtemp, rm } = await import("node:fs/promises");
+ const { tmpdir } = await import("node:os");
+ const { join } = await import("node:path");
+ const { buildTextpack } = await import("@/lib/github/textpack");
+ const { emptyDocumentSnapshot } = await import("@/lib/documents/model");
+ const Y = await import("yjs");
+ const root = await mkdtemp(join(tmpdir(), "hosted-agent-activity-"));
+ const input = { ...context(), root };
+ const path = "Notes/Item.textpack";
+ const snapshot = emptyDocumentSnapshot({ id: "texttext.note", version: 1 });
+ const write = (body: string, operationId: string, baseRevision: string | null) => engine.writeVaultTextpack({
+  ...input, operationId, relativePath: path, baseRevision, bytes: buildTextpack("Item", {
+   markdown: `---\ntextTextId: item\n---\n\n${body}`, document: { ...snapshot, content: { ...snapshot.content, body } },
+  }),
+ });
+ try {
+  await write("Read this passage.", "seed", null);
+  store.readVaultCollaboration.mockImplementation(engine.readVaultCollaboration);
+  store.joinVaultPresence.mockImplementation(engine.joinVaultPresence);
+  store.updateVaultPresence.mockImplementation(engine.updateVaultPresence);
+  store.leaveVaultPresence.mockImplementation(engine.leaveVaultPresence);
+  const initial = (await engine.readVaultCollaboration(input))!;
+  await recordRecentVaultAgentActivity({ ...input, revision: initial.revision });
+  expect((await engine.readVaultPresence(input))?.presence).toEqual([
+   expect.objectContaining({ userName: "Codex · read this note", role: "viewer", recentRead: true, recentEdit: true, awareness: null }),
+  ]);
+  const edit = { field: "body" as const, start: 10, end: 17, expected_text: "passage", replacement_text: "section" };
+  await withVaultAgentPresence({ ...input, target: { edit, revision: initial.revision } }, async () => {
+   const active = (await engine.readVaultPresence(input))!.presence.find(peer => !peer.recentEdit)!;
+   const selection = decodePresenceAwareness(active.awareness!).state?.selection as { anchor: string; head: string };
+   const doc = new Y.Doc();
+   try {
+    Y.applyUpdate(doc, Buffer.from(initial.update, "base64"));
+    const index = (position: string) => Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(Buffer.from(position, "base64")), doc)?.index;
+    expect([index(selection.anchor), index(selection.head)]).toEqual([10, 17]);
+   } finally { doc.destroy(); }
+  });
+  await write("Read this section.", "write", initial.revision);
+  const saved = (await engine.readVaultCollaboration(input))!;
+  await recordRecentVaultAgentActivity({ ...input, edit, revision: saved.revision });
+  await recordRecentVaultAgentActivity({ ...input, revision: saved.revision });
+  const rows = (await engine.readVaultPresence(input))!.presence;
+  expect(rows).toHaveLength(2);
+  const caret = rows.find(peer => peer.recentEdit && !peer.recentRead)!;
+  expect(caret.userName).toBe("Codex · recent edit");
+  expect(decodePresenceAwareness(caret.awareness!).state?.selection).toMatchObject({ field: "body", anchor: expect.any(String), head: expect.any(String) });
+  const notAuthorized = vi.fn().mockRejectedValue(Error("revoked"));
+  await expect(recordRecentVaultAgentActivity({ ...input, revision: saved.revision, authorize: notAuthorized })).rejects.toThrow("revoked");
+  expect(notAuthorized).toHaveBeenCalledWith(path);
+  const stale = vi.fn();
+  await recordRecentVaultAgentActivity({ ...input, revision: initial.revision, authorize: stale });
+  expect(stale).not.toHaveBeenCalled();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 17_000);
+  try { expect((await engine.readVaultPresence(input))?.presence).toHaveLength(0); }
+  finally { clock.mockRestore(); }
+ } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -49,7 +49,8 @@ function peersEqual(left: readonly PresencePeer[], right: readonly PresencePeer[
   return left.length === right.length && left.every((peer, index) => {
     const next = right[index];
     return peer.clientId === next.clientId && peer.userName === next.userName &&
-      peer.color === next.color && peer.role === next.role && peer.awareness === next.awareness;
+      peer.color === next.color && peer.role === next.role && peer.awareness === next.awareness &&
+      peer.recentRead === next.recentRead && peer.recentEdit === next.recentEdit;
   });
 }
 
@@ -180,7 +181,14 @@ export class FilePresenceClient {
     try {
       const result = await this.options.request("presenceRead", { itemId: this.options.itemId }, signal);
       if (this.active && generation === this.generation && !signal.aborted && validResult(result) && sequence >= this.appliedSequence) this.applyPresence(result, sequence);
-    } catch (error) { this.handleError(error); }
+    } catch (error) {
+      this.handleError(error);
+      if (this.active && generation === this.generation && sequence >= this.appliedSequence && this.peers.some(peer => peer.recentRead)) {
+        this.appliedSequence = sequence;
+        this.peers = this.peers.filter(peer => !peer.recentRead);
+        this.options.onPresence(this.peers);
+      }
+    }
     finally {
       this.pollPending = false;
       if (this.active && generation === this.generation) this.schedulePeerPoll();

@@ -495,9 +495,10 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const readOnly = ready && !canEdit && !detail && status !== "offline" && !blocked;
   const display = useMemo(() => resolveAssets(snapshot), [snapshot, resolveAssets]);
   const experience = templateExperience(template);
-  const activePeers = presencePeers.filter(peer => !peer.recentEdit);
+  const activePeers = presencePeers.filter(peer => !peer.recentEdit && !peer.recentRead);
+  const recentReads = presencePeers.filter(peer => peer.recentRead).slice(-3);
   return <section ref={surfaceRef} className="vault-document" data-collaboration-state={status} data-collaboration-item={config.itemId}>
-    {activePeers.length > 0 && <div className="vault-document-presence"><span aria-label={`${activePeers.length} ${activePeers.length === 1 ? "person" : "people"} here: ${activePeers.slice(0, 3).map(peer => peer.userName).join(", ")}${activePeers.length > 3 ? ` and ${activePeers.length - 3} more` : ""}`}
+    {(activePeers.length > 0 || recentReads.length > 0) && <div className="vault-document-presence">{activePeers.length > 0 && <span aria-label={`${activePeers.length} ${activePeers.length === 1 ? "collaborator" : "collaborators"} here: ${activePeers.slice(0, 3).map(peer => peer.userName).join(", ")}${activePeers.length > 3 ? ` and ${activePeers.length - 3} more` : ""}`}
         style={{ display: "inline-flex", alignItems: "center", flexShrink: 0, gap: 3 }}>
         {activePeers.slice(0, 3).map(peer => <span key={peer.clientId} title={`${peer.userName} is here`}
           style={{ display: "inline-grid", placeItems: "center", width: 22, height: 22, borderRadius: "50%",
@@ -507,7 +508,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
         <span style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {activePeers.length > 3 ? `+${activePeers.length - 3}` : activePeers.length === 1 ? activePeers[0].userName : `${activePeers.length} here`}
         </span>
-      </span></div>}
+      </span>}{recentReads.map(peer => <span key={peer.clientId} role="status">{peer.userName}</span>)}</div>}
     {(!ready || blocked || status === "offline" || detail || readOnly) && <div className="vault-notice" role="status">
       {detail || (readOnly ? "Read only. You don’t have editing access." : ready ? "Offline. Edits are kept on this device." : "Opening the shared document…")}
       {config.localFiles && status === "offline" && !ready && client && !client.hasPendingChanges && !client.hasUnreadableJournal &&
