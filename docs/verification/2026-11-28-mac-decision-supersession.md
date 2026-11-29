@@ -1,0 +1,7 @@
+# Mac decision supersession, build 1316
+
+Installed signed arm64 TextText 0.211 (1316) locally from [6fbd3fe1](https://github.com/tetrisgm/TextText/commit/6fbd3fe1). Build 1315 opened Decision review records but omitted Decision history because the native bridge did not report its verified account. Build 1316 supplies that identity only for the verified bound account. The bound-request test and 14 native connection tests passed. The installed workspace assets matched an independent build. The app, embedded Codex runtime and three extensions passed signature verification. The signed origin is `https://texttext.app`. Builds 1314 and 1315 and the owner SwiftPM pin were preserved. The local installer warned on release attestations and workflow proofs. No public Mac release ran.
+
+A disposable private notebook used the shipped Decision review schema and two adopted decisions. From **Current ingest plan**, **Decision history** selected **Earlier ingest plan** and saved through **Confirm replacement**. **Replaces** opened the earlier 14-day decision and its exact reason. **Superseded by the current decision** returned to the 44-day decision and its unchanged reason. A separate authenticated MCP read confirmed both directions by stable ID. The local TextPacks retained both records and the earlier replacement ID. The custom status remained adopted, with supersession represented by the explicit link.
+
+The app, loopback service and private PostgreSQL instance stopped. The disposable notebook, account state, credentials and WebKit profile were removed.
