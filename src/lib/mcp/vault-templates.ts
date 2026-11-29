@@ -23,6 +23,9 @@ export async function executeVaultTemplateTool(name: string, args: Record<string
     if (args.apply_to_existing !== undefined && args.apply_to_existing !== false) throw new Error("Apply a template to existing items separately from setting the folder default.");
     if (Object.keys(args).some(key => !["folder_path", "template_id", "template_version", "source_item_id", "source_hash", "if_match_hash", "idempotency_key", "apply_to_existing", "target"].includes(key)) || !context.authorizeFolder || typeof args.folder_path !== "string" || typeof args.template_id !== "string" || typeof args.template_version !== "number" || typeof args.idempotency_key !== "string" || !args.idempotency_key.trim() || !(args.if_match_hash === null || typeof args.if_match_hash === "string" && /^[a-f0-9]{64}$/.test(args.if_match_hash))) throw new Error("Choose a folder, exact template version, current folder view hash (or null) and stable idempotency key");
     let source: { itemId: string; revision: string } | undefined;
+    if (args.template_id.startsWith("local.") && !args.source_item_id && !args.source_hash) {
+      throw new Error("Read list_document_templates with this template_id. From the matching version, copy source_item_id and source_hash into set_folder_template.");
+    }
     if (args.source_item_id !== undefined || args.source_hash !== undefined) {
       if (typeof args.source_item_id !== "string" || typeof args.source_hash !== "string" || !/^[a-f0-9]{64}$/.test(args.source_hash)) throw new Error("Provide the pinned custom template source");
       source = { itemId: args.source_item_id, revision: args.source_hash };

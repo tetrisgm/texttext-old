@@ -51,7 +51,7 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
     if (args.template_version !== undefined && args.template_id === undefined) throw new Error("template_version requires template_id");
     const capture = typeof args.capture === "string" ? captureIntent(args.capture) : null;
     const rawMarkdown = typeof args.markdown === "string" ? args.markdown.replace(/^\uFEFF/, "") : null;
-    if ((capture || rawMarkdown !== null) && ["title", "body", "excerpt", "kind", "fields"].some(key => args[key] !== undefined) || capture && rawMarkdown !== null) throw new Error("Use capture, markdown, or structured fields separately.");
+    if ((capture || rawMarkdown !== null) && ["title", "body", "excerpt", "kind", "fields"].some(key => args[key] !== undefined) || capture && rawMarkdown !== null) throw new Error("Use capture, markdown, or structured fields separately. For a titled draft, put Markdown prose in body alongside title, kind, folder_path and idempotency_key.");
     const parsed = rawMarkdown !== null ? parsePostMarkdownFile(rawMarkdown) : null;
     if (parsed?.fields.status === "published") throw new Error("New files are private. Publish separately after review.");
     const parsedKind = parsed?.fields.type === "video_post" ? "talk" : parsed?.fields.type === "media_post" ? "gallery" : parsed?.fields.type;

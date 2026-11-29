@@ -290,7 +290,7 @@ const createItemInput = z
     if (value.markdown && structured) {
       context.addIssue({
         code: "custom",
-        message: "Pass markdown or structured item fields, not both.",
+        message: "For a titled draft, pass title, body (Markdown prose), kind, folder_path and idempotency_key. Omit markdown and capture.",
       });
     }
     if (
