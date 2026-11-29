@@ -143,41 +143,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Lifecycle
 
-    /// Put `texttext` on the user's PATH so an agent can just run it.
-    ///
-    /// The whole point of the CLI is that nobody configures anything: an agent
-    /// is told to use TextText and it works. That only holds if the command is
-    /// findable, so the app links it on launch. Silent and best effort, because
-    /// a missing symlink is a smaller problem than a launch that fails, and the
-    /// absolute path inside the bundle always works as a fallback.
-    ///
-    /// ~/.local/bin rather than /usr/local/bin: no admin prompt, and it is
-    /// already on PATH for most shells.
-    private func linkAgentCLIIfNeeded() {
-        let fileManager = FileManager.default
-        let source = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Helpers/texttext")
-        guard fileManager.isExecutableFile(atPath: source.path) else { return }
-
-        let binDirectory = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/bin", isDirectory: true)
-        let link = binDirectory.appendingPathComponent("texttext")
-
-        // Already pointing at this build: nothing to do.
-        if let existing = try? fileManager.destinationOfSymbolicLink(atPath: link.path),
-           existing == source.path
-        {
-            return
-        }
-        // Never clobber a real file someone put there deliberately.
-        var isDirectory: ObjCBool = false
-        if fileManager.fileExists(atPath: link.path, isDirectory: &isDirectory) {
-            let isSymlink = (try? fileManager.destinationOfSymbolicLink(atPath: link.path)) != nil
-            guard isSymlink else { return }
-            try? fileManager.removeItem(at: link)
-        }
-        try? fileManager.createDirectory(at: binDirectory, withIntermediateDirectories: true)
-        try? fileManager.createSymbolicLink(at: link, withDestinationURL: source)
+    private var installationPolicy: AppInstallationPolicy {
+        AppInstallationPolicy(
+            bundleURL: Bundle.main.bundleURL,
+            homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
+            environment: ProcessInfo.processInfo.environment,
+            usesLoopbackServer: StateStore.configuredLocalOrigin() != nil
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -212,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // start.
         warmMainWindow()
 
-        linkAgentCLIIfNeeded()
+        installationPolicy.linkBundledCLIIfNeeded()
 
         // Only when the build carries a real feed + key; otherwise the
         // updater stays dormant and invisible (no Sparkle, no launch alert).
@@ -2622,13 +2594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Self-install (move to /Applications), copied from partyparty
 
-    /// True when running from /Applications or ~/Applications: an INSTALLED
-    /// copy, as opposed to ~/Downloads (or a ~/Downloads/Applications decoy).
-    private var isInstalled: Bool {
-        let path = Bundle.main.bundleURL.path
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return path.hasPrefix("/Applications/") || path.hasPrefix(home + "/Applications/")
-    }
+    private var isInstalled: Bool { installationPolicy.isInstalled }
 
     // Compiled out of the Store edition entirely, not merely left uncalled: the
     // copy and the /usr/bin/xattr spawn that strips com.apple.quarantine should
@@ -2639,13 +2605,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     /// prompt); otherwise it is the launch check (skippable only in dev).
     @discardableResult
     private func moveToApplicationsIfNeeded(interactive: Bool = false) -> Bool {
-        let src = Bundle.main.bundleURL
-        if isInstalled { return false }
-        // Dev escape hatch is an ENV var only, never a persisted default,
-        // which would stick on a real install and silently defeat the move.
-        if !interactive && ProcessInfo.processInfo.environment["TEXTTEXT_DEV_NO_MOVE"] == "1" { return false }
-        // `swift run` from the checkout has no .app bundle to move.
-        if !src.path.hasSuffix(".app") { return false }
+        let policy = installationPolicy
+        guard policy.shouldOfferMove(interactive: interactive) else { return false }
+        let src = policy.bundleURL
 
         let fm = FileManager.default
         var destDir = URL(fileURLWithPath: "/Applications", isDirectory: true)
