@@ -151,7 +151,7 @@ class MemoryContextTest(unittest.TestCase):
                     "workflow_status": {"value": value}, "workflow_stage": stage,
                     "last_human_board_move_at": moved_at}
 
-        command = Mock(side_effect=[
+        boards = [
             {"folders": [{"path": first}, {"path": second}]},
             {"folder_view": None},
             {"folder_view": {"layout": "board"}, "items": [
@@ -163,12 +163,17 @@ class MemoryContextTest(unittest.TestCase):
                 card("newer", second, "review", "active", "2026-11-29T10:42:00.000Z"),
                 card("queue", second, "todo", "initial", "2026-11-29T10:44:00.000Z"),
             ]},
-        ])
+        ]
+        command = Mock(side_effect=boards)
         self.assertEqual(active_tasks(command, FOLDER), [
             ("newer", "2026-11-29T10:42:00.000Z"),
             ("older", "2026-11-29T10:10:00.000Z"),
             ("unattested", ""),
         ])
+        run = Mock(side_effect=map(json.dumps, (scope(), {"results": []}, *boards, scope())))
+        context = memory_context(PROJECT, run, "texttext")
+        self.assertIn("in its own command", context)
+        self.assertEqual(json.loads(context.splitlines()[-1])["resume_task_item_id"], "newer")
 
     def test_switched_account_or_revoked_consent_suppresses_ready_context(self):
         switched = scope()

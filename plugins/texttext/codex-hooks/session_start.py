@@ -232,26 +232,26 @@ def memory_context(project_id, run, cli):
             {"item_id": item_id, "moved_at": moved_at}
             for item_id, moved_at in tasks if moved_at
         ]
+        if tasks and tasks[0][1]:
+            reference["resume_task_item_id"] = tasks[0][0]
         instructions += (
             'An ordinary question such as "What should I tackle next?" is a '
-            "project-memory lookup. Before answering or asking for more context, "
-            'use texttext do read_item with {"id":"<item ID>"} for the relevant '
-            "reference_item_ids below. For a next-task question or a request to "
-            "continue work, also read the active_task_item_ids and verify their "
-            "current workflow_status. Task cards can live in a board inside "
-            "the verified notebook. Use list_folders to find descendants and "
-            "list_items with include_folder_view for each relevant exact board "
-            "folder when the references are insufficient. Confirm that opened "
-            "records belong to the verified notebook or its descendants and "
-            "match this project. Follow decision supersession links where relevant. "
-            "Use an explicit priority first. For an unqualified continuation, "
-            "start with the newest recent_human_board_moves candidate if current "
-            "evidence confirms that its work is still applicable. Check dated "
-            "acceptance evidence before starting a competing task or reopening "
-            "work. If newer evidence finishes the selected card, reconcile that "
-            "card with the evidence before moving on. If the user asks to "
-            "continue work, take the first authorized step for the applicable "
-            "task. For a next-task question, "
+            "project-memory lookup. Honor an explicit priority. For an unqualified "
+            "continuation or next-task request, if resume_task_item_id is present, "
+            'first use texttext do read_item with {"id":"<resume_task_item_id>"} '
+            "in its own command. Read its body and current workflow_status before "
+            "opening other candidates. This is the latest confirmed human move. "
+            "If applicable, take its first authorized step. If newer evidence "
+            "finishes the card, reconcile it before moving on. "
+            "Only consider other active_task_item_ids if there is no resume card "
+            "or its work is inapplicable. For decisions, read relevant "
+            "reference_item_ids separately and follow supersession links. Keep "
+            "tool output focused on the relevant record to avoid truncation. "
+            "Task cards can live in the verified notebook's descendant boards. "
+            "Use list_folders and list_items with include_folder_view for exact "
+            "board folders when references are insufficient. Verify every opened "
+            "record's project and notebook scope. Before answering or asking for "
+            "more context, check current acceptance evidence. For a next-task question, "
             "cite the exact task, its current workflow_status, and any relevant "
             "decision. Link to each cited record using the URL returned by read_item."
         )
