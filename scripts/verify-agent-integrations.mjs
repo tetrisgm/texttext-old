@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 const root = process.cwd();
 const hostedMcpUrl = "https://texttext.app/api/mcp";
 const pluginName = "texttext";
-const pluginVersion = "0.1.0";
+const pluginVersion = "0.2.0";
 const canonicalCli = "/Applications/TextText.app/Contents/Helpers/texttext";
 const bundledMcpConfigPath = ["plugins", "texttext", ".mcp.json"].join("/");
 const skillNames = [
@@ -14,6 +14,7 @@ const skillNames = [
   "capture-conversation",
   "project-changelog",
   "project-memory",
+  "project-wiki",
   "publish-collaborate",
 ];
 const commandNames = ["canvas", "changelog"];

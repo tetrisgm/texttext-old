@@ -9,7 +9,7 @@
     {
       "name": "texttext",
       "description": "Create, find, and edit TextText documents through the signed-in Mac app.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "author": {
         "name": "TextText",
         "email": "support@TextText.app"

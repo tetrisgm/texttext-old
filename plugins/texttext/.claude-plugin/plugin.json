@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "texttext",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Create, find, and edit TextText documents through the signed-in Mac app.",
   "author": {
     "name": "TextText",
@@ -12,6 +12,7 @@
     "./skills/live-document",
     "./skills/capture-conversation",
     "./skills/project-memory",
+    "./skills/project-wiki",
     "./skills/project-changelog",
     "./skills/publish-collaborate"
   ]

@@ -28,7 +28,7 @@ claude plugin install texttext@texttext
 ```
 
 Restart Claude Code, then ask it to list your TextText workspace. The plugin
-includes six reusable skills and two slash commands. No MCP connection or
+includes reusable skills and two slash commands. No MCP connection or
 credential setup is part of the local install.
 
 Use `/texttext:canvas project-name` to maintain one document while you work.
@@ -41,9 +41,28 @@ codex plugin marketplace add tetrisgm/TextText
 codex plugin add texttext@texttext
 ```
 
-Restart Codex, then ask it to list your TextText workspace. Codex uses the same
-skills and the same bundled command as Claude Code. The install requires no
-token and does not add a hosted MCP server to the session.
+Restart Codex, then ask it to list your TextText workspace. Codex uses the
+signed-in TextText command. [Manual plugin installation][codex-plugins] also
+lets supported Codex clients use the bundled session hook.
+
+### Automatic project memory in Codex
+
+1. Enable project memory in [TextText Connect](https://texttext.app/connect).
+2. In Codex, open [/hooks][codex-hooks] and review and trust the TextText
+   **Checking TextText project memory** hook. A plugin update can require a
+   new review.
+3. Open a fresh Codex session in a GitHub checkout with one `origin` URL.
+   The hook needs `python3`, `git`, and an already authorized `gh` on PATH.
+
+At session start, TextText resolves the repository's GitHub ID, checks account
+consent and private project scope, and supplies a short set of record references
+for the project-memory skill. Codex reads details when it needs them. A new
+project's memory folder is created on the first agreed change. The hook writes
+no notes. If project identity, consent, authorization, or hook trust is
+unavailable, you can still request TextText directly.
+
+[codex-plugins]: https://developers.openai.com/plugins/build/plugins
+[codex-hooks]: https://learn.chatgpt.com/docs/hooks
 
 After either install, use the same visible connection proof:
 

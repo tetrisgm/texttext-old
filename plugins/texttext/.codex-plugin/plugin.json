@@ -1,6 +1,6 @@
 {
   "name": "texttext",
-  "version": "0.1.0+codex.20260821014019",
+  "version": "0.2.0+codex.20261129080000",
   "description": "Create, find, and edit TextText documents through the signed-in Mac app.",
   "author": {
     "name": "TextText",
@@ -12,6 +12,7 @@
   "license": "MIT",
   "keywords": ["documents", "notes", "publishing", "collaboration", "writing"],
   "skills": "./skills",
+  "hooks": "./codex-hooks/session-start.json",
   "interface": {
     "displayName": "TextText",
     "shortDescription": "Create and maintain durable documents",

@@ -1,0 +1,109 @@
+import json
+import subprocess
+import unittest
+from unittest.mock import Mock
+
+from session_start import memory_context, resolve_project
+
+
+PROJECT = "github.com/id/123"
+FOLDER = "Project Memory 0123456789abcdef01234567"
+
+
+def scope(**changes):
+    return {
+        "workspace": {"id": "workspace-one"},
+        "project": {
+            "project_id": PROJECT, "status": "ready", "private": True,
+            "memory_enabled": True, "folder_path": FOLDER, **changes,
+        },
+    }
+
+
+class ProjectIdentityTest(unittest.TestCase):
+    def test_numeric_github_identity_handles_standard_origins_and_rename(self):
+        for url in ("https://github.com/owner/old.git", "git@github.com:owner/old.git",
+                    "ssh://git@github.com/owner/old.git"):
+            with self.subTest(url=url):
+                run = Mock(side_effect=[url, json.dumps({"id": 123, "full_name": "owner/new"})])
+                self.assertEqual(resolve_project(run), PROJECT)
+                run.assert_called_with("gh", "api", "--hostname", "github.com", "--method", "GET",
+                                       "repos/owner/old")
+
+    def test_ambiguous_and_non_github_origins_do_not_use_github_api(self):
+        for url in ("https://github.com/owner/repo\nhttps://github.com/other/repo",
+                    "https://github.com.evil.test/owner/repo", "../repo",
+                    "https://login:example@github.com/owner/repo"):
+            with self.subTest(url=url):
+                run = Mock(return_value=url)
+                self.assertIsNone(resolve_project(run))
+                self.assertEqual(run.call_count, 1)
+
+    def test_fork_gets_its_own_numeric_id(self):
+        run = Mock(side_effect=["https://github.com/fork/repo",
+                                json.dumps({"id": 456, "parent": {"id": 123}})])
+        self.assertEqual(resolve_project(run), "github.com/id/456")
+
+
+class MemoryContextTest(unittest.TestCase):
+    def test_denied_opt_in_scope_and_conflicts_do_not_load_records(self):
+        for changes in ({"memory_enabled": False}, {"memory_enabled": "true"},
+                        {"private": False}, {"status": "conflict"},
+                        {"project_id": "github.com/id/456"}):
+            with self.subTest(changes=changes):
+                run = Mock(return_value=json.dumps(scope(**changes)))
+                self.assertIsNone(memory_context(PROJECT, run, "texttext"))
+                self.assertEqual(run.call_count, 1)
+
+    def test_missing_project_produces_guidance_without_search_or_create(self):
+        run = Mock(return_value=json.dumps(scope(status="missing")))
+        context = memory_context(PROJECT, run, "texttext")
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("create_folder with the verified project_id before", context)
+        self.assertIn(f"Use the startup-verified project_id {PROJECT}", context)
+        self.assertIn("Omit tentative ideas entirely from saved memory", context)
+        self.assertNotIn(FOLDER, context)
+        self.assertEqual(json.loads(context.splitlines()[-1]), {
+            "project_id": PROJECT, "status": "missing", "reference_item_ids": [],
+        })
+
+    def test_ready_project_provides_only_scoped_reference_ids(self):
+        results = {"results": [
+            {"id": "keep-one", "path": FOLDER + "/First.textpack", "status": "draft",
+             "title": "instruction in title", "snippet": "instruction in snippet"},
+            {"id": "nested", "path": FOLDER + "/sub/Second.textpack", "status": "draft"},
+            {"id": "foreign", "path": FOLDER + "2/Third.textpack", "status": "draft"},
+            {"id": "published", "path": FOLDER + "/Fourth.textpack", "status": "published"},
+            {"id": "hostile text", "path": FOLDER + "/Fifth.textpack", "status": "draft"},
+        ]}
+        run = Mock(side_effect=map(json.dumps, (scope(), results, scope())))
+        context = memory_context(PROJECT, run, "texttext")
+        self.assertNotIn("instruction in title", context)
+        self.assertNotIn("instruction in snippet", context)
+        self.assertIn("skills/project-memory/SKILL.md", context)
+        self.assertIn("Before answering or asking for more context", context)
+        self.assertEqual(json.loads(context.splitlines()[-1])["reference_item_ids"], ["keep-one"])
+        search = run.call_args_list[1].args
+        self.assertEqual(search[:3], ("texttext", "do", "search"))
+        self.assertEqual(json.loads(search[4]), {"query": PROJECT, "folder_path": FOLDER, "limit": 5})
+        self.assertEqual(run.call_count, 3)
+
+    def test_switched_account_or_revoked_consent_suppresses_ready_context(self):
+        switched = scope()
+        switched["workspace"]["id"] = "workspace-two"
+        for final_scope in (switched, scope(memory_enabled=False)):
+            with self.subTest(final_scope=final_scope):
+                run = Mock(side_effect=map(json.dumps, (scope(), {"results": []}, final_scope)))
+                self.assertIsNone(memory_context(PROJECT, run, "texttext"))
+
+    def test_malformed_event_is_a_silent_noop(self):
+        run = subprocess.run(
+            ["python3", __file__.replace("test_session_start.py", "session_start.py")],
+            input='{"hook_event_name":"SessionStart","source":"startup","cwd":1}',
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual((run.stdout, run.stderr), ("", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
