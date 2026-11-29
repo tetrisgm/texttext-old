@@ -1792,14 +1792,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
-        // A device link already in flight belongs to whoever started it (the
-        // CLI): reopen THAT approval page rather than minting a second code the
-        // first tab could wrongly approve.
-        if case .waiting = linkController.state {
-            linkController.reopenApproval()
-            return
-        }
-        guard !linkController.isLinking else { return }
+        // An ordinary sign-in click must leave the current browser attempt valid.
+        // Status provides explicit cancel and device approval reopening actions.
+        guard !linkController.isLinking, !authSession.isPresenting else { return }
         showMainWindow()
         #if TEXTTEXT_STORE
         if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
@@ -1809,7 +1804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         nativeAppleSignIn.cancel()
         #endif
-        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil), restartActive: true, presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window ?? webWindow?.window)
+        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil), presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window ?? webWindow?.window)
     }
 
     private func signOut() {
