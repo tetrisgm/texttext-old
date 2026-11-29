@@ -20,6 +20,12 @@ The first release follows one decision through a conversation, a note, a live ed
 
 Bookmark capture and a “Make this a skill” page are later applications of the same model. Wider desktop parity remains outside the initial release. Connector distribution is now an initial-release gate because the owner requires parity with Obsidian's agent access.
 
+### Obsidian workflow compatibility
+
+People already teach Claude and Codex to maintain project folders using Obsidian skills, guides, and vault conventions. Step 4.5 also covers using those existing instructions and files in place. Keep the user's folder layout, Markdown filenames, project instructions, properties, wikilinks, and attachments usable by their tools. TextPack and hosted collaboration remain available when someone wants them. [Official Obsidian skills](https://github.com/obsidianmd/obsidian-skills)
+
+Start the compatibility test with a disposable vault and an unchanged upstream Markdown skill. Have Claude edit a linked note on disk. Open the same note in TextText, follow the link, edit it, then have a fresh Codex session read that edit from the original path using the same guide. Check frontmatter, attachment references, and unrelated files after the round trip. Record separate results for Markdown, Bases, Canvas, and workflows that call the running Obsidian CLI before advertising support for each.
+
 ## Low-cost execution
 
 The coordinator owns sequencing, shared interfaces, integration review and the decision to proceed. Default implementation assignments to GPT-6.2 Sol on low reasoning. Start with one worker. Use a second only for independent work such as fixture preparation while the connector worker handles account integration. Give each worker one bounded outcome, named files, a relevant check and a stop condition. Workers return a diff or commit and a short receipt. The coordinator serializes shared-checkout edits, tests and landing on main, preserves owner changes, and pushes coherent verified work. Escalate only a specific unresolved question about identity, permissions, durability or data loss. Avoid whole-repo context and parallel attempts at the same bug.
