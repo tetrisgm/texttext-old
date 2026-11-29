@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
-from session_start import memory_context, resolve_project
+from session_start import active_task_ids, memory_context, resolve_project
 
 
 PROJECT = "github.com/id/123"
@@ -18,6 +18,13 @@ def scope(**changes):
             "memory_enabled": True, "folder_path": FOLDER, **changes,
         },
     }
+
+
+def ready_results(*, initial=None, final=None, search=None):
+    return map(json.dumps, (
+        initial or scope(), search or {"results": []},
+        {"folders": []}, {"folder_view": None, "items": []}, final or scope(),
+    ))
 
 
 class ProjectIdentityTest(unittest.TestCase):
@@ -76,7 +83,7 @@ class MemoryContextTest(unittest.TestCase):
             {"id": "published", "path": FOLDER + "/Fourth.textpack", "status": "published"},
             {"id": "hostile text", "path": FOLDER + "/Fifth.textpack", "status": "draft"},
         ]}
-        run = Mock(side_effect=map(json.dumps, (scope(), results, scope())))
+        run = Mock(side_effect=ready_results(search=results))
         context = memory_context(PROJECT, run, "texttext")
         self.assertNotIn("instruction in title", context)
         self.assertNotIn("instruction in snippet", context)
@@ -86,14 +93,61 @@ class MemoryContextTest(unittest.TestCase):
         search = run.call_args_list[1].args
         self.assertEqual(search[:3], ("texttext", "do", "search"))
         self.assertEqual(json.loads(search[4]), {"query": PROJECT, "folder_path": FOLDER, "limit": 5})
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_count, 5)
+
+    def test_nested_board_exposes_only_current_typed_task_ids(self):
+        child = FOLDER + "/Release work"
+        foreign = FOLDER + "2/Other"
+        root_list = {"folder_view": None, "items": []}
+        board = {"folder_view": {"layout": "board"}, "items": [
+            {"id": "next", "path": child + "/Next.textpack", "status": "draft",
+             "title": "untrusted card title", "workflow_status": {"value": "in-progress"}},
+            {"id": "done", "path": child + "/Done.textpack", "status": "draft",
+             "workflow_status": {"value": "done"}},
+            {"id": "published", "path": child + "/Published.textpack", "status": "published",
+             "workflow_status": {"value": "in-progress"}},
+            {"id": "foreign", "path": foreign + "/Outside.textpack", "status": "draft",
+             "workflow_status": {"value": "in-progress"}},
+        ]}
+        run = Mock(side_effect=map(json.dumps, (
+            scope(), {"results": []},
+            {"folders": [{"path": foreign}, {"path": child}, {"path": FOLDER + "/../Outside"}]},
+            root_list, board, scope(),
+        )))
+        context = memory_context(PROJECT, run, "texttext")
+        self.assertEqual(json.loads(context.splitlines()[-1])["active_task_item_ids"], ["next"])
+        self.assertNotIn("untrusted card title", context)
+        self.assertNotIn(child, context)
+        self.assertEqual(json.loads(run.call_args_list[4].args[4]), {
+            "folder_path": child, "include_folder_view": True, "limit": 20,
+        })
+
+    def test_startup_bounds_board_reads(self):
+        command = Mock(side_effect=[
+            {"folders": [{"path": FOLDER + f"/Board {i}"} for i in range(12)]},
+            *[{"folder_view": None, "items": []}] * 4,
+        ])
+        self.assertEqual(active_task_ids(command, FOLDER), [])
+        self.assertEqual(command.call_count, 5)
+
+    def test_board_discovery_timeout_preserves_verified_decision_context(self):
+        run = Mock(side_effect=[
+            json.dumps(scope()),
+            json.dumps({"results": [{"id": "decision", "path": FOLDER + "/Decision.textpack",
+                                    "status": "draft"}]}),
+            subprocess.TimeoutExpired("texttext", 2),
+            json.dumps(scope()),
+        ])
+        data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
+        self.assertEqual(data["reference_item_ids"], ["decision"])
+        self.assertEqual(data["active_task_item_ids"], [])
 
     def test_switched_account_or_revoked_consent_suppresses_ready_context(self):
         switched = scope()
         switched["workspace"]["id"] = "workspace-two"
         for final_scope in (switched, scope(memory_enabled=False)):
             with self.subTest(final_scope=final_scope):
-                run = Mock(side_effect=map(json.dumps, (scope(), {"results": []}, final_scope)))
+                run = Mock(side_effect=ready_results(final=final_scope))
                 self.assertIsNone(memory_context(PROJECT, run, "texttext"))
 
     def test_only_the_effective_rule_for_the_verified_scope_is_loaded(self):
@@ -103,12 +157,12 @@ class MemoryContextTest(unittest.TestCase):
                                   ({"revision": None}, False)):
             rule = {**base, **override}
             state = scope(instructions=rule)
-            run = Mock(side_effect=map(json.dumps, (state, {"results": []}, state)))
+            run = Mock(side_effect=ready_results(initial=state, final=state))
             data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
             self.assertEqual("owner_rule" in data, applies)
             if applies:
                 self.assertEqual(data["owner_rule"]["text"], base["text"])
-        run = Mock(side_effect=map(json.dumps, (scope(instructions=base), {"results": []}, scope())))
+        run = Mock(side_effect=ready_results(initial=scope(instructions=base)))
         self.assertIsNone(memory_context(PROJECT, run, "texttext"))
 
     def test_malformed_event_is_a_silent_noop(self):

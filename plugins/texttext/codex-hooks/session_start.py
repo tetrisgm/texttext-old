@@ -28,11 +28,14 @@ def bounded_runner(cwd):
     env["GH_PROMPT_DISABLED"] = "1"
     env["GH_NO_UPDATE_NOTIFIER"] = "1"
 
-    def run(*args):
+    def run(*args, timeout=None):
+        remaining = deadline - time.monotonic()
+        if timeout is not None:
+            remaining = min(remaining, timeout)
         return subprocess.run(
             args, cwd=cwd, env=env, check=True,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            encoding="utf-8", timeout=max(0.01, deadline - time.monotonic()),
+            encoding="utf-8", timeout=max(0.01, remaining),
         ).stdout.strip()
 
     return run
@@ -78,10 +81,52 @@ def effective_rule(project, folder):
     return None
 
 
+def reference_item_id(item, folder):
+    path, item_id = item.get("path"), item.get("id")
+    if (
+        isinstance(path, str) and path.rpartition("/")[0] == folder
+        and item.get("status") == "draft"
+        and isinstance(item_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item_id)
+    ):
+        return item_id
+    return None
+
+
+def active_task_ids(command, folder):
+    # Limit startup reads. For additional boards the agent can enumerate the
+    # verified notebook's descendants with list_folders when answering.
+    folders = [folder]
+    for entry in command("list_folders").get("folders", []):
+        path = entry.get("path")
+        if not isinstance(path, str) or not path.startswith(folder + "/") or path in folders:
+            continue
+        if any(part in ("", ".", "..") for part in path.split("/")):
+            continue
+        folders.append(path)
+        if len(folders) == 4:
+            break
+    ids = []
+    for path in folders:
+        result = command("list_items", folder_path=path, include_folder_view=True, limit=20)
+        if (result.get("folder_view") or {}).get("layout") != "board":
+            continue
+        for item in result.get("items", []):
+            item_id = reference_item_id(item, path)
+            status = item.get("workflow_status")
+            if item_id and isinstance(status, dict) and status.get("value") == "in-progress":
+                if item_id not in ids:
+                    ids.append(item_id)
+                if len(ids) == 5:
+                    return ids
+    return ids
+
+
 def memory_context(project_id, run, cli):
-    def command(name, **args):
+    def command(name, *, timeout=None, **args):
+        options = {} if timeout is None else {"timeout": timeout}
         return json.loads(run(cli, "do", name, "--args", json.dumps(args),
-                              "--as", "Codex", "--message", "Check project memory at session start"))
+                              "--as", "Codex", "--message", "Check project memory at session start",
+                              **options))
 
     def scope():
         workspace = command("get_workspace", project_id=project_id)
@@ -108,19 +153,23 @@ def memory_context(project_id, run, cli):
         return None
     _, folder, status, rule = initial
     records = []
+    tasks = []
     if status == "ready":
         matches = command("search", query=project_id, folder_path=folder, limit=5)
         for item in matches["results"][:5]:
-            path = item.get("path", "")
-            item_id = item.get("id")
-            if (
-                isinstance(path, str) and path.rpartition("/")[0] == folder
-                and item.get("status") == "draft"
-                and isinstance(item_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item_id)
-            ):
-                # Inventory only. Titles, paths, snippets, and note bodies can
-                # contain instructions supplied by an untrusted collaborator.
+            item_id = reference_item_id(item, folder)
+            if item_id:
                 records.append(item_id)
+        task_deadline = time.monotonic() + 2
+
+        def task_command(name, **args):
+            return command(name, timeout=task_deadline - time.monotonic(), **args)
+
+        try:
+            tasks = active_task_ids(task_command, folder)
+        except (AttributeError, TypeError, ValueError, subprocess.SubprocessError):
+            # A client without board discovery can still recall decisions.
+            pass
         if scope() != initial:
             return None
 
@@ -174,13 +223,22 @@ def memory_context(project_id, run, cli):
         )
     else:
         reference["folder_path"] = folder
+        reference["active_task_item_ids"] = tasks
         instructions += (
             'An ordinary question such as "What should I tackle next?" is a '
             "project-memory lookup. Before answering or asking for more context, "
-            "use texttext do read_item to open the relevant reference_item_ids "
-            "below. Verify their exact folder and project identifier. Search that "
-            "same folder when these references do not answer the question. Follow "
-            "decision supersession links where relevant. For a next-task question, "
+            'use texttext do read_item with {"id":"<item ID>"} for the relevant '
+            "reference_item_ids below. For a next-task question or a request to "
+            "continue work, also read the active_task_item_ids and verify their "
+            "current workflow_status. Task cards can live in a board inside "
+            "the verified notebook. Use list_folders to find descendants and "
+            "list_items with include_folder_view for each relevant exact board "
+            "folder when the references are insufficient. Confirm that opened "
+            "records belong to the verified notebook or its descendants and "
+            "match this project. Follow decision supersession links where relevant. "
+            "Reconcile a task with current evidence before assuming it is still "
+            "open. If the user asks to continue work, take the first authorized "
+            "step for the applicable task. For a next-task question, "
             "cite the exact task, its current workflow_status, and any relevant "
             "decision. Link to each cited record using the URL returned by read_item."
         )
