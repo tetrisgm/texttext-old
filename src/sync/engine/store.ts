@@ -201,15 +201,19 @@ async function atomicWrite(target: string, bytes: Uint8Array | string): Promise<
   finally { await fs.rm(temp, { force: true }); }
 }
 
-async function fingerprint(file: string): Promise<string | null> {
+async function fileFingerprint(file: string): Promise<{ signature: string; byteSize: number } | null> {
   try {
     const info = await fs.lstat(file, { bigint: true });
     if (!info.isFile() || info.isSymbolicLink()) throw new Error("Vault path is not a regular file");
-    return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+    return { signature: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":"), byteSize: Number(info.size) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+async function fingerprint(file: string): Promise<string | null> {
+  return (await fileFingerprint(file))?.signature ?? null;
 }
 
 async function setup(location: VaultLocation) {
@@ -2642,6 +2646,7 @@ export async function ensureVaultFolders(input: VaultLocation, folders: readonly
 
 export async function listVaultTextpacks(input: VaultLocation): Promise<{
   folders: string[];
+  byteSizes: Record<string, number>;
   items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[];
   tombstones: { itemId: string; relativePath: string; revision: string; deleted: true; lifecycle?: string; restoreFromRevision?: string }[];
   revision: string;
@@ -2652,6 +2657,7 @@ export async function listVaultTextpacks(input: VaultLocation): Promise<{
 }
 async function manifestSnapshot(layout: Layout) {
     const folders: string[] = [];
+    const byteSizes: Record<string, number> = Object.create(null);
     const { problems, ambiguousIds } = await discoverFiles(layout, folders);
     folders.sort();
     const items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[] = [];
@@ -2676,8 +2682,8 @@ async function manifestSnapshot(layout: Layout) {
         continue;
       }
       const target = await targetPath(layout, item.relativePath);
-      const signature = await fingerprint(target);
-      if (!signature) {
+      const state = await fileFingerprint(target);
+      if (!state) {
         await observeCollaborationRevision(layout, item.itemId, null);
         if (item.revision) {
           const tombstone = { itemId: item.itemId, relativePath: item.relativePath, revision: item.revision, deleted: true as const, ...generation };
@@ -2687,7 +2693,7 @@ async function manifestSnapshot(layout: Layout) {
         continue;
       }
       let revision = item.revision;
-      if (!revision || signature !== item.fingerprint) {
+      if (!revision || state.signature !== item.fingerprint) {
         const bytes = await maybeRead(target);
         if (!bytes) continue;
         validatePack(bytes, item.itemId);
@@ -2697,11 +2703,12 @@ async function manifestSnapshot(layout: Layout) {
         await atomicWrite(path.join(history, `${revision}.textpack`), bytes);
         // Derived index only. Idle change waits need stat calls, never repeated
         // reads and hashes of every asset in the workspace.
-        await atomicWrite(path.join(layout.items, name), json({ ...item, revision, fingerprint: signature }));
+        await atomicWrite(path.join(layout.items, name), json({ ...item, revision, fingerprint: state.signature }));
       }
+      byteSizes[item.itemId] = state.byteSize;
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision, ...generation });
     }
-    return { items, tombstones, folders, problems, revision: hash(json([items, tombstones, folders, problems])) };
+    return { items, tombstones, folders, problems, byteSizes, revision: hash(json([items, tombstones, folders, problems])) };
 
 }
 

@@ -10,6 +10,25 @@ const manifest = { revision: "a".repeat(64), items: [], tombstones: [], folders:
 describe("shared workspace manifests", () => {
   beforeEach(() => { vi.resetAllMocks(); mocks.auth.mockResolvedValue(identity); mocks.list.mockResolvedValue(manifest); mocks.wait.mockResolvedValue(manifest); mocks.views.mockResolvedValue({ files: [] }); mocks.kept.mockResolvedValue([]); mocks.reads.mockResolvedValue([]);
     mocks.visible.mockReturnValue(true); mocks.folder.mockReturnValue(true); });
+  it("reports exact archive lengths only for visible File Provider entries", async () => {
+    mocks.auth.mockResolvedValue({ ...identity, fullAccess: false });
+    mocks.visible.mockImplementation((_grants, itemId) => itemId === "visible");
+    mocks.list.mockResolvedValue({
+      ...manifest,
+      items: [
+        { itemId: "visible", relativePath: "Notes/Visible.textpack", revision: "b".repeat(64) },
+        { itemId: "private", relativePath: "Private/Hidden.textpack", revision: "c".repeat(64) },
+      ],
+      byteSizes: { visible: 317, private: 8192 },
+    });
+    const response = await GET(new Request("https://texttext.test/items?fileProvider=1"), context);
+    expect((await response.json()).items).toMatchObject([{ itemId: "visible", byteSize: 317 }]);
+    const ordinary = await GET(new Request("https://texttext.test/items"), context);
+    const entries = (await ordinary.json()).items;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).not.toHaveProperty("byteSize");
+    expect(response.headers.get("ETag")).not.toBe(ordinary.headers.get("ETag"));
+  });
   it("allows a named workspace viewer to read its manifest and folder views", async () => {
     expect(await (await GET(new Request("https://texttext.test/items"), context)).json()).toMatchObject({items:[], fullAccess:true,canCreateContent:false,writableFolders:[]});
     expect(mocks.auth).toHaveBeenCalledWith(expect.any(Request), "shared-workspace");

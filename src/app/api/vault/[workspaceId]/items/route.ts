@@ -8,14 +8,15 @@ export const dynamic = "force-dynamic";
 
 type Manifest = Awaited<ReturnType<typeof listVaultTextpacks>>;
 type Access = Exclude<Awaited<ReturnType<typeof authorizeVaultWorkspaceOrScoped>>, Response>;
-function authorizedManifest(manifest: Manifest, access: Access) {
+function authorizedManifest(manifest: Manifest, access: Access, includeByteSizes: boolean) {
   const canCreateContent = access.fullAccess && access.canEditContent === true;
   const writableFolders = access.fullAccess ? [] : [...new Set(access.grants
     .filter(grant => grant.scope.type === "folder" && grant.role === "editor").map(grant => grant.scope.key))].sort();
   const entries = <T extends { itemId: string; relativePath: string }>(items: T[]) => items
     .filter(item => access.fullAccess || canSeeVaultItem(access.grants, item.itemId, item.relativePath))
     .map(item => ({ ...item, canEditContent: access.fullAccess ? canCreateContent : roleForVaultItem(access.grants, item.itemId, item.relativePath) === "editor" }));
-  const items = entries(manifest.items), tombstones = entries(manifest.tombstones ?? []);
+  const items = entries(manifest.items).map(item => includeByteSizes ? { ...item, byteSize: manifest.byteSizes[item.itemId] } : item);
+  const tombstones = entries(manifest.tombstones ?? []);
   const folders = (manifest.folders ?? []).filter(folder => access.fullAccess || canSeeVaultFolder(access.grants, folder));
   const problems = access.fullAccess ? manifest.problems : [];
   const permissions = { fullAccess: access.fullAccess, canCreateContent, writableFolders,
@@ -74,11 +75,13 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
       return Response.json(views, { headers: { "Cache-Control": "no-store" } });
     }
     const previous = request.headers.get("If-None-Match");
-    const wait = Number(new URL(request.url).searchParams.get("wait") ?? "0");
+    const options = new URL(request.url).searchParams;
+    const wait = Number(options.get("wait") ?? "0");
+    const includeByteSizes = options.get("fileProvider") === "1";
     let manifest = await listVaultTextpacks(authorized);
     // Client ETags include permissions; the disk watcher takes the underlying
     // file revision. Do not pass the permission digest to it and spin on reads.
-    if (authorized.fullAccess && previous === `"${authorizedManifest(manifest, authorized).revision}"` && wait > 0 && Number.isFinite(wait)) {
+    if (authorized.fullAccess && previous === `"${authorizedManifest(manifest, authorized, includeByteSizes).revision}"` && wait > 0 && Number.isFinite(wait)) {
       manifest = await waitVaultTextpacks({ ...authorized, revision: manifest.revision, waitMs: Math.min(wait, 25) * 1000, signal: request.signal });
     }
     const stillAuthorized = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
@@ -86,7 +89,7 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     if (request.signal.aborted) return new Response(null, { status: 204 });
     // A scoped member receives only directly shared items or members of a
     // verified shared folder. The global problem list could name siblings.
-    const visible = authorizedManifest(manifest, stillAuthorized);
+    const visible = authorizedManifest(manifest, stillAuthorized, includeByteSizes);
     const etag = `"${visible.revision}"`;
     const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
     if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
