@@ -1709,9 +1709,11 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let external = try LocalVaultDocumentStore(root: root).write(path: path, expectedHash: original.hash, markdown: change.0,
             documentJSON: change.1, templateJSON: original.contents.templateJSON, templateAuthoringSourceJSON: nil)
         _ = try await engine.sync()
-        let recovery = try LocalVaultDocumentStore(root: root).clone(path: path, newPath: "Notes/Recovered.textpack")
+        let store = LocalVaultDocumentStore(root: root)
+        let recovery = try store.clone(path: path, sourceHash: original.hash, newPath: "Notes/Recovered.textpack")
         try await engine.finishSharedRecovery(sessionToken: session.sessionToken, itemId: itemId, recoveryPath: recovery.path, recoveryHash: recovery.hash)
-        XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: path).hash, external.hash)
+        XCTAssertEqual(try store.read(path: path).hash, external.hash)
+        XCTAssertEqual(try store.read(path: recovery.path).contents.documentJSON, original.contents.documentJSON)
     }
 
     func testRecoveryDownloadsNewRemoteEpochWithoutUploadingAbandonedPrimary() async throws {

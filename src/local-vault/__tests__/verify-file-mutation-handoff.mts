@@ -14,7 +14,9 @@ import { seedVaultCollaboration, applyVaultCollaboration } from "@/sync/engine/c
 import { openPack } from "../pack";
 
 const flags = new Set(process.argv.slice(2));
-for (const flag of flags) assert.ok(["--hosted", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline"].includes(flag));
+for (const flag of flags) assert.ok(["--hosted", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline", "--revoked-replacement"].includes(flag));
+const revokedReplacement = flags.has("--revoked-replacement");
+const fullApp = flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline") || revokedReplacement;
 const localFiles = !flags.has("--hosted"), itemId = "owned-mutation", root = "/isolated/mutation";
 const config = { namespace: "https://mutation.test", workspaceId: "owned-workspace", accountId: "owned-account", itemId, localFiles };
 const document = emptyDocumentSnapshot(flags.has("--template") ? {id:"texttext.article",version:1} : undefined); document.content.title = "Owned mutation"; document.content.body = "Original";
@@ -28,6 +30,7 @@ const otherDocument=emptyDocumentSnapshot();otherDocument.content.title="Other s
 let other=pack("---\ntextTextId: other-item\n---\n\nOther safe body",JSON.stringify(otherDocument),undefined,"Other.textpack");
 const otherState=seedVaultCollaboration(other.bytes,"other-item",1);
 let readFailure=false;
+let deniedReplacements = 0;
 let heldRead=false,releaseRead!:()=>void;const readGate=new Promise<void>(r=>{releaseRead=r;});const openItems:string[]=[];
 let state = seedVaultCollaboration(current.bytes, itemId, 1), remoteBytes = current.bytes;
 let creates = 0, exists = false, failCheckpoint = false, recoveries = 0, baselineReady = false;
@@ -39,7 +42,7 @@ const events: string[] = [], errors: string[] = [], transportErrors: string[] = 
 const dir = await mkdtemp(path.join(tmpdir(), "texttext-file-mutation-controlled-"));
 const entry = path.join(dir, "entry.tsx"), output = path.join(dir, "ui");
 const sourceRoot = path.resolve(".");
-const rendered = (flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline")) ? "<VaultApp/>" : `<CollaborativeVaultEditor initial={selectedInitial} root=${JSON.stringify(root)} config={selectedConfig} startEditing registerFlush={f=>window.fixtureFlush=f} onChanged={()=>{}} onRemoved={()=>window.fixtureReturn()}/>`;
+const rendered = fullApp ? "<VaultApp/>" : `<CollaborativeVaultEditor initial={selectedInitial} root=${JSON.stringify(root)} config={selectedConfig} startEditing registerFlush={f=>window.fixtureFlush=f} onChanged={()=>{}} onRemoved={()=>window.fixtureReturn()}/>`;
 await writeFile(entry, `import React,{useState} from 'react';import{createRoot}from'react-dom/client';
 import{CollaborativeVaultEditor}from ${JSON.stringify(path.join(sourceRoot,"src/local-vault/CollaborativeVaultEditor"))};
 import{VaultApp}from ${JSON.stringify(path.join(sourceRoot,"src/local-vault/VaultApp"))};
@@ -63,10 +66,20 @@ scenario: { try {
   await page.exposeFunction("fixtureRpc", async(method:string,p:any) => {
     events.push(method);
     if(method==="fixtureFailCheckpoint"){failCheckpoint=true;return {};}
-    if(method==="collaborationOpen") { openItems.push(p.itemId);opens++;if(flags.has("--initial-pending-baseline")&&!baselineReady)return {fixtureError:{message:"Controlled native baseline pending",code:"local_changed"}};if(flags.has("--unopened-recovery")&&opens===1)throw Error("Controlled native open refusal before any shared client");token="native-"+opens;if(p.itemId==="other-item")return {sessionToken:token,path:other.file.path,hash:other.file.hash,projectedHash:other.file.hash,acknowledgedRevision:otherState.revision,journal:null,retiredReason:null}; return {sessionToken:token,path:current.file.path,hash:current.file.hash,projectedHash:current.file.hash,acknowledgedRevision:state.revision,journal,retiredReason:null,capabilities:["epoch-adoption"]}; }
+    if(method==="collaborationOpen") { openItems.push(p.itemId);opens++;if(flags.has("--initial-pending-baseline")&&!baselineReady)return {fixtureError:{message:"Controlled native baseline pending",code:"local_changed"}};if(flags.has("--unopened-recovery")&&opens===1)throw Error("Controlled native open refusal before any shared client");token="native-"+opens;if(p.itemId==="other-item")return {sessionToken:token,path:other.file.path,hash:other.file.hash,projectedHash:other.file.hash,acknowledgedRevision:otherState.revision,journal:null,retiredReason:null}; return {sessionToken:token,path:current.file.path,hash:current.file.hash,projectedHash:current.file.hash,acknowledgedRevision:state.revision,journal,retiredReason:null,capabilities:revokedReplacement ? ["epoch-adoption","external-body-replacement"] : ["epoch-adoption"]}; }
     if(method==="collaborationClose") { assert.equal(p.sessionToken,token);token=null;closes++;return {}; }
     if(method==="collaborationRead") { if(p.itemId==="other-item")return {...otherState,relativePath:other.file.path,canEditContent:true,canComment:true}; if(flags.has("--held-ready")&&opens===2&&!heldReady){heldReady=true;await readyGate;} if(p.waitMs) await wait(80);return {...state,relativePath:current.file.path,canEditContent:true,canComment:true}; }
-    if(method==="collaborationPush") { const next=applyVaultCollaboration(state,remoteBytes,p.updates);state=next.state;remoteBytes=next.bytes;return {status:"written",revision:state.revision}; }
+    if(method==="collaborationPush") {
+      if (revokedReplacement && typeof p.externalBody === "string") {
+        assert.equal(p.externalFileHash, current.file.hash);
+        deniedReplacements++;
+        return {fixtureError:{message:"The device grant is revoked.",code:"401"}};
+      }
+      const next = applyVaultCollaboration(state, remoteBytes, p.updates);
+      state = next.state;
+      remoteBytes = next.bytes;
+      return {status:"written",revision:state.revision};
+    }
     if(method==="collaborationCheckpoint") { if(failCheckpoint)throw Error("Controlled checkpoint refusal"); if(p.itemId==="other-item"){other=pack(p.markdown,p.documentJSON,undefined,"Other.textpack");return {path:other.file.path,hash:other.file.hash};} if(p.sessionToken!==token){closedCallbacks++;throw Object.assign(Error("The local shared file session has closed. Your journal is kept."),{code:"session_closed"});}assert.equal(p.hash,current.file.hash);current=pack(p.markdown,p.documentJSON,current.file.templateJSON??undefined);journal=p.journal;return {path:current.file.path,hash:current.file.hash}; }
     if(method==="read"||method==="preview") {
       if(p.path==="Other.textpack")return other.file;
@@ -84,7 +97,16 @@ scenario: { try {
     if(method==="collaborationConfig")return flags.has("--initial-pending-baseline")&&opens>0&&!baselineReady?null:config;
     if(method==="create"||method==="importPack"){
       exists=true;creates++;
-      if(String(p.title).endsWith("(recovered)")){const d=emptyDocumentSnapshot();d.content.title=p.title;recovered=pack('---\ntextTextId: recovered-item\n---\n\n',JSON.stringify(d),undefined,'Recovered.textpack');return recovered.file;}
+      if(String(p.title).endsWith("(recovered)")){
+        if (revokedReplacement) {
+          assert.equal(p.sourcePath, current.file.path);
+          assert.notEqual(p.sourceHash, current.file.hash, "copy uses the saved pre-replacement revision from history");
+        }
+        const snapshot = emptyDocumentSnapshot();
+        snapshot.content.title = p.title;
+        recovered = pack("---\ntextTextId: recovered-item\n---\n\n", JSON.stringify(snapshot), undefined, "Recovered.textpack");
+        return recovered.file;
+      }
       return current.file;
     }
     if(method==="collaborationRecover") {
@@ -114,7 +136,7 @@ scenario: { try {
   });
   await page.addInitScript(()=>{ (window as any).fixtureRequest=(m:string,p:unknown)=>(window as any).fixtureRpc(m,p); });
   await page.goto(pathToFileURL(path.join(output,"index.html")).href);
-  if(flags.has("--app-shortcuts")||flags.has("--initial-pending-baseline"))await page.getByRole("button",{name:"New note",exact:true}).click();
+  if (fullApp) await page.getByRole("button",{name:"New note",exact:true}).click();
   const body=page.getByRole("textbox",{name:"Document body",exact:true});
   if(flags.has("--initial-pending-baseline")) {
     await until(()=>opens>0,"initial native open attempted");
@@ -162,6 +184,32 @@ scenario: { try {
   await body.waitFor();
   await until(()=>!localFiles||opens===1,"initial native owner");
   await page.waitForFunction(()=>document.querySelector('.vault-document')?.getAttribute('data-collaboration-state')==='ready');
+  if (revokedReplacement) {
+    const lastEditorSnapshot = JSON.parse(current.file.documentJSON!);
+    const external = structuredClone(lastEditorSnapshot);
+    external.content.body = "External downloaded copy after device revocation.";
+    current = pack(`---\ntextTextId: ${itemId}\n---\n\n${external.content.body}`, JSON.stringify(external));
+    const externalBytes = Buffer.from(current.bytes);
+    await page.evaluate(() => window.dispatchEvent(new Event("texttext:vault-changed")));
+    await until(() => deniedReplacements === 1, "one denied native file replacement");
+    await page.getByRole("status").filter({hasText:"The external file and saved edits are preserved for recovery."}).waitFor();
+    const tryClose = () => page.evaluate(async () => (window as any).texttextFlushForNativeClose());
+    assert.equal((await tryClose()).ok, false);
+    const warning = page.getByText("Some edits have not finished saving.", { exact: false });
+    await warning.waitFor();
+    await page.getByRole("button", {name:"Save a recovery copy", exact:true}).click();
+    await warning.waitFor({state:"detached"});
+    assert.deepEqual(await tryClose(), {ok:true,idle:true,durability:{outcome:"durable"}});
+    assert.equal(recoveries, 1);
+    assert.equal(closes, 0);
+    assert.deepEqual(Buffer.from(current.bytes), externalBytes);
+    assert.deepEqual(JSON.parse(recovered!.file.documentJSON!), lastEditorSnapshot);
+    assert.equal(await page.evaluate(async () => (window as any).fixtureGlobalFlush()), true);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(transportErrors, []);
+    console.log("PASS denied native replacement retains both versions and releases the close fence after recovery");
+    break scenario;
+  }
   if(flags.has("--recovery")||flags.has("--copy-failure")) {
     await body.click();await page.keyboard.press('End');
     await page.evaluate(()=>(window as any).fixtureRpc('fixtureFailCheckpoint',{}));

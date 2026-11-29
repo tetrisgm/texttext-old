@@ -237,7 +237,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = "Keep editing"
-        alert.informativeText = "Your latest edits have not finished saving. TextText will stay open so you can resolve the save in the editor."
+        alert.informativeText = "Return to the document and check its save status. If Save a recovery copy is available, use it before closing TextText."
+        alert.addButton(withTitle: "Return to Document")
         alert.beginSheetModal(for: window)
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }

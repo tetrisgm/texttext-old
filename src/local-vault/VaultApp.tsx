@@ -80,6 +80,7 @@ import { readVaultLocation, resolveVaultLocation, writeVaultLocation } from "./v
 import { REQUEST_ADD_ITEM_AGENT_EVENT } from "./agent-task";
 import "./style.css";
 
+const nativeCloseSaveError = "Some edits have not finished saving. Use the save or recovery controls in the open document, then try again.";
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const readForOpen = (path: string, web: boolean) => vaultRequest<VaultFile>("read", {
   path, ...(web ? { prefetchCollaboration: true } : {}),
@@ -1040,7 +1041,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     };
     const flushApplication = async () => {
       const ok = await flushRef.current(true) && await flushDocumentSessions();
-      if (!ok) setError("Some edits have not finished saving. Reopen the document to retry saving or keep a recovery copy.");
+      if (!ok) setError(nativeCloseSaveError);
       return ok;
     };
     nativeWindow.texttextFlushForSignOut = flushApplication;
@@ -1207,6 +1208,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, [webWorkspaceId, listing, folders, hashRevision, setSelected]);
   const closeRemoved = useCallback((removedPath?: string) => {
     if (removedPath && selectedRef.current?.path !== removedPath) return;
+    setError(current => current === nativeCloseSaveError ? "" : current);
     setImportedGalleryPath(null);
     setSelected(null); setFileAction(null); setCommentsOpen(false); setPublishing(null); currentFileRef.current = null; localFileModeRef.current = false;
     flushRef.current = async () => true; publishFlushRef.current = async () => false; saveStoryDetailsRef.current = async () => false;
