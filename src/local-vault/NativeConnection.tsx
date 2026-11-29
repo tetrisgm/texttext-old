@@ -42,6 +42,7 @@ export function NativeConnection({ root }: { root: string }) {
   const notice = nativeSyncNotice(connection);
 
   return <AccountMenu profileKey={`${root}:${connection?.workspaceId ?? ""}`} signedIn={connection ? signedIn : null}
+    authenticationRequired={notice?.kind === "authentication"}
     accountSite={connection?.webURL}
     logOut={() => vaultRequest<void>("signOut")} signIn={() => vaultRequest<void>("signIn")}
     actions={<>

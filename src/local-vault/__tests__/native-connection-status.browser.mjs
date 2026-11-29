@@ -21,6 +21,7 @@ import { chromium } from 'playwright';
           window.resolveConnection = resolve; window.rejectConnection = reject;
           window.connectionReads.push({resolve,reject});
         });
+        if (method === 'signIn') return;
         if (method === 'accountRead') return {email:null, name:'Fixture account', identities:[], workspaceName:'Fixture'};
         if (method === 'workspacesList') return {currentId:'one',workspaces:[]};
         if (method === 'recovery') throw Error('Recovery action failed');
@@ -36,7 +37,7 @@ import { chromium } from 'playwright';
   const browser = await chromium.launch({ headless: true });
   const results = [];
   try {
-    for (const name of ['late-snapshot', 'late-read-error', 'action-error', 'root-switch', 'scoped-metadata']) {
+    for (const name of ['late-snapshot', 'late-read-error', 'action-error', 'root-switch', 'scoped-metadata', 'expired-session']) {
       const page = await browser.newPage();
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -51,6 +52,22 @@ import { chromium } from 'playwright';
       })));
       await page.getByRole('button', { name: /Fixture account|TextText account/ }).click();
       await page.getByRole('button', { name: 'View recovery copies' }).waitFor();
+      if (name === 'expired-session') {
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('texttext:vault-sync-status', {
+          detail: { connected:false, available:true, onlineReady:false, authenticationRequired:true },
+        })));
+        await page.getByRole('button', { name: /Sign-in expired/ }).waitFor();
+        await page.getByRole('button', { name: 'Sign in again', exact:true }).click();
+        assert.equal(await page.evaluate(() => window.calls.filter(method => method === 'signIn').length), 1);
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('texttext:vault-sync-status', {
+          detail: { connected:true, available:true, onlineReady:true },
+        })));
+        await page.getByRole('button', { name: /Signed in/ }).waitFor();
+        assert.deepEqual(errors, []);
+        results.push({ name, passed:true });
+        await page.close();
+        continue;
+      }
       if (name === 'late-snapshot') {
         await page.evaluate(() => window.resolveConnection({ connected:true, available:true, onlineReady:true, hasConflicts:false }));
       } else if (name === 'late-read-error') {
