@@ -425,6 +425,20 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (response.status === 204) throw new DOMException("Request canceled", "AbortError");
       return response.json();
     }
+    if (method === "decisionHistory" || method === "supersedeDecision") {
+      const itemId = String(params.itemId ?? "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("Invalid decision identity.", "invalid_id");
+      const write = method === "supersedeDecision";
+      const response = await request(`${base}/${encodeURIComponent(itemId)}/supersession`, {
+        method: write ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal,
+        ...(write ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          replacementId: params.replacementId, hash: params.hash, operationId: params.operationId,
+        }) } : {}),
+      });
+      if (!response.ok) throw await failure(response);
+      if (write) manifest = null;
+      return response.json();
+    }
     if (method === "list" || method === "open") return listing();
     if (method === "trashReconcile") { manifest = null; return null; }
     if (method === "trashList" || method === "trashRestore") {
@@ -524,7 +538,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       const stem = safeName(title);
       // A local listing cannot reserve a name on another offline replica.
       // The new document identity also distinguishes its physical filename.
-      let path = `${folder ? folder + "/" : ""}${stem}${params.exactPath === undefined ? ` ${id}` : ""}.textpack`;
+      const path = `${folder ? folder + "/" : ""}${stem}${params.exactPath === undefined ? ` ${id}` : ""}.textpack`;
       if (params.exactPath !== undefined && params.exactPath !== path) throw new Error("The folder view destination does not match its folder.");
       if (params.exactPath !== undefined && manifest!.items.some((item) => item.relativePath.toLowerCase() === path.toLowerCase())) throw new Error("A file already occupies the folder view path.");
       if (manifest!.items.some((item) => item.relativePath.toLowerCase() === path.toLowerCase())) throw new Error("A file already occupies the creation path.");

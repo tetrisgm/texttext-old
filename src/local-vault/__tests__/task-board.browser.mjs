@@ -7,6 +7,11 @@ const bundle = await build({
   stdin: { contents: `
     import { createRoot } from "react-dom/client";
     import { VaultDocumentGrid } from "./src/local-vault/VaultDocumentGrid";
+    import { FolderPresentation } from "./src/local-vault/FolderPresentation";
+    import { FOLDER_PRESETS } from "./src/local-vault/folder-presets";
+    import { createFolderViewPack } from "./src/local-vault/folder-view";
+    import { openPack } from "./src/local-vault/pack";
+    import { folderStarter } from "./src/local-vault/folder-item-default";
     import { setVaultTransport } from "./src/local-vault/bridge";
     import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "./src/lib/presentation/item-type-blueprint";
     import { emptyDocumentSnapshot } from "./src/lib/documents/model";
@@ -20,12 +25,53 @@ const bundle = await build({
     }, { id: "tasks" });
     const decisionTemplate = compileItemTypeBlueprint(ITEM_TYPE_STARTERS.find(starter => starter.id === "decision-review").blueprint, { id: "decision-review" });
     let template = taskTemplate;
+    const media = FOLDER_PRESETS.find(preset => preset.name === "Media production decision review");
+    const folder = "Project";
+    const view = createFolderViewPack(folder, media);
+    const design = openPack(view.bytes, view.path, "design-revision").file;
+    const old = { id: "original", path: "Project/Original.textpack", title: "Original policy", hash: "old-before-conflict" };
+    const replacement = { id: "replacement", path: "Project/Replacement.textpack", title: "Replacement policy", hash: "new" };
+    let mediaOpen = false;
+    let replacementStatus = "";
+    let superseded = false;
+    const changes = [];
+    window.decisionChanges = changes;
+    window.openedDecisions = [];
     const editable = { path: "Project/Task.textpack", itemId: "task", canEditContent: true };
     const readOnly = { path: "Project/Other.textpack", itemId: "other", canEditContent: false };
     const root = createRoot(document.getElementById("root"));
     let status = "todo";
     window.moves = [];
     setVaultTransport(async (method, params) => {
+      if (mediaOpen) {
+        if (method === "folderViews") return { files: [design] };
+        if (method === "decisionHistory") {
+          return { previous: params.itemId === replacement.id && superseded ? [old] : [],
+            next: params.itemId === old.id && superseded ? replacement : null,
+            current: superseded ? replacement : null,
+            candidates: params.itemId === replacement.id && replacementStatus === "adopted" && !superseded ? [old] : [],
+            canSupersede: params.itemId === replacement.id && !superseded, hash: "current" };
+        }
+        if (method === "supersedeDecision") {
+          changes.push(params);
+          if (params.hash === "old-before-conflict") {
+            old.hash = "older-refreshed";
+            throw Error("The earlier decision changed. Review it before trying again.");
+          }
+          if (params.itemId !== old.id || params.replacementId !== replacement.id || params.hash !== old.hash) throw Error("Invalid replacement");
+          superseded = true;
+          return { changed: true };
+        }
+        if (method === "preview") {
+          const record = params.path === old.path ? old : replacement;
+          const document = emptyDocumentSnapshot({ id: media.id, version: media.version });
+          document.content = { ...document.content, title: record.title, fields: {
+            status: record === old ? "adopted" : replacementStatus,
+            ...(record === old && superseded && { supersededBy: replacement.id }),
+          } };
+          return { title: record.title, document, excerpt: "" };
+        }
+      }
       if (method !== "preview") throw new Error("Unexpected request: " + method);
       const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
       const title = params.path === editable.path ? template === taskTemplate ? "Release notes" : "Use a portable format" : "Read-only task";
@@ -38,6 +84,16 @@ const bundle = await build({
         onMoveBoardCard={async move => { window.moves.push(move); status = move.to; render(); }} />);
     }
     window.openDecisionReview = () => { template = decisionTemplate; status = "open"; render(); };
+    function renderMedia() {
+      const entries = replacementStatus ? [old, replacement] : [old];
+      root.render(<FolderPresentation key="media-board" listing={{ root: "workspace", items: entries.map(entry =>
+        ({ path: entry.path, itemId: entry.id, canEditContent: true })) }}
+        folder={folder} busy={false} onOpen={() => {}}
+        onCreateDecision={look => { replacementStatus = folderStarter(look, {}).fields.status; renderMedia(); }}
+        onMoveBoardCard={async move => { replacementStatus = move.to; renderMedia(); return "server"; }}
+        decisionActions={{ open: id => window.openedDecisions.push(id), saved: renderMedia }} />);
+    }
+    window.openMediaReview = () => { mediaOpen = true; renderMedia(); };
     render();
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, outdir: "/tmp/texttext-task-board-fixture", jsx: "automatic",
@@ -84,6 +140,34 @@ try {
   assert.deepEqual(await page.evaluate(() => window.moves.at(-1)), {
     itemId: "task", path: "Project/Task.textpack", template: { id: "decision-review", version: 1 }, field: "status", from: "open", to: "adopted",
   });
+  await page.evaluate(() => window.openMediaReview());
+  await page.getByRole("button", { name: "New decision", exact: true }).click();
+  const mediaBoard = page.getByRole("group", { name: "Media production decision review" });
+  const replacementCard = mediaBoard.getByRole("listitem").filter({ hasText: "Replacement policy" });
+  await replacementCard.getByRole("combobox", { name: "Decision status for Replacement policy" }).selectOption("adopted");
+  await adopted.getByRole("button", { name: "Replacement policy", exact: true }).waitFor();
+  await replacementCard.getByText("Decision history", { exact: true }).click();
+  const historyPanel = page.getByRole("region", { name: "Decision history for Replacement policy" });
+  const chooses = historyPanel.getByRole("combobox", { name: "Decision to replace" });
+  await chooses.selectOption("original");
+  await historyPanel.getByRole("button", { name: "Confirm replacement" }).click();
+  await historyPanel.getByRole("alert").filter({ hasText: "The earlier decision changed" }).waitFor();
+  await historyPanel.getByRole("button", { name: "Confirm replacement" }).click();
+  await historyPanel.getByText("Current decision", { exact: true }).waitFor();
+  await historyPanel.getByRole("button", { name: "Original policy", exact: true }).click();
+  const archive = mediaBoard.getByRole("region", { name: "Superseded", exact: true });
+  const previousCard = archive.getByRole("listitem").filter({ hasText: "Original policy" });
+  await previousCard.waitFor();
+  assert.equal(await previousCard.getByRole("combobox").count(), 0);
+  await previousCard.getByText("Decision history", { exact: true }).click();
+  const previousPanel = page.getByRole("region", { name: "Decision history for Original policy" });
+  await previousPanel.getByText("Superseded by the current decision", { exact: true }).waitFor();
+  await previousPanel.getByRole("button", { name: "Replacement policy", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.openedDecisions), ["original", "replacement"]);
+  assert.deepEqual(await page.evaluate(() => window.decisionChanges.map(({ itemId, replacementId, hash }) => ({ itemId, replacementId, hash }))), [
+    { itemId: "original", replacementId: "replacement", hash: "old-before-conflict" },
+    { itemId: "original", replacementId: "replacement", hash: "older-refreshed" },
+  ]);
   await page.setViewportSize({ width: 390, height: 700 });
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });

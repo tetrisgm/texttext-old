@@ -1,4 +1,6 @@
 "use client";
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
+import { hasDecisionReplacement } from "./DecisionHistory";
 import { HostedVaultEditor } from "./editor-surface-host";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -498,6 +500,8 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const activePeers = presencePeers.filter(peer => !peer.recentEdit && !peer.recentRead);
   const recentReads = presencePeers.filter(peer => peer.recentRead).slice(-3);
   return <section ref={surfaceRef} className="vault-document" data-collaboration-state={status} data-collaboration-item={config.itemId}>
+    {isDecisionTemplate(snapshot.presentation.template.id, template) &&
+      hasDecisionReplacement(snapshot.content.fields.supersededBy) && <p className="vault-superseded-decision">Superseded decision</p>}
     {(activePeers.length > 0 || recentReads.length > 0) && <div className="vault-document-presence">{activePeers.length > 0 && <span aria-label={`${activePeers.length} ${activePeers.length === 1 ? "collaborator" : "collaborators"} here: ${activePeers.slice(0, 3).map(peer => peer.userName).join(", ")}${activePeers.length > 3 ? ` and ${activePeers.length - 3} more` : ""}`}
         style={{ display: "inline-flex", alignItems: "center", flexShrink: 0, gap: 3 }}>
         {activePeers.slice(0, 3).map(peer => <span key={peer.clientId} title={`${peer.userName} is here`}

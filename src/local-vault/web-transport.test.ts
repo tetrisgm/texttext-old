@@ -726,3 +726,20 @@ describe("workspace capability transport", () => {
     transport.destroy();
   });
 });
+
+
+it("uses the session-authenticated supersession endpoint and forwards guarded identities", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) =>
+    Response.json(init?.method === "POST" ? { changed: true } : { candidates: [] }));
+  const { request } = createWebVaultTransport("workspace", "Workspace", fetcher);
+  const operationId = "1bc5485f-8cd2-41d0-9fb1-ebc798cc9ef2", hash = "a".repeat(64);
+  await expect(request("decisionHistory", { itemId: "replacement" })).resolves.toEqual({ candidates: [] });
+  await expect(request("supersedeDecision", { itemId: "original", replacementId: "replacement", hash, operationId })).resolves.toEqual({ changed: true });
+  expect(fetcher.mock.calls).toEqual([
+    ["/api/vault/workspace/items/replacement/supersession", expect.objectContaining({ method: "GET", credentials: "same-origin" })],
+    ["/api/vault/workspace/items/original/supersession", expect.objectContaining({ method: "POST", credentials: "same-origin",
+      body: JSON.stringify({ replacementId: "replacement", hash, operationId }) })],
+  ]);
+  await expect(request("decisionHistory", { itemId: "../private" })).rejects.toThrow("Invalid decision identity.");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

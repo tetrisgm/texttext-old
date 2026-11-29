@@ -83,6 +83,7 @@ import { DocumentRenderer } from "./DocumentRenderer";
 import { noteCardHref } from "@/lib/note-card-links";
 import { peerLabelInk } from "@/lib/collab/peer-color";
 import { downloadJsonCopy } from "@/lib/native-download";
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import { MarkdownSurface } from "./MarkdownSurface";
 import { AgentEditReplay, type AgentEditReplaySource } from "./AgentEditReplay";
 import { AgentPointers, resolveAgentPointers } from "./AgentPointers";
@@ -1983,6 +1984,14 @@ export function UnifiedDocumentEditor({
   }, [currentLocalDocument, updateDocumentSnapshot]);
   const agentReplay = useMemo(() => active && agentReplayReady && localPresence
     ? { doc, peers: localPresence.peers, pointerTargets: agentTargets } : undefined, [active, agentReplayReady, doc, localPresence, agentTargets]);
+  const decisionTemplate = isDecisionTemplate(activeTemplate.id, activeTemplate);
+  const archivedDecision = decisionTemplate && Boolean(document.content.fields.supersededBy);
+  const editableFields = useMemo(() => activeTemplate.fields
+    .filter(field => field.visibility !== "hidden" &&
+      !(decisionTemplate && field.id === "supersededBy") && !(archivedDecision && field.id === "status"))
+    .map(field => decisionTemplate && field.id === "status" && field.type === "enum" && document.content.fields.status !== "superseded"
+      ? { ...field, options: field.options.filter(option => option.value !== "superseded") } : field),
+  [activeTemplate.fields, archivedDecision, decisionTemplate, document.content.fields.status]);
   const slots = useMemo(
     () => ({
       bindings: {
@@ -2070,8 +2079,7 @@ export function UnifiedDocumentEditor({
             }
           : {}),
         ...Object.fromEntries(
-          activeTemplate.fields
-            .filter((field) => field.visibility !== "hidden")
+          editableFields
             .map((field) => {
               const previewValue = displayDocument.content.fields[field.id];
               return [
@@ -2161,17 +2169,15 @@ export function UnifiedDocumentEditor({
         ),
       },
     }),
-    [agentReplay, activeTemplate.fields, experience, displayDocument.content.fields, document.content.body, document.content.fields, document.content.subtitle, document.content.title, bodyImageSources, bodyImageCaptions, updateImageCaption, imagePastePending, noteInsertOpen, noteEmojiOpen, renderNoteTemplatePicker, currentLocalDocument, insertNoteEmoji, onPasteImages, openNoteLink, openNoteCardLink, renderNoteCardLinkPicker, insertNoteChecklist, pasteImages, referenceChoices, documentReferences, onOpenReference, remoteSelections, resolveBodySelection, showSubtitle, updateField, updateSelection, updateText],
+    [agentReplay, editableFields, experience, displayDocument.content.fields, document.content.body, document.content.fields, document.content.subtitle, document.content.title, bodyImageSources, bodyImageCaptions, updateImageCaption, imagePastePending, noteInsertOpen, noteEmojiOpen, renderNoteTemplatePicker, currentLocalDocument, insertNoteEmoji, onPasteImages, openNoteLink, openNoteCardLink, renderNoteCardLinkPicker, insertNoteChecklist, pasteImages, referenceChoices, documentReferences, onOpenReference, remoteSelections, resolveBodySelection, showSubtitle, updateField, updateSelection, updateText],
   );
 
   /** Declared fields the template does not bind anywhere in its item spec.
    * They still need an input, or a declared field is writable only by agents. */
   const unboundFields = useMemo(() => {
     const bound = collectBoundFields(activeTemplate.item);
-    return activeTemplate.fields.filter(
-      (field) => field.visibility !== "hidden" && !bound.has(field.id),
-    );
-  }, [activeTemplate]);
+    return editableFields.filter(field => !bound.has(field.id));
+  }, [activeTemplate, editableFields]);
   const declaresTitle = useMemo(() => declaresDocumentBinding(activeTemplate.item, "content.title"), [activeTemplate.item]);
   const fallbackTitle = collab.canEdit && activeTemplate.id !== "texttext.gallery" && !declaresTitle;
   const detailsCount = unboundFields.length + (fallbackTitle ? 1 : 0);

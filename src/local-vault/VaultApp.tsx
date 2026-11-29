@@ -8,6 +8,8 @@ import { handoffLocalToShared } from "./local-shared-handoff";
 import { prepareHandoffUpdate } from "./handoff-update";
 import { acquireVaultDocument, type VaultDocumentHandle } from "./document-session";
 import { moveBoardCard } from "./board-move";
+import { DecisionHistory, hasDecisionReplacement, type DecisionActions } from "./DecisionHistory";
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { NativeHandoffScope, NativeHandoffDraftOwner } from "./native-handoff-draft";
 import { NativeHandoffDraftOwner as HandoffDraftOwner, parseNativeHandoffDraft, decodeHandoffUpdate } from "./native-handoff-draft";
 import { createVaultDocumentReferences, vaultReferenceChoices } from "./reference-choices";
@@ -444,8 +446,10 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
   const post = useMemo(() => asPost(display, initial.path), [display, initial.path]);
   const displayTemplate = templates.find((candidate) => candidate.id === external.presentation.template.id && candidate.version === external.presentation.template.version) ?? initialTemplate;
   const experience = templateExperience(displayTemplate);
-  if (readOnly) return <section className="vault-document"><p className="vault-notice">Read only</p><DocumentRenderer document={display} template={displayTemplate} /></section>;
-  return <section className="vault-document">{notice && <div className="vault-notice" role="status">{notice}{hasConflict ? <button disabled={copying} onClick={() => void saveCopy()}>{copying ? "Saving copy…" : "Save my edits as a copy"}</button> : <button onClick={() => void retrySave()}>Retry save</button>}</div>}<ArticleCapture document={external} readCurrent={readCurrent} update={updateArticle} beforeCapture={flush} onCapturePending={capturePending} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />{articleSource(external) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => void flush().then((saved) => { if (saved) { setExternal(current.current); setReading(true); } })}>Read</button><button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button></div>}{reading ? articleSource(external) ? <ArticleReader document={display} template={displayTemplate} update={updateArticle} /> : experience === "article" ? <VaultStoryDisplay document={display} template={displayTemplate} onEdit={() => setReading(false)} /> : <VaultNoteDisplay document={display} sourceBody={external.content.body} template={displayTemplate} itemId={packIdentity(openedFile.markdown)} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onEdit={() => setReading(false)} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onToggleTask={(index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } })} /> : <HostedVaultEditor localDocument={registerHandoff ? localDocument : undefined} localPresence={registerHandoff ? { awareness: localAwareness, peers: [] } : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} transport="local" renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} renderNoteCardLinkPicker={props => <VaultCardLinkPicker {...props} />} externalDocument={external} resolveDocumentAssets={(document) => mapStrings(document, assets.forward)} blog={localBlog} post={post} template={displayTemplate} availableTemplates={templates} onPasteImages={pasteImages} renderTemplateLibrary={(props) => <LocalTemplateLibrary currentTemplate={pendingLook.current?.template ?? readTemplate(file.current, current.current)} onClose={props.onClose} onApply={(template, sourceJSON) => {
+  const decisionStatus = isDecisionTemplate(external.presentation.template.id, displayTemplate) &&
+    hasDecisionReplacement(external.content.fields.supersededBy) && <p className="vault-superseded-decision">Superseded decision</p>;
+  if (readOnly) return <section className="vault-document"><p className="vault-notice">Read only</p>{decisionStatus}<DocumentRenderer document={display} template={displayTemplate} /></section>;
+  return <section className="vault-document">{decisionStatus}{notice && <div className="vault-notice" role="status">{notice}{hasConflict ? <button disabled={copying} onClick={() => void saveCopy()}>{copying ? "Saving copy…" : "Save my edits as a copy"}</button> : <button onClick={() => void retrySave()}>Retry save</button>}</div>}<ArticleCapture document={external} readCurrent={readCurrent} update={updateArticle} beforeCapture={flush} onCapturePending={capturePending} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />{articleSource(external) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => void flush().then((saved) => { if (saved) { setExternal(current.current); setReading(true); } })}>Read</button><button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button></div>}{reading ? articleSource(external) ? <ArticleReader document={display} template={displayTemplate} update={updateArticle} /> : experience === "article" ? <VaultStoryDisplay document={display} template={displayTemplate} onEdit={() => setReading(false)} /> : <VaultNoteDisplay document={display} sourceBody={external.content.body} template={displayTemplate} itemId={packIdentity(openedFile.markdown)} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onEdit={() => setReading(false)} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onToggleTask={(index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } })} /> : <HostedVaultEditor localDocument={registerHandoff ? localDocument : undefined} localPresence={registerHandoff ? { awareness: localAwareness, peers: [] } : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} transport="local" renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} renderNoteCardLinkPicker={props => <VaultCardLinkPicker {...props} />} externalDocument={external} resolveDocumentAssets={(document) => mapStrings(document, assets.forward)} blog={localBlog} post={post} template={displayTemplate} availableTemplates={templates} onPasteImages={pasteImages} renderTemplateLibrary={(props) => <LocalTemplateLibrary currentTemplate={pendingLook.current?.template ?? readTemplate(file.current, current.current)} onClose={props.onClose} onApply={(template, sourceJSON) => {
     if (fileWriterPaused.current) { setNotice("Finish connecting this note before changing its look."); return; }
     pendingLook.current = { template, sourceJSON };
     setTemplates((values) => [template, ...values.filter((value) => value.id !== template.id || value.version !== template.version)]);
@@ -1619,6 +1623,22 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     try { return templateExperience(readTemplate(selected, readDocument(selected))) === "note"; }
     catch { return false; }
   })();
+  const selectedDecision = (() => {
+    if (!selected) return false;
+    try {
+      const document = readDocument(selected);
+      return isDecisionTemplate(document.presentation.template.id, readTemplate(selected, document));
+    }
+    catch { return false; }
+  })();
+  const openReference = (itemId: string) => void operate(async () => {
+    const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId });
+    const opened = await readForOpen(resolved.path, !allowFolderPicker);
+    if (packIdentity(opened.markdown) !== itemId) throw new Error("This item moved. Choose it again.");
+    setNoteEditPath(null); setSelected(opened); setDestinationFolder(folderForItem(opened.path));
+  }, true);
+  const decisionActions: DecisionActions | undefined = sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId)
+    ? { open: openReference, saved: () => { void refresh(); } } : undefined;
   const contextTitle = selected
     ? (liveTitle?.path === selected.path ? liveTitle.title.trim() || (selectedStory ? "New story" : "Untitled") : (() => {
         try { return readDocument(selected).content.title.trim() || (selectedStory ? "New story" : "Untitled"); }
@@ -1870,18 +1890,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         {selectedFeed.error ? <div className="vault-notice" role="alert">{selectedFeed.error}</div> : selectedFeed.subscription
           ? <FeedSubscriptionReader key={`${listing.root}:${selected.path}:${selected.hash}:${canReadFeeds}`} subscription={selectedFeed.subscription}
               folder={feedFolder} canRead={canReadFeeds} canKeep={canKeepFeed} onKept={() => refresh()} />
-          : <div inert={busy}><OpenVaultEditor documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
+          : <div inert={busy}>{selectedDecision && selectedItemId && decisionActions && <div className="vault-open-decision-history">
+            <DecisionHistory key={`${listing.root}:${selectedItemId}`} itemId={selectedItemId} actions={decisionActions} disabled={busy} />
+          </div>}<OpenVaultEditor documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
             assistantReturnFocus.current = focusedControl();
             if (window.matchMedia("(max-width: 700px)").matches) setSidebarVisible(false);
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
             setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
             setAssistantOpen(true);
-          } : undefined} onOpenReference={itemId => void operate(async () => {
-            const resolved = await vaultRequest<{path:string}>("resolveItemId", {itemId});
-            const opened = await readForOpen(resolved.path, !allowFolderPicker);
-            if (packIdentity(opened.markdown) !== itemId) throw new Error("This item moved. Choose it again.");
-            setNoteEditPath(null); setSelected(opened); setDestinationFolder(folderForItem(opened.path));
-          }, true)} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
+          } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
               startEditing={noteEditPath === selected.path}
               focusNewNote={!busy && (newNoteFocus?.file === selected && newNoteFocus.focusPending || noteEditPath === selected.path)}
               focusNewNoteTitle={Boolean(newNoteFocus?.file === selected && newNoteFocus.focusTitle)}
@@ -1899,7 +1916,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 setNativePublishRefresh(value => value + 1);
               }} /></div>}
       </DocumentBoundary> : visibleListing?.root && !allowFolderPicker && !access ? <div className="vault-empty" role="status">Loading workspace permissions…</div>
-      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folder={destinationFolder} busy={busy} canCreate={canCreate} sharedView={!capabilities.fullAccess} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess}
+      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folder={destinationFolder} busy={busy} canCreate={canCreate} sharedView={!capabilities.fullAccess} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} decisionActions={decisionActions}
         onMoveBoardCard={sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId) ? async move => {
           if (!capabilities.edit(move.path)) throw new Error("Editing permission is required.");
           const nativeScope = nativeConnection?.accountId && nativeWorkspaceId ? {
@@ -1916,6 +1933,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onCreateNote={(pastedText) => { if (pastedText) { const [firstLine, ...rest] = pastedText.trim().split(/\r?\n/); const title = firstLine.slice(0, 120) || "New card"; void createForFolder("Notes", "Note", title, undefined, rest.join("\n").replace(/^\n+/, "")); } else void createNote(focusedControl()); }}
         onOpenFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}
         onCreateNotebook={canCreate ? (folder, title) => createForFolder(folder, "Note", title) : undefined}
+        onCreateDecision={canCreate ? template => { void createForFolder(destinationFolder.trim(), "Decision", undefined, template); } : undefined}
         onNotebookLabels={saveNotebookLabels}
         connectHref={connectHref}
         onQuickSaveBookmark={canCreate ? quickSaveBookmark : undefined}

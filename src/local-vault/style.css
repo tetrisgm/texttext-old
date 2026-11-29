@@ -877,6 +877,20 @@
 
 .vault-replacement-recovery details{margin:12px 0}.vault-replacement-recovery code{overflow-wrap:anywhere;white-space:normal}.vault-replacement-recovery details li{margin:8px 0}.vault-replacement-recovery details summary{cursor:pointer}
 
+.vault-superseded-decision { margin: .5rem auto; max-width: min(44rem, calc(100% - 2rem)); color: var(--muted); font-weight: 600; }
+.vault-new-decision { margin: .5rem 0; }
+.vault-board-decision-history { padding: .65rem 0; margin: 0 0 .75rem; border-bottom: 1px solid var(--line); }
+.vault-board-decision-history h4 { margin: 0 0 .35rem; }
+.vault-open-decision-history { margin: .75rem auto; max-width: min(44rem, calc(100% - 2rem)); }
+.vault-decision-history { min-width: 0; color: var(--ink); font-size: .875rem; }
+.vault-decision-history summary { width: fit-content; padding: .35rem 0; cursor: pointer; }
+.vault-decision-history dl { display: grid; gap: .35rem; margin: .35rem 0; }
+.vault-decision-history dl > div { display: flex; flex-wrap: wrap; gap: .3rem; align-items: baseline; }
+.vault-decision-history dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.vault-decision-history form { display: grid; gap: .5rem; justify-items: start; }
+.vault-decision-history form label { display: grid; gap: .25rem; width: min(100%, 24rem); }
+.vault-decision-history select { min-width: 0; width: 100%; background: var(--surface); color: var(--ink); }
+.vault-decision-history p { margin: .35rem 0; overflow-wrap: anywhere; }
 .vault-task-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem; align-items: start; }
 .vault-task-board > section { min-width: 0; border-top: 1px solid var(--line); }
 .vault-task-board h4 { margin: 0; padding: .7rem .25rem; font-size: 1rem; }

@@ -1,3 +1,5 @@
+import type { TemplateDefinition } from "@/lib/presentation/schema";
+import type { DecisionActions } from "./DecisionHistory";
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
 import { FolderPresentation } from "./FolderPresentation";
 import type { VaultListing } from "./bridge";
@@ -5,10 +7,12 @@ import { VaultDocumentGrid } from "./VaultDocumentGrid";
 import type { NoteColor } from "@/lib/note-colors";
 import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { WorkspaceStart } from "./WorkspaceStart";
-export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, onOpenFolder, onCreateNotebook, connectHref, onNotebookLabels }: {
+export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, designOpen = false, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onOpenFolder, onCreateNotebook, connectHref, onNotebookLabels }: {
   listing: VaultListing; folder: string; busy: boolean; canCreate?: boolean; sharedView?: boolean;
   designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
+  decisionActions?: DecisionActions;
+  onCreateDecision?: (template: TemplateDefinition) => void;
   onOpen: (path: string) => void;
   onEditNote?: (path: string) => void;
   onRevealBookmark?: (path: string) => void;
@@ -30,6 +34,6 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
     {showStart && <WorkspaceStart listing={listing} busy={busy} onNote={() => onCreateNote()} onCreateNotebook={onCreateNotebook} onOpenFolder={onOpenFolder} onOpen={onOpen} connectHref={connectHref} onNotebookLabels={onNotebookLabels} />}
     {emptyStart ? null : sharedView ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} canUsePersonalBookmarks={false} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
       <FolderPresentation key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy} editable={canCreate}
-        designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onRevealBookmark={onRevealBookmark} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} runFolderDefaultSave={runFolderDefaultSave} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={onMoveBoardCard} />}
+        designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onRevealBookmark={onRevealBookmark} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} runFolderDefaultSave={runFolderDefaultSave} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={onMoveBoardCard} decisionActions={decisionActions} onCreateDecision={onCreateDecision} />}
   </div>;
 }

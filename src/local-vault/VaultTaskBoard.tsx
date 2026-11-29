@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
+import { DecisionHistory, hasDecisionReplacement, type DecisionActions } from "./DecisionHistory";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 import { collectionBoardGroups } from "@/lib/presentation/collection-layout";
@@ -7,18 +9,24 @@ import type { VaultItem } from "./bridge";
 import type { FolderPreview } from "./folder-collection";
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
 
-export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove }: {
+export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove, decisionActions }: {
   items: readonly VaultItem[];
   previews: Record<string, FolderPreview>;
   template: TemplateDefinition;
   busy: boolean;
   onOpen: (path: string) => void;
   onMove?: (move: BoardMove) => Promise<BoardMoveOutcome>;
+  decisionActions?: DecisionActions;
 }) {
   const drag = useRef<string | null>(null);
   const pending = useRef(false);
   const selects = useRef(new Map<string, HTMLSelectElement>());
   const focusAfterMove = useRef<{ path: string; value: string } | null>(null);
+  const [history, setHistory] = useState<{ id: string; title: string } | null>(null);
+  const historyId = useId();
+  const historyTitle = useRef<HTMLHeadingElement>(null);
+  const historyTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => { if (history) historyTitle.current?.focus(); }, [history]);
   const [moving, setMoving] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null);
   useLayoutEffect(() => {
@@ -44,12 +52,16 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
       ? document?.content.fields ?? {} : {};
     const value = fields[field.id];
     const destinations = (statusWorkflowOptions(field, value)?.next ?? field.options).filter(option => option.value !== value);
-    return { item, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
-      editable: Boolean(onMove && item.itemId && item.canEditContent && reference?.id === template.id &&
+    const decision = Boolean(reference && isDecisionTemplate(reference.id,
+      reference.id === template.id && reference.version === template.version ? template : undefined));
+    const archived = decision && hasDecisionReplacement(document?.content.fields.supersededBy) &&
+      !preview?.incompleteFields?.some(key => key === "*" || key === `${FIELD_PREFIX}supersededBy`);
+    return { item, decision, archived, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
+      editable: Boolean(!archived && onMove && item.itemId && item.canEditContent && reference?.id === template.id &&
         reference.version === template.version && complete && (typeof value === "string" || value == null)),
       destinations, value: typeof value === "string" ? value : null };
   });
-  const groups = collectionBoardGroups(rows, template.collection, template.fields);
+  const groups = collectionBoardGroups(rows.filter(row => !row.archived), template.collection, template.fields);
   if (!groups) return null;
   const move = async (path: string, value: string) => {
     const row = rows.find(row => row.item.path === path);
@@ -70,14 +82,21 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
   };
   const columns = [
     ...groups.columns.map(column => ({ ...column, key: column.value, target: column.value })),
+    ...(rows.some(row => row.archived) ? [{ key: "superseded", label: "Superseded", target: null, items: rows.filter(row => row.archived) }] : []),
     ...(groups.unsorted.length ? [{ key: "unsorted", label: "Unsorted", target: null, items: groups.unsorted }] : []),
   ];
 
   return <>
     {feedback && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
+    {decisionActions && history && items.some(item => item.itemId === history.id) && <section
+      className="vault-board-decision-history" id={historyId} aria-labelledby={`${historyId}-title`}>
+      <h4 id={`${historyId}-title`} ref={historyTitle} tabIndex={-1}>Decision history for {history.title}</h4>
+      <button type="button" onClick={() => { setHistory(null); historyTrigger.current?.focus(); }}>Close decision history</button>
+      <DecisionHistory key={history.id} itemId={history.id} actions={decisionActions} disabled={busy || moving} expanded />
+    </section>}
     <div className="vault-task-board" role="group" aria-label={template.name} aria-busy={moving}>
       {columns.map(column => (
-        <section key={column.target === null ? "unsorted" : `status:${column.key}`} aria-label={column.label}
+        <section key={column.target === null ? column.key : `status:${column.key}`} aria-label={column.label}
           onDragOver={event => {
             if (column.target === null || moving || busy ||
               !rows.find(row => row.item.path === drag.current)?.destinations.some(option => option.value === column.target)) return;
@@ -93,6 +112,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
           }}>
           <h4>{column.label}</h4>
           <ul>{column.items.map(row => {
+            const itemId = row.item.itemId;
             const knownValue = field.options.some(option => option.value === row.value) ? row.value! : "";
             return <li key={row.item.path} draggable={row.editable && row.destinations.length > 0 && !busy && !moving}
               onDragStart={event => {
@@ -115,6 +135,12 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
                 {knownValue && <option value={knownValue}>{field.options.find(option => option.value === knownValue)?.label}</option>}
                 {row.destinations.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>}
+              {decisionActions && row.decision && itemId && <button type="button" disabled={busy || moving}
+                aria-expanded={history?.id === itemId} aria-controls={history?.id === itemId ? historyId : undefined}
+                onClick={event => {
+                  historyTrigger.current = event.currentTarget;
+                  setHistory({ id: itemId, title: row.title });
+                }}>Decision history</button>}
             </li>;
           })}</ul>
         </section>
