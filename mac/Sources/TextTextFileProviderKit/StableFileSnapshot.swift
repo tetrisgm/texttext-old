@@ -3,7 +3,7 @@ import Darwin
 
 /// Captures one bounded regular-file version even when a noncoordinating tool
 /// writes in place or atomically replaces its path. A later save still needs CAS.
-package enum StableFileSnapshot {
+enum StableFileSnapshot {
     private struct Fingerprint: Equatable {
         let device: Int32, inode: UInt64, size: Int64
         let modifiedSeconds: Int, modifiedNanos: Int, changedSeconds: Int, changedNanos: Int
@@ -14,7 +14,7 @@ package enum StableFileSnapshot {
         }
     }
 
-    package static func read(_ url: URL, maximumBytes: Int = 64 * 1024 * 1024, attempts: Int = 3,
+    static func read(_ url: URL, maximumBytes: Int = 64 * 1024 * 1024, attempts: Int = 3,
         afterRead: (@Sendable (Int) throws -> Void)? = nil) throws -> Data {
         precondition(maximumBytes > 0 && maximumBytes < Int.max && (1...8).contains(attempts))
         for attempt in 0..<attempts {

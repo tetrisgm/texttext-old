@@ -1086,7 +1086,7 @@ public final class FileProviderExtension: NSObject,
             }
             let task = Task {
                 do {
-                    let data = try StableFileSnapshot.read(newContents)
+                    let data = try CanonicalFinderWorkspace.readPendingContents(at: newContents)
                     try Task.checkCancellation()
                     let (uploaded, shouldFetch) = try await canonicalWorkspace().upload(identifier, data: data, baseRevision: baseRevision)
                     if let exactSize = uploaded.documentSize { canonicalSizes?.record(uploaded, exactSize: exactSize) }

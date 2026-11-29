@@ -20,6 +20,10 @@ public struct CanonicalFinderWorkspace: Sendable {
 
     public static let domainPrefix = "texttext-vault-"
 
+    public static func readPendingContents(at url: URL) throws -> Data {
+        try StableFileSnapshot.read(url)
+    }
+
     public static func domainIdentifier(for descriptor: FileProviderWorkspace) -> String? {
         guard let accountId = descriptor.accountId,
               (try? LocalVaultAccountIdentity.validate(accountId)) != nil,
