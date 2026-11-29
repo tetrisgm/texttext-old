@@ -41,7 +41,7 @@ and that runbook are the canonical entry point for future implementation work.
   but no permanent delete.
 
 <!-- generated:tool-contract -->
-## Shared 52-tool contract
+## Shared 53-tool contract
 
 The 15 read-scope tools are:
 
@@ -61,45 +61,46 @@ The 15 read-scope tools are:
 14. `search_reading`
 15. `run_command`
 
-The 37 sync-scope tools are:
+The 38 sync-scope tools are:
 
-1. `list_access`
-2. `remix_item_type`
-3. `create_item_type`
-4. `update_item_type`
-5. `save_item_as_look`
-6. `set_folder_template`
-7. `retire_document_template`
-8. `set_item_template`
-9. `revert_agent_change`
-10. `create_item`
-11. `update_item`
-12. `append_to_item`
-13. `set_item_status`
-14. `move_item`
-15. `organize_items`
-16. `delete_item`
-17. `delete_items`
-18. `empty_trash`
-19. `restore_item`
-20. `add_item_asset`
-21. `remove_item_asset`
-22. `recapture_bookmark`
-23. `add_comment`
-24. `set_comment_resolved`
-25. `create_folder`
-26. `rename_folder`
-27. `move_folder`
-28. `move_folder_tree`
-29. `delete_folder`
-30. `restore_folder`
-31. `set_access`
-32. `revoke_access`
-33. `keep_item`
-34. `add_feed`
-35. `hide_summary`
-36. `set_reading_preference`
-37. `clear_reading_preferences`
+1. `supersede_decision`
+2. `list_access`
+3. `remix_item_type`
+4. `create_item_type`
+5. `update_item_type`
+6. `save_item_as_look`
+7. `set_folder_template`
+8. `retire_document_template`
+9. `set_item_template`
+10. `revert_agent_change`
+11. `create_item`
+12. `update_item`
+13. `append_to_item`
+14. `set_item_status`
+15. `move_item`
+16. `organize_items`
+17. `delete_item`
+18. `delete_items`
+19. `empty_trash`
+20. `restore_item`
+21. `add_item_asset`
+22. `remove_item_asset`
+23. `recapture_bookmark`
+24. `add_comment`
+25. `set_comment_resolved`
+26. `create_folder`
+27. `rename_folder`
+28. `move_folder`
+29. `move_folder_tree`
+30. `delete_folder`
+31. `restore_folder`
+32. `set_access`
+33. `revoke_access`
+34. `keep_item`
+35. `add_feed`
+36. `hide_summary`
+37. `set_reading_preference`
+38. `clear_reading_preferences`
 <!-- /generated:tool-contract -->
 
 `list_access` is read-only but requires `sync` because membership information is

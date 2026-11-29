@@ -37,6 +37,20 @@ Create one item per project with a stable creation key. Keep the returned item
 ID. Append one dated Markdown section for each meaningful update with a stable
 event key. This makes repeated agent runs safe and prevents duplicate entries.
 
+## Outputs from project records
+
+- Resolve the notebook, then read and link the actual evidence. For an authored
+  draft, search the same purpose and edition in the notebook. Reuse its item
+  ID and preserve human wording with guarded edits. Create a new private item
+  only for a different output and link its returned URL.
+- For a live view, call list_items with folder_path and include_folder_view.
+  Set target to collection on set_folder_template with the folder_view hash
+  (or null for a new view), the exact template version, source pins for a
+  custom template, and a stable retry key. Existing board cards need that
+  exact type and version to be editable. Return the live folder URL.
+  Use workflow_status.value for the exact saved column value and cite the
+  record. Item status describes publication.
+
 ## Live document canvases
 
 Use one durable TextText item as the visible canvas for a body of work. Search

@@ -45,6 +45,29 @@ it("pins a default separately from collection layout and applies only to future 
   auth.mockRejectedValue(new Error("revoked"));
   await expect(executeVaultTemplateTool("set_folder_template", args(), context())).rejects.toThrow("revoked");
 });
+it("attaches and revises a collection in place, keeping its pinned default and existing records", async () => {
+  const record = await mutateVaultTool("create_item", { title: "Existing record", body: "Human writing", folder_path: "Notes", idempotency_key: "existing" }, context());
+  const collection = { ...args(), target: "collection", template_id: "texttext.note", idempotency_key: "collection" };
+  const first = await executeVaultTemplateTool("set_folder_template", parseWorkspaceToolInput("set_folder_template", collection), context());
+  if (!("itemId" in first) || !("revision" in first)) throw Error("Missing receipt");
+  const pinned = await executeVaultTemplateTool("set_folder_template", { ...args(), template_id: "texttext.bookmark", if_match_hash: first.revision }, context());
+  if (!("revision" in pinned)) throw Error("Missing receipt");
+  const replacement = { ...collection, template_id: "texttext.article", if_match_hash: pinned.revision, idempotency_key: "collection-v2" };
+  const changed = await executeVaultTemplateTool("set_folder_template", replacement, context());
+  expect(changed).toMatchObject({ status: "written", itemId: first.itemId });
+  expect(await executeVaultTemplateTool("set_folder_template", replacement, context())).toEqual(changed);
+  await expect(executeVaultTemplateTool("set_folder_template", { ...replacement, idempotency_key: "stale-view" }, context())).rejects.toThrow("changed");
+  const saved = (await engine.readVaultTextpack({ ...location(), itemId: first.itemId }))!;
+  const view = readFolderView(openPack(saved.bytes, saved.relativePath, saved.revision).file);
+  expect(folderCollectionTemplate(view)?.id).toBe("texttext.article");
+  expect(readFolderItemDefault(view)?.template.id).toBe("texttext.bookmark");
+  expect((await engine.readVaultTextpack({ ...location(), itemId: record.itemId }))?.revision).toBe(record.revision);
+});
+
+it("requires the live collection folder to exist before attaching its design", async () => {
+  await expect(executeVaultTemplateTool("set_folder_template", { ...args(), target: "collection", folder_path: "Missing" }, context())).rejects.toThrow("Folder not found.");
+  expect(await fs.readdir(path.join(root, "workspace"))).not.toContain("Missing");
+});
 it("never overwrites an ordinary file occupying the configuration path", async () => {
   await fs.writeFile(path.join(root, "workspace", "Notes", "Folder view.textpack"), "not a template");
   await expect(executeVaultTemplateTool("set_folder_template", args(), context())).rejects.toThrow("occupies");

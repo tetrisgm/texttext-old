@@ -8,6 +8,7 @@
     "create_folder",
     "list_items",
     "read_item",
+    "supersede_decision",
     "search",
     "create_item",
     "update_item",

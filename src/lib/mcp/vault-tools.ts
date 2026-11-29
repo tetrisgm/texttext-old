@@ -4,12 +4,20 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { readDocument, readTemplate } from "@/local-vault/model";
+import { folderCollectionTemplate, resolveFolderView } from "@/local-vault/folder-view";
+import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
+import { rootDomainUrl } from "@/lib/site-url";
+import { FIELD_PREFIX } from "@/lib/documents/collection-query";
+import { PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
+import { getBuiltinTemplate } from "@/lib/presentation/templates";
+import { selectCollectionView } from "@/lib/presentation/collection-views";
+import type { TemplateDefinition } from "@/lib/presentation/schema";
 
 import { VAULT_TOOL_NAMES } from "./vault-contract";
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
@@ -20,7 +28,27 @@ function summary(id: string, path: string, hash: string, title: string, document
 const reads = ["get_workspace", "list_folders", "list_items", "read_item", "search", "list_comments", "list_trash", "list_document_templates"] as const;
 const json = (value: Record<string, unknown>): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value });
 const error = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
-const PROJECT_MEMORY_INBOX = "Project Memory Inbox";
+function workspaceLink(workspaceId: string, target: { item: string } | { folder: string }): string | undefined {
+  try {
+    const path = "item" in target ? sharedFileHref(workspaceId, target.item)
+      : target.folder ? sharedFolderHref(workspaceId, target.folder) : sharedWorkspaceHref(workspaceId);
+    return new URL(path, rootDomainUrl()).href;
+  } catch { return undefined; }
+}
+
+function statusField(template: TemplateDefinition, boardOnly = false) {
+  const group = template.collection.layout === "board" ? template.collection.groupBy : undefined;
+  return template.fields.find((field): field is Extract<typeof field, { type: "enum" }> =>
+    field.type === "enum" && !field.multiple && (group ? group === FIELD_PREFIX + field.id : !boardOnly && field.semantic === "status"));
+}
+
+function workflowStatus(document: DocumentSnapshot, field: ReturnType<typeof statusField>) {
+  if (!field) return undefined;
+  const value = document.content.fields[field.id];
+  return { field: field.id, value: typeof value === "string" ? value : null,
+    label: typeof value === "string" ? field.options.find(option => option.value === value)?.label ?? value : null };
+}
+
 /** File-only backend. Never returns null to request a legacy SQL fallback.
  * Call after tool schema/scope validation. Identity and file grants are checked
  * again here so this adapter cannot inherit legacy collaborator authority.
@@ -60,6 +88,13 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const currentWorkspace = await getBlogEditRecord(blog!.handle);
     if (!currentWorkspace || currentWorkspace.id !== location.workspaceId) return false;
     return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultItem(await activeVaultGrants({ ...location, userId: currentUser }), item.itemId, item.relativePath));
+  }
+  async function canReadFolder(folder: string) {
+    if (itemScope || !withinFolder(folder)) return false;
+    const currentUser = await getUserIdBySub(sub as string);
+    const currentWorkspace = await getBlogEditRecord(blog!.handle);
+    if (!currentUser || currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return false;
+    return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultFolder(await activeVaultGrants({ ...location, userId: currentUser }), folder));
   }
   if (!owner && !grants.length) return error("Workspace not found.");
   const readOnly = scopes.some((scope) => /^(read|readonly|read-only)$/.test(scope.trim().toLowerCase()) || /(?:^|[:./_-])read(?:[-_]?only)?$/.test(scope.trim().toLowerCase()));
@@ -102,8 +137,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
   const projectInbox = args.project_inbox === true;
   if ((name === "get_workspace" || name === "create_folder") && (projectId || projectInbox)) {
-    const operationId = createHash("sha256").update(JSON.stringify(["project-memory-v1", location.workspaceId, userId, projectId ?? null])).digest("hex");
-    const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : `Project Memory ${operationId.slice(0, 24)}`;
+    const operationId = projectMemoryFolderOperationId(location.workspaceId, userId, projectId);
+    const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : projectMemoryFolderName(operationId);
     try {
       await authorizeProject();
       if (name === "get_workspace") {
@@ -112,7 +147,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           getAccountProjectMemory(userId),
           isVaultMemoryPrivate(location.workspaceId, userId, relativePath),
         ]);
-        const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate };
+        const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate,
+          ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath }) }) };
         return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
       }
@@ -145,9 +181,13 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       };
       const authorizeFolder = async (folder: string) => {
         const currentUser = await getUserIdBySub(sub as string), workspace = await getBlogEditRecord(blog.handle);
-        if (itemScope || currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId && roleForVaultFolder(await activeVaultGrants({ ...location, userId }), folder) !== "editor") throw new Error("Folder editing is not allowed.");
+        if (itemScope || !withinFolder(folder) || !validFolderAgentPath(folder) || currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId && roleForVaultFolder(await activeVaultGrants({ ...location, userId }), folder) !== "editor") throw new Error("Folder editing is not allowed.");
       };
       const action = () => executeVaultTemplateTool(name, args, { ...location, actorUserId: userId, actorType, authorize, authorizeCreation, authorizeFolder });
+      if (name === "set_folder_template" && args.target === "collection" && typeof args.folder_path === "string") {
+        const result = await action();
+        return json({ ...result, folder_path: args.folder_path, url: workspaceLink(identity.id, { folder: args.folder_path }) });
+      }
       if (name === "list_document_templates" || name === "create_item_type" || name === "save_item_as_look" || name === "update_item_type" || name === "remix_item_type" || name === "set_folder_template" || name === "retire_document_template" || actorType === "human" || location.receiptOnly) return json(await action());
       const { withVaultAgentPresence } = await import("./vault-agent-presence");
       return json(await withVaultAgentPresence({ ...location, itemId: String(args.id), actorUserId: userId,
@@ -239,7 +279,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         return json(await organizeVaultItem(name, fileArgs, { ...location, actorUserId: userId, actorType, authorize }));
       }
       const action = async () => {
-        const receipt = await (name === "add_feed" ? (await import("./vault-feeds")).addVaultFeed : (args: Record<string, unknown>, context: import("./vault-mutations").VaultMutationContext) => mutateVaultTool(name, args, context))(fileArgs, { ...location, actorUserId: userId, actorType, authorize, authorizeTemplate: async (itemId, relativePath) => {
+        const receipt = await (name === "add_feed" ? (await import("./vault-feeds")).addVaultFeed : (args: Record<string, unknown>, context: import("./vault-mutations").VaultMutationContext) => mutateVaultTool(name, args, context))(fileArgs, { ...location, actorUserId: userId, actorType, authorize, projectMemoryCreation: projectMemory && name === "create_item", authorizeTemplate: async (itemId, relativePath) => {
           if (!await allowedNow({ itemId, relativePath })) throw new Error("Template source is unavailable");
         } });
         if (receipt.status === "conflict") throw new Error("The item changed. Read it again before editing.");
@@ -248,8 +288,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         if (!current || !await allowedNow({ itemId: receipt.itemId, relativePath: current.relativePath })) throw new Error("Item not found.");
         const document = readDocument(openPack(current.bytes, current.relativePath, current.revision, receipt.itemId).file);
         if (!await allowedNow({ itemId: receipt.itemId, relativePath: current.relativePath })) throw new Error("Item not found.");
-        const item = summary(receipt.itemId, current.relativePath, current.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(current.bytes)));
-        return { ...receipt, item, ...((name === "create_item" || name === "add_feed") ? { receipt: { item_id: item.id, kind: item.kind, saved_to: item.folder_path, title: item.title, path: item.path } } : {}) };
+        const item = { ...summary(receipt.itemId, current.relativePath, current.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(current.bytes))),
+          url: workspaceLink(identity.id, { item: receipt.itemId }) };
+        return { ...receipt, item, ...((name === "create_item" || name === "add_feed") ? { receipt: { item_id: item.id, kind: item.kind, saved_to: item.folder_path, title: item.title, path: item.path, url: item.url } } : {}) };
       };
       if (name === "create_item" || name === "add_feed" || actorType === "human" || location.receiptOnly) return json(await action());
       const agentPresence = await import("./vault-agent-presence");
@@ -289,7 +330,13 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const opened = openPack(pack.bytes, pack.relativePath, pack.revision, item.itemId);
     const document = readDocument(opened.file);
     if (!await allowedNow({ itemId: item.itemId, relativePath: pack.relativePath })) return null;
-    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(pack.bytes))), body: document.content.body, document, decisionTemplate: isDecisionTemplate(document.presentation.template.id, opened.file.templateJSON ? readTemplate(opened.file, document) : undefined), markdown: opened.file.markdown };
+    const reference = document.presentation.template;
+    const template = opened.file.templateJSON ? readTemplate(opened.file, document) : getBuiltinTemplate(reference.id, reference.version);
+    const workflow = template ? workflowStatus(document, statusField(template)) : undefined;
+    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(pack.bytes))),
+      url: workspaceLink(location.workspaceId, { item: item.itemId }),
+      ...(workflow && { workflow_status: workflow }),
+      body: document.content.body, document, decisionTemplate: isDecisionTemplate(document.presentation.template.id, opened.file.templateJSON ? template ?? undefined : undefined), markdown: opened.file.markdown };
   }
   if (name === "read_item") {
     if (typeof args.id !== "string") return error("Item not found.");
@@ -347,23 +394,49 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       else previewSkipped = true;
       const after = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
       if (!preview || !after || after.revision !== current.revision || after.relativePath !== current.relativePath || !await allowedNow(after)) continue;
-      items.push({ ...hit, ...summary(entry.itemId, after.relativePath, after.revision, preview.title, preview.document, Boolean(preview.publishedAt)) });
+      items.push({ ...hit, ...summary(entry.itemId, after.relativePath, after.revision, preview.title, preview.document, Boolean(preview.publishedAt)),
+        url: workspaceLink(location.workspaceId, { item: entry.itemId }) });
       if (items.length >= limit) break;
     }
     return json({ query: args.query, results: items, items, truncated: previewSkipped || found.truncated || found.items.length > limit });
   }
+  let design: ReturnType<typeof resolveFolderView> = null;
+  const includeView = args.include_folder_view === true;
+  if (includeView) {
+    if (folder === null || !validFolderAgentPath(folder)) return error("Provide an exact folder_path to read its view.");
+    if (!await canReadFolder(folder) || !manifest.folders.includes(folder) && folder !== "") return error("Folder not found.");
+    try { design = resolveFolderView((await listVaultFolderViews({ ...location, folder })).files, folder); }
+    catch (cause) { return error(cause instanceof Error ? cause.message : "The folder view could not be read."); }
+  }
+  const layout = folderCollectionTemplate(design);
+  const collection = layout ? selectCollectionView(layout.collection, layout.collection.defaultView ?? "") : undefined;
+  const group = layout && collection ? statusField({ ...layout, collection }, true) : undefined;
   let scanned = 0;
   for (const entry of visible) {
     const slash = entry.relativePath.lastIndexOf("/");
     const parent = slash < 0 ? "" : entry.relativePath.slice(0, slash);
-    if (folder !== null && parent !== folder) continue;
+    if (folder !== null && parent !== folder || entry.relativePath === design?.path) continue;
     if (++scanned > 500) break;
     if (!await allowedNow(entry)) continue;
     const preview = await readVaultPreview({ ...location, itemId: entry.itemId, metadataOnly: true });
     const current = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
     if (!preview || !current || current.relativePath !== entry.relativePath || current.revision !== entry.revision || !await allowedNow(current)) continue;
-    items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt });
+    const reference = preview.document.presentation.template;
+    const workflow = group && reference.id === layout?.id && reference.version === layout.version
+      && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)
+      ? workflowStatus(preview.document, group) : undefined;
+    items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt,
+      url: workspaceLink(location.workspaceId, { item: entry.itemId }),
+      ...(includeView && { status: preview.publishedAt ? "published" : "draft", template_id: reference.id, template_version: reference.version,
+        ...(workflow && { workflow_status: workflow }) }) });
     if (items.length >= limit) break;
   }
-  return json({ items, truncated: scanned > 500 || items.length >= limit });
+  if (includeView && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
+  return json({ items, truncated: scanned > 500 || items.length >= limit,
+    ...(includeView && folder !== null && { folder_view: {
+      path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder }),
+      layout: collection?.layout ?? "standard",
+      ...(layout && { template_id: layout.id, template_version: layout.version }),
+      ...(group && { group_by: group.id, columns: group.options }),
+    } }) });
 }

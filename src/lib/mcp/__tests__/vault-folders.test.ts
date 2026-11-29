@@ -155,6 +155,28 @@ describe("canonical durable folder creation", () => {
     expect(updated.isError, JSON.stringify(updated.content)).not.toBe(true);
     expect((await callTool("read_item", { id: item.id }, { authInfo })).structuredContent).toMatchObject({ item: { body: "Revise it" } });
   });
+  it.each([{ project_id: "github.com/id/1280" }, { project_inbox: true }])(
+    "keeps a reserved folder available for provisioning after a premature automatic write (%j)",
+    async (destination) => {
+      vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+      const { callTool } = await import("../registry");
+      const lookup = () => callTool("get_workspace", destination, { authInfo });
+      const key = destination.project_inbox ? "project_inbox" : "project";
+      const initial = (await lookup()).structuredContent?.[key] as { folder_path: string; status: string };
+      expect(initial.status).toBe("missing");
+      const capture = { title: "First decision", body: "Keep the dated receipt.", kind: "note", folder_path: initial.folder_path,
+        idempotency_key: "first-capture", project_memory: true };
+      const early = await callTool("create_item", capture, { authInfo });
+      expect(early).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Provision") }] });
+      expect((await listVaultTextpacks(input())).folders).toEqual([]);
+      expect((await lookup()).structuredContent?.[key]).toMatchObject({ status: "missing" });
+      expect((await callTool("create_folder", destination, { authInfo })).structuredContent).toMatchObject({ status: "folder_created" });
+      const saved = await callTool("create_item", capture, { authInfo });
+      expect(saved.structuredContent).toMatchObject({ status: "written" });
+      expect((await lookup()).structuredContent?.[key]).toMatchObject({ status: "ready" });
+      expect((await listVaultTextpacks(input())).items).toHaveLength(1);
+    }
+  );
   it("looks up without creating and provisions once across concurrent clients", async () => {
     vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
     const { callTool } = await import("../registry");
@@ -189,6 +211,9 @@ describe("canonical durable folder creation", () => {
     const folder = path.join(root, "workspace", folderPath);
     await fs.mkdir(folder);
     expect((await callTool("get_workspace", project, { authInfo })).structuredContent).toMatchObject({ project: { status: "conflict" } });
+    expect((await callTool("create_item", { title: "Automatic capture", body: "Still private", kind: "note",
+      folder_path: folderPath, idempotency_key: "foreign-folder", project_memory: true }, { authInfo })).isError).toBe(true);
+    expect(await fs.readdir(folder)).toEqual([]);
     expect((await callTool("create_folder", project, { authInfo })).isError).toBe(true);
     await fs.rmdir(folder);
 

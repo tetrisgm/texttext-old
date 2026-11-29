@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-const mock = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
-vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
+import { validateTemplateDefinition } from "@/lib/presentation/schema";
+import { createFolderViewPack } from "@/local-vault/folder-view";
+import { openPack } from "@/local-vault/pack";
+import boardDesign from "../../../../presets/folder-designs/media-production-task-board.folder-design.json";
+const mock = vi.hoisted(() => ({ list: vi.fn(), folderViews: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
+vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, listVaultFolderViews: mock.folderViews, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
 vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, isVaultMemoryPrivate: mock.memoryPrivate, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
 vi.mock("../vault-agent-presence", () => ({ recordRecentVaultAgentActivity: mock.recent, withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
@@ -29,6 +33,30 @@ beforeEach(() => {
   });
 });
 describe("canonical file MCP read adapter", () => {
+  it("returns the authorized live board and exact saved workflow value independently of publication", async () => {
+    const workspaceId = "99607127-b93b-4cec-be08-e7511645a582";
+    const template = validateTemplateDefinition(boardDesign);
+    const pack = createFolderViewPack("Notes", template);
+    const marker = openPack(pack.bytes, pack.path, "board-hash").file;
+    mock.folderViews.mockResolvedValue({ files: [marker] });
+    const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
+    document.content.fields.status = "in-progress";
+    mock.owner.mockResolvedValue({ id: workspaceId, ownerId: "owner" });
+    mock.preview.mockResolvedValue({ title: "Existing task", excerpt: "Current work", document, incompleteFields: [] });
+    mock.read.mockResolvedValue({ relativePath: "Notes/Note.textpack", revision: "hash",
+      bytes: buildTextpack("Existing task", { document, template, markdown: `---\ntextTextId: ${id}\n---\nCurrent work` }) });
+    const listed = result(await executeVaultReadTool("list_items", { folder_path: "Notes", include_folder_view: true }, auth));
+    expect(listed.folder_view).toMatchObject({ layout: "board", path: "Notes", hash: "board-hash", group_by: "status" });
+    expect(new URL(listed.folder_view.url).hash).toBe("#folder=Notes");
+    const task = { id, status: "draft", workflow_status: { field: "status", value: "in-progress", label: "In progress" } };
+    expect(listed.items).toMatchObject([task]);
+    const exact = result(await executeVaultReadTool("read_item", { id }, auth)).item;
+    expect(exact).toMatchObject(task);
+    expect(new URL(exact.url).searchParams.get("item")).toBe(id);
+    const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes" } };
+    expect((await executeVaultReadTool("list_items", { folder_path: "Private", include_folder_view: true }, scoped)).isError).toBe(true);
+    expect(mock.folderViews).toHaveBeenCalledTimes(1);
+  });
   it("narrows owner reads, search and folders to the server-issued task folder", async () => {
     const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes" } };
     expect(result(await executeVaultReadTool("list_folders", {}, scoped)).folders.map((folder: {path: string}) => folder.path)).toEqual(["Notes"]);

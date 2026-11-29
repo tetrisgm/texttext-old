@@ -1,6 +1,6 @@
 ---
 name: texttext
-description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command captures, finds, reads, creates, and edits documents; an already connected hosted MCP adds publishing, sharing, comments, templates, and Trash. Trigger when the user asks to save, create, find, reshape, publish, share, comment on, or maintain TextText content.
+description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command captures, finds, reads, creates, and edits documents; an already connected hosted MCP adds publishing, sharing, comments, templates, and Trash. Use for TextText content and when the user asks to turn an active TextText project’s records into a saved draft, brief, or editable project view, even if they describe the output without naming TextText.
 ---
 
 # TextText
@@ -56,8 +56,7 @@ merge only that section, and retry.
 
 Use hosted MCP only when its tools are already connected and the local command
 is unavailable, such as TestFlight, a browser, or another machine. Do not turn a
-missing local app into a token setup flow. MCP also covers work that has no file
-equivalent: publishing, audience and sharing, comments, templates, and Trash.
+missing local app into a token setup flow. MCP also covers workspace commands unavailable through the local CLI: publishing, audience and sharing, comments, templates, live folder designs, and Trash.
 The plugin does not add hosted MCP itself. Never imply that the local command
 can publish, share, comment, manage templates, or operate Trash.
 
@@ -94,6 +93,36 @@ With hosted MCP, call `create_item` with `capture` and a stable
 `idempotency_key`. TextText routes text to Notes and a URL to Bookmarks. Report
 the returned receipt, then read the item back only when the user asked for
 verification or the next step needs its content.
+
+## Make an output from project records
+
+Resolve the active notebook from the current verified project or the user's
+chosen destination. Read the exact evidence and keep its returned links.
+An explicit request for a saved draft or page works with automatic capture off.
+If the user wants an answer only in chat, keep it in chat.
+
+- **Private draft or release brief.** Search the destination for the same
+  purpose and edition. Create one article draft with `create_item` or create
+  it in the signed-in app using the CLI. Give a new draft a stable creation key
+  based on notebook, purpose and edition. Link evidence from the passage it
+  supports, and label open questions in the draft. If the document already
+  exists, keep its ID and revise only what the current request changes.
+  Use guarded edits and preserve human wording. Return the saved document link
+  when provided, or open the saved item with the CLI.
+- **Live project view.** Use connected hosted MCP. Read `list_items` with
+  `folder_path` and `include_folder_view: true`. Find the exact validated
+  template version shared by the records. For an editable board the cards
+  must use that exact type and version. If needed, create a reusable type
+  with `create_item_type` and use it for requested new records. Keep existing
+  records in place. Attach its layout with `set_folder_template` using
+  `target: "collection"`, the current view hash (or null for a new view),
+  the exact version and source pins for a custom type. Use a stable operation
+  key for an identical retry. If the requested design is already active,
+  return its page link. After a change, read back the live view and return its
+  URL and source notebook. Treat `workflow_status.value` as the saved board
+  value and show its label with the task link when reporting open work.
+  Item `status` is publication state. Inspect `read_item` when a listing
+  cannot confirm the workflow status.
 
 ## Mutation rules
 

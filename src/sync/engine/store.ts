@@ -1,6 +1,7 @@
 import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
+import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
 import { snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
 import { folderMovePlanHash, reviewedFolderMoveManifest, type planFolderMove } from "./folder-move-plan";
@@ -9,7 +10,7 @@ import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asse
 import { extractFolderViewMetadata, FolderViewMetadataCache } from "@/local-vault/folder-view-metadata";
 import { buildTemplateRetirement, templateRetirementIdentity } from "@/lib/presentation/vault-template-retirement";
 import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
-import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
+import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parsePortableFolderDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
 import * as Y from "yjs";
@@ -47,6 +48,7 @@ export interface VaultLocation {
 }
 export interface VaultWrite extends VaultLocation {
   beforeCommit?: (relativePath: string) => Promise<void>;
+  projectMemoryCreation?: boolean;
   folderDefaultCreation?: { titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean };
   templateCreation?: { id: string; version?: number; titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean; folderDefault: boolean };
   beforeTemplateRead?: (itemId: string, relativePath: string) => Promise<void>;
@@ -918,6 +920,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
         }
       }
     }
+    // Check the marker inside the existing lock before targetPath can make a folder.
+    if (input.projectMemoryCreation) await requireProvisionedProjectMemoryFolder(layout, input);
     // Public visibility is changed only by the explicit publication writer.
     // Compare the resolved merge, so an offline edit may safely preserve a
     // marker published since its baseline without being allowed to forge one.
@@ -930,6 +934,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       if (!source || source.revision !== templateSource.revision || source.relativePath !== templateSource.relativePath) throw new Error("Template source changed. Try again.");
     }
     input.signal?.throwIfAborted();
+    if (input.projectMemoryCreation) await requireProvisionedProjectMemoryFolder(layout, input);
     const pendingDir = await directory(layout.pending, input.operationId);
     await atomicWrite(path.join(pendingDir, "payload.textpack"), committedBytes);
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
@@ -1625,12 +1630,13 @@ async function folderViewLocked(layout: Layout, folder: string) {
 export async function setVaultFolderTemplate(input: VaultLocation & {
   folder: string; operationId: string; expectedRevision: string | null;
   templateId: string; templateVersion: number; source?: { itemId: string; revision: string };
+  target?: "collection";
   audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (folder: string) => Promise<void>;
   beforeTemplateRead: (itemId: string, relativePath: string) => Promise<void>;
 }): Promise<VaultWriteResult> {
   folderViewPath(input.folder); segment(input.operationId);
   if (!input.onReceipt || input.expectedRevision !== null && !/^[a-f0-9]{64}$/.test(input.expectedRevision)) throw new Error("Provide the current folder view hash or null for a new view");
-  const requestHash = hash(json(["folder-default", input.folder, input.expectedRevision, input.templateId, input.templateVersion, input.source ?? null, input.audit]));
+  const requestHash = hash(json([input.target === "collection" ? "folder-collection" : "folder-default", input.folder, input.expectedRevision, input.templateId, input.templateVersion, input.source ?? null, input.audit]));
   const layout = await setup(input);
   return locked(layout, async () => {
     await input.beforeCommit(input.folder);
@@ -1650,6 +1656,13 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
       return receipt.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (input.target === "collection") {
+      try { await existingFolder(layout, input.folder); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Folder not found.");
+        throw error;
+      }
+    }
     let template, authoring;
     if (input.source) {
       if (!source || source.revision !== input.source.revision || !source.relativePath.startsWith("Templates/")) throw new Error("Template source changed. List templates again.");
@@ -1663,13 +1676,13 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
     if ((await retiredTemplateIds(layout)).has(template.id)) throw new Error("This template is retired");
     await discoverFiles(layout, []);
     const existing = await folderViewLocked(layout, input.folder);
-    if ((existing?.revision ?? null) !== input.expectedRevision) throw new Error("The folder view changed. Read it again before setting its default.");
-    const itemId = existing?.itemId ?? (() => { const value = hash(json([input.workspaceId, "folder-default", input.folder, input.operationId])); return `${value.slice(0,8)}-${value.slice(8,12)}-4${value.slice(13,16)}-8${value.slice(17,20)}-${value.slice(20,32)}`; })();
+    if ((existing?.revision ?? null) !== input.expectedRevision) throw new Error("The folder view changed. Read it again before applying a template.");
+    const itemId = existing?.itemId ?? (() => { const value = hash(json([input.workspaceId, input.target === "collection" ? "folder-collection" : "folder-default", input.folder, input.operationId])); return `${value.slice(0,8)}-${value.slice(8,12)}-4${value.slice(13,16)}-8${value.slice(17,20)}-${value.slice(20,32)}`; })();
     const relativePath = existing?.relativePath ?? folderViewPath(input.folder);
     let pack;
     if (existing) pack = openPack(existing.bytes, relativePath, existing.revision, itemId);
     else {
-      const target = await targetPath(layout, relativePath);
+      const target = await (input.target === "collection" ? existingTargetPath : targetPath)(layout, relativePath);
       const siblings = await fs.readdir(path.dirname(target));
       if (siblings.some(name => name.toLowerCase() === path.basename(target).toLowerCase())) throw new Error("A file already occupies the folder view path");
       const candidate = createFolderViewPack(input.folder, requireBuiltinTemplate("texttext.note"));
@@ -1677,8 +1690,18 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
       pack.file.markdown = replacePackIdentity(pack.file.markdown, itemId);
     }
     const snapshot = readDocument(pack.file);
-    if (!existing) snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] = "v1";
-    snapshot.content.fields[FOLDER_DEFAULT_FIELD] = json({ version: 1, template, ...(authoring ? { authoringSource: authoring } : {}) });
+    let workingBytes: Uint8Array | undefined;
+    if (input.target === "collection") {
+      const design = parsePortableFolderDesign(json(template));
+      delete snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD];
+      snapshot.presentation.template = { id: design.id, version: design.version };
+      pack.file.templateJSON = json(design);
+      pack.file.templateAuthoringSourceJSON = null;
+      if (existing) workingBytes = encodePack(pack, pack.file);
+    } else {
+      if (!existing) snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] = "v1";
+      snapshot.content.fields[FOLDER_DEFAULT_FIELD] = json({ version: 1, template, ...(authoring ? { authoringSource: authoring } : {}) });
+    }
     let bytes = encodePack(pack, writePayload(pack.file, snapshot));
     let collaboration: VaultCollaborationState | undefined;
     if (existing) {
@@ -1690,8 +1713,10 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
       try {
         Y.applyUpdate(doc, Buffer.from(baseline.update, "base64"));
         const vector = Y.encodeStateVector(doc);
-        applyDocumentSnapshot(doc, snapshot, "folder-default");
-        const next = applyVaultCollaboration(baseline, existing.bytes, [Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64")], relativePath);
+        applyDocumentSnapshot(doc, snapshot, "agent-folder-template");
+        const update = Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64");
+        const source = workingBytes ?? existing.bytes;
+        const next = applyVaultCollaboration({ ...baseline, revision: hash(source) }, source, [update], relativePath);
         bytes = next.bytes; collaboration = next.state;
       } finally { doc.destroy(); }
     }
@@ -2443,7 +2468,7 @@ async function existingFolder(layout: Layout, relativePath: string): Promise<str
   return current;
 }
 const PROJECT_FOLDER_MARKER = ".texttext-project";
-async function projectFolderStatus(parent: string, name: string, operationId: string) {
+async function projectFolderStatus(parent: string, name: string, operationId?: string) {
   const occupant = (await fs.readdir(parent)).find((entry) => entry.toLowerCase() === name.toLowerCase());
   if (!occupant) return "missing";
   if (occupant !== name) return "conflict";
@@ -2455,8 +2480,23 @@ async function projectFolderStatus(parent: string, name: string, operationId: st
     if (error.code === "ENOENT") return null;
     throw error;
   });
-  if (!markerInfo?.isFile() || markerInfo.size !== operationId.length) return "conflict";
-  return (await fs.readFile(marker, "utf8")) === operationId ? "ready" : "conflict";
+  if (!markerInfo?.isFile() || markerInfo.size !== (operationId?.length ?? 64)) return "conflict";
+  const markerId = await fs.readFile(marker, "utf8");
+  const matches = operationId === undefined
+    ? /^[0-9a-f]{64}$/.test(markerId) && projectMemoryFolderName(markerId) === name
+    : markerId === operationId;
+  return matches ? "ready" : "conflict";
+}
+
+async function requireProvisionedProjectMemoryFolder(layout: Layout, input: VaultWrite) {
+  const [folder, child] = input.relativePath.split("/");
+  if (!child || !isReservedProjectMemoryFolder(folder)) return;
+  const actor = input.audit?.actorUserId;
+  if (!actor) throw new Error("Automatic project memory requires an authenticated owner.");
+  const operationId = folder === PROJECT_MEMORY_INBOX ? projectMemoryFolderOperationId(input.workspaceId, actor) : undefined;
+  if (await projectFolderStatus(layout.workspace, folder, operationId) !== "ready") {
+    throw new Error("Provision the project memory folder with create_folder before saving to it.");
+  }
 }
 
 export async function readVaultProjectFolder(input: VaultLocation & { operationId: string; relativePath: string; authorize: () => Promise<void> }) {

@@ -21,14 +21,15 @@ export async function executeVaultTemplateTool(name: string, args: Record<string
   const location = { receiptOnly: context.receiptOnly, root: context.root, workspaceId: context.workspaceId };
   if (name === "set_folder_template") {
     if (args.apply_to_existing !== undefined && args.apply_to_existing !== false) throw new Error("Apply a template to existing items separately from setting the folder default.");
-    if (Object.keys(args).some(key => !["folder_path", "template_id", "template_version", "source_item_id", "source_hash", "if_match_hash", "idempotency_key", "apply_to_existing"].includes(key)) || !context.authorizeFolder || typeof args.folder_path !== "string" || typeof args.template_id !== "string" || typeof args.template_version !== "number" || typeof args.idempotency_key !== "string" || !args.idempotency_key.trim() || !(args.if_match_hash === null || typeof args.if_match_hash === "string" && /^[a-f0-9]{64}$/.test(args.if_match_hash))) throw new Error("Choose a folder, exact template version, current folder view hash (or null) and stable idempotency key");
+    if (Object.keys(args).some(key => !["folder_path", "template_id", "template_version", "source_item_id", "source_hash", "if_match_hash", "idempotency_key", "apply_to_existing", "target"].includes(key)) || !context.authorizeFolder || typeof args.folder_path !== "string" || typeof args.template_id !== "string" || typeof args.template_version !== "number" || typeof args.idempotency_key !== "string" || !args.idempotency_key.trim() || !(args.if_match_hash === null || typeof args.if_match_hash === "string" && /^[a-f0-9]{64}$/.test(args.if_match_hash))) throw new Error("Choose a folder, exact template version, current folder view hash (or null) and stable idempotency key");
     let source: { itemId: string; revision: string } | undefined;
     if (args.source_item_id !== undefined || args.source_hash !== undefined) {
       if (typeof args.source_item_id !== "string" || typeof args.source_hash !== "string" || !/^[a-f0-9]{64}$/.test(args.source_hash)) throw new Error("Provide the pinned custom template source");
       source = { itemId: args.source_item_id, revision: args.source_hash };
     }
     const operationId = createHash("sha256").update(JSON.stringify([context.actorUserId, name, args.idempotency_key])).digest("hex");
-    const result = await setVaultFolderTemplate({ ...location, folder: args.folder_path, operationId, expectedRevision: args.if_match_hash, templateId: args.template_id, templateVersion: args.template_version, source, actorUserId: context.actorUserId, actorType: context.actorType, beforeCommit: context.authorizeFolder, beforeTemplateRead: (id, path) => context.authorize(id, path, false) });
+    if (args.target !== undefined && args.target !== "collection") throw new Error("Unsupported folder template target");
+    const result = await setVaultFolderTemplate({ ...location, target: args.target, folder: args.folder_path, operationId, expectedRevision: args.if_match_hash, templateId: args.template_id, templateVersion: args.template_version, source, actorUserId: context.actorUserId, actorType: context.actorType, beforeCommit: context.authorizeFolder, beforeTemplateRead: (id, path) => context.authorize(id, path, false) });
     if (result.status === "conflict") throw new Error("The folder view changed. Read it again.");
     return result;
   }

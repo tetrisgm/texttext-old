@@ -15,6 +15,7 @@ export type VaultTextEdit = NonNullable<WorkspaceToolInput<"update_item">["text_
 
 export type VaultMutationContext = {
   receiptOnly?: boolean;
+  projectMemoryCreation?: boolean;
   root: string; workspaceId: string; actorUserId: string; actorType?: "human" | "external_agent";
   authorizeTemplate?: (itemId: string, path: string) => Promise<void>;
   authorize: (itemId: string, path: string, creating: boolean) => Promise<void>;
@@ -88,7 +89,7 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
       ? rawMarkdown!.replace(frontmatter[0], `---\ntextTextId: ${itemId}\n${frontmatter[1].split(/\r?\n/).filter(line => !/^textTextId\s*:/.test(line)).join("\n")}\n---\n`)
       : `---\ntextTextId: ${itemId}\ntitle: ${JSON.stringify(document.content.title)}\n---\n\n${document.content.body}`;
     return writeVaultTextpack({ ...location, itemId, operationId, relativePath, baseRevision: null,
-      bytes: buildTextpack("Document", { document, markdown, template }), actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
+      bytes: buildTextpack("Document", { document, markdown, template }), projectMemoryCreation: context.projectMemoryCreation, actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
       ...(typeof args.template_id === "string" ? { templateCreation: { id: args.template_id,
         ...(typeof args.template_version === "number" ? { version: args.template_version } : {}),
         titleDefault: !capture && !parsed && args.title === undefined,

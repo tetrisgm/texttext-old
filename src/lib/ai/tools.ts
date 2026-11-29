@@ -560,7 +560,8 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       "List the live items in one folder with their ids, titles, tags, status, and content hash.",
     inputSchema: z
       .object({
-        folder_path: folderPath.optional().describe('Defaults to "blog".'),
+        folder_path: z.union([folderPath, z.literal("")]).optional(),
+        include_folder_view: z.boolean().optional().describe("Include the folder design and each card's workflow status. Requires folder_path."),
         limit: z
           .number()
           .int()
@@ -775,7 +776,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
   set_folder_template: defineTool("set_folder_template", {
     title: "Set folder look",
     description:
-      "Choose a folder default type. Existing items retain their pinned types. Set apply_to_existing true only when the user explicitly asks to migrate existing items.",
+      "Choose a folder default type, or activate a live folder layout with target: collection. Existing items retain their pinned types.",
     inputSchema: z
       .object({
         folder_path: z
@@ -792,6 +793,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
         source_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         if_match_hash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
         idempotency_key: z.string().min(1),
+        target: z.literal("collection").optional().describe("Activate the folder collection layout. Omit to pin the default type for future items."),
         apply_to_existing: z
           .boolean()
           .optional()
