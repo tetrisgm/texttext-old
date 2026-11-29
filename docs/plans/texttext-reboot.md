@@ -41,6 +41,8 @@ The first implementation slice ends with one TextText notebook, one reusable wor
 
 ### Starting from an ordinary request in an agent
 
+The [agent notebook product specification](agent-notebook-product-spec.md) defines setup screens, document creation and editing, external clients, teaching and release checks.
+
 TextText is the durable notebook behind work people do with their agents. The user chooses once where project memory belongs. After that, a supported agent should find the right project, recall relevant notes and keep agreed decisions, tasks and sources current during ordinary work. A board, briefing, article, journal or custom interactive page can grow out of that material as the need arises. The board trial demonstrated one instance of continuity and still needed an explicit TextText request and a manual layout import.
 
 1. **Remember while working.** Give the user an account default, project overrides and a way to see and correct what was saved and why. Skills teach when to remember, recall or revise. Connected tools supply permissioned access from each supported harness. A fresh agent should recover the current decision with its reason and source.

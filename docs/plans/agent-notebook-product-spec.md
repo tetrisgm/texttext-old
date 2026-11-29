@@ -1,0 +1,60 @@
+# Agent notebook setup and document experience
+
+Proposed interaction spec for the TextText reboot. The first customer already works in Codex or Claude and has several projects. They want to leave a conversation knowing the useful work will be there tomorrow. They should be able to get value before learning what a skill, connector or TextPack is.
+
+## Where the current experience breaks
+
+Today a notebook links to Connect, the user chooses a CLI, copies setup commands, authorizes the workspace, and can enable project memory. A fresh agent has retrieved and revised private notes. In the reboot board trial Claude created the type and six records, but a person still imported the layout in the browser. A fresh agent found the active task yet often omitted its workflow status. The proposed changes cover discovery, destination, assembly and presentation of results. [Setup receipt](../verification/2026-11-29-notebook-agent-setup.md) · [Board receipt](../verification/2026-11-29-production-reboot-board-handoff.md)
+
+## First connection
+
+| Moment | What appears and what it does |
+|---|---|
+| Start in the agent | Discover the TextText integration through the host's supported install flow, or follow the setup link once. The description names three recognizable jobs: remember a project decision, make a document from notes, and build an editable page over records. A local CLI path remains available until a directory installation is verified for that host. |
+| Start in a notebook | **Connect your agent** keeps the notebook as the return destination. Choose the actual client, such as Codex CLI or Claude Code. Show the shortest verified install action for that client and a copyable fallback. Distinguish Claude chat/Artifacts, Claude Code, Codex CLI and hosted Codex in support information. |
+| Choose access | The authorization screen identifies the client, TextText account, workspace, and actual access being granted. Offer a read-only connection for asking questions. Where writes require workspace-wide permission, name that scope. An automatic filing preference does not narrow an authorization grant. |
+| Set the memory default | Ask once: **Remember project decisions and ongoing work?** Explain with an example of an agreed decision and a tentative idea. Choices: **Remember across projects** or **Save only when I ask**. Leave automatic capture off until chosen. Store the preference on the account; expose a per-project exception. |
+| First useful result | Return to the starting surface. In an existing project, show the resolved notebook and a link to an actual record. For an empty project, let the user save their first real decision. Distinguish authorization, successful private read, and confirmed save. A user can finish setup without creating a dummy note. |
+| Next computer or client | Resolve project identity against the connected account. A fresh client may require its own authorization. Show **Reconnect** when a grant expired, keeping the existing notebook mapping. A connection screen must never imply the skill was discovered just because OAuth succeeded. |
+
+## How an ordinary conversation becomes memory
+
+With memory enabled, “We decided to keep Cloud optional because the cross-machine test passed” updates a decision and its reason. “Maybe we should do a Cloud demo” stays conversational. An explicit “save this” works in either preference mode. A verified project gets its notebook on the first meaningful save. If the project is ambiguous, use the private inbox and offer **Move to project** rather than guessing. A fork gets its own project identity.
+
+The agent response includes a compact result such as **Updated · Release test · TextText reboot** with the note link. In the notebook, opening that change shows the author, changed passage, time and available source. A replacement decision links to its predecessor. The user can correct the change or undo their agent's edit without discarding a later human edit. Conflict or offline states show whether a change has reached TextText. Retrying the same save should produce one record.
+
+## What the agent can make
+
+These are proposed behaviors for one creation workflow. The user asks for the thing they want. The agent resolves its source records, checks the destination, creates or updates it, and returns an immediately usable result.
+
+| Example request | Result | What happens when someone edits it |
+|---|---|---|
+| “Draft a blog post about what we learned shipping the reboot.” | A private authored document with its own stable ID, editable prose, and links back to the selected evidence. | Rewording a claim changes the draft. If a source later changes, offer **Review source changes** and preview the affected passage. Preserve human wording until the author accepts. Publishing is a separate explicit action with an audience preview. |
+| “Give me a release brief I can send on Friday.” | A dated brief assembled from decisions, tasks and receipts. Keep an existing brief when revising that edition; a new dated edition can stand on its own. | Author edits belong to the brief. Open any source from the passage it supports. Show which statements still lack evidence before sharing. |
+| “Make me a way to track the remaining work.” | A live page over existing task IDs, with the requested grouping and allowed edits. Save its design, attach it to the notebook and return a direct page link as one workflow. | Moving a card changes the task. Its status appears in the next agent read, independently of the note's draft/published status. Retrying page creation or changing the layout preserves the task IDs and human ordering. |
+| “Build a custom reading room with my references and notes beside them.” | A page that combines authored commentary and live lists of references. Let the agent compose from supported blocks and actions; disclose any interaction the renderer cannot express. | A paragraph edit affects the page. Annotating a source affects that source's record. The edit control and save result name the destination. Save a reusable design separately from its private contents. |
+
+An agent needs a discoverable description of available document types, view components and permitted edits. The first implementation can combine today's record, template and reference operations behind one user-visible result. Add a tool only where an existing operation cannot complete the workflow reliably. Arbitrary document requests do not imply running arbitrary generated code inside TextText.
+
+## How TextText fits an Artifact or another client
+
+**Render a TextText page.** Return its stable link plus a preview where the host supports one. Opening the full page retains its layout, current data and access checks. Verify embedding per host. A working link is the fallback.
+
+**Use TextText as the data behind the host's own interface.** The host owns its design and interactions. The connection resolves the project, returns authorized records with stable IDs and revisions, accepts a scoped edit, and returns the saved revision or a conflict. A disconnected control shows an unsaved change and can retry safely. Opening a shared Artifact must respect the actual viewer's access. Test with a second account before promising shared editing.
+
+Proposed presentation convention: a live view says **Live from TextText** and opens its source notebook; a derived draft offers **Sources**; a standalone artifact can stay standalone. A connected user can explicitly keep a one-off result in TextText. Exporting a design never carries the source project's private records by default. Claude and Artifact trials are deferred until the owner resumes Claude use.
+
+## Teaching is a notebook feature
+
+The existing project board puts **Agent instructions** first. From the notebook menu, show the effective instructions for this project, each rule's source, and whether it comes from the account or this notebook. Start with a read-only view. In the next slice, a correction in chat such as “cite the receipt when you mark a release check passed” offers **Save as notebook instruction**. Show the proposed wording, destination and existing matching rule. Choices are **Use this time**, **Save for this notebook**, or an explicit account default. Revising a rule previews a diff. Disabling an override reveals the inherited rule and Undo restores the previous revision.
+
+A skill teaches the agent when and how to use these capabilities. The connector supplies the actions. Notebook instructions say how this particular project works. A source document, an imported guide and a private note remain ordinary content until deliberately selected as guidance. Only claim that a client read a rule when an observed read or client signal supports that statement.
+
+## Delivery order and release checks
+
+1. **Show what governs the notebook.** Deliver Agent instructions with source, scope, inheritance and current effective rule. Verify a conflicting notebook override and neighboring project in the test account.
+2. **Teach one rule and use it tomorrow.** Save a correction during real work, revise it and undo it. A fresh Codex session gets only a new receipt and an ordinary task. Observe rule discovery and verify the saved output. Measure setup success, unaided skill selection and correct execution separately.
+3. **Make two different outputs from one notebook.** From an ordinary request with no product name, produce a private blog draft and a populated live page. Open both from the agent reply without manual assembly. Change prose and move a task, then assert exactly which records changed. Reissue both requests and check reuse, human edits and source links. Test a one-off request with memory disabled.
+4. **Prove an external rendering path.** On a supported host, demonstrate a rendering of a TextText page and a host-designed interface reading and updating the same records. Exercise a stale edit, revoked access and a second viewer. Publish a per-client support matrix with actual outcomes. Use Codex first; native Claude selection and Artifact writeback need their own later receipts.
+
+Use disposable identities, the TextText reboot notebook, and actual host clients for acceptance. This specification does not change shipped behavior.
