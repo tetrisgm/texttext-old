@@ -27,6 +27,7 @@ const writePaths = [];
 const feedReadURLs = [];
 let feedHasNewStory = false;
 const searchQueries = [];
+let finderSelection;
 const commentsByItem = new Map();
 let commentReads = 0;
 let releaseColdPreview;
@@ -76,6 +77,10 @@ try {
   await page.route(/^https?:/, (route) => route.abort());
   await page.exposeBinding("nativeVaultRequest", async ({ page }, request) => {
     let result, error, confirmsDelayedRemoval = false;
+    if (request.method === "finderSelection") {
+      finderSelection = request.params;
+      return;
+    }
     if (request.method === "list" || request.method === "open") {
       result = { root: "/test/Workspace", folders: ["Empty", "Feeds"], items: [...files.values()].map((file) => ({ path: file.path })) };
       if (request.method === "list" && delayedRemoval?.confirming) {
@@ -293,6 +298,17 @@ try {
   };
   const folderNavigation = page.getByRole("navigation", { name: "Folders", exact: true });
   const chooseFolder = async (name) => folderNavigation.locator("summary").filter({ hasText: name }).first().click();
+  if (process.argv.includes("--finder-selection-only")) {
+    const workspaceRoot = "/test/Workspace";
+    await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === null, "no selected file");
+    await page.getByRole("button", { name: "Offline note Notes Open →", exact: true }).click();
+    await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === initial.path, "selected TextPack");
+    await page.getByRole("button", { name: "Workspace home", exact: true }).click();
+    await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === null, "cleared Finder selection");
+    assert.deepEqual(failures, []);
+    console.log("Native bridge reports selection and clears it on returning Home.");
+    await browser.close(); process.exit(0);
+  }
   if (process.argv.includes("--home-loading-only")) {
     await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
     const pending = page.getByRole("button", { name: `Open file ${initial.path}`, exact: true });

@@ -34,7 +34,7 @@ import { noteIcon } from "@/lib/note-icons";
 import { BUILTIN_TEMPLATES, templateExperience } from "@/lib/presentation/templates";
 import { emptyDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
 import { reconcileDocumentSnapshots } from "@/lib/vault/reconcile";
-import { VaultError, vaultRequest, type VaultFile, type VaultItem, type VaultListing } from "./bridge";
+import { VaultError, setNativeFinderSelection, vaultRequest, type VaultFile, type VaultItem, type VaultListing } from "./bridge";
 import { asPost, localBlog, readDocument, readTemplate, writePayload, VaultRepresentationConflict, type VaultTemplateSelection } from "./model";
 import { WorkspaceTypeLibrary as LocalTemplateLibrary } from "./LocalTemplateLibrary";
 import { WorkspaceOverview } from "./WorkspaceOverview";
@@ -871,6 +871,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const listingRef = useRef<VaultListing | null>(null);
   listingRef.current = listing;
   const [selected, setSelectedState] = useState<VaultFile | null>(null);
+  const selectedPath = selected?.path ?? null;
+  const selectionRoot = listing?.root ?? null;
+  useEffect(() => {
+    if (allowFolderPicker) setNativeFinderSelection(selectedPath, selectionRoot);
+  }, [allowFolderPicker, selectedPath, selectionRoot]);
   const [liveTitle, setLiveTitle] = useState<{ path: string; title: string } | null>(null);
   const updateSelectedTitle = useCallback((path: string, title: string) => {
     setLiveTitle(current => current?.path === path && current.title === title ? current : { path, title });

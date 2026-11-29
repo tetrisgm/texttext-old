@@ -67,6 +67,12 @@ if (typeof window !== "undefined") window.addEventListener("texttext:vault-opera
 }) as EventListener);
 export type VaultTransport = (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 let fallbackTransport: VaultTransport | null = null;
+function nativeVaultBridge() {
+  return (window as unknown as { webkit?: { messageHandlers?: { localVault?: { postMessage: (body: unknown) => void } } } }).webkit?.messageHandlers?.localVault;
+}
+export function setNativeFinderSelection(path: string | null, workspaceRoot: string | null) {
+  nativeVaultBridge()?.postMessage({ id: crypto.randomUUID(), method: "finderSelection", params: { path, workspaceRoot } });
+}
 export function setVaultTransport(transport: VaultTransport) {
   fallbackTransport = transport;
   return () => { if (fallbackTransport === transport) fallbackTransport = null; };
@@ -84,7 +90,7 @@ export function vaultRequest<T>(method: string, params: Record<string, unknown> 
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException("Request canceled", "AbortError")); return; }
     const id = crypto.randomUUID();
-    const bridge = (window as unknown as { webkit?: { messageHandlers?: { localVault?: { postMessage: (body: unknown) => void } } } }).webkit?.messageHandlers?.localVault;
+    const bridge = nativeVaultBridge();
     if (!bridge) {
       if (fallbackTransport) { void fallbackTransport(method, params, signal).then((value) => resolve(value as T), reject); return; }
       reject(new Error("Open this workspace in the TextText Mac app.")); return;

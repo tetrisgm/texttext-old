@@ -36,6 +36,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private let entry: URL
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
     private var root: URL?
+    private var finderSelectionPath: String?
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
     private var watcherGeneration = UUID()
@@ -249,6 +250,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.stop(); connection = nil
     }
     func present() { NSApp.activate(ignoringOtherApps: true); showWindow(nil); window?.makeKeyAndOrderFront(nil) }
+
+    var finderSelectionURL: URL? {
+        guard window?.isKeyWindow == true, !switchingWorkspace, accountFence == nil,
+              let root, let path = finderSelectionPath,
+              let url = try? LocalVaultDocumentStore(root: root).url(for: path),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        else { return nil }
+        return url
+    }
 
     func openFile(_ url: URL) -> Bool {
         guard let root else { return false }
@@ -499,6 +509,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         watcherGeneration = UUID()
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
+        finderSelectionPath = nil
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
@@ -638,6 +649,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
               let body = message.body as? [String: Any], let id = body["id"] as? String, id.count <= 100,
               let method = body["method"] as? String else { return }
         let params = body["params"] as? [String: Any] ?? [:]
+        if method == "finderSelection" {
+            finderSelectionPath = params["workspaceRoot"] as? String == root?.path ? params["path"] as? String : nil
+            return
+        }
         if method == "workspacesList" {
             guard let connection else { reply(id, result: .failure(VaultBridgeError("Open a workspace first."))); return }
             Task { @MainActor [weak self] in

@@ -1669,6 +1669,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(showInFinderAction) {
+            return localVaultWindow?.finderSelectionURL != nil
+        }
         guard menuItem.action == #selector(openLastQuickCaptureAction)
             || menuItem.action == #selector(undoLastQuickCaptureAction)
         else {
@@ -2944,6 +2947,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
+    @objc private func showInFinderAction() {
+        guard let url = localVaultWindow?.finderSelectionURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     @objc private func openFolderAction() {
         if let selected = try? LocalVaultConfiguration.load(), let root = try? selected.resolvingRoot() {
             NSWorkspace.shared.open(root); return
@@ -3433,6 +3441,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         openVault.keyEquivalentModifierMask = [.command, .shift]
         openVault.target = self
         if localVaultWindow != nil {
+            let reveal = file.addItem(withTitle: "Show in Finder", action: #selector(showInFinderAction), keyEquivalent: "")
+            reveal.target = self
             let review = file.addItem(withTitle: "Review saved work…", action: #selector(reviewSavedWorkAction), keyEquivalent: "")
             review.target = self
             let older = file.addItem(withTitle: "Recover older drafts…", action: #selector(recoverOlderDraftsAction), keyEquivalent: "")
