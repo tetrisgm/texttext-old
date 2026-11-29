@@ -18,6 +18,7 @@ import {
   moveVaultFolderCase as moveDirectoryFolderCase,
   recoverVaultFolderCase as recoverDirectoryFolderCase,
   folderCaseRequestHash,
+  boardMoveStatusDigest,
   readVaultTextpack as readDirectoryTextpack,
   readVaultTextpackPath as readDirectoryTextpackPath,
   readVaultTextpackIdentity as readDirectoryTextpackIdentity,
@@ -87,9 +88,34 @@ async function recordVaultReceipt(receipt: VaultMutationReceipt): Promise<void> 
     actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[receipt.result.status],
     targetType: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? "folder" : "item",
     targetId: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? `${receipt.workspaceId}:${receipt.result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${receipt.result.itemId}` : receipt.result.itemId,
-    inputSummary: `operation ${receipt.operationId}`,
+    inputSummary: `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
     outputSummary: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? `folder ${receipt.result.relativePath}` : `revision ${receipt.result.revision ?? "none"}`,
   }).onConflictDoNothing({ target: actionAudit.id });
+}
+
+export async function readVaultHumanBoardMoveTimes(
+  workspaceId: string,
+  items: { id: string; field: string; value: string }[],
+) {
+  if (!db) throw new Error(NO_DATABASE);
+  if (!items.length) return new Map<string, string>();
+  const digests = new Map(items.map(({ id, field, value }) =>
+    [`${workspaceId}:${id}`, boardMoveStatusDigest(field, value)]));
+  const rows = await db.selectDistinctOn([actionAudit.targetId], {
+    target: actionAudit.targetId, summary: actionAudit.inputSummary, time: actionAudit.createdAt,
+  }).from(actionAudit).where(and(
+    eq(actionAudit.actionName, "vault.board.move"), eq(actionAudit.actorType, "human"),
+    eq(actionAudit.targetType, "item"), inArray(actionAudit.targetId, [...digests.keys()]),
+  )).orderBy(actionAudit.targetId, desc(actionAudit.createdAt), desc(actionAudit.id));
+  const times = new Map<string, string>();
+  for (const { target, summary, time } of rows) {
+    if (!target || !summary) continue;
+    const digest = digests.get(target);
+    if (digest && summary.split(" workflow ")[1]?.split(" ").includes(digest)) {
+      times.set(target.slice(workspaceId.length + 1), time.toISOString());
+    }
+  }
+  return times;
 }
 
 export function writeVaultTextpack(input: Omit<VaultWrite, "onReceipt" | "audit"> & {

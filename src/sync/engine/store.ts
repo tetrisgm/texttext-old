@@ -23,6 +23,7 @@ import { hostname } from "node:os";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
 import { requireBuiltinTemplate, templateExperience } from "@/lib/presentation/templates";
 import { validateDocumentFieldMutation } from "@/lib/presentation/document-field-mutation";
+import { statusWorkflowOptions } from "@/lib/presentation/workflow";
 import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { openPack, encodePack, packIdentity, replacePackIdentity } from "@/local-vault/pack";
 import { validateDocumentSnapshot } from "@/lib/documents/model";
@@ -96,6 +97,7 @@ interface Intent {
   deletedRevision?: string;
   lifecycleMismatch?: boolean;
   collaboration?: VaultCollaborationState;
+  boardMoves?: string[];
   commentAction?: "vault.comment.create" | "vault.comment.reply" | "vault.comment.resolve" | "vault.comment.reopen";
   publicationAction?: "vault.publish" | "vault.unpublish";
 }
@@ -106,7 +108,8 @@ interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
-  actionName?: Intent["commentAction"] | Intent["publicationAction"];
+  actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move";
+  boardMoves?: string[];
   result: VaultWriteResult | VaultEntryResult | VaultFolderResult;
 }
 interface Receipt<T = VaultWriteResult | VaultEntryResult> { templateSource?: { itemId: string }; requestHash: string; result: T; mutation?: VaultMutationReceipt }
@@ -117,6 +120,7 @@ export class VaultBusyError extends Error {
 
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const json = (value: unknown) => JSON.stringify(value);
+export const boardMoveStatusDigest = (field: string, value: string) => hash(json([field, value]));
 function segment(value: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) throw new Error("Invalid vault identifier");
   return value;
@@ -447,7 +451,9 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
   const receipt: Receipt = { requestHash: intent.requestHash, result, ...(intent.templateSource ? { templateSource: intent.templateSource } : {}), ...(intent.audit ? {
     mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit,
       ...(result.status === "written" && (intent.commentAction || intent.publicationAction)
-        ? { actionName: intent.commentAction ?? intent.publicationAction } : {}), result },
+        ? { actionName: intent.commentAction ?? intent.publicationAction } : {}),
+      ...(result.status === "written" && intent.boardMoves?.length
+        ? { actionName: "vault.board.move" as const, boardMoves: intent.boardMoves } : {}), result },
   } : {}) };
   await atomicWrite(receiptPath, json(receipt));
   await deliverReceipt(layout, receipt);
@@ -1425,7 +1431,8 @@ async function prepareEpochRecovery(layout: Layout, itemId: string, epoch: numbe
     if (record.version !== 1 || record.state?.epoch !== number || typeof record.deleted !== "boolean") throw new Error("Invalid retained collaboration epoch");
     return record;
   };
-  let result: { state: VaultCollaborationState; bytes: Uint8Array } | undefined;
+  let result: ReturnType<typeof applyVaultCollaboration> | undefined;
+  const boardMoves: ReturnType<typeof applyVaultCollaboration>["boardMoves"] = [];
   for (let number = epoch; number < current.epoch; number++) {
     signal?.throwIfAborted();
     const retained = await readEpoch(number);
@@ -1438,11 +1445,12 @@ async function prepareEpochRecovery(layout: Layout, itemId: string, epoch: numbe
     validatePack(targetBytes, itemId);
     const merged = reconcileVaultCollaborationEpoch(retained, pending, target, targetBytes, relativePath);
     if (merged.status !== "merged") throw new VaultCollaborationRecoveryError("recovery_conflict");
+    boardMoves.push(...merged.boardMoves);
     result = merged;
     pending = merged.state.update;
   }
   if (!result) throw new VaultCollaborationRecoveryError("recovery_unavailable");
-  return result;
+  return { ...result, boardMoves };
 }
 
 export async function pushVaultCollaboration(input: VaultLocation & {
@@ -1490,6 +1498,18 @@ export async function pushVaultCollaboration(input: VaultLocation & {
       : recovering ? await prepareEpochRecovery(layout, input.itemId, input.epoch, input.recoveryUpdate!, baseline, item.bytes, item.relativePath, input.signal)
       : applyVaultCollaboration(baseline, item.bytes, input.updates!, item.relativePath);
     validatePack(next.bytes, input.itemId);
+    const boardMoves = [];
+    if (input.audit.actorType === "human" && next.state.revision !== item.revision && next.boardMoves.length) {
+      const { file } = openPack(next.bytes, item.relativePath, next.state.revision);
+      const document = readDocument(file);
+      const template = readTemplate(file, document);
+      for (const move of next.boardMoves) {
+        const field = template.fields.find(field => field.id === move.field);
+        if (field?.type !== "enum" || field.multiple || document.content.fields[move.field] !== move.to) continue;
+        const options = statusWorkflowOptions(field, move.from)?.next ?? field.options;
+        if (options.some(option => option.value === move.to)) boardMoves.push(boardMoveStatusDigest(move.field, move.to));
+      }
+    }
     await input.beforeCommit?.(item.relativePath);
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);
@@ -1505,7 +1525,8 @@ export async function pushVaultCollaboration(input: VaultLocation & {
     }
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: item.relativePath, baseRevision: item.revision, revision: next.state.revision,
-      requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state };
+      requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state,
+      ...(boardMoves.length ? { boardMoves } : {}) };
     input.signal?.throwIfAborted();
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);

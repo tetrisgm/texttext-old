@@ -6,7 +6,8 @@ import { createFolderViewPack } from "@/local-vault/folder-view";
 import { openPack } from "@/local-vault/pack";
 import boardDesign from "../../../../presets/folder-designs/media-production-task-board.folder-design.json";
 const mock = vi.hoisted(() => ({ list: vi.fn(), folderViews: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
-vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, listVaultFolderViews: mock.folderViews, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
+const moveTimes = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, listVaultFolderViews: mock.folderViews, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, readVaultHumanBoardMoveTimes: moveTimes, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
 vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, isVaultMemoryPrivate: mock.memoryPrivate, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
 vi.mock("../vault-agent-presence", () => ({ recordRecentVaultAgentActivity: mock.recent, withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
@@ -45,11 +46,13 @@ describe("canonical file MCP read adapter", () => {
     mock.preview.mockResolvedValue({ title: "Existing task", excerpt: "Current work", document, incompleteFields: [] });
     mock.read.mockResolvedValue({ relativePath: "Notes/Note.textpack", revision: "hash",
       bytes: buildTextpack("Existing task", { document, template, markdown: `---\ntextTextId: ${id}\n---\nCurrent work` }) });
+    moveTimes.mockResolvedValue(new Map([[id, "2026-11-29T10:42:00.000Z"]]));
     const listed = result(await executeVaultReadTool("list_items", { folder_path: "Notes", include_folder_view: true }, auth));
     expect(listed.folder_view).toMatchObject({ layout: "board", path: "Notes", hash: "board-hash", group_by: "status" });
     expect(new URL(listed.folder_view.url).hash).toBe("#folder=Notes");
     const task = { id, status: "draft", workflow_status: { field: "status", value: "in-progress", label: "In progress" } };
-    expect(listed.items).toMatchObject([task]);
+    expect(listed.items).toMatchObject([{ ...task, workflow_stage: "active", last_human_board_move_at: "2026-11-29T10:42:00.000Z" }]);
+    expect(moveTimes).toHaveBeenCalledWith(workspaceId, [{ id, path: "Notes/Note.textpack", field: "status", value: "in-progress" }]);
     const exact = result(await executeVaultReadTool("read_item", { id }, auth)).item;
     expect(exact).toMatchObject(task);
     expect(new URL(exact.url).searchParams.get("item")).toBe(id);
@@ -126,7 +129,7 @@ describe("canonical file MCP read adapter", () => {
     expect(listTools().map((tool) => tool.name)).toEqual(["add_feed", "get_workspace", "list_folders", "create_folder", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "move_folder_tree"]);
     expect((await callTool("delete_item", { id }, { authInfo: { ...auth, scopes: ["sync"] } })).isError).toBe(true);
     const update = listTools().find((tool) => tool.name === "update_item")!;
-    expect(update.inputSchema.properties).not.toHaveProperty("markdown");
+    expect(update.inputSchema.properties).toHaveProperty("markdown.type", "string");
   });
   it("exposes scoped decision history and only dispatches explicit owner writes", async () => {
     const { executeMcpTool } = await import("../tools");

@@ -11,7 +11,7 @@ import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
 import { reconcileDocumentSnapshots } from "./reconcile";
 import { normalizeTags } from "@/lib/tags";
 import type { VaultFile } from "@/local-vault/bridge";
-import { BoardStatusChangedError, verifyBoardIntents } from "@/lib/collab/board-intent";
+import { BoardStatusChangedError, verifyBoardIntents, type BoardIntent } from "@/lib/collab/board-intent";
 
 export type VaultCollaborationState = { epoch: number; seq: number; revision: string; update: string };
 export const MAX_VAULT_COLLABORATION_BYTES = 4 * 1024 * 1024;
@@ -209,7 +209,7 @@ export function prepareVaultMarkdownReplacement(file: VaultFile, input: string):
   } };
 }
 
-export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack", authoredMarkdown?: string): { state: VaultCollaborationState; bytes: Uint8Array } {
+export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack", authoredMarkdown?: string): { state: VaultCollaborationState; bytes: Uint8Array; boardMoves: BoardIntent[] } {
   if (!Number.isSafeInteger(state.epoch) || state.epoch < 1 || !Number.isSafeInteger(state.seq) || state.seq < 0 || state.seq >= Number.MAX_SAFE_INTEGER || state.revision !== hash(currentPackBytes)) fail();
   if (!Array.isArray(updates) || updates.length < 1 || updates.length > 64) fail();
   const baseline = decode(state.update, Math.ceil(MAX_VAULT_COLLABORATION_BYTES / 3) * 4);
@@ -225,7 +225,7 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
     if (canonicalDocument(checkedSnapshot(doc)) !== canonicalDocument(before)) fail();
     for (const update of decoded) Y.applyUpdate(doc, update);
     let snapshot = checkedSnapshot(doc);
-    verifyBoardIntents(doc, before, snapshot, relativePath);
+    const boardMoves = verifyBoardIntents(doc, before, snapshot, relativePath);
     // An authored pack and its acknowledged Yjs state must share the canonical
     // tags written by writePayload. Record normalization in this same epoch so
     // clients receive it causally; never rewrite an unchanged baseline on read.
@@ -258,7 +258,7 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
       // Keep the original template bytes and opaque authoring metadata intact.
       bytes = encodePack(pack, { ...payload, templateJSON: pack.file.templateJSON, templateAuthoringSourceJSON: pack.file.templateAuthoringSourceJSON });
     }
-    return { state: { epoch: state.epoch, seq: state.seq + 1, revision: hash(bytes), update }, bytes };
+    return { state: { epoch: state.epoch, seq: state.seq + 1, revision: hash(bytes), update }, bytes, boardMoves };
   } finally { doc.destroy(); }
 }
 
@@ -288,7 +288,8 @@ export function reconcileVaultCollaborationEpoch(retained: RetainedCollaboration
     applyVaultCollaboration(current, currentBytes, ["AAA="], relativePath);
     Y.applyUpdate(remote, decode(current.update, limit));
     const authoritative = checkedSnapshot(remote);
-    try { verifyBoardIntents(local, authoritative, recovered, relativePath, true); }
+    let boardMoves: BoardIntent[];
+    try { boardMoves = verifyBoardIntents(local, authoritative, recovered, relativePath, true); }
     catch (error) {
       if (error instanceof BoardStatusChangedError) return { status: "conflict" as const, paths: ["content.fields"] };
       throw error;
@@ -299,6 +300,6 @@ export function reconcileVaultCollaborationEpoch(retained: RetainedCollaboration
     applyDocumentSnapshot(remote, merged.document, "retained-epoch-recovery");
     const update = Buffer.from(Y.encodeStateAsUpdate(remote, vector)).toString("base64");
     const result = applyVaultCollaboration(current, currentBytes, [update], relativePath);
-    return { status: "merged" as const, ...result };
+    return { status: "merged" as const, ...result, boardMoves };
   } finally { previous.destroy(); local.destroy(); remote.destroy(); }
 }

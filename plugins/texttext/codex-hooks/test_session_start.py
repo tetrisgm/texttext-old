@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock
 
-from session_start import active_task_ids, memory_context, resolve_project
+from session_start import active_tasks, memory_context, resolve_project
 
 
 PROJECT = "github.com/id/123"
@@ -127,7 +127,7 @@ class MemoryContextTest(unittest.TestCase):
             {"folders": [{"path": FOLDER + f"/Board {i}"} for i in range(12)]},
             *[{"folder_view": None, "items": []}] * 4,
         ])
-        self.assertEqual(active_task_ids(command, FOLDER), [])
+        self.assertEqual(active_tasks(command, FOLDER), [])
         self.assertEqual(command.call_count, 5)
 
     def test_board_discovery_timeout_preserves_verified_decision_context(self):
@@ -141,6 +141,34 @@ class MemoryContextTest(unittest.TestCase):
         data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
         self.assertEqual(data["reference_item_ids"], ["decision"])
         self.assertEqual(data["active_task_item_ids"], [])
+
+    def test_most_recent_human_move_ranks_active_cards_across_boards(self):
+        first = FOLDER + "/First"
+        second = FOLDER + "/Second"
+
+        def card(item_id, folder, value, stage, moved_at):
+            return {"id": item_id, "path": f"{folder}/{item_id}.textpack", "status": "draft",
+                    "workflow_status": {"value": value}, "workflow_stage": stage,
+                    "last_human_board_move_at": moved_at}
+
+        command = Mock(side_effect=[
+            {"folders": [{"path": first}, {"path": second}]},
+            {"folder_view": None},
+            {"folder_view": {"layout": "board"}, "items": [
+                card("recently-completed", first, "done", "completed", "2026-11-29T10:43:00.000Z"),
+                card("older", first, "in-progress", "active", "2026-11-29T10:10:00.000Z"),
+                card("unattested", first, "started", "active", "untrusted timestamp"),
+            ]},
+            {"folder_view": {"layout": "board"}, "items": [
+                card("newer", second, "review", "active", "2026-11-29T10:42:00.000Z"),
+                card("queue", second, "todo", "initial", "2026-11-29T10:44:00.000Z"),
+            ]},
+        ])
+        self.assertEqual(active_tasks(command, FOLDER), [
+            ("newer", "2026-11-29T10:42:00.000Z"),
+            ("older", "2026-11-29T10:10:00.000Z"),
+            ("unattested", ""),
+        ])
 
     def test_switched_account_or_revoked_consent_suppresses_ready_context(self):
         switched = scope()

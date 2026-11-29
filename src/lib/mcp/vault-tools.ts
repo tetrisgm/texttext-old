@@ -4,7 +4,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getAccountProjectMemory, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -418,6 +418,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const layout = folderCollectionTemplate(design);
   const collection = layout ? selectCollectionView(layout.collection, layout.collection.defaultView ?? "") : undefined;
   const group = layout && collection ? statusField({ ...layout, collection }, true) : undefined;
+  const boardItems: { id: string; field: string; value: string; path: string }[] = [];
   let scanned = 0;
   for (const entry of visible) {
     const slash = entry.relativePath.lastIndexOf("/");
@@ -432,14 +433,26 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const workflow = group && reference.id === layout?.id && reference.version === layout.version
       && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)
       ? workflowStatus(preview.document, group) : undefined;
+    const stage = workflow?.value && group?.workflow && group.options.some(option => option.value === workflow.value)
+      ? group.workflow.completed.includes(workflow.value) ? "completed"
+        : group.workflow.initial === workflow.value ? "initial" : "active"
+      : undefined;
+    if (workflow?.value) boardItems.push({ id: entry.itemId, field: workflow.field, value: workflow.value, path: current.relativePath });
     items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt,
       url: workspaceLink(location.workspaceId, { item: entry.itemId }),
       ...(includeView && { status: preview.publishedAt ? "published" : "draft", template_id: reference.id, template_version: reference.version,
-        ...(workflow && { workflow_status: workflow }) }) });
+        ...(workflow && { workflow_status: workflow }), ...(stage && { workflow_stage: stage }) }) });
     if (items.length >= limit) break;
   }
+  const moveTimes = boardItems.length ? await readVaultHumanBoardMoveTimes(location.workspaceId, boardItems) : new Map<string, string>();
+  for (const { id, path } of boardItems) {
+    if (moveTimes.has(id) && !await allowedNow({ itemId: id, relativePath: path })) return error("Item access changed.");
+  }
   if (includeView && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
-  return json({ items, truncated: scanned > 500 || items.length >= limit,
+  return json({ items: items.map(item => {
+    const time = moveTimes.get(item.id);
+    return time ? { ...item, last_human_board_move_at: time } : item;
+  }), truncated: scanned > 500 || items.length >= limit,
     ...(includeView && folder !== null && { folder_view: {
       path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder }),
       layout: collection?.layout ?? "standard",

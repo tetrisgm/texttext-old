@@ -28,7 +28,8 @@ export function recordBoardIntent(doc: Doc, intent: BoardIntent) {
 }
 
 export function verifyBoardIntents(doc: Doc, current: DocumentSnapshot, proposed: DocumentSnapshot, path: string, recovery = false) {
-  if (!doc.share.has("agentOperations")) return;
+  const applied: BoardIntent[] = [];
+  if (!doc.share.has("agentOperations")) return applied;
   const pending = doc.getMap("agentOperations");
   const keys = [...pending.keys()].filter(key => key.startsWith(prefix));
   const fields = new Set<string>();
@@ -43,6 +44,8 @@ export function verifyBoardIntents(doc: Doc, current: DocumentSnapshot, proposed
       throw new BoardStatusChangedError();
     }
     fields.add(field);
+    if (prior !== to) applied.push(intent);
   }
   if (!recovery && keys.length) doc.transact(() => { for (const key of keys) pending.delete(key); }, "board-intent-ack");
+  return applied;
 }

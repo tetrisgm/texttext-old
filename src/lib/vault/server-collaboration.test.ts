@@ -12,9 +12,12 @@ import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { authoringSourceFor } from "@/lib/presentation/authoring-source";
 import { normalizeItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
+import { validateTemplateDefinition } from "@/lib/presentation/schema";
+import boardDesign from "../../../presets/folder-designs/media-production-task-board.folder-design.json";
 import { documentText, documentTags } from "@/lib/collab/document";
+import { applyBoardFieldMove } from "@/local-vault/board-move";
 import { applyVaultCollaboration, type VaultCollaborationState } from "./collaboration";
-import { readVaultCollaboration, waitVaultCollaboration, listVaultTextpacks, pushVaultCollaboration, readVaultTextpack, listVaultRecovery, readVaultRecovery, writeVaultTextpack, writeVaultBinaryEntry, moveVaultTextpack, deleteVaultTextpack, restoreVaultTextpack, mutateVaultDocument, VaultBinaryEntryConflictError, VaultCollaborationEpochError, VaultCollaborationRecoveryError } from "./server-store";
+import { boardMoveStatusDigest, readVaultCollaboration, waitVaultCollaboration, listVaultTextpacks, pushVaultCollaboration, readVaultTextpack, listVaultRecovery, readVaultRecovery, writeVaultTextpack, writeVaultBinaryEntry, moveVaultTextpack, deleteVaultTextpack, restoreVaultTextpack, mutateVaultDocument, VaultBinaryEntryConflictError, VaultCollaborationEpochError, VaultCollaborationRecoveryError } from "./server-store";
 const hash = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 function pack(body: string, files?: Record<string, Uint8Array>) {
   const document = emptyDocumentSnapshot(); document.content.body = body;
@@ -46,6 +49,44 @@ describe("durable file collaboration", () => {
   });
   afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
   const push = (operationId: string, state: VaultCollaborationState, update: string) => pushVaultCollaboration({ ...location(), operationId, epoch: state.epoch, updates: [update], audit });
+
+  it("attests only committed human board moves and replays the original move receipt", async () => {
+    const receipts: unknown[] = [];
+    const original = (await readVaultCollaboration(location()))!;
+    const template = validateTemplateDefinition(boardDesign);
+    const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
+    document.content.body = "Hello";
+    document.content.fields.status = "not-started";
+    await writeVaultTextpack({ ...location(), relativePath, operationId: "board-template", baseRevision: original.revision,
+      bytes: buildTextpack("Note", { document, template, markdown: "---\ntextTextId: item-1\n---\n\nHello" }) });
+    const initial = (await readVaultCollaboration(location()))!;
+    const docs = new Y.Doc();
+    let moveUpdate: string, nextUpdate: string;
+    try {
+      Y.applyUpdate(docs, Buffer.from(initial.update, "base64"));
+      const before = Y.encodeStateVector(docs);
+      const move = { itemId, path: relativePath, template: { id: template.id, version: template.version }, field: "status" };
+      applyBoardFieldMove(docs, { ...move, from: "not-started", to: "in-progress" });
+      moveUpdate = Buffer.from(Y.encodeStateAsUpdate(docs, before)).toString("base64");
+      const after = Y.encodeStateVector(docs);
+      docs.getMap("agentOperations").clear();
+      applyBoardFieldMove(docs, { ...move, from: "in-progress", to: "done" });
+      nextUpdate = Buffer.from(Y.encodeStateAsUpdate(docs, after)).toString("base64");
+    } finally { docs.destroy(); }
+    const input = { ...location(), operationId: "human-board-move", epoch: initial.epoch, updates: [moveUpdate], audit,
+      onReceipt: async (receipt: unknown) => { receipts.push(receipt); } };
+    const result = await pushVaultCollaboration(input);
+    expect(await pushVaultCollaboration(input)).toEqual(result);
+    expect(receipts).toEqual(Array(2).fill(expect.objectContaining({
+      actionName: "vault.board.move", boardMoves: [boardMoveStatusDigest("status", "in-progress")], result,
+    })));
+    const moved = (await readVaultCollaboration(location()))!;
+    await pushVaultCollaboration({ ...input, operationId: "human-text-only", updates: [edit(moved, " after move")] });
+    expect(receipts.at(-1)).not.toHaveProperty("actionName");
+    await pushVaultCollaboration({ ...input, operationId: "agent-move", updates: [nextUpdate],
+      audit: { ...audit, actorType: "external_agent" } });
+    expect(receipts.at(-1)).not.toHaveProperty("actionName");
+  });
 
   it("persists canonical agent tags with a readable checkpoint and exactly-once retry", async () => {
     const initial = (await readVaultCollaboration(location()))!;

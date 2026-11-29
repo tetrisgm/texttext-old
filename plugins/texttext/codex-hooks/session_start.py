@@ -92,7 +92,7 @@ def reference_item_id(item, folder):
     return None
 
 
-def active_task_ids(command, folder):
+def active_tasks(command, folder):
     # Limit startup reads. For additional boards the agent can enumerate the
     # verified notebook's descendants with list_folders when answering.
     folders = [folder]
@@ -105,7 +105,7 @@ def active_task_ids(command, folder):
         folders.append(path)
         if len(folders) == 4:
             break
-    ids = []
+    tasks = {}
     for path in folders:
         result = command("list_items", folder_path=path, include_folder_view=True, limit=20)
         if (result.get("folder_view") or {}).get("layout") != "board":
@@ -113,12 +113,16 @@ def active_task_ids(command, folder):
         for item in result.get("items", []):
             item_id = reference_item_id(item, path)
             status = item.get("workflow_status")
-            if item_id and isinstance(status, dict) and status.get("value") == "in-progress":
-                if item_id not in ids:
-                    ids.append(item_id)
-                if len(ids) == 5:
-                    return ids
-    return ids
+            stage = item.get("workflow_stage")
+            if not item_id or not isinstance(status, dict) or not status.get("value") or (
+                stage != "active" and (stage is not None or status.get("value") != "in-progress")
+            ):
+                continue
+            moved = item.get("last_human_board_move_at")
+            if not isinstance(moved, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", moved):
+                moved = ""
+            tasks[item_id] = max(tasks.get(item_id, ""), moved)
+    return sorted(tasks.items(), key=lambda item: item[1], reverse=True)[:5]
 
 
 def memory_context(project_id, run, cli):
@@ -166,7 +170,7 @@ def memory_context(project_id, run, cli):
             return command(name, timeout=task_deadline - time.monotonic(), **args)
 
         try:
-            tasks = active_task_ids(task_command, folder)
+            tasks = active_tasks(task_command, folder)
         except (AttributeError, TypeError, ValueError, subprocess.SubprocessError):
             # A client without board discovery can still recall decisions.
             pass
@@ -223,7 +227,11 @@ def memory_context(project_id, run, cli):
         )
     else:
         reference["folder_path"] = folder
-        reference["active_task_item_ids"] = tasks
+        reference["active_task_item_ids"] = [item_id for item_id, _ in tasks]
+        reference["recent_human_board_moves"] = [
+            {"item_id": item_id, "moved_at": moved_at}
+            for item_id, moved_at in tasks if moved_at
+        ]
         instructions += (
             'An ordinary question such as "What should I tackle next?" is a '
             "project-memory lookup. Before answering or asking for more context, "
@@ -236,9 +244,14 @@ def memory_context(project_id, run, cli):
             "folder when the references are insufficient. Confirm that opened "
             "records belong to the verified notebook or its descendants and "
             "match this project. Follow decision supersession links where relevant. "
-            "Reconcile a task with current evidence before assuming it is still "
-            "open. If the user asks to continue work, take the first authorized "
-            "step for the applicable task. For a next-task question, "
+            "Use an explicit priority first. For an unqualified continuation, "
+            "start with the newest recent_human_board_moves candidate if current "
+            "evidence confirms that its work is still applicable. Check dated "
+            "acceptance evidence before starting a competing task or reopening "
+            "work. If newer evidence finishes the selected card, reconcile that "
+            "card with the evidence before moving on. If the user asks to "
+            "continue work, take the first authorized step for the applicable "
+            "task. For a next-task question, "
             "cite the exact task, its current workflow_status, and any relevant "
             "decision. Link to each cited record using the URL returned by read_item."
         )

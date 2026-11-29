@@ -134,6 +134,7 @@ describe("file pack full-document collaboration", () => {
       const moved = reconcileVaultCollaborationEpoch(retained, pending, seedVaultCollaboration(stillOpen, itemId, 2), stillOpen, path);
       expect(moved.status).toBe("merged");
       if (moved.status !== "merged") throw new Error("Expected guarded recovery");
+      expect(moved.boardMoves).toMatchObject([{ field: "status", from: "open", to: "declined" }]);
       const reopened = readDocument(openPack(moved.bytes, path, moved.state.revision).file);
       expect(reopened.content.body).toBe("New rationale");
       expect(reopened.content.fields.status).toBe("declined");
