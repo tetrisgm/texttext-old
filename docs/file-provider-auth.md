@@ -19,13 +19,30 @@ main profile and `embed-extensions.sh` embeds the extension profile before the
 outer app signature seals both. A signed release fails when the required app
 group or profile is absent.
 
-## Credential handoff
+## Legacy and canonical credential handoffs
+
+The legacy domain uses this handoff.
 
 1. The signed-in app stores the `wsk_` sync bearer in the shared keychain group.
 2. The File Provider extension reads that bearer and the pinned server origin.
 3. The extension sends the bearer only to `/api/sync/v1` endpoints.
 4. Sign-out removes the domain and credential handoff without deleting the
    server workspace.
+
+The canonical Mac app adds a separate **TextText Workspace** Finder Location
+for the signed-in account's primary workspace. Its domain identifier derives
+from the verified account ID, pinned origin and workspace ID. The extension
+reads only that domain's shared-keychain entry. It enumerates and fetches through
+`/api/vault` and submits content edits against the fetched revision. The legacy
+**TextText** demo Location keeps its original registration and credential.
+
+Sign-out clears the canonical domain's credential. macOS keeps downloaded
+replicas and pending uploads on disk for that same macOS user. Signing back into
+the same account restores the matching handoff. A different account gets its
+own domain and cannot read or send pending files through the previous account's
+credential. The selected workspace folder remains the native editor's local
+workspace. Opening a Finder Location file resolves its stable vault ID into the
+matching folder. TextText rejects selecting its own provider as a workspace root.
 
 No token is stored in Markdown, TextBundle metadata, Finder extended
 attributes, public URLs, or health reports.
