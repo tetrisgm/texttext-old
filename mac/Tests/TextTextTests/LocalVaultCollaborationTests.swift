@@ -419,6 +419,25 @@ final class LocalVaultCollaborationTests: XCTestCase {
                 method: "binaryPatch", params: invalid))
         }
     }
+    func testDecisionHistoryAndSupersessionUseBoundItem() throws {
+        let itemId = "decision", operationId = UUID().uuidString
+        let hash = String(repeating: "a", count: 64)
+        let read = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "app-token",
+            method: "decisionHistory", params: ["itemId": itemId])
+        XCTAssertEqual(read.url?.absoluteString, "https://texttext.app/api/vault/workspace/items/decision/supersession")
+        XCTAssertEqual(read.httpMethod, "GET")
+        let params = ["itemId": itemId, "replacementId": "next", "operationId": operationId, "hash": hash]
+        let write = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "app-token",
+            method: "supersedeDecision", params: params)
+        XCTAssertEqual(write.url, read.url)
+        XCTAssertEqual(write.httpMethod, "POST")
+        XCTAssertEqual(write.value(forHTTPHeaderField: "Authorization"), "Bearer app-token")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(write.httpBody)) as? [String: String])
+        XCTAssertEqual(body, ["replacementId": "next", "operationId": operationId, "hash": hash])
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "app-token",
+            method: "supersedeDecision", params: params.merging(["replacementId": "../other"], uniquingKeysWith: { _, new in new })))
+    }
+
     func testPublicationUsesBoundItemAndBuildsAValidatedPublicURL() throws {
         let itemId = "item-1", revision = String(repeating: "a", count: 64)
         let operationId = "2bd05f92-c562-4a78-8c0d-b5e41ca3215d"

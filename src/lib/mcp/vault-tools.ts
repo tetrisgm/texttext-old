@@ -1,3 +1,5 @@
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
 import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
@@ -7,7 +9,7 @@ import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVault
 import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
-import { readDocument } from "@/local-vault/model";
+import { readDocument, readTemplate } from "@/local-vault/model";
 
 import { VAULT_TOOL_NAMES } from "./vault-contract";
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
@@ -67,6 +69,25 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     : typeof auth?.extra?.connectionId === "string" ? auth.extra.connectionId : undefined;
   const subagent = typeof args.subagent === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(args.subagent) ? args.subagent : undefined;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
+  const decisionAllowed = async (itemId: string, relativePath: string) => {
+    const folder = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf("/")));
+    return owner && !itemScope && Boolean(folder) && await allowedNow({ itemId, relativePath })
+      && await isVaultMemoryPrivate(location.workspaceId, userId, folder, itemId);
+  };
+  if (name === "supersede_decision") {
+    if (!canWrite || !owner || itemScope) return error("Supersession requires owner editing access to both private decisions.");
+    if (typeof args.id !== "string" || !validVaultItemId(args.id) || typeof args.replacement_id !== "string" || !validVaultItemId(args.replacement_id) || typeof args.if_match_hash !== "string" ||
+        typeof args.idempotency_key !== "string") return error("Provide the earlier record, replacement, current hash and retry key.");
+    try {
+      const { supersedeVaultDecision } = await import("@/lib/store");
+      const receipt = await supersedeVaultDecision({ ...location, itemId: args.id,
+        operationId: createHash("sha256").update(JSON.stringify([userId, name, args.idempotency_key])).digest("hex"),
+        expectedRevision: args.if_match_hash, actorUserId: userId, actorType,
+        decisionReplacement: { itemId: args.replacement_id, allowed: decisionAllowed },
+      });
+      return json(receipt);
+    } catch (cause) { return error(cause instanceof Error ? cause.message : "Decision could not be superseded."); }
+  }
   const authorizeProject = async () => {
     if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
     const currentUser = await getUserIdBySub(sub);
@@ -164,6 +185,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const projectMemory = args.project_memory === true;
     const fileArgs = { ...args };
     delete fileArgs.project_memory;
+    if (fileArgs.fields && typeof fileArgs.fields === "object" && "supersededBy" in fileArgs.fields) {
+      return error("Use supersede_decision to link decision records.");
+    }
     delete fileArgs.subagent;
     const { mutateVaultTool } = await import("./vault-mutations");
     const authorize = async (itemId: string, path: string, creating: boolean) => {
@@ -265,7 +289,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const opened = openPack(pack.bytes, pack.relativePath, pack.revision, item.itemId);
     const document = readDocument(opened.file);
     if (!await allowedNow({ itemId: item.itemId, relativePath: pack.relativePath })) return null;
-    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(pack.bytes))), body: document.content.body, document, markdown: opened.file.markdown };
+    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(pack.bytes))), body: document.content.body, document, decisionTemplate: isDecisionTemplate(document.presentation.template.id, opened.file.templateJSON ? readTemplate(opened.file, document) : undefined), markdown: opened.file.markdown };
   }
   if (name === "read_item") {
     if (typeof args.id !== "string") return error("Item not found.");
@@ -273,6 +297,15 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (!identity || !allowed(identity)) return error("Item not found.");
     const item = await read(identity);
     if (!item) return error("Item not found.");
+    const { decisionTemplate, ...readItem } = item;
+    const decisionHistory = decisionTemplate
+      ? await import("@/lib/store").then(({ readVaultDecisionHistory }) => readVaultDecisionHistory({
+        ...location, itemId: item.id, allowed: decisionAllowed, mayWrite: false,
+      })).catch(() => null) : null;
+    if (decisionTemplate && (decisionHistory?.hash !== item.hash || decisionHistory.next?.id !== item.document.content.fields.supersededBy)) {
+      delete item.document.content.fields.supersededBy;
+    }
+    if (!await allowedNow({ itemId: item.id, relativePath: item.path })) return error("Item not found.");
     if (actorType === "external_agent" && connectionId && !location.receiptOnly) {
       await import("./vault-agent-presence").then(({ recordRecentVaultAgentActivity }) => recordRecentVaultAgentActivity({
         ...location, itemId: item.id, actorUserId: userId, connectionId, revision: item.hash,
@@ -282,7 +315,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         },
       })).catch(() => {});
     }
-    return json({ item, markdown: item.markdown, assets: item.document.content.assets });
+    return json({ item: readItem, markdown: item.markdown, assets: item.document.content.assets,
+      ...(decisionHistory?.hash === item.hash && { decision_history: { previous: decisionHistory.previous, next: decisionHistory.next, current: decisionHistory.current } }) });
   }
   const manifest = await listVaultTextpacks(location);
   const visible = manifest.items.filter(allowed);

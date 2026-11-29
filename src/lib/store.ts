@@ -8495,6 +8495,16 @@ export async function readLegacyWorkspaceInventory(input: {
 }
 export { inventoryLegacyWorkspace, legacyInventoryDigest } from "./vault/legacy-inventory";
 
+export { DecisionSupersessionError, readVaultDecisionHistory } from "./vault/server-store";
+
+export function supersedeVaultDecision(input: Omit<Parameters<typeof mutateDirectoryDocument>[0], "audit" | "mutation" | "onReceipt"> & {
+  decisionReplacement: NonNullable<Parameters<typeof mutateDirectoryDocument>[0]["decisionReplacement"]>;
+  actorUserId: string; actorType: "human" | "external_agent" | "ai";
+}) {
+  if (!db) throw new Error(NO_DATABASE);
+  return mutateDirectoryDocument({ ...input, mutation: {}, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
 export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   itemId: string; operationId: string; expectedRevision: string;
   mutation: import("./collab/document").DocumentMutation;

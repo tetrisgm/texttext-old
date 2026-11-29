@@ -1,3 +1,5 @@
+import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
+import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
 import { snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
@@ -1764,9 +1766,91 @@ export async function createVaultTemplate(input: VaultLocation & {
   });
 }
 
+export class DecisionSupersessionError extends Error {}
+
+type DecisionAccess = (itemId: string, relativePath: string) => Promise<boolean>;
+
+async function eligibleDecision(itemId: string, item: NonNullable<Awaited<ReturnType<typeof collaborationItem>>>, allowed: DecisionAccess) {
+  const file = openPack(item.bytes, item.relativePath, item.revision, itemId).file;
+  const document = readDocument(file);
+  const templateId = document.presentation.template.id;
+  if (!isDecisionTemplate(templateId, file.templateJSON ? readTemplate(file, document) : undefined)) return null;
+  // Check each decision's current audience before revealing graph metadata.
+  if (!await allowed(itemId, item.relativePath) || readVaultPublicationFromPack(item.bytes)) return null;
+  const builtin = templateId === "texttext.decision";
+  const status = document.content.fields.status;
+  const next = document.content.fields.supersededBy;
+  const ref: DecisionReference = { id: itemId, path: item.relativePath, title: document.content.title, hash: item.revision };
+  return { ref, builtin, accepted: status === (builtin ? "accepted" : "adopted") && !next,
+    superseded: builtin ? status === "superseded" : status === "adopted" && Boolean(next), next };
+}
+
+async function requireDecisionReplacement(layout: Layout, itemId: string, replacementId: string, allowed: DecisionAccess) {
+  const unavailable = () => new DecisionSupersessionError("Choose a different accepted decision in this private notebook.");
+  const source = await collaborationItem(layout, itemId);
+  const target = replacementId === itemId ? null : await collaborationItem(layout, replacementId);
+  if (!source || !target || path.posix.dirname(source.relativePath) !== path.posix.dirname(target.relativePath)) throw unavailable();
+  const [old, replacement] = await Promise.all([eligibleDecision(itemId, source, allowed), eligibleDecision(replacementId, target, allowed)]);
+  if (!old || !replacement || !replacement.accepted) throw unavailable();
+  if (!old.accepted) throw new DecisionSupersessionError("This decision is already superseded or is not accepted.");
+  return { builtin: old.builtin, replacementPath: replacement.ref.path };
+}
+
+export async function readVaultDecisionHistory(input: VaultLocation & { itemId: string; allowed: DecisionAccess; mayWrite: boolean }): Promise<DecisionHistory | null> {
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await recover(layout);
+    const item = await collaborationItem(layout, input.itemId);
+    const decision = item && await eligibleDecision(input.itemId, item, input.allowed);
+    if (!decision) return null;
+    const folder = path.posix.dirname(decision.ref.path);
+    const manifest = await manifestSnapshot(layout);
+    const candidates = manifest.items.filter(entry => path.posix.dirname(entry.relativePath) === folder);
+    if (manifest.problems.some(problem => path.posix.dirname(problem.relativePath) === folder)) {
+      throw new DecisionSupersessionError("Decision history is unavailable for this notebook.");
+    }
+    const records = new Map([[input.itemId, decision]]);
+    for (const candidate of candidates) {
+      if (candidate.itemId === input.itemId) continue;
+      const current = await collaborationItem(layout, candidate.itemId);
+      if (!current || current.relativePath !== candidate.relativePath) continue;
+      const record = await eligibleDecision(candidate.itemId, current, input.allowed);
+      if (record) records.set(candidate.itemId, record);
+    }
+    const successor = (record: typeof decision) => {
+      if (!record.superseded || typeof record.next !== "string" || record.next === record.ref.id) return null;
+      const next = records.get(record.next);
+      return next?.accepted || next?.superseded ? next : null;
+    };
+    const current = (from: typeof decision): DecisionReference | null => {
+      const visited = new Set<string>();
+      let record: typeof decision | null = from;
+      while (record) {
+        if (visited.has(record.ref.id)) return null;
+        visited.add(record.ref.id);
+        if (record.accepted) return record.ref;
+        record = successor(record);
+      }
+      return null;
+    };
+    const reigning = current(decision);
+    const canSupersede = input.mayWrite && reigning?.id === input.itemId;
+    return {
+      previous: reigning ? Array.from(records.values()).filter(record => successor(record)?.ref.id === input.itemId && current(record)).map(record => record.ref) : [],
+      next: reigning ? successor(decision)?.ref ?? null : null,
+      current: reigning,
+      candidates: canSupersede ? Array.from(records.values()).filter(record =>
+        record.ref.id !== input.itemId && record.accepted).map(record => record.ref) : [],
+      hash: decision.ref.hash,
+      canSupersede,
+    };
+  });
+}
+
 export async function mutateVaultDocument(input: VaultLocation & {
   itemId: string; operationId: string; expectedRevision: string; mutation: DocumentMutation;
   audit: NonNullable<VaultWrite["audit"]>;
+  decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
   presentation?: { definition?: unknown; authoringSource?: unknown; source?: { itemId: string; revision: string; templateId: string; templateVersion?: number } };
@@ -1783,7 +1867,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
   if (input.presentation && Object.keys(input.mutation).length) throw new Error("Apply templates separately from content edits");
   if (input.attachment && (input.presentation || Object.keys(input.mutation).length)) throw new Error("Attach images separately from other changes");
   if (input.detachAssetId !== undefined && (!input.detachAssetId || input.attachment || input.presentation || Object.keys(input.mutation).length)) throw new Error("Detach one asset separately from other changes");
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -1798,6 +1882,16 @@ export async function mutateVaultDocument(input: VaultLocation & {
         const source = await collaborationItem(layout, input.presentation.source.itemId);
         if (!source) throw new Error("Template source is unavailable");
         await input.beforeTemplateRead?.(input.presentation.source.itemId, source.relativePath);
+      }
+      if (input.decisionReplacement) {
+        const targetId = input.decisionReplacement.itemId;
+        const source = await collaborationItem(layout, input.itemId);
+        const target = await collaborationItem(layout, targetId);
+        if (!source || !target || path.posix.dirname(source.relativePath) !== path.posix.dirname(target.relativePath) ||
+            !await eligibleDecision(input.itemId, source, input.decisionReplacement.allowed) ||
+            !await eligibleDecision(targetId, target, input.decisionReplacement.allowed)) {
+          throw new DecisionSupersessionError("Decision history is unavailable.");
+        }
       }
       await input.beforeCommit?.(receipt.result.relativePath);
       input.signal?.throwIfAborted();
@@ -1821,6 +1915,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     const baseline = await collaborationCheckpoint(layout, input.itemId, item);
     if (baseline.revision !== input.expectedRevision) throw new Error("The item changed. Read it again before editing.");
+    const decision = input.decisionReplacement;
+    const decisionTarget = decision
+      ? await requireDecisionReplacement(layout, input.itemId, decision.itemId, decision.allowed)
+      : undefined;
     await input.beforeCommit?.(item.relativePath);
     if (input.attachment && !preparation.value) return null;
     const doc = new Y.Doc();
@@ -1847,11 +1945,17 @@ export async function mutateVaultDocument(input: VaultLocation & {
         applyDocumentSnapshot(doc, { ...snapshot, presentation: { ...snapshot.presentation, template: { id: template.id, version: template.version } } }, "agent-template");
         workingBytes = encodePack(pack, { ...pack.file, templateJSON: json(template), templateAuthoringSourceJSON: authoring ? json(authoring) : null });
       } else {
-        if (input.mutation.fields !== undefined) {
-          const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
-          validateDocumentFieldMutation(readTemplate(current, readDocument(current)), input.mutation.fields);
+        if (input.decisionReplacement) {
+          applyDocumentMutation(doc, { fields: {
+            ...(decisionTarget?.builtin && { status: "superseded" }), supersededBy: input.decisionReplacement.itemId,
+          } });
+        } else {
+          if (input.mutation.fields !== undefined) {
+            const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
+            validateDocumentFieldMutation(readTemplate(current, readDocument(current)), input.mutation.fields);
+          }
+          applyDocumentMutation(doc, input.mutation);
         }
-        applyDocumentMutation(doc, input.mutation);
       }
       // File commands keep exactly-once state in durable receipts. The legacy
       // SQL mutator adds a document-root operation map outside the file schema.
@@ -1860,6 +1964,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
       next = applyVaultCollaboration({ ...baseline, revision: hash(workingBytes) }, workingBytes, [update], item.relativePath);
     } finally { doc.destroy(); }
     validatePack(next.bytes, input.itemId);
+    if (decision && decisionTarget && (!await decision.allowed(input.itemId, item.relativePath) ||
+        !await decision.allowed(decision.itemId, decisionTarget.replacementPath))) {
+      throw new DecisionSupersessionError("Decision history is unavailable.");
+    }
     await input.beforeCommit?.(item.relativePath);
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);

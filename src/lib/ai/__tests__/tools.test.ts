@@ -14,6 +14,7 @@ const EXPECTED_NAMES = [
   "list_folders",
   "list_items",
   "read_item",
+  "supersede_decision",
   "review_brief_sources",
   "open_item",
   "search",
@@ -84,6 +85,7 @@ const DESTRUCTIVE_TOOLS = new Set([
 ]);
 
 const IDEMPOTENT_WRITES = new Set([
+  "supersede_decision",
   "move_folder_tree",
   "hide_summary",
   "set_reading_preference",

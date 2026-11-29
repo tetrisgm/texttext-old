@@ -859,6 +859,8 @@ async function executeLegacyWorkspaceCommand(
 ): Promise<CallToolResult> {
   if ("project_memory" in args) return errorResult("Automatic project memory requires a file workspace.");
   switch (name) {
+    case "supersede_decision":
+      return errorResult("Decision supersession requires a file workspace.");
     case "list_agent_changes":
     case "revert_agent_change": {
       const input = args as WorkspaceToolInput<"list_agent_changes"> & { change_id?: string };

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-const mock = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn() }));
-vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate }));
-vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
+const mock = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
+vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
+vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, isVaultMemoryPrivate: mock.memoryPrivate, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
 vi.mock("../vault-agent-presence", () => ({ recordRecentVaultAgentActivity: mock.recent, withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
 import { executeVaultReadTool } from "../vault-tools";
@@ -95,10 +95,29 @@ describe("canonical file MCP read adapter", () => {
     const { listTools, callTool } = await import("../registry");
     expect(result(await executeMcpTool("read_item", { id }, { authInfo: auth })).item.id).toBe(id);
     expect(result(await runWorkspaceToolForAuth("list_folders", {}, { authInfo: auth })).folders.map((folder: { path: string }) => folder.path)).toEqual(["Notes", "Private"]);
-    expect(listTools().map((tool) => tool.name)).toEqual(["add_feed", "get_workspace", "list_folders", "create_folder", "list_items", "read_item", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "move_folder_tree"]);
+    expect(listTools().map((tool) => tool.name)).toEqual(["add_feed", "get_workspace", "list_folders", "create_folder", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "move_folder_tree"]);
     expect((await callTool("delete_item", { id }, { authInfo: { ...auth, scopes: ["sync"] } })).isError).toBe(true);
     const update = listTools().find((tool) => tool.name === "update_item")!;
     expect(update.inputSchema.properties).not.toHaveProperty("markdown");
+  });
+  it("exposes scoped decision history and only dispatches explicit owner writes", async () => {
+    const { executeMcpTool } = await import("../tools");
+    const document = emptyDocumentSnapshot({ id: "texttext.decision", version: 1 });
+    document.content.fields = { status: "superseded", supersededBy: secret };
+    mock.read.mockResolvedValueOnce({ bytes: buildTextpack("Decision", { document, markdown: `---\ntextTextId: ${id}\n---\n\nEarlier reason.` }), relativePath: "Notes/Note.textpack", revision: "hash" });
+    mock.decision.mockResolvedValueOnce({ hash: "hash", previous: [{ id: "prior" }], next: null, current: null });
+    const read = result(await executeMcpTool("read_item", { id }, { authInfo: auth }));
+    expect(read.decision_history).toEqual({ previous: [{ id: "prior" }], next: null, current: null });
+    expect(read.item.document.content.fields).toEqual({ status: "superseded" });
+
+    const args = { id, replacement_id: secret, if_match_hash: "a".repeat(64), idempotency_key: "retry" };
+    expect((await executeMcpTool("supersede_decision", args, { authInfo: auth })).isError).toBe(true);
+    expect(mock.decisionWrite).not.toHaveBeenCalled();
+    mock.decisionWrite.mockResolvedValueOnce({ status: "written", itemId: id });
+    const editor = { ...auth, scopes: ["sync"], extra: { ...auth.extra, userId: "owner", connectionId: "connection" } };
+    expect(result(await executeMcpTool("supersede_decision", args, { authInfo: editor })).status).toBe("written");
+    expect(mock.decisionWrite).toHaveBeenCalledWith(expect.objectContaining({ itemId: id, expectedRevision: args.if_match_hash,
+      decisionReplacement: { itemId: secret, allowed: expect.any(Function) } }));
   });
   it("dispatches file comments for readers and editors with a narrowed anchor-free catalog", async () => {
     const { executeMcpTool } = await import("../tools");

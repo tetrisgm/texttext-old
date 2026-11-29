@@ -577,6 +577,14 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       "Read one item's markdown, metadata, tags, outbound links, backlinks, and assets by id.",
     inputSchema: z.object({ id, subagent, agent_target: agentTarget }).strict(),
   }),
+  supersede_decision: defineTool("supersede_decision", {
+    title: "Supersede a decision",
+    mutability: "write",
+    idempotent: true,
+    description: "Mark one accepted decision superseded by a different accepted record in the same private notebook. Requires explicit user direction, the earlier record's current hash and a stable retry key.",
+    inputSchema: z.object({ id, replacement_id: id, if_match_hash: z.string().regex(/^[a-f0-9]{64}$/),
+      idempotency_key: z.string().trim().min(1).max(500) }).strict(),
+  }),
   review_brief_sources: defineTool("review_brief_sources", {
     title: "Review brief sources",
     description:

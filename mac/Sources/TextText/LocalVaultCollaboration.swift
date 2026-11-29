@@ -270,13 +270,30 @@ final class LocalVaultCollaboration {
         guard let itemId = params["itemId"] as? String, identifier(itemId), identifier(workspaceId) else {
             throw LocalVaultCollaborationError(code: "400", message: "Invalid collaboration item.")
         }
+        let decisionRequest = method == "decisionHistory" || method == "supersedeDecision"
         let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId)
             .appendingPathComponent("items").appendingPathComponent(itemId)
-            .appendingPathComponent(method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
+            .appendingPathComponent(decisionRequest ? "supersession" : method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
         var request = URLRequest(url: endpoint, timeoutInterval: 35)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if method == "binaryManifest" {
+        if decisionRequest {
+            let writes = method == "supersedeDecision"
+            let keys: Set<String> = writes ? ["itemId", "replacementId", "hash", "operationId"] : ["itemId"]
+            guard Set(params.keys) == keys else {
+                throw LocalVaultCollaborationError(code: "400", message: "Invalid decision request.")
+            }
+            if writes {
+                guard let replacement = params["replacementId"] as? String, identifier(replacement),
+                      let hash = params["hash"] as? String, hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                      let operation = params["operationId"] as? String, UUID(uuidString: operation) != nil else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Invalid decision supersession.")
+                }
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: ["replacementId": replacement, "hash": hash, "operationId": operation])
+            }
+        } else if method == "binaryManifest" {
             guard Set(params.keys) == ["itemId"] else {
                 throw LocalVaultCollaborationError(code: "400", message: "Invalid binary manifest request.")
             }
