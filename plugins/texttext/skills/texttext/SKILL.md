@@ -102,7 +102,7 @@ An explicit request for a saved draft or page works with automatic capture off.
 If the user wants an answer only in chat, keep it in chat.
 
 - **Private draft or release brief.** Search the destination for the same
-  purpose and edition. Call `create_item` through MCP or `texttext do create_item` with exactly the structured article fields: `{"kind":"article","title":"…","body":"…","folder_path":"<verified notebook>","idempotency_key":"<edition key>"}`. Put Markdown prose and links in `body`. Omit `markdown` and `capture` for this operation. Read the returned ID and confirm `kind: article`, private draft status and exact folder before reporting success. Give a new draft a stable creation key
+  purpose and edition. If you find the requested edition, open it, verify its private draft status and return the link. A repeat request ends there. Revising an existing edition requires a requested change. For a new edition, call `create_item` through MCP or `texttext do create_item` with exactly the structured article fields: `{"kind":"article","title":"…","body":"…","folder_path":"<verified notebook>","idempotency_key":"<edition key>"}`. Put Markdown prose and links in `body`. Omit `markdown` and `capture` for this operation. Read the returned ID and confirm `kind: article`, private draft status and exact folder before reporting success. Give a new draft a stable creation key
   based on notebook, purpose and edition. Link evidence from the passage it
   supports, and label open questions in the draft. If the document already
   exists, keep its ID and revise only what the current request changes.

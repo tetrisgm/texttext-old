@@ -208,7 +208,7 @@ def memory_context(project_id, run, cli):
         f"{json.dumps(str(SKILL_PATH.parents[1] / 'texttext' / 'scripts' / 'attach_board.py'))} "
         f"{project_id} <existing-task-id>. This attaches and verifies the page and returns its URL. "
         "Use the signed-in texttext do commands for account "
-        "operations if MCP is unavailable. For a blog draft, create_item takes kind=article, title, body, folder_path and idempotency_key. Put Markdown in body. Verify the article kind and exact project folder. Report a saved draft or page only after "
+        "operations if MCP is unavailable. For a draft or brief, search the verified notebook for the requested edition first. When it exists, read it and return its link; the request is complete. Only edit an existing draft when the user asks for a specific change, preserving other prose and links. To create a missing edition use create_item with kind=article, title, body, folder_path and idempotency_key. Verify the article kind and exact project folder. Report a saved draft or page only after "
         "opening it by its returned ID or reading back its saved folder layout. "
     )
     reference = {"project_id": project_id, "status": status, "reference_item_ids": records}
