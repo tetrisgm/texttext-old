@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Manual recovery drill. This never alters the live database or backup files.
 import assert from "node:assert/strict";
-import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readdirSync } from "node:fs";
+import { closeSync, constants, createReadStream, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { hashBackupFile, maxGrantBytes, pairedBackupPattern, restoreFolderGrants, snapshotVault } from "./paired-vault.mjs";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { isEntrypoint } from "./entrypoint.mjs";
@@ -62,6 +64,40 @@ export function newestLocalBackup(directory, maxBytes) {
   return archives[0];
 }
 
+function readPair(directory, maxBytes) {
+  const backupRoot = lstatSync(directory);
+  if (!backupRoot.isDirectory() || (backupRoot.mode & 0o077) !== 0) throw new Error("Backup directory must be private.");
+  const name = readdirSync(directory).filter(name => pairedBackupPattern.test(name)).sort().at(-1);
+  if (!name) throw new Error("No paired backup is available.");
+  const pair = join(directory, name);
+  const check = (path, directory) => {
+    const stat = lstatSync(path);
+    if (!(directory ? stat.isDirectory() : stat.isFile()) || (stat.mode & 0o077) !== 0 || stat.uid !== backupRoot.uid || stat.gid !== backupRoot.gid) {
+      throw new Error("Paired backup entry is not private or has changed ownership.");
+    }
+    return stat;
+  };
+  check(pair, true);
+  assert.deepEqual(readdirSync(pair).sort(), ["database.dump", "folder-grants.json", "manifest.json", "vault"]);
+  const manifestPath = join(pair, "manifest.json");
+  const stat = check(manifestPath, false);
+  if (!stat.size || stat.size > 4096) throw new Error("Invalid paired backup manifest size.");
+  const manifest = JSON.parse(readFileSync(manifestPath, { flag: constants.O_RDONLY | constants.O_NOFOLLOW }));
+  const valid = (value, zero) => value && /^[a-f0-9]{64}$/.test(value.sha256) &&
+    Number.isSafeInteger(value.bytes) && value.bytes >= zero && value.bytes <= maxBytes;
+  if (manifest?.format !== 1 || !valid(manifest.database, 1) || !valid(manifest.vault, 0) ||
+      !valid(manifest.folderGrants, 1) || manifest.folderGrants.bytes > maxGrantBytes ||
+      manifest.database.bytes + manifest.vault.bytes + manifest.folderGrants.bytes > maxBytes) throw new Error("Invalid paired backup manifest.");
+  const path = join(pair, "database.dump");
+  const { size, dev, ino, uid, gid } = check(path, false);
+  if (size !== manifest.database.bytes) throw new Error("Paired database archive size changed.");
+  const vault = join(pair, "vault");
+  check(vault, true);
+  const grants = join(pair, "folder-grants.json");
+  check(grants, false);
+  return { name, vault, grants, manifest, database: { name: "database.dump", path, size, dev, ino, uid, gid } };
+}
+
 async function archiveDigest(archive, maxBytes) {
   const descriptor = openSync(archive.path, constants.O_RDONLY | constants.O_NOFOLLOW);
   const stat = fstatSync(descriptor);
@@ -86,10 +122,10 @@ function runPgRestore(pgRestore, archive, args, environment, capture = false) {
   const descriptor = openSync(archive.path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     assertArchiveIdentity(archive, fstatSync(descriptor));
-    return spawnSync(pgRestore, [...args, "/proc/self/fd/3"], {
+    return spawnSync(pgRestore, args, {
       env: environment,
       encoding: capture ? "utf8" : undefined,
-      stdio: capture ? ["ignore", "pipe", "ignore", descriptor] : ["ignore", "ignore", "ignore", descriptor],
+      stdio: capture ? [descriptor, "pipe", "ignore"] : [descriptor, "ignore", "ignore"],
       timeout: capture ? 30_000 : 120_000,
       maxBuffer: capture ? 8 * 1024 ** 2 : undefined,
     });
@@ -98,7 +134,13 @@ function runPgRestore(pgRestore, archive, args, environment, capture = false) {
   }
 }
 
-export async function restoreDrill({ scratch = false, compareLive = false,
+/**
+ * @param {{scratch?: boolean, compareLive?: boolean, paired?: boolean, release?: string,
+ *   adminEnv?: string, backupEnv?: string, verifyRestoredPair?: (input: {
+ *     vaultRoot: string, database: import("pg").Client, databaseURL: string
+ *   }) => Promise<void>}} options
+ */
+export async function restoreDrill({ scratch = false, compareLive = false, paired = false, verifyRestoredPair,
   release = "/home/ubuntu/texttext/current", adminEnv = "/etc/texttext/database-admin.env",
   backupEnv = "/etc/texttext/backup.env" } = {}) {
   if (!scratch) throw new Error("Require --scratch for a disposable restore database.");
@@ -112,6 +154,7 @@ export async function restoreDrill({ scratch = false, compareLive = false,
   const liveUrl = localDatabase(backupSettings.DATABASE_URL);
   if (adminUrl.hostname !== liveUrl.hostname || adminUrl.port !== liveUrl.port) throw new Error("Admin and backup connections must use the same loopback PostgreSQL instance.");
   const maxBytes = Number(backupSettings.TEXTTEXT_BACKUP_MAX_BYTES || 5 * 1024 ** 3);
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 50 * 1024 ** 3) throw new Error("Invalid local restore byte budget.");
   const backupDirectory = resolve(backupSettings.TEXTTEXT_BACKUP_DIR || "/home/ubuntu/texttext/backups");
   const name = `texttext_restore_drill_${randomBytes(10).toString("hex")}`;
   const scratchUrl = new URL(adminUrl);
@@ -123,12 +166,23 @@ export async function restoreDrill({ scratch = false, compareLive = false,
   const live = new Client({ connectionString: liveUrl.href, connectionTimeoutMillis: 10_000, statement_timeout: 60_000 });
   const restored = new Client({ connectionString: scratchUrl.href, connectionTimeoutMillis: 10_000, statement_timeout: 60_000 });
   let adminConnected = false, liveConnected = false, restoredConnected = false;
-  let created = false, databaseOid, failure, receipt;
+  let created = false, scratchFiles, databaseOid, failure, receipt, grantsRebound = 0;
   let stage = "local backup selection";
   try {
-    const latest = newestLocalBackup(backupDirectory, maxBytes);
+    const pair = paired ? readPair(backupDirectory, maxBytes) : null;
+    const latest = pair?.database ?? newestLocalBackup(backupDirectory, maxBytes);
+    if (pair) {
+      stage = "paired vault integrity and scratch copy";
+      scratchFiles = mkdtempSync(join(tmpdir(), "texttext-pair-restore-"));
+      const remaining = maxBytes - pair.manifest.database.bytes - pair.manifest.folderGrants.bytes;
+      const vaultCopy = join(scratchFiles, "vault");
+      const inventory = await snapshotVault(pair.vault, remaining, vaultCopy);
+      assert.deepEqual(inventory, pair.manifest.vault);
+      assert.deepEqual(await snapshotVault(vaultCopy, remaining), inventory);
+    }
     stage = "local backup digest validation";
     const { bytes, digest } = await archiveDigest(latest, maxBytes);
+    if (pair) assert.deepEqual({ bytes, sha256: digest }, pair.manifest.database);
     stage = "PostgreSQL archive validation";
     const archive = runPgRestore(pgRestore, latest, ["--list"], scratchEnvironment, true);
     if (archive.error || archive.status !== 0) throw new Error("Local PostgreSQL archive is invalid.");
@@ -167,9 +221,22 @@ export async function restoreDrill({ scratch = false, compareLive = false,
       assert.deepEqual(after, before, "Live row counts changed during the drill; repeat at a quiet point.");
       assert.deepEqual(counts, before, "Backup row counts differ from the stable live database; take a fresh backup and repeat.");
     }
-    receipt = { ok: true, backup: latest.name, archiveBytes: bytes, archiveSha256: digest,
+    if (pair) {
+      stage = "restored folder grant rebinding";
+      const scratchGrants = join(scratchFiles, "folder-grants.json");
+      const metadata = await hashBackupFile(pair.grants, maxGrantBytes, scratchGrants);
+      assert.deepEqual(metadata, pair.manifest.folderGrants);
+      const vaultRoot = join(scratchFiles, "vault");
+      grantsRebound = await restoreFolderGrants(restored, vaultRoot, JSON.parse(readFileSync(scratchGrants, "utf8")));
+      if (verifyRestoredPair) {
+        stage = "restored vault and database fixture validation";
+        await verifyRestoredPair({ vaultRoot, database: restored, databaseURL: scratchUrl.href });
+      }
+    }
+    receipt = { ok: true, backup: pair?.name ?? latest.name, archiveBytes: bytes, archiveSha256: digest,
       tables: Object.keys(counts).length, rows: counts, canonicalDocuments: Number(counts.posts),
-      comparedLive: compareLive, scratchDatabaseRemoved: false };
+      comparedLive: compareLive, scratchDatabaseRemoved: false,
+      ...(pair ? { vault: pair.manifest.vault, grantsRebound, scratchVaultRemoved: false } : {}) };
   } catch {
     // PostgreSQL stderr and database credentials never enter drill output.
     failure = new Error(`Restore drill failed during ${stage}.`);
@@ -186,6 +253,12 @@ export async function restoreDrill({ scratch = false, compareLive = false,
       } catch { failure = new Error(`Restore drill cleanup failed for ${name}; resolve only this scratch database.`); }
     }
     if (adminConnected) await admin.end().catch(() => {});
+    if (scratchFiles) {
+      try {
+        rmSync(scratchFiles, { recursive: true });
+        if (receipt) receipt.scratchVaultRemoved = true;
+      } catch { failure = new Error(`Restore drill cleanup failed for ${scratchFiles}; resolve only this scratch vault.`); }
+    }
   }
   if (failure) throw failure;
   return receipt;
@@ -200,8 +273,9 @@ if (isEntrypoint(import.meta.url)) {
       const argument = args.shift();
       if (argument === "--scratch") options.scratch = true;
       else if (argument === "--compare-live") options.compareLive = true;
+      else if (argument === "--paired") options.paired = true;
       else if (paths[argument] && args[0] && !args[0].startsWith("--")) options[paths[argument]] = args.shift();
-      else throw new Error("Usage: restore-drill.mjs --scratch [--compare-live] [--release <release directory>] [--admin-env <private environment>] [--backup-env <private environment>]");
+      else throw new Error("Usage: restore-drill.mjs --scratch [--paired] [--compare-live] [--release <release directory>] [--admin-env <private environment>] [--backup-env <private environment>]");
     }
     console.log(JSON.stringify(await restoreDrill(options), null, 2));
   } catch (error) {

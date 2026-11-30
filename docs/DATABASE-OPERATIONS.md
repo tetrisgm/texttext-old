@@ -5,6 +5,9 @@
 - The replacement holds production database and authentication secrets in root-owned mode-0600 files under `/etc/texttext`. The four formerly documented `texttext-oracle` Keychain entries were absent on this Mac during recovery. Never print credentials or pass them in command arguments.
 - Use the human-invoked `release/ship.sh --web-only` from the Mac. The reserved address `146.235.201.5` now belongs to the replacement. The [canonical release](verification/2026-11-28-canonical-oracle-release.md) uses the apex hostname for application and connector traffic. Use the loopback database on Oracle for deployment migrations.
 - [Oracle operations](../release/oracle/README.md) describes validated daily Oracle-local backups, recovery, resource limits, and deployment rollback. For an existing installation, deployment verifies the incoming release and uses that release's backup implementation before migrations. Application rollback does not undo schema changes.
+- The daily PostgreSQL archive excludes canonical file content. Use the
+  [paired backup and scratch restore](../release/oracle/README.md#paired-database-and-vault-backup)
+  during an authorized quiet window to verify both stores and their folder grants.
 - Local backup and deployment preflight reserve 2 GiB of free Oracle storage by default, configurable with `TEXTTEXT_STORAGE_MIN_FREE_BYTES`; a space refusal preserves existing validated archives.
 - The owner deleted the Vercel Blob store on 2026-09-30 before copying its
   objects. Media and Mac release artifacts previously held there are unavailable.

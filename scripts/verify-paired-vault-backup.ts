@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { unzipSync } from "fflate";
+import { and, eq } from "drizzle-orm";
+import { closeDatabaseConnections, db } from "@/lib/db/client";
+import { actionAudit, blogs, users } from "@/lib/db/schema";
+import { emptyDocumentSnapshot } from "@/lib/documents/model";
+import { buildTextpack } from "@/lib/github/textpack";
+import { requireBuiltinTemplate } from "@/lib/presentation/templates";
+import { activeVaultGrants, changeVaultGrant, inviteVaultGrant, roleForVaultItem } from "@/lib/vault/grants";
+import * as store from "@/lib/store";
+import { writeVaultTextpack as writeDirectoryPack } from "@/lib/vault/server-store";
+
+const fixture = process.env.TEXTTEXT_PAIR_PROOF!;
+assert.match(fixture, /^\/private\/tmp\/texttext-pair-proof\.[a-zA-Z0-9]+$/);
+assert.equal(new URL(process.env.DATABASE_URL!).hostname, "127.0.0.1");
+const restorePhase = process.argv[2] === "--restored";
+const note = requireBuiltinTemplate("texttext.note");
+const design = { ...note, id: "custom.backup-proof", version: 3, name: "Backup fixture design" };
+const marker = "Preserve Unicode 🦊 and this image.";
+const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV9sAAAAASUVORK5CYII=", "base64");
+const itemId = "fixture-rich", sourceId = "fixture-design", viewId = "fixture-view", pendingId = "fixture-pending";
+const pendingOperation = "interrupted-publish";
+const destination = "Shared/Recovered.textpack";
+const baseline = "Original immutable history";
+const guestEmail = "viewer@example.invalid";
+const makePack = (id: string, body: string, template = note, type: "design" | "rich" | "note" = "note") => {
+  const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
+  document.content.title = "Paired fixture";
+  document.content.body = body;
+  if (type === "rich") document.content.assets = [{ id: "fixture-image", kind: "image", src: "assets/figure.png" }];
+  if (type === "design") document.content.fields = { texttextFolderView: "v1", texttextFolderStandardLayout: "v1" };
+  return buildTextpack("Fixture", { document, template, markdown: `---\ntextTextId: ${id}\n---\n\n${body}`,
+    ...(type === "rich" ? { files: { "assets/figure.png": image } } : {}) });
+};
+const pendingBytes = makePack(pendingId, "Pending accepted bytes");
+const actorType = "human" as const;
+
+async function main() {
+  const postgres = await lstat(path.join(fixture, "postgres", "postmaster.pid"));
+  assert(postgres.isFile());
+  const postmaster = (await readFile(path.join(fixture, "postgres", "postmaster.pid"), "utf8")).split("\n");
+  assert.equal(new URL(process.env.DATABASE_URL!).port, postmaster[3]);
+  assert.match(new URL(process.env.DATABASE_URL!).pathname, restorePhase ? /^\/texttext_restore_drill_[0-9a-f]{20}$/ : /^\/paired_fixture$/);
+  assert(db);
+  const statePath = path.join(fixture, "expected.json");
+  if (restorePhase) {
+    const saved = JSON.parse(await readFile(statePath, "utf8"));
+    const { workspaceId, actorUserId, viewerId, revisions, activeFolderGrant, liveItemGrant, epoch } = saved;
+    const root = process.argv[3];
+    assert.match(path.basename(path.dirname(root)), /^texttext-pair-restore-/);
+    const location = { root, workspaceId, actorUserId, actorType };
+    const active = await activeVaultGrants({ ...location, userId: viewerId });
+    assert.deepEqual(active.map(row => row.id).sort(), [activeFolderGrant, liveItemGrant].sort());
+    assert.equal(roleForVaultItem(active, "unrelated", "Shared/Allowed.textpack"), "editor");
+    assert.equal(roleForVaultItem(active, "unrelated", "Stale/Denied.textpack"), null);
+    assert.equal(roleForVaultItem(active, "unrelated", "Revoked/Denied.textpack"), null);
+    const rich = await store.readVaultTextpack({ ...location, itemId });
+    assert(rich && rich.revision === revisions.current && rich.relativePath === destination);
+    const pack = unzipSync(rich.bytes);
+    const document = JSON.parse(Buffer.from(pack[Object.keys(pack).find(name => name.endsWith("/document.json"))!]).toString());
+    assert.equal(document.content.body, marker);
+    assert.deepEqual(document.presentation.template, { id: design.id, version: 3 });
+    assert.deepEqual(Buffer.from(pack[Object.keys(pack).find(name => name.endsWith("/assets/figure.png"))!]), image);
+    assert.equal((await store.readVaultCollaboration({ ...location, itemId }))?.epoch, epoch);
+    const history = await readFile(path.join(root, workspaceId, ".texttext", "history", itemId, revisions.original + ".textpack"));
+    assert.deepEqual(history, Buffer.from(makePack(itemId, baseline)));
+    const template = await store.readVaultTemplate({ ...location, itemId: sourceId });
+    assert(template?.templateJSON && JSON.parse(template.templateJSON).version === 3);
+    assert.equal((await store.listVaultFolderViews({ ...location, folder: "Shared" })).files.length, 1);
+
+    const replay = { ...location, itemId: pendingId, operationId: pendingOperation,
+      relativePath: "Pending.textpack", baseRevision: null, bytes: pendingBytes };
+    const once = await store.writeVaultTextpack(replay);
+    assert.equal(once.status, "written");
+    assert.deepEqual(await store.writeVaultTextpack(replay), once);
+    const rows = await db.select().from(actionAudit).where(and(eq(actionAudit.actorUserId, actorUserId), eq(actionAudit.targetId, pendingId)));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].inputSummary, "operation " + pendingOperation);
+    await assert.rejects(lstat(path.join(root, workspaceId, ".texttext", "pending", pendingOperation)), { code: "ENOENT" });
+    console.log("Restored exact rich TextPack and image, template v3 and folder design, valid ACLs, invalid ACLs, history, collaboration epoch, and one replay audit.");
+    return;
+  }
+
+  const [owner, viewer] = await db.insert(users).values([{ name: "Pair owner" }, { name: "Pair viewer", email: guestEmail }]).returning();
+  const [workspace] = await db.insert(blogs).values({ handle: "pair-fixture", name: "Recovery fixture", ownerId: owner.id }).returning();
+  const root = path.join(fixture, "vault");
+  const location = { root, workspaceId: workspace.id, actorUserId: owner.id, actorType };
+  const request = { ...location, itemId, relativePath: "Original.textpack", baseRevision: null, operationId: randomUUID(), bytes: makePack(itemId, baseline) };
+  const first = await store.writeVaultTextpack(request);
+  assert.equal(first.status, "written");
+  for (const relativePath of ["Shared", "Stale", "Revoked"]) {
+    await store.createVaultFolder({ ...location, operationId: randomUUID(), relativePath, beforeCommit: async () => {} });
+  }
+  const moved = await store.moveVaultTextpack({ ...location, itemId, operationId: randomUUID(), basePath: request.relativePath, baseRevision: first.revision!, relativePath: destination });
+  assert.equal(moved.status, "moved");
+  const updated = await store.writeVaultTextpack({ ...request, relativePath: destination, baseRevision: moved.revision, operationId: randomUUID(), bytes: makePack(itemId, marker, design, "rich") });
+  assert.equal(updated.status, "written");
+  const previousEpoch = (await store.readVaultCollaboration({ ...location, itemId }))?.epoch;
+  assert.notEqual(previousEpoch, undefined);
+  assert.equal((await store.deleteVaultTextpack({ ...location, itemId, operationId: randomUUID(), basePath: destination, baseRevision: updated.revision! })).status, "deleted");
+  const restored = await store.restoreVaultTextpack({ ...location, itemId, operationId: randomUUID(), basePath: destination, baseRevision: updated.revision!, relativePath: destination });
+  assert.equal(restored.status, "restored");
+  const epoch = (await store.readVaultCollaboration({ ...location, itemId }))?.epoch;
+  assert(epoch !== undefined && previousEpoch !== undefined && epoch > previousEpoch);
+  await store.writeVaultTextpack({ ...request, itemId: sourceId, relativePath: "Templates/Backup Design.textpack", operationId: randomUUID(), bytes: makePack(sourceId, "", design) });
+  await store.writeVaultTextpack({ ...request, itemId: viewId, relativePath: "Shared/Folder view.textpack", operationId: randomUUID(), bytes: makePack(viewId, "", design, "design") });
+  const share = async (type: "item" | "folder", key: string) =>
+    inviteVaultGrant({ ...location, scope: { type, key }, role: "editor", email: guestEmail });
+  const liveItemGrant = await share("item", itemId);
+  const activeFolderGrant = await share("folder", "Shared");
+  await share("folder", "Stale");
+  const stale = path.join(root, workspace.id, "Stale");
+  await rename(stale, stale + " predecessor");
+  await mkdir(stale);
+  const revoked = await share("folder", "Revoked");
+  assert(await changeVaultGrant({ ...location, scope: revoked.scope, grantId: revoked.id, revoke: true }));
+  await assert.rejects(writeDirectoryPack({ ...location, itemId: pendingId, operationId: pendingOperation,
+    relativePath: "Pending.textpack", baseRevision: null, bytes: pendingBytes,
+    audit: { actorUserId: owner.id, actorType }, onReceipt: async () => { throw new Error("Lost reply at audit boundary"); },
+  }), /Lost reply at audit boundary/);
+  const pending = path.join(root, workspace.id, ".texttext", "pending", pendingOperation);
+  assert((await lstat(pending)).isDirectory());
+  await writeFile(statePath, JSON.stringify({ workspaceId: workspace.id, actorUserId: owner.id, viewerId: viewer.id,
+    revisions: { original: first.revision, current: restored.revision }, activeFolderGrant: activeFolderGrant.id, liveItemGrant: liveItemGrant.id, epoch }), { mode: 0o600 });
+
+  const directory = path.join(fixture, "backups");
+  const older = path.join(directory, "texttext-20261128T000000Z-12345678.dump");
+  await writeFile(older, "Older backup control", { mode: 0o600 });
+  const databaseURL = process.env.DATABASE_URL!;
+  const settings = { ...process.env, DATABASE_URL: databaseURL, TEXTTEXT_BACKUP_DIR: directory,
+    TEXTTEXT_STORAGE_MIN_FREE_BYTES: "0", TEXTTEXT_BACKUP_MAX_BYTES: String(32 * 1024 ** 2) };
+  const adminEnv = path.join(fixture, "admin.env"), backupEnv = path.join(fixture, "backup.env");
+  const adminUrl = new URL(databaseURL); adminUrl.pathname = "/postgres";
+  await writeFile(adminEnv, `DATABASE_URL=${adminUrl.href}\n`, { mode: 0o600 });
+  await writeFile(backupEnv, Object.entries({ DATABASE_URL: databaseURL, TEXTTEXT_BACKUP_DIR: directory,
+    PG_RESTORE: "pg_restore", LD_LIBRARY_PATH: ".", TEXTTEXT_BACKUP_MAX_BYTES: settings.TEXTTEXT_BACKUP_MAX_BYTES,
+  }).map(([key, value]) => `${key}=${value}\n`).join(""), { mode: 0o600 });
+  const { createBackup } = await import("../release/oracle/backup.mjs");
+  const { restoreDrill } = await import("../release/oracle/restore-drill.mjs");
+  await createBackup(settings, { pairedVault: root,
+    writerState: (units: string[]) => { assert.deepEqual(units, ["texttext.service"]); return ["0"]; },
+  });
+  const proof = await restoreDrill({ scratch: true, paired: true, release: path.join(fixture, "scratch-release"), adminEnv, backupEnv,
+    async verifyRestoredPair({ vaultRoot, databaseURL: restoredURL }: { vaultRoot: string; databaseURL: string }) {
+      const child = spawnSync(process.execPath, ["--import", "tsx", process.argv[1], "--restored", vaultRoot], {
+        env: { ...process.env, DATABASE_URL: restoredURL }, stdio: "inherit", timeout: 30_000,
+      });
+      assert.equal(child.status, 0);
+    },
+  });
+  assert(proof);
+  assert.equal(proof.grantsRebound, 1);
+  assert.equal(proof.scratchDatabaseRemoved, true);
+  assert.equal(proof.scratchVaultRemoved, true);
+  assert.equal(await readFile(older, "utf8"), "Older backup control");
+  assert((await lstat(pending)).isDirectory(), "Original unreplayed operation was modified by the restore.");
+  console.log(`Paired scratch database and vault removed. Restored ${proof.tables} tables and ${proof.vault?.files} vault files.`);
+}
+
+main().finally(closeDatabaseConnections).catch(error => { console.error(error); process.exitCode = 1; });

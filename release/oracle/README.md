@@ -218,6 +218,63 @@ the local archive digest, never document content or credentials. Success removes
 the scratch database. The live database and backup archive remain unchanged.
 This tool has no timer or automatic job.
 
+### Paired database and vault backup
+
+The daily database dump does not contain the file workspace. Take a paired
+backup during an authorized quiet window. Stop the TextText application and
+any independent service or timer that can write its database or file vault.
+Do not start direct vault import, maintenance, or database writers until the
+command returns. Leave PostgreSQL running. Resolve any pending subtree move
+first because those operations are bound to the original directory identities.
+
+Run the packaged backup as the owner of the private backup directory. The
+Oracle service manager loads the existing protected database configuration.
+
+```sh
+(
+  set -e
+  if systemctl is-active --quiet texttext.service; then
+    trap 'sudo systemctl start texttext.service' EXIT
+    sudo systemctl stop texttext.service
+  fi
+  sudo systemd-run --wait --collect --pipe --uid=ubuntu --gid=ubuntu \
+    --property=EnvironmentFile=/etc/texttext/backup.env \
+    --property=UMask=0077 \
+    --property=NoNewPrivileges=true \
+    --property=IPAddressDeny=any --property=IPAddressAllow=localhost \
+    /usr/bin/node /home/ubuntu/texttext/current/release/oracle/backup.mjs \
+    --paired-vault /home/ubuntu/texttext/state/vault
+)
+sudo /usr/bin/node /home/ubuntu/texttext/current/release/oracle/restore-drill.mjs \
+  --scratch --paired
+```
+
+For each independently installed writer, stop its timer and service before the
+backup and append `--writer-service <unit.service>` to the command. Restore the
+previous service and timer state after a success or failure. The backup
+verifies the declared writers are inactive and do not restart while it runs.
+
+A completed pair is a private UTC-named `.pair` directory with the PostgreSQL
+dump, a complete byte-checked vault copy, and integrity metadata. Vault history,
+hidden indexes, checkpoints, and ordinary pending receipts travel with it.
+The byte budget covers all three payloads. Older database dumps and pairs are
+preserved by this manual operation. The daily database retention policy
+continues to manage only database dumps. Monitor available space before new
+manual pairs. Like the daily archive, a pair stays on the source VM.
+
+The paired scratch drill validates the selected pair, copies the vault into a
+new private directory, and restores the dump into a new database. Folder
+grants store the original directory identity. The drill rebinds only grants
+that matched their source folder at backup time, leaving stale and revoked
+grants ineffective. A successful drill removes the scratch directory and
+database. The Mac proof additionally uses the product read and replay paths to
+check a rich item, a reusable design, an asset, history, and an interrupted
+receipt:
+
+```sh
+bash release/oracle/verify-paired-backup.sh
+```
+
 ## Local checks
 
 ```sh
