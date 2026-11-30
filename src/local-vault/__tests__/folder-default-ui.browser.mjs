@@ -15,21 +15,35 @@ import{VaultApp}from'${root}/src/local-vault/VaultApp';
 import{createFolderViewPack,readFolderView,readFolderItemDefault}from'${root}/src/local-vault/folder-view';import{openPack}from'${root}/src/local-vault/pack';import{requireBuiltinTemplate}from'${root}/src/lib/presentation/templates';
 import '${root}/src/local-vault/style.css';
 const ordering=window.location.search.includes('ordering');
-const folder=ordering?'Production':window.location.search.includes('portable')?'Separate project':'Notes';
+const rootDefault=window.location.search.includes('root-default');
+const folder=rootDefault?'':ordering?'Production':window.location.search.includes('portable')?'Separate project':'Notes';
 const design={...requireBuiltinTemplate('texttext.note'),example:{title:'Private record',body:'Private history and comments at private-source',fields:{},tags:[]}};
+const custom={...requireBuiltinTemplate('texttext.note'),id:'custom.fixture',experience:'note',name:'Fixture look',starter:{title:'Start here',body:'Default writing'}};
+const templatePath='Templates/Fixture.textpack';
 let file=window.location.search.includes('empty')?null:openPack(createFolderViewPack(folder,design).bytes,folder+'/Folder view.textpack','first').file;
+let createdNote=null;
+window.createdNote=()=>createdNote;
 window.calls=[];window.saved=()=>file?({defaultId:readFolderItemDefault(readFolderView(file))?.template.id,designId:readFolderView(file)?.template.id,hash:file.hash}):null;
-const listing={root:'vault:fixture',name:'Fixture',folders:[folder],items:file?[{path:file.path}]:[],fullAccess:true,canCreateContent:true};
+const listing={root:'vault:fixture',name:'Fixture',folders:rootDefault?['Templates']:[folder],items:[...(file?[{path:file.path}]:[]),...(rootDefault?[{path:templatePath}]:[])],fullAccess:true,canCreateContent:true};
 setVaultTransport(async(method,params)=>{
  window.calls.push({method,params});
  if(method==='folderViews')return{files:file&&params.folder===folder?[file]:[]};
- if(method==='read')return file;
+ if(method==='read')return createdNote?.path===params.path?createdNote:file;
+ if(method==='template'&&params.path===templatePath)return{path:templatePath,hash:'template',templateJSON:JSON.stringify(custom)};
  if(method==='write'){
   if(params.hash!==file.hash)throw Error('changed');
   if(ordering)await new Promise(resolve=>{window.releaseDefaultWrite=resolve;});
   file={...file,...params,hash:'second'};return file;
  }
- if(method==='importPack'){if(file)throw Error('already exists');file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),params.exactPath,'created').file;return file;}
+ if(method==='importPack'){
+  const bytes=Uint8Array.from(atob(params.data),c=>c.charCodeAt(0));
+  if(!params.exactPath&&rootDefault){
+   if(params.folder!=='')throw Error('expected root filing');
+   createdNote=openPack(bytes,params.title+'.textpack','note').file;return createdNote;
+  }
+  if(file)throw Error('already exists');
+  file=openPack(bytes,params.exactPath,'created').file;return file;
+ }
  if(method==='list')return listing;
  if(method==='workspaceAccess')return{fullAccess:true,isOwner:true,canEditContent:true,canCreateContent:true,canComment:true,canManageShares:true,grants:[]};
  if(method==='connection')return{connected:true,available:true,root:listing.root};
@@ -40,7 +54,7 @@ setVaultTransport(async(method,params)=>{
  throw Error(method);
 });
 const app=createRoot(document.getElementById('root'));
-app.render(ordering?<VaultApp allowFolderPicker={false}/>:<FolderPresentation listing={listing} folder={folder} busy={false} designOpen editable onOpen={()=>{}}/>);
+app.render(ordering||rootDefault?<VaultApp allowFolderPicker={false}/>:<FolderPresentation listing={listing} folder={folder} busy={false} designOpen editable onOpen={()=>{}}/>);
 `);
  await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});
  browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -85,6 +99,21 @@ app.render(ordering?<VaultApp allowFolderPicker={false}/>:<FolderPresentation li
  await page.evaluate(()=>window.releaseDefaultWrite());
  await page.waitForFunction(()=>window.saved().defaultId==='texttext.article');
  await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='New note'&&!button.disabled));
+ await page.goto('https://folder-default.test/?empty=1&root-default=1');
+ await page.addStyleTag({content:await readFile(path.join(dir,'app.css'),'utf8')});
+ await page.addScriptTag({content:await readFile(path.join(dir,'app.js'),'utf8')});
+ await page.getByText('More',{exact:true}).click();
+ await page.getByRole('button',{name:'Choose folder design'}).click();
+ await page.getByRole('combobox',{name:'Default for new items'}).selectOption('custom.fixture@1');
+ await page.getByRole('button',{name:'Keep default'}).click();
+ await page.waitForFunction(()=>window.saved()?.defaultId==='custom.fixture');
+ await page.getByRole('button',{name:'Done',exact:true}).click();
+ await page.getByRole('button',{name:'New note',exact:true}).first().click();
+ const note=await page.waitForFunction(()=>window.createdNote()?.documentJSON);
+ const document=JSON.parse(await note.jsonValue());
+ assert.equal(document.presentation.template.id,'custom.fixture');
+ assert.equal(document.content.body,'Default writing');
+ await page.getByRole('button',{name:'Back to Workspace'}).waitFor();
  assert.deepEqual(errors,[]);
- console.log('PASS guarded defaults, creation ordering, and private design export/import into a separate project.');
+ console.log('PASS guarded choices, root creation from a saved look, and private design export/import into a separate project.');
 }finally{await browser?.close();await rm(dir,{recursive:true,force:true});}

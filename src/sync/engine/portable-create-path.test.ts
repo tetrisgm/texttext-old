@@ -24,9 +24,10 @@ test('nested alias refuses and exact spelling remains writable and replayable',a
  const good=input(root,'good','Projects/Notes/New.textpack');const first=await writeVaultTextpack(good);expect(await writeVaultTextpack(good)).toEqual(first);
  expect((await readVaultTextpack(good))?.relativePath).toBe(good.relativePath);
 });
-test('template-selected creation folder is checked again before directory mutation',async()=>{
+test('a gallery look does not redirect filing into a similarly named folder',async()=>{
  const root=await fixture();await writeVaultTextpack(input(root,'seed','gallery/Existing.textpack'));
- await expect(writeVaultTextpack({...input(root,'template-new','Safe/New.textpack'),templateCreation:{id:'texttext.gallery',folderDefault:true,titleDefault:false,bodyDefault:false,fieldsDefault:false},beforeTemplateRead:async()=>{}})).rejects.toThrow(/portable folder spelling/i);
+ const result=await writeVaultTextpack({...input(root,'template-new','Safe/New.textpack'),templateCreation:{id:'texttext.gallery',folderDefault:true,titleDefault:false,bodyDefault:false,fieldsDefault:false},beforeTemplateRead:async()=>{}});
+ expect(result.relativePath).toBe('Safe/Untitled-template.textpack');
  expect(await fs.readdir(path.join(root,'workspace','gallery'))).toEqual(['Existing.textpack']);
 });
 

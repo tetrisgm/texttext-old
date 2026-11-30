@@ -21,7 +21,7 @@ import { watch, constants } from "node:fs";
 import path from "node:path";
 import { hostname } from "node:os";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
-import { requireBuiltinTemplate, templateExperience } from "@/lib/presentation/templates";
+import { requireBuiltinTemplate } from "@/lib/presentation/templates";
 import { validateDocumentFieldMutation } from "@/lib/presentation/document-field-mutation";
 import { statusWorkflowOptions } from "@/lib/presentation/workflow";
 import { readDocument, readTemplate, writePayload } from "@/local-vault/model";
@@ -51,6 +51,9 @@ export interface VaultWrite extends VaultLocation {
   beforeCommit?: (relativePath: string) => Promise<void>;
   projectMemoryCreation?: boolean;
   folderDefaultCreation?: { titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean };
+  /** Former implicit filing destination, accepted only when replaying a saved creation. */
+  historicalCreationPath?: string;
+  // folderDefault remains part of the historical retry fingerprint.
   templateCreation?: { id: string; version?: number; titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean; folderDefault: boolean };
   beforeTemplateRead?: (itemId: string, relativePath: string) => Promise<void>;
   signal?: AbortSignal;
@@ -775,8 +778,9 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
   if (input.baseRevision !== null && !/^[a-f0-9]{64}$/.test(input.baseRevision)) throw new Error("Invalid base revision");
   validatePack(input.bytes, input.itemId);
   const revision = hash(input.bytes);
-  const requestHash = hash(json([input.itemId, input.relativePath, input.baseRevision, revision,
+  const requestFingerprint = (relativePath: string) => hash(json([input.itemId, relativePath, input.baseRevision, revision,
     ...(input.liveReconcile ? ["local-file"] : []), ...(input.audit ? [input.audit] : []), ...(input.templateCreation ? [input.templateCreation] : []), ...(input.folderDefaultCreation ? [input.folderDefaultCreation] : [])]));
+  const requestHash = requestFingerprint(input.relativePath);
   const layout = await setup(input);
   return locked(layout, async () => {
     if (!input.receiptOnly) await recover(layout);
@@ -784,7 +788,11 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     const receipt = await maybeRead(path.join(layout.receipts, `${input.operationId}.json`));
     if (receipt) {
       const saved = JSON.parse(receipt.toString()) as Receipt<VaultWriteResult>;
-      if (saved.requestHash !== requestHash) throw new Error("Operation id was reused with different content");
+      if (saved.requestHash !== requestHash &&
+          !(input.baseRevision === null && input.historicalCreationPath &&
+            saved.requestHash === requestFingerprint(input.historicalCreationPath))) {
+        throw new Error("Operation id was reused with different content");
+      }
       if (saved.templateSource) {
         const source = await collaborationItem(layout, saved.templateSource.itemId);
         if (!source || !input.beforeTemplateRead) throw new Error("Template source is unavailable");
@@ -867,10 +875,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       if (selection.titleDefault) document.content.title = template.starter?.title || "Untitled";
       if (selection.bodyDefault) document.content.body = template.starter?.body ?? "";
       document.content.fields = { ...template.starter?.fields, ...(selection.fieldsDefault ? {} : document.content.fields) };
-      const kind = templateExperience(template);
-      const folder = selection.folderDefault && kind ? ({ note: "Notes", article: "Blog", bookmark: "Bookmarks", gallery: "Gallery", talk: "Presentations" } as Record<string, string>)[kind] : undefined;
       const slash = input.relativePath.lastIndexOf("/");
-      const parent = folder ?? (slash < 0 ? "" : input.relativePath.slice(0, slash));
+      const parent = slash < 0 ? "" : input.relativePath.slice(0, slash);
       const title = document.content.title.replace(/[\/\\:*?"<>|\x00-\x1f]/g, " ").trim().slice(0, 80) || "Untitled";
       input.relativePath = `${parent ? `${parent}/` : ""}${title}-${input.itemId.slice(0, 8)}.textpack`;
       packPath(input.relativePath);

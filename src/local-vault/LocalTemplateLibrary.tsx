@@ -15,17 +15,19 @@ type TemplateMetadata = { path: string; hash: string; templateJSON?: string | nu
 const MAX_TEMPLATE_FILES = 100;
 
 /** Read only template metadata, one file at a time. Never load previews or attachments. */
-export function useVaultTemplates(refreshKey?: string) {
+export function useVaultTemplates(refreshKey?: string, enabled = true) {
   const [looks, setLooks] = useState<VaultLook[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
   useEffect(() => {
+    if (!enabled) return;
     window.addEventListener("texttext:vault-changed", reload);
     return () => window.removeEventListener("texttext:vault-changed", reload);
-  }, [reload]);
+  }, [enabled, reload]);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     void Promise.resolve().then(async () => {
       if (!active) return;
@@ -64,7 +66,7 @@ export function useVaultTemplates(refreshKey?: string) {
       if (active) setNotice(error instanceof Error ? error.message : "Template files could not be read.");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [refreshKey, generation]);
+  }, [refreshKey, generation, enabled]);
   return { looks, loading, notice, reload };
 }
 

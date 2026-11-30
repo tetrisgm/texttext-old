@@ -4,7 +4,7 @@ import type { DecisionActions } from "./DecisionHistory";
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
 import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultListing } from "./bridge";
-import { boardItemDefault, createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
+import { boardItemDefault, createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, folderItemDefaultValue, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
 import { FOLDER_PRESETS } from "./folder-presets";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
@@ -15,6 +15,8 @@ import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { getBuiltinTemplate, requireBuiltinTemplate, TEMPLATE_CATALOG } from "@/lib/presentation/templates";
 import { encodePack, openPack } from "./pack";
 import { writePayload } from "./model";
+import { useVaultTemplates } from "./LocalTemplateLibrary";
+import { latestTemplateVersions } from "./template-versions";
 
 export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, canUsePersonalBookmarks, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onRevealBookmark?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
@@ -32,6 +34,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   const [defaultChoice, setDefaultChoice] = useState<string | null>(null);
   const [error, setError] = useState("");
   const importSequence = useRef(0);
+  const { looks: savedLooks, loading: looksLoading } = useVaultTemplates(listing.root, editable && designOpen);
   const portableInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
@@ -99,6 +102,8 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   const newDecision = collectionDefault && isDecisionTemplate(collectionDefault.id, collectionDefault) ? collectionDefault : null;
   const currentDefaultKey = currentDefault ? `${currentDefault.template.id}@${currentDefault.template.version}` : "";
   const choice = defaultChoice ?? currentDefaultKey;
+  const customLookChoices = latestTemplateVersions(savedLooks).filter(({ template }) =>
+    !TEMPLATE_CATALOG.some(({ id }) => id === template.id) && `${template.id}@${template.version}` !== collectionDefaultKey);
   const saveDefault = async (choice: string) => {
     setSaving(true); setError("");
     try {
@@ -106,12 +111,13 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       const current = resolveFolderView(fresh.files, folder);
       if (current?.path !== view?.path || current?.hash !== view?.hash) throw new Error("The folder view changed. Reload it before saving a default.");
       const [templateId, templateVersion] = choice.split("@");
+      const savedLook = customLookChoices.find(({ template }) => `${template.id}@${template.version}` === choice);
       const selected = choice === "" ? null : choice === collectionDefaultKey
-        ? collectionDefault : getBuiltinTemplate(templateId, Number(templateVersion));
+        ? collectionDefault : savedLook?.template ?? getBuiltinTemplate(templateId, Number(templateVersion));
       if (choice && !selected) throw new Error("Choose an available template for new items.");
       if (current) {
         const file = await vaultRequest<VaultFile>("read", { path: current.path });
-        const saved = await vaultRequest<VaultFile>("write", folderDefaultPayload(file, current, selected));
+        const saved = await vaultRequest<VaultFile>("write", folderDefaultPayload(file, current, selected, savedLook?.sourceJSON));
         const updated = resolveFolderView([saved], folder);
         const stored = readFolderItemDefault(updated);
         if (!updated || stored?.template.id !== selected?.id || stored?.template.version !== selected?.version) throw new Error("The saved folder default differs from your selection. Open its file to inspect it.");
@@ -121,7 +127,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
         const pack = openPack(candidate.bytes, candidate.path, "");
         const document = JSON.parse(pack.file.documentJSON!);
         document.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] = "v1";
-        if (selected) document.content.fields[FOLDER_DEFAULT_FIELD] = JSON.stringify({ version: 1, template: selected });
+        if (selected) document.content.fields[FOLDER_DEFAULT_FIELD] = folderItemDefaultValue(selected, savedLook?.sourceJSON);
         const bytes = encodePack(pack, writePayload(pack.file, document));
         await vaultRequest("importPack", { title: "Folder view", folder, exactPath: candidate.path, data: encodeBase64(bytes) });
         const updated = await vaultRequest<{ files: FolderViewMetadata[] }>("folderViews", { folder });
@@ -142,7 +148,12 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
       {editable && <label>Default for new items <select aria-label="Default for new items" disabled={busy || loading || saving || Boolean(defaultError)} value={choice} onChange={(event) => setDefaultChoice(event.target.value)}>
         <option value="">No folder default</option>
         {collectionDefault && <option value={collectionDefaultKey}>{collectionDefault.name} (folder design)</option>}
-        {currentDefault && currentDefaultKey !== collectionDefaultKey && !TEMPLATE_CATALOG.some(({ id }) => id === currentDefault.template.id) && <option value={currentDefaultKey}>{currentDefault.template.name}</option>}
+        {currentDefault && currentDefaultKey !== collectionDefaultKey &&
+          !TEMPLATE_CATALOG.some(({ id }) => id === currentDefault.template.id && getBuiltinTemplate(id)?.version === currentDefault.template.version) &&
+          !customLookChoices.some(({ template }) => `${template.id}@${template.version}` === currentDefaultKey) &&
+          <option value={currentDefaultKey}>{currentDefault.template.name} (pinned)</option>}
+        {customLookChoices.map(({ template }) => <option key={template.id} value={`${template.id}@${template.version}`}>{template.name}</option>)}
+        {looksLoading && <option disabled>Reading saved looks…</option>}
         {TEMPLATE_CATALOG.map(({ id }) => {
           const template = getBuiltinTemplate(id);
           if (!template) return null;

@@ -97,12 +97,25 @@ it("rejects a definition changed by an external writer during final authorizatio
   await expect(executeVaultTemplateTool("set_folder_template", { ...args(), if_match_hash: first.revision, idempotency_key: "race" }, { ...context(), authorizeFolder })).rejects.toThrow("changed");
   expect(await fs.readFile(path.join(root, "workspace", "Notes", "Folder view.textpack"), "utf8")).toBe("externally changed");
 });
-it("supports explicit root creation while omitted folder still creates Notes", async () => {
+it("uses the chosen root default for ordinary creation with or without an explicit root", async () => {
   await executeVaultTemplateTool("set_folder_template", { ...args(), folder_path: "" }, context());
-  const result = await mutateVaultTool("create_item", { folder_path: "", title: "Root", idempotency_key: "root" }, context());
-  const item = await engine.readVaultTextpack({ ...location(), itemId: result.itemId });
-  expect(item!.relativePath).not.toContain("/");
-  expect(readDocument(openPack(item!.bytes, item!.relativePath, item!.revision).file).presentation.template.id).toBe("texttext.article");
+  for (const [idempotency_key, filing] of [["explicit-root", { folder_path: "" }], ["implicit-root", {}]] as const) {
+    const result = await mutateVaultTool("create_item", { ...filing, title: "Root", idempotency_key }, context());
+    const item = await engine.readVaultTextpack({ ...location(), itemId: result.itemId });
+    expect(item!.relativePath).not.toContain("/");
+    expect(readDocument(openPack(item!.bytes, item!.relativePath, item!.revision).file).presentation.template.id).toBe("texttext.article");
+  }
+});
+
+it("replays the former implicit Notes filing by the original idempotency key", async () => {
+  const request = { title: "Originally filed", idempotency_key: "old-implicit-filing" };
+  const earlier = await mutateVaultTool("create_item", { ...request, folder_path: "Notes" }, context());
+  const authorize = vi.fn(async (_id: string, path: string) => {
+    expect(path).toEqual(earlier.relativePath);
+  });
+  await expect(mutateVaultTool("create_item", request, { ...context(), authorize })).resolves.toEqual(earlier);
+  expect(authorize).toHaveBeenCalledOnce();
+  await expect(mutateVaultTool("create_item", { ...request, title: "Different content" }, context())).rejects.toThrow("reused");
 });
 
 it("fences custom source changes after authorization and replays completed defaults after source edits", async () => {

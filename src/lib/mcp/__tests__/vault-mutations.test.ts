@@ -196,13 +196,13 @@ describe("durable file MCP commands through public input schemas", () => {
     const args = parseWorkspaceToolInput("create_item", { title: "New note", kind: "note", idempotency_key: "event" });
     const first = await mutateVaultTool("create_item", args, context());
     expect(await mutateVaultTool("create_item", args, context())).toEqual(first);
-    expect(first.relativePath).toMatch(/^Notes\/New note-[a-f0-9]{8}\.textpack$/);
+    expect(first.relativePath).toMatch(/^New note-[a-f0-9]{8}\.textpack$/);
   });
   it("captures plain text and URLs into canonical files without fetching", async () => {
-    for (const [capture, folder, kind] of [["Remember this\nThe complete thought.", "Notes", "note"], ["https://example.com/article", "Bookmarks", "bookmark"]]) {
+    for (const [capture, kind] of [["Remember this\nThe complete thought.", "note"], ["https://example.com/article", "bookmark"]]) {
       const args = parseWorkspaceToolInput("create_item", { capture, idempotency_key: capture });
       const result = await mutateVaultTool("create_item", args, context());
-      expect(result.relativePath).toMatch(new RegExp(`^${folder}/`));
+      expect(result.relativePath).not.toContain("/");
       expect(await mutateVaultTool("create_item", args, context())).toEqual(result);
       const pack = await readVaultTextpack({ root, workspaceId: "workspace", itemId: result.itemId });
       const entries = unzipSync(pack!.bytes);
@@ -256,7 +256,7 @@ describe("custom template creation under the file commit lock", () => {
     const original = await read(first.itemId);
     expect(original.document.content.title).toBe("Research 1");
     expect(original.document.content.body).toBe("# Findings 1");
-    expect(original.pack.relativePath).toContain("Notes/Research 1-");
+    expect(original.pack.relativePath).toMatch(/^Research 1-[a-f0-9]+\.textpack$/);
     await template(2);
     expect(await mutateVaultTool("create_item", args, context)).toEqual(first);
     expect((await read(first.itemId)).pack.bytes).toEqual(original.pack.bytes);
@@ -290,7 +290,7 @@ describe("custom template creation under the file commit lock", () => {
   it("rejects ambiguous versions and checks the resolved destination before publishing", async () => {
     const source = await template(1);
     await expect(mutateVaultTool("create_item", { template_id: "custom.research", idempotency_key: "denied-folder" },
-      { ...templateContext(), authorize: async (_id, path) => { expect(path).toContain("Notes/Research 1-"); throw new Error("folder denied"); } })).rejects.toThrow("folder denied");
+      { ...templateContext(), authorize: async (_id, path) => { expect(path).toMatch(/^Research 1-[a-f0-9]+\.textpack$/); throw new Error("folder denied"); } })).rejects.toThrow("folder denied");
     const original = await readVaultTextpack({ root, workspaceId: "workspace", itemId: source.itemId });
     const pack = openPack(original!.bytes, original!.relativePath, original!.revision, source.itemId);
     const definition = JSON.parse(pack.file.templateJSON!);
@@ -298,6 +298,19 @@ describe("custom template creation under the file commit lock", () => {
       relativePath: "Templates/duplicate.textpack", baseRevision: null,
       bytes: buildTextpack("Template", { document: readDocument(pack.file), template: definition, markdown: "---\ntextTextId: duplicate\n---\n" }) });
     await expect(mutateVaultTool("create_item", { template_id: "custom.research" }, templateContext())).rejects.toThrow("ambiguous");
+  });
+  it("keeps explicitly selected looks in the filing location", async () => {
+    await template(1);
+    await fs.mkdir(path.join(root, "workspace", "Prose"));
+    const builtIn = await mutateVaultTool("create_item", { template_id: "texttext.article", title: "Article",
+      idempotency_key: "article-at-root" }, templateContext());
+    const custom = await mutateVaultTool("create_item", { template_id: "custom.research", folder_path: "Prose",
+      idempotency_key: "custom-in-prose" }, templateContext());
+    const rootDocument = await read(builtIn.itemId), filed = await read(custom.itemId);
+    expect(rootDocument.pack.relativePath).toMatch(/^Article-/);
+    expect(rootDocument.document.presentation.template.id).toBe("texttext.article");
+    expect(filed.pack.relativePath).toMatch(/^Prose\/Research 1-/);
+    expect(filed.document.presentation.template.id).toBe("custom.research");
   });
   it("fails closed when unavailable and detects a source changed during final authorization", async () => {
     const source = await template(1);

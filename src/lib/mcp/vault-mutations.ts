@@ -76,19 +76,23 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
     }
     const seed = digest(operationId);
     const itemId = `${seed.slice(0, 8)}-${seed.slice(8, 12)}-4${seed.slice(13, 16)}-8${seed.slice(17, 20)}-${seed.slice(20, 32)}`;
-    const folder = typeof args.folder_path === "string" ? args.folder_path : ({ note: "Notes", article: "Blog", bookmark: "Bookmarks", gallery: "Gallery", talk: "Presentations" }[kind]);
-    validatePortableFolderPath(folder ?? "");
+    const folder = typeof args.folder_path === "string" ? args.folder_path : "";
+    validatePortableFolderPath(folder);
     const title = document.content.title.replace(/[\/\\:*?"<>|\x00-\x1f]/g, " ").trim().slice(0, 80) || "Untitled";
-    const relativePath = `${folder ? `${folder}/` : ""}${title}-${itemId.slice(0, 8)}.textpack`;
-    // A selected template may determine the final folder/title under the lock.
-    // Authorize that resolved destination in beforeCommit, not this draft path.
-    if (typeof args.template_id !== "string") await context.authorize(itemId, relativePath, true);
+    const filename = `${title}-${itemId.slice(0, 8)}.textpack`;
+    const relativePath = folder ? `${folder}/${filename}` : filename;
+    // Preserve retries issued before unspecified filing moved to the root.
+    const historicalFolder = args.folder_path === undefined
+      ? { note: "Notes", article: "Blog", bookmark: "Bookmarks", gallery: "Gallery", talk: "Presentations" }[kind]
+      : undefined;
+    if (!historicalFolder && typeof args.template_id !== "string") await context.authorize(itemId, relativePath, true);
     // Preserve supplied frontmatter verbatim, replacing only the new file identity.
     const frontmatter = rawMarkdown?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
     const markdown = frontmatter
       ? rawMarkdown!.replace(frontmatter[0], `---\ntextTextId: ${itemId}\n${frontmatter[1].split(/\r?\n/).filter(line => !/^textTextId\s*:/.test(line)).join("\n")}\n---\n`)
       : `---\ntextTextId: ${itemId}\ntitle: ${JSON.stringify(document.content.title)}\n---\n\n${document.content.body}`;
     return writeVaultTextpack({ ...location, itemId, operationId, relativePath, baseRevision: null,
+      ...(historicalFolder ? { historicalCreationPath: `${historicalFolder}/${filename}` } : {}),
       bytes: buildTextpack("Document", { document, markdown, template }), projectMemoryCreation: context.projectMemoryCreation, actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
       ...(typeof args.template_id === "string" ? { templateCreation: { id: args.template_id,
         ...(typeof args.template_version === "number" ? { version: args.template_version } : {}),
