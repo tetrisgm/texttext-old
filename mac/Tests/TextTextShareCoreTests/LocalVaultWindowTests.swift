@@ -7,6 +7,39 @@ import TextTextFileProviderKit
 
 final class LocalVaultWindowTests: XCTestCase {
     @MainActor
+    func testUnboundListingAllowsLocalFilesAndDeniesMissingHostedPermissions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("texttext-unbound-listing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = DocumentStore(root: root)
+        let note = try files.create(title: "Local note", body: "Existing local contents.")
+
+        func listing() throws -> [String: Any] {
+            LocalVaultWindowController.withCapabilities(try LocalVaultWindowController.list(root: root), nil)
+        }
+        let local = try listing()
+        XCTAssertEqual(local["localOnly"] as? Bool, true)
+        XCTAssertEqual(local["fullAccess"] as? Bool, true)
+        XCTAssertEqual(local["canCreateContent"] as? Bool, true)
+        XCTAssertEqual((local["items"] as? [[String: Any]])?.first?["canEditContent"] as? Bool, true)
+        XCTAssertEqual(try files.readMarkdown(at: note).contains("Existing local contents."), true)
+
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "offline-fixture")
+        try PortableWorkspaceBinding.bindVerified(root: root, binding: binding)
+        let bound = try listing()
+        XCTAssertEqual(bound["localOnly"] as? Bool, false)
+        XCTAssertEqual(bound["fullAccess"] as? Bool, false)
+        XCTAssertEqual(bound["canCreateContent"] as? Bool, false)
+        XCTAssertEqual((bound["items"] as? [[String: Any]])?.first?["canEditContent"] as? Bool, false)
+
+        try Data("unreadable binding".utf8).write(to: root.appendingPathComponent(".texttext/workspace-binding.json"), options: .atomic)
+        let unreadable = try listing()
+        XCTAssertEqual(unreadable["localOnly"] as? Bool, false)
+        XCTAssertEqual(unreadable["canCreateContent"] as? Bool, false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+    }
+
+    @MainActor
     func testSelectingEmptyAccountFolderDoesNotSeedLocalTemplatesOrDocuments() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("texttext-no-local-seed-\(UUID().uuidString)")
         let root = temporary.appendingPathComponent("Workspace")

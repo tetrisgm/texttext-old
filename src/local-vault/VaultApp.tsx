@@ -1091,7 +1091,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, [templateIntent, listing, canCreate]);
   const canManageFiles = capabilities.manageFiles;
   const canOpenRecovery = canManageFiles && (allowFolderPicker || Boolean(access?.isOwner));
-  const canTrashFolders = Boolean(sharingWorkspaceId && access?.isOwner && canManageFiles);
+  const canManageHostedFolders = Boolean(sharingWorkspaceId && access?.isOwner && canManageFiles);
   const canReadFeeds = Boolean(capabilities.fullAccess && (webWorkspaceId || nativeWorkspaceId));
   const canSubscribeFeed = canCreate && canReadFeeds && capabilities.create(destinationFolder.trim());
   const canShare = Boolean(access?.canManageShares);
@@ -1413,7 +1413,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const openFolderTrash = () => {
     const root = listing?.root;
     const relativePath = destinationFolder.trim();
-    if (!canTrashFolders || !root || !relativePath) return;
+    if (!canManageHostedFolders || !root || !relativePath) return;
     closeMoreActions();
     void operate(async () => {
       const preview = await vaultRequest<{ relativePath: string; folderId: string; baseManifestRevision: string; itemCount: number }>("folderTrashPreview", { relativePath });
@@ -1911,13 +1911,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                   <input list="vault-folders" aria-label="Current folder" value={destinationFolder} placeholder="Workspace root"
                     onChange={(event) => { setDestinationFolder(event.target.value); setFolderDesignOpen(false); }} />
                 </label>}
-                {canManageFiles && destinationFolder.trim() && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(async () => setMovingFolder(destinationFolder.trim())); }}>Rename or move folder</button>}
-                {canTrashFolders && destinationFolder.trim() && <button disabled={busy} onClick={openFolderTrash}>Move folder to Trash</button>}
+                {canManageHostedFolders && destinationFolder.trim() && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(async () => setMovingFolder(destinationFolder.trim())); }}>Rename or move folder</button>}
+                {canManageHostedFolders && destinationFolder.trim() && <button disabled={busy} onClick={openFolderTrash}>Move folder to Trash</button>}
                 {canAddIntroduction && <button disabled={busy} onClick={openFolderIntroduction}>Add folder introduction</button>}
                 {canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose folder design</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(customizeCurrent); }}>Customize folder</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); beginFolderAgent(); }}>Add agent</button>}
-                {canOpenRecovery && <button disabled={busy} onClick={() => openRecovery()}>Trash and recovery</button>}
+                {canOpenRecovery && <button disabled={busy} onClick={() => openRecovery()}>{listing?.localOnly ? "Local recovery" : "Trash and recovery"}</button>}
                 {allowFolderPicker && <button disabled={busy} onClick={openWorkspaceFolder}>Open another folder…</button>}
               </>}
             </div>
@@ -1998,7 +1998,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <button disabled={busy || !creatingFolder.name.trim()} type="submit">Create folder</button>
         <button type="button" onClick={() => setCreatingFolder(null)}>Cancel</button>
       </form></div>}
-      {trashingFolder && trashingFolder.root === listing?.root && canTrashFolders && <div className="vault-file-operation" role="group" aria-label="Confirm folder deletion">
+      {trashingFolder && trashingFolder.root === listing?.root && canManageHostedFolders && <div className="vault-file-operation" role="group" aria-label="Confirm folder deletion">
         <p>Move <strong>{trashingFolder.relativePath}</strong> and its contents to Trash? The folder contains {trashingFolder.itemCount} {trashingFolder.itemCount === 1 ? "file" : "files"}. You can restore the whole folder.</p>
         <button disabled={busy} onClick={() => void operate(async () => {
           const { relativePath, folderId, baseManifestRevision, operationId } = trashingFolder;
@@ -2027,7 +2027,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         key={`${sharingWorkspaceId}:${selectedItemId}`} itemId={selectedItemId} path={selected.path}
         canComment={commentCapabilities.canComment} canResolve={commentCapabilities.canResolve}
         onClose={() => { setCommentsOpen(false); commentsButton.current?.focus(); }} /></div>}
-      {recovery && recovery.scope === recoveryScope && <RecoveryDialog key={`recovery:${recoveryScope}:${recovery.path ?? "trash"}`} workspaceRoot={listing?.root ?? ""} path={recovery.path} onClose={() => setRecovery(null)} onRestoreDeleted={async (request) => {
+      {recovery && recovery.scope === recoveryScope && <RecoveryDialog key={`recovery:${recoveryScope}:${recovery.path ?? "trash"}`} workspaceRoot={listing?.root ?? ""} path={recovery.path} localOnly={listing?.localOnly} onClose={() => setRecovery(null)} onRestoreDeleted={async (request) => {
         if (!await flushRef.current()) throw new Error("Save the current document before restoring an item.");
         const assertScope = () => { if (recovery.scope !== recoveryScopeRef.current) throw new Error("The workspace changed. Reopen recovery to continue."); };
         assertScope();

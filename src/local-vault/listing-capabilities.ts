@@ -9,7 +9,7 @@ export function listingCapabilities(listing: VaultListing | null, access: VaultA
   const explicit = typeof listing?.fullAccess === 'boolean';
   // Old local-only adapters have no permission metadata. New account adapters
   // always provide explicit false until their first authenticated manifest.
-  const legacyLocal = native && !explicit;
+  const legacyLocal = native && !explicit && listing?.localOnly !== false;
   const full = explicit ? listing.fullAccess === true : legacyLocal || access?.fullAccess === true;
   const writeAll = explicit ? listing.canCreateContent === true : legacyLocal || Boolean(access?.fullAccess && access.canEditContent);
   return {

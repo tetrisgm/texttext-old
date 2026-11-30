@@ -19,8 +19,8 @@ type RecoveryPage = { entries: RecoveryEntry[]; truncated: boolean; replacements
 type RecoveryFile = VaultFile & { data: string };
 const labels = { deleted: "Deleted file", revision: "Saved revision", conflict: "Conflict copy" };
 
-export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, onRestoreDeleted, onRestoreFolder }: {
-  path?: string; workspaceRoot?: string; onClose: () => void;
+export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, onClose, onRestore, onRestoreDeleted, onRestoreFolder }: {
+  path?: string; workspaceRoot?: string; localOnly?: boolean; onClose: () => void;
   onRestoreDeleted: (request: TrashRestore) => Promise<void>;
   onRestoreFolder: (request: TrashFolderRestore) => Promise<void>;
   onRestore: (file: RecoveryFile, folder: string) => Promise<void>;
@@ -48,11 +48,11 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
     setPage(null); setFile(null); setChosen(null); setDeleted(null); setDeletedFolder(null); setError(""); setTrash(null); setTrashError("");
     const element = dialog.current;
     element?.showModal();
-    if (!path) void request<TrashPage>("trashList", {}, controller.signal).then(value => { if (active.current && lifetime.current === generation) setTrash(value); }).catch((error: Error) => { if (active.current && lifetime.current === generation) setTrashError(error.message); });
+    if (!path && !localOnly) void request<TrashPage>("trashList", {}, controller.signal).then(value => { if (active.current && lifetime.current === generation) setTrash(value); }).catch((error: Error) => { if (active.current && lifetime.current === generation) setTrashError(error.message); });
     void request<RecoveryPage>("recoveryList", { ...(path ? { path } : {}), workspaceRoot }, controller.signal).then((value) => { if (active.current && lifetime.current === generation) setPage(value); })
       .catch((error: Error) => { if (active.current && lifetime.current === generation) setError(error.message); });
     return () => { active.current = false; ++sequence.current; ++lifetime.current; controller.abort(); element?.close(); };
-  }, [path, request, workspaceRoot]);
+  }, [path, request, workspaceRoot, localOnly]);
   useEffect(() => {
     const element = dialog.current;
     const cancel = (event: Event) => { if (restoring) event.preventDefault(); };
@@ -87,9 +87,9 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
   };
   const document = file ? readDocument(file) : null;
   return <dialog ref={dialog} className="vault-recovery" aria-labelledby="vault-recovery-title">
-    <header><h2 id="vault-recovery-title">{path ? "Version history" : "Trash and recovery"}</h2><button autoFocus disabled={restoring} onClick={dismiss}>Close recovery</button></header>
-    <p>{path || "Deleted folders, files and conflict copies retained in this workspace."}</p>
-    <p>Restore deleted items to their original location. Saved versions and conflict copies can be restored as separate files.</p>
+    <header><h2 id="vault-recovery-title">{path ? "Version history" : localOnly ? "Local recovery" : "Trash and recovery"}</h2><button autoFocus disabled={restoring} onClick={dismiss}>Close recovery</button></header>
+    <p>{path || (localOnly ? "Deleted files, saved versions, and conflicts retained on this Mac." : "Deleted folders, files and conflict copies retained in this workspace.")}</p>
+    <p>{localOnly ? "Recover a retained version as a separate file." : "Restore deleted items to their original location. Saved versions and conflict copies can be restored as separate files."}</p>
     {trashError && <p role="status">Trash is unavailable. {trashError}</p>}
     {error && <p role="alert">{error}</p>}
     {!page && !error && <p role="status">Loading recovery files…</p>}

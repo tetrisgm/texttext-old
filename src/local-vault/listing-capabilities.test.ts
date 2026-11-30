@@ -7,6 +7,12 @@ describe('shared listing capabilities',()=>{
  it('denies missing scoped permissions and honors explicit view-only on native',()=>{const c=listingCapabilities({...base,writableFolders:undefined,items:[{path:'Notes/a.textpack'}]},null,true);expect(c.create('Notes')).toBe(false);expect(c.edit('Notes/a.textpack')).toBe(false);});
  it('requires both full access and write capability for move/delete',()=>{expect(listingCapabilities({...base,fullAccess:true},null,true).manageFiles).toBe(false);expect(listingCapabilities({...base,fullAccess:true,canCreateContent:true},null,true).manageFiles).toBe(true);});
  it('retains legacy local-only adapter behavior without granting web defaults',()=>{const legacy={root:'/local',items:[{path:'a'}]};expect(listingCapabilities(legacy,null,true).edit('a')).toBe(true);expect(listingCapabilities(legacy,null,false).edit('a')).toBe(false);});
+ it('does not treat a known bound native root as local while permissions are loading', () => {
+  const capabilities = listingCapabilities({ root: '/mirror', localOnly: false, items: [{ path: 'note.textpack' }] }, null, true);
+  expect(capabilities.manageFiles).toBe(false);
+  expect(capabilities.create('')).toBe(false);
+  expect(capabilities.edit('note.textpack')).toBe(false);
+ });
 });
 describe('edit permission by item identity',()=>{
  const listing:VaultListing={root:'/shared',items:[{path:'Notes/Renamed.textpack',itemId:'a',canEditContent:true},{path:'Notes/b.textpack',itemId:'b',canEditContent:false}],fullAccess:false,canCreateContent:false,writableFolders:[]};

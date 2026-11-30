@@ -58,6 +58,7 @@ try {
         ] : []
       };
       if (method === "connection") return { available:false, connected:false };
+      if (method === "recoveryList") return { entries:[], truncated:false };
       if (method === "folderViews") return { files:params.folder === "Research/Planning" ? [planningDesign] : [] };
       if (method === "preview") return params.path === file.path ? { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash }
         : params.path === introduction?.path ? { title:"Empty", document:JSON.parse(introduction.documentJSON), path:introduction.path, hash:introduction.hash }
@@ -158,6 +159,15 @@ try {
   const nativeGrid = native.getByRole("region", { name: "Documents" });
   await nativeGrid.getByRole("button", { name: "Open folder Archive" }).waitFor();
   await nativeGrid.getByRole("button", { name: "Original page Workspace Open →" }).waitFor();
+  await nativeGrid.getByRole("button", { name: "Open folder Archive" }).click();
+  await native.getByText("More", { exact: true }).click();
+  await native.getByRole("button", { name: "New folder", exact: true }).waitFor();
+  assert.equal(await native.getByRole("button", { name: "Rename or move folder", exact: true }).count(), 0);
+  assert.equal(await native.getByRole("button", { name: "Move folder to Trash", exact: true }).count(), 0);
+  await native.getByRole("button", { name: "Local recovery", exact: true }).click();
+  const localRecovery = native.getByRole("dialog", { name: "Local recovery" });
+  await localRecovery.getByText("Recover a retained version as a separate file.").waitFor();
+  assert.equal(await localRecovery.getByText("Trash is unavailable", { exact: false }).count(), 0);
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await narrow.goto("file://" + path.join(directory, "index.html") + "?shared#folder=Research");

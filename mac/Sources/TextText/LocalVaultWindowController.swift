@@ -686,9 +686,16 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 }
             })
             self.onSelectedFolder?()
+            guard let selectedRoot = self.root else { throw CancellationError() }
             self.io.async {
-                let result = Result { try Self.list(root: selected) }
-                DispatchQueue.main.async { completion?(result); self.emit("texttext:vault-changed", value: [:]) }
+                let result = Result { try Self.list(root: selectedRoot) }
+                DispatchQueue.main.async {
+                    guard self.root == selectedRoot else {
+                        completion?(.failure(CancellationError())); return
+                    }
+                    completion?(result.map { Self.withCapabilities($0, self.connection?.capabilities) })
+                    self.emit("texttext:vault-changed", value: [:])
+                }
             }
         } catch { completion?(.failure(error)) }
     }
@@ -1287,7 +1294,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         return nil
     }
-    private static func list(root: URL) throws -> [String: Any] {
+    static func list(root: URL) throws -> [String: Any] {
         let store = LocalVaultDocumentStore(root: root)
         try store.resumeUnboundPagePromotions()
         let items = try store.metadataListing().map { entry in
@@ -1303,14 +1310,27 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             return row
         }
         var listing: [String: Any] = ["root": root.path, "folders": try LocalVaultStarter.listFolders(root: root), "items": items]
-        do { listing["localOnly"] = try LocalVaultSync.binding(root: root) == nil }
+        do { listing["localOnly"] = try isUnboundWorkspace(root) }
         catch { listing["localOnly"] = false }
         return listing
     }
-    private static func withCapabilities(_ listing: [String: Any], _ capability: LocalVaultSyncCapabilities?) -> [String: Any] {
+    private static func isUnboundWorkspace(_ root: URL) throws -> Bool {
+        guard try LocalVaultSync.binding(root: root) == nil else { return false }
+        let owner = LocalVaultDeviceState.directory(root: root).appendingPathComponent(LocalVaultAccountRootOwnership.fileName)
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: owner.path)
+            return false
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+            [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(error.code) {
+            return true
+        }
+    }
+    static func withCapabilities(_ listing: [String: Any], _ capability: LocalVaultSyncCapabilities?) -> [String: Any] {
         var value = listing
-        value["fullAccess"] = capability?.fullAccess ?? false
-        value["canCreateContent"] = capability?.canCreateContent ?? false
+        let local = listing["localOnly"] as? Bool == true && capability == nil
+        let writableLocal = local && (listing["root"] as? String).map { FileManager.default.isWritableFile(atPath: $0) } == true
+        value["fullAccess"] = capability?.fullAccess ?? local
+        value["canCreateContent"] = capability?.canCreateContent ?? writableLocal
         value["writableFolders"] = capability?.writableFolders ?? []
         if let identities = capability?.folderIdentities {
             let localFolders = Set(listing["folders"] as? [String] ?? [])
@@ -1319,7 +1339,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         value["items"] = (listing["items"] as? [[String: Any]] ?? []).map { row in
             var row = row
-            row["canEditContent"] = (row["path"] as? String).map { capability?.canEdit(path: $0) ?? false } ?? false
+            row["canEditContent"] = (row["path"] as? String).map { capability?.canEdit(path: $0) ?? writableLocal } ?? false
             if let path = row["path"] as? String, let identity = capability?.pathIdentities?[path] {
                 row["itemId"] = identity
             }
