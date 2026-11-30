@@ -16,7 +16,7 @@ November 29, 2026. This ledger tracks the [reboot plan](texttext-reboot.md) and 
 
 The [installed Mac hierarchy trial](../verification/2026-11-29-mac-workspace-hierarchy.md) and [production web trial](../verification/2026-11-29-hosted-workspace-hierarchy.md) verified real folders, root documents and moving a saved item without changing its identity. The installed trial also verified that changing its look preserved its content and path. Follow-up trials passed on signed Mac build 1328 and hosted release `f5621f4f`. Root and expanded folder rows displayed their saved titles before the documents opened and kept them after deselection.
 
-The [file workspace cutover](../verification/2026-11-29-folder-workspace-cutover.md) covers explicit folder designs, unattended feed delivery, canonical bookmarks, retired SQL writes and paired database/vault recovery. On hosted build `4cf667e2`, page promotion preserved existing links and narrower grants. Saving a linked page survived immediate close and a second account reopened the source read-only.
+The [file workspace cutover](../verification/2026-11-29-folder-workspace-cutover.md) covers explicit folder designs, unattended feed delivery, canonical bookmarks, retired SQL writes and paired database/vault recovery. On hosted build `4cf667e2`, page promotion preserved existing links and narrower grants. Saving a linked page survived immediate close and a second account reopened the source read-only. Build 1334 and hosted `a276b25f` passed mixed recursive navigation. The [open model gaps](file-workspace-product-audit.md#recursive-workspace-follow-up) apply across clients.
 
 ## Agent notebook release checks
 
