@@ -1,6 +1,6 @@
 # Installed Mac workspace hierarchy · 2026-11-29
 
-Signed TextText build 1327, from [2608f81c](https://github.com/shokunin/TextText/commit/2608f81c), opened against an isolated local folder and an authenticated loopback TextText server. Both the manifest and the sidebar folder list started empty. The app showed its workspace home and no synthetic document-type sections.
+Signed TextText build 1327, from [2608f81c](https://github.com/tetrisgm/TextText/commit/2608f81c), opened against an isolated local folder and an authenticated loopback TextText server. Both the manifest and the sidebar folder list started empty. The app showed its workspace home and no synthetic document-type sections.
 
 In the installed app, I created and edited a root note, created the Research folder, and created a second note inside it. I reopened the root note from its sidebar row, moved it into Research with **File → Move to folder**, and picked Gallery in **Choose a look**. The moved item retained its ID, title and body at the new path. At workspace root, **More → New from template → Blog post** created a separate private document at root. I then added a real `Bookmarks` directory outside the app. The sidebar picked it up, and its **New note** action saved an ordinary note in that directory.
 
