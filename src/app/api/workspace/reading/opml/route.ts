@@ -1,11 +1,8 @@
-import { createHash } from "node:crypto";
-import { listVaultOpmlSources } from "@/lib/vault/rss-poll.server";
-import { addVaultFeed } from "@/lib/mcp/vault-feeds";
-import { publicFeedURL } from "@/lib/vault/rss";
-import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
+import { readBoundedJson } from "@/lib/http/bounded-json";
+import { exportVaultFeedOpml, importVaultFeedOpml, VaultOpmlInputError } from "@/lib/vault/feed-opml.server";
 import { addFeedConnection, FeedConnectionError, feedEndpointsForOwner } from "@/lib/reading/connections.server";
-import { buildOpml, parseOpml } from "@/lib/reading/opml";
-import { handleFrom, json, jsonError, readJson, requireOwner } from "../_shared";
+import { buildOpml, MAX_OPML_BYTES, MAX_OPML_JSON_BYTES, parseOpml, type OpmlImportResult } from "@/lib/reading/opml";
+import { handleFrom, json, jsonError, requireOwner } from "../_shared";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -17,15 +14,18 @@ export async function GET(request: Request) {
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
   const root = process.env.TEXTTEXT_VAULT_ROOT;
-  const body = buildOpml({
+  const body = root ? await exportVaultFeedOpml({ root, workspaceId: owner.blogId }, `${handle} reading`) : buildOpml({
     title: `${handle} reading`,
-    sources: root ? await listVaultOpmlSources({ root, workspaceId: owner.blogId }) : (await feedEndpointsForOwner(handle)).map((connection) => ({
+    sources: (await feedEndpointsForOwner(handle)).map((connection) => ({
       title: connection.publisherTitle ?? connection.folderName,
       xmlUrl: connection.endpointUrl,
       htmlUrl: connection.siteUrl,
       folder: connection.folderPath.split("/").slice(0, -1).join("/") || "bookmarks",
     })),
   });
+  const current = await requireOwner(handle);
+  if (!current.ok) return current.response;
+  if (owner.ownerId !== current.ownerId || owner.blogId !== current.blogId) return jsonError("Workspace access changed.", 403);
   return new Response(body, {
     headers: {
       "content-type": "text/x-opml; charset=utf-8",
@@ -44,14 +44,30 @@ const IMPORT_LIMIT = 50;
  * the rest. Nothing is imported synchronously; polls are queued.
  */
 export async function POST(request: Request) {
-  const body = await readJson(request);
+  const parsed = await readBoundedJson<Record<string, unknown>>(request, MAX_OPML_JSON_BYTES);
+  if ("error" in parsed || !parsed.value) return jsonError("Choose an OPML file up to 2 MB.", "error" in parsed && parsed.error === "too_large" ? 413 : 400);
+  const body = parsed.value;
   const handle = handleFrom(request, body);
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
   const root = process.env.TEXTTEXT_VAULT_ROOT;
   const parentFolderPath = typeof body.parentFolderPath === "string" && body.parentFolderPath ? body.parentFolderPath : root ? "" : "bookmarks";
-  if (typeof body.opml !== "string" || body.opml.length > 2_000_000) return jsonError("Missing OPML", 400);
+  if (typeof body.opml !== "string" || Buffer.byteLength(body.opml) > MAX_OPML_BYTES) return jsonError("Missing OPML", 400);
+  if (root) {
+    try {
+      return json(await importVaultFeedOpml({ root, workspaceId: owner.blogId, actorUserId: owner.ownerId,
+        authorize: async () => {
+          const latest = await requireOwner(handle);
+          if (!latest.ok) throw latest.response;
+          if (latest.blogId !== owner.blogId || latest.ownerId !== owner.ownerId) throw jsonError("Workspace access changed.", 403);
+        } }, { opml: body.opml, folder: parentFolderPath }, request.signal));
+    } catch (error) {
+      if (error instanceof Response) return error;
+      return error instanceof VaultOpmlInputError ? jsonError(error.message, 400) :
+        jsonError("Subscriptions could not be imported. Try again when connected.", 503);
+    }
+  }
   let entries;
   try {
     entries = parseOpml(body.opml);
@@ -59,27 +75,9 @@ export async function POST(request: Request) {
     return jsonError(error instanceof Error ? error.message : "Could not read the OPML", 400);
   }
   const considered = entries.slice(0, IMPORT_LIMIT);
-  const results: Array<{ url: string; title: string | null; status: "added" | "existing" | "failed"; detail?: string; folderPath?: string }> = [];
-  const existing = root ? await listVaultOpmlSources({ root, workspaceId: owner.blogId }) : [];
+  const results: OpmlImportResult["results"] = [];
   for (const entry of considered) {
     try {
-      if (root) {
-        const folder = validatePortableFolderPath([parentFolderPath, entry.folder].filter(Boolean).join("/"));
-        const url = publicFeedURL(entry.xmlUrl);
-        const present = existing.some(source => source.folder === folder && source.xmlUrl === url);
-        if (!present) {
-          const key = createHash("sha256").update(JSON.stringify([folder, url])).digest("hex");
-          const receipt = await addVaultFeed({ url, parent_path: folder, name: entry.title ?? new URL(url).hostname,
-            idempotency_key: `opml-${key}` }, { root, workspaceId: owner.blogId, actorUserId: owner.ownerId,
-            actorType: "human", authorize: async () => {
-              const latest = await requireOwner(handle);
-              if (!latest.ok || latest.blogId !== owner.blogId || latest.ownerId !== owner.ownerId) throw new Error("Workspace access changed.");
-            } });
-          if (receipt.status !== "written") throw new Error("The subscription file changed. Review it before retrying.");
-        }
-        results.push({ url, title: entry.title, status: present ? "existing" : "added", folderPath: folder });
-        continue;
-      }
       const added = await addFeedConnection({
         handle,
         parentFolderPath,

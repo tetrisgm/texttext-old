@@ -342,6 +342,26 @@ final class LocalVaultCollaboration {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             return request
         }
+        if method == "feedOpmlExport" || method == "feedOpmlImport" {
+            guard identifier(workspaceId) else {
+                throw LocalVaultCollaborationError(code: "400", message: "Invalid workspace.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId)
+                .appendingPathComponent("feeds").appendingPathComponent("opml")
+            var request = URLRequest(url: endpoint, timeoutInterval: 70)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if method == "feedOpmlExport", params.isEmpty { return request }
+            guard method == "feedOpmlImport", Set(params.keys) == ["folder", "opml"],
+                  let folder = params["folder"] as? String, folder.utf8.count <= 4000,
+                  let opml = params["opml"] as? String, !opml.isEmpty, opml.utf8.count <= 2_000_000 else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose an OPML file up to 2 MB and a destination folder.")
+            }
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["folder": folder, "opml": opml])
+            return request
+        }
         if ["feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
             var body: [String: String]
             if ["feedChildren", "feedKeep", "feedDismiss"].contains(method) {

@@ -112,12 +112,12 @@ async function loadFeed(feedURL: string, signal?: AbortSignal): Promise<{ url: s
 
 /** Lists contain previews only. A separate, explicit entry read supplies the
  * full source Markdown when Keep is chosen. */
-export async function readVaultFeed(feedURL: string): Promise<{
+export async function readVaultFeed(feedURL: string, signal?: AbortSignal): Promise<{
   feedURL: string; fetchedAt: string; title: string; siteUrl: string | null;
   description: string | null; format: NormalizedFeed["format"];
   entries: VaultFeedPreview[]; availableCount: number; truncated: boolean;
 }> {
-  const { url, feed } = await loadFeed(feedURL);
+  const { url, feed } = await loadFeed(feedURL, signal);
   const result = {
     feedURL: url, fetchedAt: new Date().toISOString(), title: feed.title.slice(0, 1000),
     siteUrl: safeLink(feed.siteUrl), description: feed.description?.slice(0, 2000) ?? null,

@@ -4,7 +4,7 @@ import { readVaultFeed } from "@/lib/vault/rss-feed.server";
 import { mutateVaultTool, type VaultMutationContext } from "./vault-mutations";
 
 /** Reuse the ordinary marked bookmark and durable write used by the file UI. */
-export async function addVaultFeed(args: Record<string, unknown>, context: VaultMutationContext) {
+export async function addVaultFeed(args: Record<string, unknown>, context: VaultMutationContext, signal?: AbortSignal) {
   if (Object.keys(args).some(key => !["url", "parent_path", "name", "idempotency_key"].includes(key))) throw new Error("Unsupported file feed fields.");
   const url = publicFeedURL(String(args.url ?? ""));
   if (typeof args.parent_path !== "string") throw new Error("Choose a feed folder or pass an empty string for the workspace root.");
@@ -25,7 +25,8 @@ export async function addVaultFeed(args: Record<string, unknown>, context: Vault
     if (context.receiptOnly || !(error instanceof Error) || error.message !== "No completed receipt exists for this approved operation.") throw error;
   }
   // Existing SSRF-safe UI service; never called during proposal staging.
-  await readVaultFeed(url);
+  if (signal) await readVaultFeed(url, signal);
+  else await readVaultFeed(url);
   await context.authorize("", authorizationPath, true);
   return mutateVaultTool("create_item", creation, context);
 }

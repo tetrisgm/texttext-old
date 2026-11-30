@@ -3,6 +3,26 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
+    func testOpmlRelayUsesBoundWorkspaceWithBoundedImportAndPlainExportRequest() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspace = UUID().uuidString
+        let opml = "<opml><body/></opml>"
+        let exported = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "feedOpmlExport", params: [:])
+        XCTAssertEqual(exported.url?.path, "/api/vault/\(workspace)/feeds/opml")
+        XCTAssertEqual(exported.httpMethod, "GET")
+        XCTAssertNil(exported.httpBody)
+        let imported = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "feedOpmlImport", params: ["folder": "Research/Feeds", "opml": opml])
+        XCTAssertEqual(imported.url, exported.url)
+        XCTAssertEqual(imported.httpMethod, "POST")
+        XCTAssertEqual(imported.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(imported.httpBody)) as? [String: String])
+        XCTAssertEqual(body, ["folder": "Research/Feeds", "opml": opml])
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "feedOpmlImport", params: ["folder": "", "opml": String(repeating: "a", count: 2_000_001)]))
+    }
+
     func testTemplateLibraryRelayRequestsOnlyTheBoundWorkspace() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspaceId = UUID().uuidString

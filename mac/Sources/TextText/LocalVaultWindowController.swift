@@ -739,7 +739,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        if (["createFolder", "promotePage", "createFolderIntroduction"].contains(method) && connection?.status["connected"] as? Bool == true) || [ "folderMoveReview", "folderTrashPreview", "folderTrash", "folderTrashRestore", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss", "personalReadList", "personalReadSet"].contains(method) {
+        if (["createFolder", "promotePage", "createFolderIntroduction"].contains(method) && connection?.status["connected"] as? Bool == true) || [ "folderMoveReview", "folderTrashPreview", "folderTrash", "folderTrashRestore", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss", "feedOpmlImport", "feedOpmlExport", "personalReadList", "personalReadSet"].contains(method) {
 #if TEXTTEXT_STRESS_ACTOR
             // Read/push are the hosted collaboration transport. Checkpoint/open
             // are local durability operations and must remain available offline.
@@ -778,7 +778,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         }
                         return
                     }
-                    if ["createFolder", "promotePage", "folderTrash", "folderTrashRestore"].contains(method) { self?.connection?.schedule() }
+                    if ["createFolder", "promotePage", "folderTrash", "folderTrashRestore", "feedOpmlImport"].contains(method) { self?.connection?.schedule() }
                     self?.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
                 case .failure(let error):
                     let code = Self.collaborationErrorCode(error, method: method)

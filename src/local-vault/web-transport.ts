@@ -300,6 +300,19 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "feedOpmlImport" || method === "feedOpmlExport") {
+      const importing = method === "feedOpmlImport";
+      if (importing && (typeof params.opml !== "string" || typeof params.folder !== "string")) {
+        throw new Error("Choose an OPML file and a destination folder.");
+      }
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/feeds/opml`, {
+        credentials: "same-origin", cache: "no-store", signal,
+        ...(importing && { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ folder: params.folder, opml: params.opml }) }),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "feedChildren" || method === "feedKeep" || method === "feedDismiss") {
       const action = method === "feedChildren" ? "children" : method === "feedKeep" ? "keep" : "dismiss";
       const body = { action, subscriptionId: params.subscriptionId, ...(action === "children" ? {} : { itemId: params.itemId }) };

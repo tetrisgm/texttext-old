@@ -2100,7 +2100,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         setSelected(input.sourceURL && currentSurface === "bookmarks" ? null : created);
         refresh();
       }} />}
-      {feedSubscribeOpen && <FeedSubscribeDialog folder={destinationFolder.trim()} folders={folders} onClose={closeFeedSubscribe} onSaved={file => {
+      {feedSubscribeOpen && <FeedSubscribeDialog folder={destinationFolder.trim()} folders={folders} onClose={closeFeedSubscribe}
+        canManageOpml={canReadFeeds && access?.isOwner === true} onImported={refresh} onSaved={file => {
         closeRemoved(); setSelected(file); setDestinationFolder(folderForItem(file.path)); refresh();
       }} />}
       {searchOpen && <VaultSearch actions={commandActions} namesOnly={!allowFolderPicker} onClose={closeSearch} onAction={(action) => runCommandAction(action.id)} onOpen={async (path) => {

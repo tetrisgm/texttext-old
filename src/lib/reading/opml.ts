@@ -8,6 +8,12 @@ import { XMLParser } from "fast-xml-parser";
  */
 
 export type OpmlEntry = { xmlUrl: string; title: string | null; htmlUrl: string | null; folder: string | null };
+export const MAX_OPML_BYTES = 2_000_000;
+export const MAX_OPML_JSON_BYTES = 4_000_000;
+export type OpmlImportResult = {
+  results: Array<{ url: string; title: string | null; status: "added" | "existing" | "failed"; detail?: string; folderPath?: string }>;
+  skipped: number;
+};
 
 const MAX_ENTRIES = 500;
 
@@ -42,8 +48,8 @@ export function parseOpml(text: string): OpmlEntry[] {
   if (!body) throw new Error("That is not an OPML subscription list");
   const entries: OpmlEntry[] = [];
   const seen = new Set<string>();
-  const walk = (outlines: unknown[], folder: string | null) => {
-    if (folder && folder.length > 1000) throw new Error("OPML folder path exceeds the workspace limit");
+  const walk = (outlines: unknown[], folder: string | null, depth: number) => {
+    if (depth > 64 || (folder && folder.length > 1000)) throw new Error("OPML folder path exceeds the workspace limit");
     for (const raw of outlines) {
       if (!raw || typeof raw !== "object") continue;
       if (entries.length >= MAX_ENTRIES) return;
@@ -57,11 +63,11 @@ export function parseOpml(text: string): OpmlEntry[] {
           entries.push({ xmlUrl, title, htmlUrl: attribute(outline, "htmlUrl"), folder });
         }
       } else if (Array.isArray(outline.outline)) {
-        walk(outline.outline, [folder, title].filter(Boolean).join("/") || null);
+        walk(outline.outline, [folder, title].filter(Boolean).join("/") || null, depth + 1);
       }
     }
   };
-  walk(Array.isArray(body.outline) ? body.outline : [], null);
+  walk(Array.isArray(body.outline) ? body.outline : [], null, 0);
   return entries;
 }
 
