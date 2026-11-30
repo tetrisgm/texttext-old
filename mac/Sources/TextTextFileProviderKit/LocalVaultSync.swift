@@ -1861,6 +1861,26 @@ public actor LocalVaultSync {
 
     public func knownLocalPaths() -> Set<String> { Set(state.baselines.values.map(\.path)).union(state.outbox.values.filter { $0.baseRevision != nil }.map(\.path)) }
 
+    /// Resolve a structural command's hosted CAS only from the acknowledged
+    /// baseline of the local file the person actually opened. A TextPack
+    /// projection can have a different local hash from its hosted revision.
+    public func pagePromotionRevision(itemId: String, path: String, localHash: String) throws -> String {
+        try LocalVaultAccountRootOwnership.requireNoAdoption(root: root)
+        let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
+        try assertReplacementReadable(itemId: itemId)
+        guard let baseline = state.baselines[itemId], baseline.path == path, baseline.localHash == localHash,
+              baseline.revision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              state.outbox[itemId] == nil, state.binaryOutbox?[itemId] == nil, state.conflicts[itemId] == nil,
+              state.folderCaseCommand == nil, state.sharedRenames?[itemId] == nil,
+              try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: itemId) == nil,
+              try namingCheckpoint(itemId)?.pending != true else { throw LocalVaultSyncFailure.changed }
+        let current = try namingMetadata(path, itemId: itemId)
+        guard current.hash == localHash, MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId == itemId else {
+            throw LocalVaultSyncFailure.changed
+        }
+        return baseline.revision
+    }
+
     public func canEditLocalPath(_ path: String) async -> Bool {
         if let itemId = state.identities?[path] { return await canEditLocalItem(itemId: itemId, path: path) }
         if let known = state.baselines.first(where: { $0.value.path == path }) { return await canEditLocalItem(itemId: known.key, path: path) }

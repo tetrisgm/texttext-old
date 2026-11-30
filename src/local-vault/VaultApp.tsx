@@ -1489,7 +1489,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       if (!name || name.includes("/")) throw new Error("Enter a name for the new folder.");
       const folder = [folderForItem(promotion.path), name].filter(Boolean).join("/");
       validatePortableFolderPath(folder);
-      command = { itemId: selectedItemId, operationId: promotion.operationId, folder, basePath: observed.path, baseRevision: observed.hash };
+      const baseRevision = nativeWorkspaceId
+        ? (await vaultRequest<{ baseRevision: string }>("pagePromotionBase", { itemId: selectedItemId, basePath: observed.path, localHash: observed.hash })).baseRevision
+        : observed.hash;
+      if (listingRef.current?.root !== promotion.root) return;
+      command = { itemId: selectedItemId, operationId: promotion.operationId, folder, basePath: observed.path, baseRevision };
       submittedPromotion.current = command;
       setPromotion(current => current?.operationId === promotion.operationId ? { ...current, submitted: true } : current);
     }

@@ -48,6 +48,34 @@ final class LocalVaultSavedRenameIntegrationTests: XCTestCase {
     private func state() throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json"))) as? [String: Any])
     }
+    func testPagePromotionUsesTheHostedRevisionForAnExactLocalProjection() async throws {
+        let original = try fixture()
+        let transport = SavedRenameTransport()
+        let initial = try makeTestSync(root: root, binding: binding, transport: transport, accountId: "account-a")
+        _ = try await initial.sync()
+        _ = try await initial.sync()
+        let hostedRevision = String(repeating: "a", count: 64)
+        XCTAssertNotEqual(original.hash, hostedRevision)
+        var saved = try state()
+        var baselines = try XCTUnwrap(saved["baselines"] as? [String: [String: Any]])
+        XCTAssertEqual(baselines[id]?["localHash"] as? String, original.hash)
+        baselines[id]?["revision"] = hostedRevision
+        saved["baselines"] = baselines
+        let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
+        try JSONSerialization.data(withJSONObject: saved).write(to: stateURL, options: .atomic)
+        let reopened = try makeTestSync(root: root, binding: binding, transport: transport, accountId: "account-a")
+        let resolved = try await reopened.pagePromotionRevision(itemId: id, path: source, localHash: original.hash)
+        XCTAssertEqual(resolved, hostedRevision)
+        do {
+            _ = try await reopened.pagePromotionRevision(itemId: id, path: source, localHash: hostedRevision)
+            XCTFail("The hosted revision cannot establish which local file was observed")
+        } catch LocalVaultSyncFailure.changed {}
+        try FileManager.default.moveItem(at: root.appendingPathComponent(source), to: root.appendingPathComponent(destination))
+        do {
+            _ = try await reopened.pagePromotionRevision(itemId: id, path: destination, localHash: original.hash)
+            XCTFail("A local rename cannot reuse the old hosted path")
+        } catch LocalVaultSyncFailure.changed {}
+    }
     func testMovedReceiptClearsIntentWithoutChangingProjectionHash() async throws {
         let transport = SavedRenameTransport(), (engine, original, token) = try await prepared(transport)
         let report = try await engine.sync()
