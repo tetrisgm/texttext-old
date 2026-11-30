@@ -19,24 +19,42 @@ try {
     import { emptyDocumentSnapshot } from '${root}/src/lib/documents/model';
     import { newItemPack } from '${root}/src/local-vault/new-item-pack';
     import { openPack, replacePackIdentity } from '${root}/src/local-vault/pack';
+    import { createFolderViewPack } from '${root}/src/local-vault/folder-view';
     import { requireBuiltinTemplate } from '${root}/src/lib/presentation/templates';
     import '${root}/src/local-vault/style.css';
     const template = requireBuiltinTemplate("texttext.note");
+    const planning = createFolderViewPack("Research/Planning", template);
+    const planningDesign = openPack(planning.bytes, planning.path, "e".repeat(64)).file;
     const documentSnapshot = emptyDocumentSnapshot({ id:template.id, version:template.version });
     documentSnapshot.content.title = 'Original page';
     documentSnapshot.content.body = 'Durable introduction';
     let file = openPack(newItemPack(documentSnapshot, { template }), "Original.textpack", "d".repeat(64)).file;
     file.markdown = replacePackIdentity(file.markdown, "item-page");
     window.submissions = [];
-    const linked = new URL(window.location.href).searchParams.has('item');
+    const params = new URL(window.location.href).searchParams;
+    const shared = params.has('shared');
+    const linked = shared || params.has('item');
+    if (shared) file = { ...file, path: "Research/Folder page item-page.textpack" };
     setVaultTransport(async (method, params) => {
-      if (method === "list") return { root: linked ? "vault:fixture" : "/fixture", name: "Fixture", localOnly: !linked, fullAccess: true, canCreateContent: true, items: [
-        { path:file.path, itemId:"item-page", title:"Original page", metadataRevision:file.hash }
-      ], folders: file.path.includes("/") ? ["Research"] : [] };
-      if (method === "workspaceAccess") return {isOwner:true,fullAccess:true,canEditContent:true,canComment:true,canManageShares:true,grants:[]};
+      const promoted = file.path.includes("/");
+      if (method === "list") return { root: linked ? "vault:fixture" : "/fixture", name: "Fixture", localOnly: !linked, fullAccess: !shared, canCreateContent: !shared, items: [
+        { path:file.path, itemId:"item-page", title:"Original page", metadataRevision:file.hash },
+        ...(promoted ? [
+          { path:"Research/Meeting.textpack", itemId:"item-meeting", title:"Meeting" },
+          { path:planningDesign.path, itemId:"item-design", title:"Folder view", metadataRevision:planningDesign.hash }
+        ] : [])
+      ], folders: promoted ? ["Research/Archive", "Research/Archive/Empty", "Research/Planning", "Research/Planning/Drafts"] : linked ? [] : ["Archive"] };
+      if (method === "workspaceAccess") return {
+        isOwner:!shared,fullAccess:!shared,canEditContent:!shared,canComment:!shared,canManageShares:!shared,
+        grants:shared ? [
+          ...["item-page", "item-meeting"].map(scopeKey => ({ scopeType:"item", scopeKey, role:"viewer" })),
+          ...["Research/Archive", "Research/Planning"].map(scopeKey => ({ scopeType:"folder", scopeKey, role:"viewer" }))
+        ] : []
+      };
       if (method === "connection") return { available:false, connected:false };
-      if (method === "folderViews") return { files:[] };
-      if (method === "preview") return { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash };
+      if (method === "folderViews") return { files:params.folder === "Research/Planning" ? [planningDesign] : [] };
+      if (method === "preview") return params.path === file.path ? { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash }
+        : { title:"Meeting", excerpt:"Meeting notes", path:params.path };
       if (method === "read") { if (params.path !== file.path) throw Error("File moved"); return file; }
       if (method === "collaborationConfig") return null;
       if (method === "promotePage") {
@@ -73,10 +91,51 @@ try {
   await tree.locator("summary").filter({ hasText: "Research" }).waitFor();
   await page.getByRole("region", { name: "Folder page" }).getByText("Durable introduction", { exact: true }).waitFor();
   assert.equal(await page.getByText("Durable introduction", { exact: true }).count(), 1);
+  const grid = page.getByRole("region", { name: "Documents" });
+  const expected = ["Open folder Archive", "Meeting Research Open →", "Open folder Planning"];
+  for (const view of ["List", "Cards"]) {
+    await grid.getByRole("button", { name: view, exact: true }).click();
+    assert.deepEqual(await grid.locator("[data-layout] > button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))), expected);
+  }
+  assert.equal(await page.getByRole("region", { name: "Child folders" }).count(), 0);
+  assert.equal(await grid.getByRole("button", { name: "Open folder Empty" }).count(), 0);
+  await grid.getByRole("button", { name: "Open folder Archive" }).click();
+  await grid.getByRole("button", { name: "Open folder Empty" }).waitFor();
+  assert.equal(await grid.getByText("This folder has no documents yet.").count(), 0);
+  await grid.getByRole("button", { name: "Open folder Empty" }).click();
+  await grid.getByText("This folder has no documents yet.").waitFor();
+  await tree.locator("summary").filter({ hasText: "Research" }).click();
+  await grid.getByRole("button", { name: "Open folder Planning" }).click();
+  const specialist = page.getByRole("region", { name: "Child folders" });
+  await specialist.getByRole("button", { name: "Drafts" }).waitFor();
+  assert.equal(await grid.getByText("Folder view", { exact: true }).count(), 0);
+  assert.equal(await grid.getByRole("button", { name: "Open folder Drafts" }).count(), 0);
+  await tree.locator("summary").filter({ hasText: "Research" }).click();
   await page.getByRole("button", { name: "Open folder page" }).click();
   await page.getByText("Durable introduction", { exact: true }).waitFor();
   assert.equal(await tree.locator('summary[aria-current="page"]').innerText(), "Research");
-  console.log("Page promotion reuses the command after a lost reply and lists the original content once as a folder page.");
+
+  const native = await browser.newPage();
+  await native.goto("file://" + path.join(directory, "index.html"));
+  const nativeGrid = native.getByRole("region", { name: "Documents" });
+  await nativeGrid.getByRole("button", { name: "Open folder Archive" }).waitFor();
+  await nativeGrid.getByRole("button", { name: "Original page Workspace Open →" }).waitFor();
+
+  const narrow = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await narrow.goto("file://" + path.join(directory, "index.html") + "?shared#folder=Research");
+  const narrowGrid = narrow.getByRole("region", { name: "Documents" });
+  await narrowGrid.getByRole("button", { name: "Open folder Archive" }).waitFor();
+  await narrowGrid.getByRole("button", { name: "Meeting Research Open →" }).waitFor();
+  for (const colorScheme of ["light", "dark"]) {
+    await narrow.emulateMedia({ colorScheme });
+    await narrowGrid.getByRole("button", { name: "Cards", exact: true }).click();
+    assert.equal(await narrowGrid.evaluate(grid => grid.scrollWidth <= grid.clientWidth), true);
+    await narrowGrid.getByRole("button", { name: "List", exact: true }).click();
+    assert.equal(await narrowGrid.evaluate(grid => grid.scrollWidth <= grid.clientWidth), true);
+  }
+  await narrowGrid.getByRole("button", { name: "Open folder Archive" }).click();
+  await narrowGrid.getByRole("button", { name: "Open folder Empty" }).waitFor();
+  console.log("Page promotion keeps one introduction. List and Cards share folder and document ordering at root and inside the promoted folder, including narrow shared navigation.");
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

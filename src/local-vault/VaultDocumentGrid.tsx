@@ -12,7 +12,7 @@ import { NOTE_COLORS, noteColor, type NoteColor } from "@/lib/note-colors";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { vaultRequest, type VaultListing } from "./bridge";
 import { folderForItem } from "./folders";
-import { collectionDocument, collectionMembers, noteCardDocument, queryFolderMembers, type FolderPreview } from "./folder-collection";
+import { collectionDocument, collectionMembers, mergeFolderChildren, noteCardDocument, queryFolderMembers, type FolderPreview } from "./folder-collection";
 import { VaultBookmarkLibrary } from "./VaultBookmarkLibrary";
 import { VaultGalleryLightbox, type GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { IMAGE_ACCEPT, MAX_IMAGE_BYTES } from "./image-import";
@@ -79,9 +79,11 @@ function GalleryTile({ source, title, disabled, onOpen, onMeasured, width, heigh
     }} /> : <span>{title}</span>}
   </button>;
 }
-export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, readOnly = false, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions }: {
+export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder, busy, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, readOnly = false, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions }: {
   listing: VaultListing; folder: string; busy: boolean; onOpen: (path: string) => void;
   onEditNote?: (path: string) => void;
+  childFolders?: readonly string[];
+  onOpenFolder?: (path: string) => void;
   onCreateNote?: (pastedText?: string) => void;
   onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string, parents?: string[]) => void;
   onQuickSaveBookmark?: (address: string) => Promise<void>;
@@ -473,9 +475,15 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const displayedItems = blogFolder && collectionSearchReady && storyStatus !== "all"
     ? searchMatchedItems.filter(item => storyStatus === "published" ? Boolean(collectionSearchIndex.previews[item.path]?.publishedAt) : !collectionSearchIndex.previews[item.path]?.publishedAt)
     : searchMatchedItems;
-  const lastPage = Math.max(0, Math.ceil(displayedItems.length / PAGE_SIZE) - 1);
+  const showFolderChildren = !template && Boolean(onOpenFolder);
+  const mixedChildren = useMemo(() => showFolderChildren && childFolders?.length
+    ? mergeFolderChildren(members, childFolders) : null, [showFolderChildren, childFolders, members]);
+  const lastPage = Math.max(0, Math.ceil((mixedChildren?.length ?? displayedItems.length) / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, lastPage);
-  const visible = displayedItems.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const pageStart = currentPage * PAGE_SIZE;
+  const visibleChildren = mixedChildren?.slice(pageStart, pageStart + PAGE_SIZE);
+  const visible = visibleChildren ? visibleChildren.flatMap(child => child.item ? [child.item] : [])
+    : displayedItems.slice(pageStart, pageStart + PAGE_SIZE);
   const visibleKey = JSON.stringify([listing, visible.map((item) => item.path)]);
   useEffect(() => {
     if (busy) return;
@@ -664,7 +672,15 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
     })}</div></> : template && layout === "index" ? <div className="vault-folder-table-wrapper"><table className="vault-folder-table"><thead><tr><th>Title</th><th>Source</th><th>Tags</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{visible.map((item) => {
       const preview = previews[item.path];
       return <tr key={item.path}><td>{preview?.title || fallbackTitle(item)}</td><td>{preview?.sourceURL || ""}</td><td>{preview?.document?.content.tags.join(", ") || ""}</td><td><button disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallbackTitle(item)}`}>Open</button></td></tr>;
-    })}</tbody></table></div> : <div className={template ? "vault-folder-collection" : genericLayout === "list" ? "vault-document-list" : "vault-document-grid"} data-layout={template ? layout : genericLayout} style={template ? { "--vault-folder-columns": template.collection.columns, "--vault-folder-gap": template.collection.gap === "none" ? "0" : ({ xs: "0.25rem", sm: "0.5rem", md: "1rem", lg: "1.5rem", xl: "2rem" } as Record<string, string>)[template.collection.gap] || "1rem" } as CSSProperties : undefined}>{visible.map((item) => {
+    })}</tbody></table></div> : <div className={template ? "vault-folder-collection" : genericLayout === "list" ? "vault-document-list" : "vault-document-grid"} data-layout={template ? layout : genericLayout} style={template ? { "--vault-folder-columns": template.collection.columns, "--vault-folder-gap": template.collection.gap === "none" ? "0" : ({ xs: "0.25rem", sm: "0.5rem", md: "1rem", lg: "1.5rem", xl: "2rem" } as Record<string, string>)[template.collection.gap] || "1rem" } as CSSProperties : undefined}>{(visibleChildren ?? visible.map(item => ({ path: item.path, item }))).map(({ path, item }) => {
+      if (!item) {
+        const name = path.split("/").at(-1);
+        return <button className="vault-collection-folder" key={`folder:${path}`} type="button" disabled={busy || previewOnly}
+          onClick={() => onOpenFolder?.(path)} aria-label={`Open folder ${name}`}>
+          <span aria-hidden="true" className="vault-tree-folder-icon" />
+          <strong>{name}</strong><small>Folder</small><span>Open →</span>
+        </button>;
+      }
       const preview = previews[item.path];
       const fallback = fallbackTitle(item);
       const savedTitle = preview ? preview.title.trim() || "Untitled" : item.title?.trim();
@@ -685,7 +701,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
       </button>}</PreviewImage>;
     })}</div>}
     {personalReading && (readingError || reading.error) && <p role="alert">{readingError || reading.error}</p>}
-    {!items.length && <p>{members.length ? "No files match this view." : emptyMessage ?? "No files here yet. Choose a template to get started."}</p>}
+    {!items.length && !mixedChildren?.length && <p>{members.length ? "No files match this view." : emptyMessage ?? "No files here yet. Choose a template to get started."}</p>}
     {galleryState && <VaultGalleryLightbox entries={galleryState.entries} initialSelection={galleryState.selection} onClose={() => setGalleryState(null)} onEdit={path => { setGalleryState(null); onOpen(path); }} commentsAccess={galleryCommentsAccess} onAskAgent={onAskGalleryAgent} />}
     {filePages}
   </section>;

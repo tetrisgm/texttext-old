@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
-import { collectionDocument, collectionMembers, noteCardDocument, queryFolderMembers } from "./folder-collection";
+import { collectionDocument, collectionMembers, mergeFolderChildren, noteCardDocument, queryFolderMembers } from "./folder-collection";
 
 const spec = getBuiltinTemplate("texttext.note", 1)!.collection;
 const preview = (title: string, score: number) => ({ title, excerpt: "excerpt", document: { ...emptyDocumentSnapshot(), content: { ...emptyDocumentSnapshot().content, title, fields: { score } } } });
@@ -21,6 +21,14 @@ describe("folder collection projections", () => {
     expect(firstPage[0]).toBe("Gallery 001.textpack");
     expect(firstPage[1]).toBe("gallery 2.textpack");
     expect(firstPage.at(-1)).toBe("Gallery 24.textpack");
+  });
+  it("interleaves folders and documents in one natural path order", () => {
+    const document = { path: "Research/Project 2.textpack" };
+    expect(mergeFolderChildren([document], ["Research/Project 10", "Research/Project 1"])).toEqual([
+      { path: "Research/Project 1" },
+      { path: document.path, item: document },
+      { path: "Research/Project 10" },
+    ]);
   });
   it("sorts and filters all members before the caller paginates", () => {
     const items = Array.from({ length: 30 }, (_, index) => ({ path: `${index}.textpack` }));

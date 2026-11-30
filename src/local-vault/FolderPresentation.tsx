@@ -18,9 +18,11 @@ import { writePayload } from "./model";
 import { useVaultTemplates } from "./LocalTemplateLibrary";
 import { latestTemplateVersions } from "./template-versions";
 
-export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onSurface }: {
+export function FolderPresentation({ listing, folder, childFolders, onOpenFolder, busy, editable = true, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onSurface }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
+  childFolders?: readonly string[];
+  onOpenFolder?: (path: string) => void;
   decisionActions?: DecisionActions;
   onSurface?: (surface: CollectionRenderSpec["surface"]) => void;
   onCreateDecision?: (template: TemplateDefinition) => void;
@@ -99,6 +101,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   try { currentDefault = readFolderItemDefault(view); }
   catch (cause) { defaultError = cause instanceof Error ? cause.message : "This folder's default could not be read."; }
   const savedTemplate = folderCollectionTemplate(view);
+  const displayTemplate = editable ? draft ?? savedTemplate : savedTemplate;
   useEffect(() => { onSurface?.(savedTemplate?.collection.surface); }, [onSurface, savedTemplate]);
   const collectionDefault = boardItemDefault(savedTemplate);
   const collectionDefaultKey = collectionDefault ? `${collectionDefault.id}@${collectionDefault.version}` : "";
@@ -185,7 +188,14 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
     {(error || defaultError) && <p role="alert">{error || defaultError} Your files remain available below.</p>}
     {!draft && editable && newDecision && onCreateDecision && <button className="vault-new-decision"
       type="button" disabled={busy || saving || loading} onClick={() => onCreateDecision(newDecision)}>New decision</button>}
-    <VaultDocumentGrid readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
+    {displayTemplate && onOpenFolder && Boolean(childFolders?.length) && <section aria-label="Child folders">
+      <ul className="vault-child-folders">{childFolders?.map(path => <li key={path}>
+        <button type="button" disabled={busy || saving} onClick={() => onOpenFolder(path)}>
+          <span aria-hidden="true" className="vault-tree-folder-icon" />{path.split("/").at(-1)}
+        </button>
+      </li>)}</ul>
+    </section>}
+    <VaultDocumentGrid readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
       emptyMessage={editable ? "This folder has no documents yet." : "No shared files in this folder."} />
   </section>;
 }

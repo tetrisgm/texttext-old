@@ -21,7 +21,7 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
 
   onCreateNote?: (pastedText?: string) => void;
   onOpenFolder?: (folder: string) => void;
-  folders: readonly string[];
+  folders?: readonly string[];
   onSurface?: (surface: CollectionRenderSpec["surface"]) => void;
   onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string, parents?: string[]) => void;
   onQuickSaveBookmark?: (address: string) => Promise<void>;
@@ -30,21 +30,15 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
   onCloseDesign?: () => void;
   runFolderDefaultSave?: (save: () => Promise<void>) => Promise<void>;
 }) {
-  const children = folders.filter(path => folderForItem(path) === folder);
+  const children = useMemo(() => folders?.filter(path => folderForItem(path) === folder), [folders, folder]);
   const page = useMemo(() => folderPageFor(listing.items, folder), [listing.items, folder]);
   const childrenListing = useMemo(() => page ? { ...listing, items: listing.items.filter(item => item.path !== page.path) } : listing,
     [listing, page]);
   return <div className="vault-overview">
     {page && <FolderPageIntroduction key={JSON.stringify([listing.root, page.path, page.metadataRevision])} page={page} busy={busy} onOpen={onOpen} />}
-    {onOpenFolder && children.length > 0 && <section aria-label="Child folders">
-      <ul className="vault-child-folders">{children.map(path => <li key={path}>
-        <button type="button" disabled={busy} onClick={() => onOpenFolder(path)}>
-          <span aria-hidden="true" className="vault-tree-folder-icon" />{path.split("/").at(-1)}
-        </button>
-      </li>)}</ul>
-    </section>}
-    {sharedView && !canReadFolderDesign ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
+    {sharedView && !canReadFolderDesign ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} childFolders={children} onOpenFolder={onOpenFolder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
       <FolderPresentation onSurface={onSurface} key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} busy={busy} editable={canCreate}
+        childFolders={children} onOpenFolder={onOpenFolder}
         designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} runFolderDefaultSave={runFolderDefaultSave} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={!sharedView || canCreate ? onMoveBoardCard : undefined} decisionActions={decisionActions} onCreateDecision={onCreateDecision} />}
   </div>;
 }

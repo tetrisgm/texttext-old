@@ -820,6 +820,8 @@
 .vault-app .vault-document-list small { grid-column:3; grid-row:1 / span 2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; }
 .vault-app .vault-document-list .vault-file-preview { grid-column:1; grid-row:1 / span 2; width:32px; height:32px; object-fit:cover; }
 .vault-app .vault-document-list .vault-file-type-icon { grid-column:1; grid-row:1 / span 2; color:var(--muted); font-size:23px; }
+.vault-app .vault-document-list .vault-collection-folder .vault-tree-folder-icon { grid-column:1; grid-row:1 / span 2; justify-self:center; }
+.vault-app .vault-document-grid .vault-collection-folder { min-width:0; overflow-wrap:anywhere; }
 .vault-app .vault-document-list .vault-file-excerpt { grid-column:2; grid-row:2; height:auto; padding:0; margin:0; background:transparent; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:13px; line-height:1.4; }
 .vault-app .vault-document-list .vault-file-source, .vault-app .vault-document-list > button > span:last-child { display:none; }
 @media(max-width:540px) { .vault-app .vault-document-list > button { grid-template-columns:26px minmax(0,1fr) minmax(55px,20%); gap:3px 8px; } .vault-app .vault-document-list .vault-file-preview { width:26px; height:26px; } }

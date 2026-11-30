@@ -58,7 +58,6 @@ const app=createRoot(document.getElementById('root'));window.render=()=>app.rend
  await sidebar.getByRole('button',{name:'Saved root title at cold launch',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.method==='read'&&c.params.path==='Untitled root filename.textpack')),false);
  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.method==='sidebarTitles'&&c.params.paths.includes('Notes/Parent.textpack'))),false);
- const folders=page.getByRole('region',{name:'Child folders'});
  const documents=page.getByRole('region',{name:'Documents'});
  const rootFolder=folder=>sidebar.locator('summary[title="'+folder+'"]');
  const chooseDesign=async id=>{
@@ -68,8 +67,8 @@ const app=createRoot(document.getElementById('root'));window.render=()=>app.rend
   await page.getByRole('button',{name:'Keep folder design'}).click();
   await page.getByRole('button',{name:'Done',exact:true}).click();
  };
- await folders.getByRole('button',{name:'Templates',exact:true}).waitFor();
- await folders.getByRole('button',{name:'Recovered',exact:true}).waitFor();
+ await documents.getByRole('button',{name:'Open folder Templates',exact:true}).waitFor();
+ await documents.getByRole('button',{name:'Open folder Recovered',exact:true}).waitFor();
  assert.equal(await documents.getByText('Ordinary Research',{exact:true}).count(),0);
  for(const folder of ['Bookmarks','Research','Templates','Recovered']){
   await rootFolder(folder).click();
