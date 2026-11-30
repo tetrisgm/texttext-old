@@ -49,6 +49,8 @@ An agent needs a discoverable description of available document types, view comp
 
 ## Folders, views and incoming sources
 
+The [file-workspace audit](file-workspace-product-audit.md) traces current readers and writers, identifies what to retire and defines the cross-client acceptance checks.
+
 The workspace has one navigation tree. Selecting a folder opens a page showing its contents. Selecting a document in the tree opens that document directly. A folder without an assigned view uses the ordinary document listing, including folders named Bookmarks, Blog, Gallery, Notes and Feeds.
 
 A folder has two independent presentation choices. Its **folder view** arranges the documents together, for example as a blog index, gallery or reading inbox. Its **default document template** gives newly created documents their initial look. A reader template may include its own list beside a reading pane inside the page. Choosing another view removes that pane. Renaming a folder preserves its chosen view, and changing the view preserves document identities, files and links.
