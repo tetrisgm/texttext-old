@@ -210,6 +210,20 @@ final class LocalVaultCollaborationTests: XCTestCase {
         try save()
         XCTAssertFalse(try LocalVaultSync.collaborationReady(root: root, path: "Note.textpack", itemId: "item", localHash: hash))
     }
+    func testFolderCreationUsesBoundWorkspaceAndRetainsOperationIdentity() throws {
+        let workspaceId = UUID().uuidString
+        let params = ["relativePath": "Projects/Ideas", "operationId": UUID().uuidString]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "createFolder", params: params)
+        XCTAssertEqual(request.url?.absoluteString, "https://texttext.app/api/vault/\(workspaceId)/folders")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String]
+        XCTAssertEqual(body, params)
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "createFolder", params: params.merging(["workspaceId": "other"]) { old, _ in old }))
+    }
+
     func testFolderReviewUsesBoundEndpointAndCannotSupplyApproval() throws {
         let params: [String: Any] = ["source": "Notes", "destination": "Archive/Notes"]
         let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",

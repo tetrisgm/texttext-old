@@ -69,6 +69,31 @@ public struct LocalVaultDocumentStore: Sendable {
         return target
     }
 
+    public func createFolder(_ path: String) throws {
+        try validateFolderCatalog([path])
+        try FolderCaseRename(root: root).assertReadable()
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.allSatisfy({ part in
+            !part.unicodeScalars.contains(where: { $0.value < 32 }) &&
+            part.rangeOfCharacter(from: CharacterSet(charactersIn: "*?\"<>|")) == nil &&
+            part.range(of: "^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\.|$)", options: [.regularExpression, .caseInsensitive]) == nil
+        }) else { throw Failure.invalidPath }
+        let parentPath = parts.dropLast().joined(separator: "/")
+        let target = root.appendingPathComponent(path, isDirectory: true)
+        let parent = target.deletingLastPathComponent()
+        guard parent.standardizedFileURL.resolvingSymlinksInPath().path == parent.path else { throw Failure.invalidPath }
+        if !parentPath.isEmpty, try !RetainedFileMove.exactRelativeExists(root: root, path: parentPath) {
+            throw Failure.invalidPath
+        }
+        let name = target.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+        guard !siblings.contains(where: {
+            let sibling = $0.precomposedStringWithCanonicalMapping.lowercased()
+            return sibling == name || sibling == ".\(name).icloud"
+        }) else { throw Failure.changed }
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    }
+
     /// Materialize visible directories. Catalog reconciliation separately removes only empty managed directories.
     public func ensureFolders(_ folders: [String]) throws {
         try validateFolderCatalog(folders)

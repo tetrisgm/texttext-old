@@ -717,7 +717,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        if ["folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry"].contains(method) {
+        if (method == "createFolder" && connection?.status["connected"] as? Bool == true) || ["folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry"].contains(method) {
 #if TEXTTEXT_STRESS_ACTOR
             // Read/push are the hosted collaboration transport. Checkpoint/open
             // are local durability operations and must remain available offline.
@@ -743,7 +743,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self] result in
                 switch result {
-                case .success(let value): self?.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
+                case .success(let value):
+                    if method == "createFolder" { self?.connection?.schedule() }
+                    self?.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
                 case .failure(let error):
                     let code = Self.collaborationErrorCode(error, method: method)
                     var detail: [String: Any] = ["code": code, "message": error.localizedDescription]
@@ -888,6 +890,17 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 let store = LocalVaultDocumentStore(root: root)
                 switch method {
                 case "list": return try Self.list(root: root)
+                case "createFolder":
+                    try requireRecoveryScope()
+                    guard try LocalVaultSync.binding(root: root) == nil else {
+                        throw VaultBridgeError("Reconnect this workspace before creating a folder.")
+                    }
+                    guard Set(params.keys) == ["relativePath", "operationId"],
+                          let operationId = params["operationId"] as? String,
+                          UUID(uuidString: operationId) != nil else { throw VaultBridgeError("Invalid folder request.") }
+                    let path = try Self.string(params, "relativePath")
+                    try store.createFolder(path)
+                    return ["status": "folder_created", "relativePath": path, "operationId": operationId]
                 case "keptFeedEntries":
                     let entries = try store.keptFeedEntries()
                     return ["hashes": entries.compactMap { $0["hash"] }.sorted(), "entries": entries]

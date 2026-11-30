@@ -198,6 +198,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
   };
   const transport: VaultTransport = async (method, params, signal) => {
     if (destroyed) throw new Error("This workspace has closed.");
+    if (method === "createFolder") {
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/folders`, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
+      });
+      if (!response.ok) throw await failure(response);
+      manifest = null;
+      return response.json();
+    }
     if (method === "folderMoveReview") {
       if (Object.keys(params).some(key => key !== "source" && key !== "destination" && key !== "stagingKey") ||
           typeof params.source !== "string" || typeof params.destination !== "string" ||

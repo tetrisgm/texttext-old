@@ -200,6 +200,20 @@ final class LocalVaultCollaboration {
             if method == "trashRestore" { request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONSerialization.data(withJSONObject: params) }
             return request
         }
+        if method == "createFolder" {
+            guard identifier(workspaceId), Set(params.keys) == ["relativePath", "operationId"],
+                  let path = params["relativePath"] as? String, !path.isEmpty, path.utf8.count <= 1024,
+                  let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose a valid folder name and location.")
+            }
+            var request = URLRequest(url: origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("folders"), timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: params)
+            return request
+        }
         if method == "folderMoveReview" {
             guard identifier(workspaceId), Set(params.keys).isSubset(of: ["source", "destination", "stagingKey"]),
                   params["stagingKey"] == nil || (params["stagingKey"] as? String)?.range(of: "^[A-Za-z0-9_-]{16,128}$", options: .regularExpression) != nil,

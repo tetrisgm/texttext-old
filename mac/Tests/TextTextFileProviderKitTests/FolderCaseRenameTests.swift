@@ -17,6 +17,18 @@ final class FolderCaseRenameTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Before"), withIntermediateDirectories: false)
         try Data("preserved contents".utf8).write(to: root.appendingPathComponent("Before/child.bin"))
     }
+    func testUserCreationNestsOnlyUnderExactExistingFolder() throws {
+        try source()
+        let store = LocalVaultDocumentStore(root: root)
+        try store.createFolder("Projects")
+        try store.createFolder("Projects/Ideas")
+        XCTAssertTrue(try RetainedFileMove.exactRelativeExists(root: root, path: "Projects/Ideas"))
+        for path in ["projects/Wrong case", "Missing/No parent", "before", "Projects/NUL", "Projects/Bad.textpack"] {
+            XCTAssertThrowsError(try store.createFolder(path), path)
+        }
+        XCTAssertTrue(try RetainedFileMove.exactRelativeExists(root: root, path: "Before/child.bin"))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Before/child.bin")), Data("preserved contents".utf8))
+    }
     func testUnownedCaseMutationRefusesWithoutChangingContentsOrSpelling() throws {
         try source()
         XCTAssertThrowsError(try LocalVaultDocumentStore(root: root).ensureFolders(["before"]))
