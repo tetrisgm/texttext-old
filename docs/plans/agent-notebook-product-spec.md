@@ -47,6 +47,21 @@ These are proposed behaviors for one creation workflow. The user asks for the th
 
 An agent needs a discoverable description of available document types, view components and permitted edits. The first implementation can combine today's record, template and reference operations behind one user-visible result. Add a tool only where an existing operation cannot complete the workflow reliably. Arbitrary document requests do not imply running arbitrary generated code inside TextText.
 
+## Tools inside a document
+
+The sidebar shows documents and folders. A template determines how a document or collection looks. A tool acts on the selected link, passage, document, or set of records. A person and an authorized agent should be able to request the same action and see where its result went.
+
+These workflows are proposed for product review.
+
+| Action | Example in an open note | Expected result |
+| --- | --- | --- |
+| Save linked page | Select a URL in research notes and choose **Save linked page**, or ask the agent to keep that source. | Keep the original URL and surrounding prose. Create or reuse a private source document with a stable link. Capture readable content when available and distinguish a saved URL from a successful page capture. Refresh protects personal annotations. |
+| Extract a document | Select a decision and its rationale, then ask to keep it as a project decision. | Preview the selected passage and destination, create a linked document, and keep a reference to its origin. Repeating the same operation reuses its result. |
+| Show a collection differently | Ask to see the existing project tasks as a board or saved sources as a reading list. | Apply a reusable presentation. Editing a card updates the same underlying task. Filing and record identities stay stable. |
+| Review a change | Ask what the agent changed in a note and why. | Open the affected passage and its revision, with the cited source when available. Reverting an edit preserves intervening human work. |
+
+An ordinary paste leaves a URL as a link. Capturing a reference, extracting its full text, and summarizing that text are distinct choices. Start with one end-to-end check. Select a URL in a note, capture it, reopen it from that note, annotate it, and have a fresh agent cite the saved source by its stable ID. A repeat capture must retain the annotation and avoid a duplicate in the chosen destination.
+
 ## How TextText fits an Artifact or another client
 
 **Render a TextText page.** Return its stable link plus a preview where the host supports one. Opening the full page retains its layout, current data and access checks. Verify embedding per host. A working link is the fallback.
