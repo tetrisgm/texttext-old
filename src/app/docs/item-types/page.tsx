@@ -33,6 +33,21 @@ export default function ItemTypesDocsPage() {
         </section>
 
         <section className="connect-section">
+          <h2 className="connect-section-title">Give a page children</h2>
+          <p>
+            Open a document and choose Add subpage. Its existing text becomes the
+            folder introduction and its original link still opens it. You can
+            also start with an empty folder, add documents or more folders, and
+            choose Add folder introduction when you have something to write.
+          </p>
+          <p>
+            A saved link, a note, and an article from a feed can share the same
+            folder. To follow a feed there, choose Subscribe to a feed. Each new
+            story appears as a document that you can open, edit, or move.
+          </p>
+        </section>
+
+        <section className="connect-section">
           <h2 className="connect-section-title">Preview a folder design</h2>
           <p>
             Open a folder and use Choose folder design to preview its current
