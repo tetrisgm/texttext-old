@@ -2763,7 +2763,7 @@ export async function ensureVaultFolders(input: VaultLocation, folders: readonly
   });
 }
 
-export async function listVaultTextpacks(input: VaultLocation): Promise<{
+export async function listVaultTextpacks(input: VaultLocation, beforeScan?: () => void): Promise<{
   folders: string[];
   byteSizes: Record<string, number>;
   items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[];
@@ -2772,7 +2772,7 @@ export async function listVaultTextpacks(input: VaultLocation): Promise<{
   problems: { relativePath: string; reason: string }[];
 }> {
   const layout = await setup(input);
-  return locked(layout, async () => { await recover(layout); return manifestSnapshot(layout); });
+  return locked(layout, async () => { beforeScan?.(); await recover(layout); return manifestSnapshot(layout); });
 }
 async function manifestSnapshot(layout: Layout) {
     const folders: string[] = [];
@@ -2926,7 +2926,7 @@ async function discoverFiles(layout: Layout, folders: string[]): Promise<{
 /** Request-scoped change wait. No permanent watcher and no file polling. */
 export async function waitVaultTextpacks(input: VaultLocation & {
   revision: string; waitMs: number; signal?: AbortSignal;
-}): Promise<Awaited<ReturnType<typeof listVaultTextpacks>>> {
+}, scan = () => listVaultTextpacks(input)): Promise<Awaited<ReturnType<typeof listVaultTextpacks>>> {
   const signal = AbortSignal.any([readDrainSignal(), ...(input.signal ? [input.signal] : [])]);
   const layout = await setup(input);
   let wake!: () => void;
@@ -2941,10 +2941,10 @@ export async function waitVaultTextpacks(input: VaultLocation & {
   try {
     // Register before reading so a commit between initial read and wait cannot
     // get lost. Ignore our own lock files in the notification filter above.
-    const initial = await listVaultTextpacks(input);
+    const initial = await scan();
     if (signal.aborted || initial.revision !== input.revision) return initial;
     await changed;
-    return signal.aborted ? initial : await listVaultTextpacks(input);
+    return signal.aborted ? initial : await scan();
   } finally {
     clearTimeout(timer);
     watcher.close();

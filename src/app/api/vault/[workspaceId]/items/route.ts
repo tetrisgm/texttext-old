@@ -27,6 +27,22 @@ function authorizedManifest(manifest: Manifest, access: Access, includeByteSizes
   return { items, tombstones, folders, problems, revision, ...permissions };
 }
 
+// Batch requests queued for the same disk scan. Once the scan has the lock,
+// a later request needs its own snapshot so it cannot miss a completed write.
+// Authorization, grant projection and ETags remain per request.
+const manifestScans = new Map<string, ReturnType<typeof listVaultTextpacks>>();
+function scanManifest(location: Parameters<typeof listVaultTextpacks>[0]) {
+  const key = JSON.stringify([location.root, location.workspaceId]);
+  const current = manifestScans.get(key);
+  if (current) return current;
+  const closeBatch = () => {
+    if (manifestScans.get(key) === scan) manifestScans.delete(key);
+  };
+  const scan = listVaultTextpacks(location, closeBatch).finally(closeBatch);
+  manifestScans.set(key, scan);
+  return scan;
+}
+
 export async function GET(request: Request, context: { params: Promise<{ workspaceId: string }> }) {
   const { workspaceId } = await context.params;
   const authorized = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
@@ -78,11 +94,11 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     const options = new URL(request.url).searchParams;
     const wait = Number(options.get("wait") ?? "0");
     const includeByteSizes = options.get("fileProvider") === "1";
-    let manifest = await listVaultTextpacks(authorized);
+    let manifest = await scanManifest(authorized);
     // Client ETags include permissions; the disk watcher takes the underlying
     // file revision. Do not pass the permission digest to it and spin on reads.
     if (authorized.fullAccess && previous === `"${authorizedManifest(manifest, authorized, includeByteSizes).revision}"` && wait > 0 && Number.isFinite(wait)) {
-      manifest = await waitVaultTextpacks({ ...authorized, revision: manifest.revision, waitMs: Math.min(wait, 25) * 1000, signal: request.signal });
+      manifest = await waitVaultTextpacks({ ...authorized, revision: manifest.revision, waitMs: Math.min(wait, 25) * 1000, signal: request.signal }, () => scanManifest(authorized));
     }
     const stillAuthorized = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
     if (stillAuthorized instanceof Response) return stillAuthorized;

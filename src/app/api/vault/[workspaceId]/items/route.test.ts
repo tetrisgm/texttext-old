@@ -29,6 +29,38 @@ describe("shared workspace manifests", () => {
     expect(entries[0]).not.toHaveProperty("byteSize");
     expect(response.headers.get("ETag")).not.toBe(ordinary.headers.get("ETag"));
   });
+  it("shares one in-flight disk scan while reauthorizing and projecting each requested view independently", async () => {
+    let release!: (snapshot: typeof manifest) => void;
+    mocks.list.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const requests = Array.from({ length: 12 }, (_, index) => GET(new Request(
+      `https://texttext.test/items${index % 2 ? "?fileProvider=1" : ""}`), context));
+    await vi.waitFor(() => expect(mocks.auth).toHaveBeenCalledTimes(12));
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    release(manifest);
+    const responses = await Promise.all(requests);
+    expect(responses.every(response => response.status === 200)).toBe(true);
+    expect(mocks.auth).toHaveBeenCalledTimes(24);
+    await GET(new Request("https://texttext.test/items"), context);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+  });
+  it("does not attach a later request after the first scan starts", async () => {
+    let begin!: () => void;
+    let complete!: (snapshot: typeof manifest) => void;
+    mocks.list.mockImplementationOnce((_location, beforeScan) => {
+      begin = beforeScan;
+      return new Promise(resolve => { complete = resolve; });
+    });
+    const older = GET(new Request("https://texttext.test/items"), context);
+    await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+    begin();
+    const newerSnapshot = { ...manifest, folders: ["Created or found after the first snapshot"] };
+    mocks.list.mockResolvedValueOnce(newerSnapshot);
+    const newer = await GET(new Request("https://texttext.test/items"), context);
+    expect((await newer.json()).folders).toEqual(newerSnapshot.folders);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    complete(manifest);
+    expect((await (await older).json()).folders).toEqual([]);
+  });
   it("allows a named workspace viewer to read its manifest and folder views", async () => {
     expect(await (await GET(new Request("https://texttext.test/items"), context)).json()).toMatchObject({items:[], fullAccess:true,canCreateContent:false,writableFolders:[]});
     expect(mocks.auth).toHaveBeenCalledWith(expect.any(Request), "shared-workspace");
@@ -55,7 +87,7 @@ describe("shared workspace manifests", () => {
     const first = await GET(new Request("https://texttext.test/items"), context);
     const next = await GET(new Request("https://texttext.test/items?wait=25", {headers:{"If-None-Match":first.headers.get("ETag")!}}), context);
     expect(next.status).toBe(304);
-    expect(mocks.wait).toHaveBeenCalledWith(expect.objectContaining({revision:manifest.revision,waitMs:25_000}));
+    expect(mocks.wait).toHaveBeenCalledWith(expect.objectContaining({revision:manifest.revision,waitMs:25_000}), expect.any(Function));
   });
   it("describes partial writable scopes without granting creation outside them", async () => {
     mocks.auth.mockResolvedValue({...identity,fullAccess:false,grants:[

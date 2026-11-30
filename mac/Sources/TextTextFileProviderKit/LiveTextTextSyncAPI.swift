@@ -196,7 +196,14 @@ public final class LiveTextTextSyncAPI: TextTextSyncAPI, @unchecked Sendable {
         do {
             let before = try await directory()
             let transport = try HTTPLocalVaultSyncTransport(origin: origin, workspaceId: before.workspaceId, token: token, session: session, accountId: before.accountId)
-            let items = try await transport.manifest()
+            let items: [LocalVaultRemoteItem]
+            do {
+                items = try await transport.manifest()
+            } catch LocalVaultSyncFailure.httpStatus(503) {
+                try await Task.sleep(for: .seconds(1))
+                guard try await directory() == before else { throw TextTextSyncError.decode("The canonical workspace account changed") }
+                items = try await transport.manifest()
+            }
             guard let folders = await transport.authoritativeFolders(), items.count <= 40_000, folders.count <= 20_000 else {
                 throw TextTextSyncError.decode("The canonical workspace inventory is unavailable")
             }
@@ -204,7 +211,15 @@ public final class LiveTextTextSyncAPI: TextTextSyncAPI, @unchecked Sendable {
             guard before == after else { throw TextTextSyncError.decode("The canonical workspace account changed") }
             return .success(.init(workspaceId: before.workspaceId, accountId: before.accountId, name: before.name, folders: folders, items: items))
         } catch let error as TextTextSyncError { return .failure(error) }
-        catch { return .failure(.decode("The canonical workspace inventory could not be verified")) }
+        catch LocalVaultSyncFailure.httpStatus(503) {
+            return .failure(.http(503, "The canonical workspace inventory is temporarily unavailable (HTTP 503). Try again shortly."))
+        } catch LocalVaultSyncFailure.httpStatus(let status) {
+            return .failure(.http(status, "The canonical workspace inventory returned HTTP \(status)."))
+        } catch let error as URLError {
+            return .failure(.network(error.localizedDescription))
+        } catch {
+            return .failure(.decode("The canonical workspace inventory could not be verified"))
+        }
     }
 
     public func workspace() async -> Result<TextTextWorkspace, TextTextSyncError> {

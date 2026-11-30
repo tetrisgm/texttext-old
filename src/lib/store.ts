@@ -313,9 +313,9 @@ export function readVaultTemplate(input: Omit<VaultLocation, "onReceipt"> & { it
   return readDirectoryTemplate({ ...input, ...folderMoveCoordinator(input.root) });
 }
 
-export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt">) {
+export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, beforeScan?: () => void) {
   if (!db) throw new Error(NO_DATABASE);
-  return listDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) });
+  return listDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) }, beforeScan);
 }
 
 /** One bounded on-demand scan for both workspace search and saved-link search. */
@@ -345,9 +345,9 @@ export async function searchVaultTextpacks(input: Omit<VaultLocation, "onReceipt
 
 export function waitVaultTextpacks(input: Omit<VaultLocation, "onReceipt"> & {
   revision: string; waitMs: number; signal?: AbortSignal;
-}) {
+}, scan?: () => ReturnType<typeof listVaultTextpacks>) {
   if (!db) throw new Error(NO_DATABASE);
-  return waitDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) });
+  return waitDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) }, scan);
 }
 
 type AuditedVaultEntry = Omit<VaultEntryMutation, "onReceipt" | "audit"> & {
