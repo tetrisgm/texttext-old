@@ -50,6 +50,10 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   };
   await build({ entryPoints: ["src/lib/presentation/templates.ts"], outfile: path.join(output, "templates.mjs"), bundle: true, platform: "node", format: "esm" });
   const { BUILTIN_TEMPLATES } = await import(path.join(output, "templates.mjs"));
+  await build({ entryPoints: ["src/local-vault/folder-presets.ts"], outfile: path.join(output, "folder-presets.mjs"), bundle: true, platform: "node", format: "esm" });
+  const { FOLDER_PRESETS } = await import(path.join(output, "folder-presets.mjs"));
+  const bookmarkLayout = FOLDER_PRESETS.find(preset => preset.id === "texttext.folder-bookmark-library");
+  assert.ok(bookmarkLayout);
   const id = "4c417b9d-f935-40c4-a537-7cb70658f898";
   const document = { schemaVersion: 1, content: { title: "Web note", body: "Original body", fields: {}, tags: [], assets: [] }, presentation: { template: { id: "texttext.note", version: 1 }, theme: {} } };
   const prefix = "Document.textbundle/";
@@ -113,8 +117,32 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
     if (url.pathname === "/api/vault/workspace/access") {
       await route.fulfill({ json: { fullAccess: true, isOwner: true, canEditContent: true, canComment: true, canManageShares: true, grants: [] } }); return;
     }
+    if (url.pathname === "/api/vault/workspace/sidebar-titles") {
+      const titles = request.postDataJSON().items.flatMap(item => {
+        const file = files.get(item.id);
+        if (file?.path !== item.path) return [];
+        const snapshot = JSON.parse(strFromU8(unzipSync(file.bytes)[prefix + "document.json"]));
+        return [{ path: item.path, title: snapshot.content.title }];
+      });
+      await route.fulfill({ json: { titles } }); return;
+    }
+    if (url.pathname === "/api/vault/workspace/personal-reading") {
+      assert.equal(request.postDataJSON().action, "list");
+      await route.fulfill({ json: { readIds: [] } }); return;
+    }
     if (url.pathname === "/api/vault/workspace/items") {
-      if (url.searchParams.has("folderViews")) { await route.fulfill({ json: { files: [] } }); return; }
+      if (url.searchParams.has("folderViews")) {
+        const files = url.searchParams.get("folderViews") === "Bookmarks" ? [{
+          path: "Bookmarks/Folder view.textpack", hash: "bookmark-layout",
+          documentJSON: JSON.stringify({ ...document, content: { ...document.content, fields: { texttextFolderView: "v1" } },
+            presentation: { ...document.presentation, template: { id: bookmarkLayout.id, version: bookmarkLayout.version } } }),
+          templateJSON: JSON.stringify(bookmarkLayout),
+        }] : [];
+        await route.fulfill({ json: { files } }); return;
+      }
+      if (url.searchParams.has("templateSources")) {
+        await route.fulfill({ json: { paths: [...files.values()].filter(file => file.path === "Templates/Research.textpack").map(file => file.path) } }); return;
+      }
       if (url.searchParams.has("wait")) await new Promise((resolve) => setTimeout(resolve, 250));
       const items = [...files].map(([itemId, file]) => ({ itemId, relativePath: file.path, revision: digest(file.bytes) }));
       const revision = digest(JSON.stringify(items));
@@ -203,7 +231,9 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   await page.goto("https://vault.test/vault/workspace");
   await page.getByRole("navigation", { name: "Folders" }).waitFor();
   const sidebar = page.getByRole("navigation", { name: "Folders" });
-  await sidebar.locator("summary").filter({ hasText: /^Editorial$/ }).click();
+  const folder = name => sidebar.locator(`summary[title="${name}"]`);
+  await sidebar.getByRole("button", { name: "Expand Projects", exact: true }).click();
+  await folder("Projects/Editorial").click();
   const connectAgent = page.getByRole("link", { name: "Connect your agent", exact: true });
   assert.equal(await connectAgent.getAttribute("href"), "/connect#connect-native-cli");
   await connectAgent.click();
@@ -233,8 +263,8 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   await page.getByRole("button", { name: /test@example.com Signed in/ }).click();
   await page.getByRole("button", { name: "Log out" }).waitFor();
   await page.getByRole("button", { name: /test@example.com Signed in/ }).click();
-  await page.getByRole("navigation", { name: "Folders" }).locator("summary").filter({ hasText: "Notes" }).click();
-  await page.getByRole("button", { name: "Open Web note" }).click();
+  await folder("Notes").click();
+  await sidebar.getByRole("button", { name: "Web note", exact: true }).click();
   const openAssistant = async () => {
     await page.getByRole("button", {name:"Search and actions"}).click();
     await page.getByRole("option", {name:"Ask assistant about this item",exact:true}).click();
@@ -284,8 +314,8 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   await page.getByText("Open Customize on this item to start a new design request.",{exact:true}).waitFor();
   assert.equal(await page.getByRole("textbox",{name:"Message assistant"}).count(),0);
   await page.getByRole("button",{name:"Close assistant"}).click();
-  await page.getByRole("navigation",{name:"Folders"}).locator("summary").filter({hasText:"Notes"}).click();
-  await page.getByRole("button",{name:"Open Web note"}).click();
+  await folder("Notes").click();
+  await sidebar.getByRole("button", { name: "Web note", exact: true }).click();
 
   await page.getByRole("button", { name: "Edit card" }).click();
   await page.getByRole("textbox", { name: "Document body", exact: true }).waitFor();
@@ -362,7 +392,7 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   for (const leave of [
     page.getByRole("button", { name: "Workspace home", exact: true }),
     page.locator("button.vault-home-button"),
-    page.getByRole("navigation", { name: "Folders" }).locator("summary").filter({ hasText: "Notes" }),
+    folder("Notes"),
   ]) {
     const edit = page.getByRole("textbox", { name: "Document body", exact: true });
     await edit.press("End");
@@ -372,8 +402,8 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
     await leave.click();
     await edit.waitFor({ state: "hidden" });
     await waitFor(() => JSON.parse(strFromU8(unzipSync(files.get(createdId).bytes)[prefix + "document.json"])).content.body === acceptedBody);
-    await page.getByRole("navigation", { name: "Folders" }).locator("summary").filter({ hasText: "Notes" }).click();
-    await page.getByRole("button", { name: "Open New web item", exact: true }).click();
+    await folder("Notes").click();
+    await sidebar.getByRole("button", { name: "New web item", exact: true }).click();
     await page.getByRole("button", { name: "Edit card", exact: true }).click();
     assert.equal(await edit.textContent(), acceptedBody);
   }
@@ -381,7 +411,7 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   const bookmarkDoc={...document,content:{...document.content,title:"Saved research link",body:"Saved article content",fields:{sourceUrl:"https://example.test/article"}},presentation:{...document.presentation,template:{id:"texttext.bookmark",version:1}}};
   files.set(bookmarkId,{path:"Bookmarks/Research.textpack",bytes:zipSync({[prefix+"text.md"]:strToU8(`---\ntextTextId: "${bookmarkId}"\n---\nSaved article content`),[prefix+"document.json"]:strToU8(JSON.stringify(bookmarkDoc))})});
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-  await page.getByRole("navigation",{name:"Folders"}).locator("summary").filter({hasText:"Bookmarks"}).click();
+  await folder("Bookmarks").click();
   await page.getByRole("option").filter({hasText:"Saved research link"}).click();
   const sendsBeforeBookmark=assistantRequests.length;
   await page.getByRole("textbox",{name:"Question about this link"}).fill("What does this saved article say?");
@@ -396,6 +426,7 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
   files.set(starterId, { path: "Templates/Research.textpack", bytes: zipSync({ [prefix+"text.md"]:strToU8(`---\ntextTextId: "${starterId}"\n---\nPreview is not starter`), [prefix+"document.json"]:strToU8(JSON.stringify(starterDoc)), [prefix+"template.json"]:strToU8(JSON.stringify(starterTemplate)) }) });
   await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
   await page.locator("button.vault-home-button").click();
+  await folder("Notes").click();
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog",{name:"Search and actions",exact:true}).getByRole("option",{name:"New from template",exact:true}).click();
   await page.getByRole("dialog",{name:"New from template",exact:true}).getByRole("button",{name:"Research starter",exact:true}).click();
