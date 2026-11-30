@@ -28,11 +28,17 @@ const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf(
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
   const template = document.presentation.template.id;
   const kind = template === "texttext.article" ? "article" : template === "texttext.bookmark" ? "bookmark" : template === "texttext.gallery" ? "media_post" : template === "texttext.talk" ? "talk" : "note";
-  return { id, path, slug: id, hash, title, kind, status: published ? "published" : "draft", folder_path: parentPath(path) };
+  const sourceUrl = document.content.fields.sourceUrl;
+  return { id, path, slug: id, hash, title, kind, status: published ? "published" : "draft", folder_path: parentPath(path),
+    ...(kind === "bookmark" && typeof sourceUrl === "string" && { source_url: sourceUrl }) };
 }
 const reads = ["get_workspace", "list_folders", "list_items", "read_item", "search", "list_comments", "list_trash", "list_document_templates"] as const;
 const json = (value: Record<string, unknown>): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value });
 const error = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
+function publicationLink(workspaceId: string, itemId: string) {
+  try { return new URL(`/v/${encodeURIComponent(workspaceId)}/${encodeURIComponent(itemId)}`, rootDomainUrl()).href; }
+  catch { return undefined; }
+}
 function workspaceLink(workspaceId: string, target: { item: string } | { folder: string; folderId?: string }): string | undefined {
   try {
     const path = "item" in target ? sharedFileHref(workspaceId, target.item)
@@ -406,7 +412,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const reference = document.presentation.template;
     const template = opened.file.templateJSON ? readTemplate(opened.file, document) : getBuiltinTemplate(reference.id, reference.version);
     const workflow = template ? workflowStatus(document, statusField(template)) : undefined;
-    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, Boolean(readVaultPublicationFromPack(pack.bytes))),
+    const published = Boolean(readVaultPublicationFromPack(pack.bytes));
+    return { ...summary(item.itemId, pack.relativePath, pack.revision, document.content.title, document, published),
+      ...(published && { published_url: publicationLink(location.workspaceId, item.itemId) }),
       url: workspaceLink(location.workspaceId, { item: item.itemId }),
       ...(workflow && { workflow_status: workflow }),
       body: document.content.body, document, decisionTemplate: isDecisionTemplate(document.presentation.template.id, opened.file.templateJSON ? template ?? undefined : undefined), markdown: opened.file.markdown };
@@ -449,8 +457,11 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return json({ item: { ...readItem, ...workspaceSelection, can_edit: canEdit }, markdown: item.markdown, assets: item.document.content.assets,
       ...(decisionHistory?.hash === item.hash && { decision_history: { previous: decisionHistory.previous, next: decisionHistory.next, current: decisionHistory.current } }) });
   }
-  const manifest = await listVaultTextpacks(location);
+  const recent = name === "list_items" && args.sort === "modified";
+  const manifest = await listVaultTextpacks(recent ? { ...location, includeModifiedDates: true } : location);
   const visible = manifest.items.filter(allowed);
+  const modifiedDates = manifest.modifiedDates;
+  if (recent && modifiedDates) visible.sort((left, right) => (modifiedDates[right.itemId] ?? 0) - (modifiedDates[left.itemId] ?? 0));
   const folderIdentities = manifest.folderIdentities ?? [];
   const idsByPath = new Map(folderIdentities.map(entry => [entry.relativePath, entry.itemId]));
   let folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
@@ -538,7 +549,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       const after = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
       if (!preview || !after || after.revision !== current.revision || after.relativePath !== current.relativePath || !await allowedNow(after)) continue;
       items.push({ ...hit, ...summary(entry.itemId, after.relativePath, after.revision, preview.title, preview.document, Boolean(preview.publishedAt)),
-        url: workspaceLink(location.workspaceId, { item: entry.itemId }) });
+        url: workspaceLink(location.workspaceId, { item: entry.itemId }),
+        ...(preview.publishedAt && { published_url: publicationLink(location.workspaceId, entry.itemId) }) });
       if (items.length >= limit) break;
     }
     return json({ query: args.query, results: items, items, truncated: previewSkipped || found.truncated || found.items.length > limit });
@@ -572,6 +584,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           readFolderView({ ...pinned, documentJSON: JSON.stringify(preview.document) })) continue;
       } catch { /* Keep an ordinary or malformed file visible. */ }
     }
+    if (recent && (Object.hasOwn(preview.document.content.fields, FOLDER_VIEW_FIELD) ||
+      preview.document.content.fields.texttextRecordType === "template-retirement")) continue;
     let workflow: ReturnType<typeof workflowStatus>;
     if (group && layout && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)) {
       if (reference.id === layout.id && reference.version === layout.version) {
@@ -593,6 +607,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt,
       url: workspaceLink(location.workspaceId, { item: entry.itemId }),
       ...(includeFolders && { kind: "document" }),
+      ...(recent && { ...summary(entry.itemId, current.relativePath, current.revision, preview.title, preview.document, Boolean(preview.publishedAt)),
+        updated_at: preview.updatedAt, ...(preview.publishedAt && { published_url: publicationLink(location.workspaceId, entry.itemId) }) }),
       ...(includeView && { status: preview.publishedAt ? "published" : "draft", template_id: reference.id, template_version: reference.version,
         ...(workflow && { workflow_status: workflow }), ...(stage && { workflow_stage: stage }) }) });
     if (items.length >= limit) break;

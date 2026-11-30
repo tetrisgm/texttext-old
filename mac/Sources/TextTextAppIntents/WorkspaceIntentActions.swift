@@ -9,6 +9,7 @@ public struct WorkspaceDocumentRecord: Equatable, Identifiable, Sendable {
     public var modifiedDate: Date?
     public var status: String?
     public var publishedURL: URL?
+    public var sourceURL: URL?
 
     public init(
         id: String,
@@ -18,7 +19,8 @@ public struct WorkspaceDocumentRecord: Equatable, Identifiable, Sendable {
         relativePath: String,
         modifiedDate: Date?,
         status: String?,
-        publishedURL: URL?
+        publishedURL: URL?,
+        sourceURL: URL? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +30,7 @@ public struct WorkspaceDocumentRecord: Equatable, Identifiable, Sendable {
         self.modifiedDate = modifiedDate
         self.status = status
         self.publishedURL = publishedURL
+        self.sourceURL = sourceURL
     }
 
     public var deepLink: URL {

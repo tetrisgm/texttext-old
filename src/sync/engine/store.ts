@@ -3071,19 +3071,21 @@ export async function ensureVaultFolders(input: VaultLocation, folders: readonly
   });
 }
 
-export async function listVaultTextpacks(input: VaultLocation, beforeScan?: () => void): Promise<{
+export async function listVaultTextpacks(input: VaultLocation & { includeModifiedDates?: boolean }, beforeScan?: () => void): Promise<{
   folders: string[];
   folderIdentities: FolderIdentity[];
   byteSizes: Record<string, number>;
+  modifiedDates?: Record<string, number>;
   items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[];
   tombstones: { itemId: string; relativePath: string; revision: string; deleted: true; lifecycle?: string; restoreFromRevision?: string }[];
   revision: string;
   problems: { relativePath: string; reason: string }[];
 }> {
   const layout = await setup(input);
-  return locked(layout, async () => { beforeScan?.(); await recover(layout); return manifestSnapshot(layout); });
+  return locked(layout, async () => { beforeScan?.(); await recover(layout); return manifestSnapshot(layout, input.includeModifiedDates); });
 }
-async function manifestSnapshot(layout: Layout) {
+async function manifestSnapshot(layout: Layout, includeModifiedDates = false) {
+    const modifiedDates: Record<string, number> | undefined = includeModifiedDates ? Object.create(null) : undefined;
     const folders: string[] = [];
     const byteSizes: Record<string, number> = Object.create(null);
     const { problems, ambiguousIds } = await discoverFiles(layout, folders);
@@ -3135,6 +3137,7 @@ async function manifestSnapshot(layout: Layout) {
         await atomicWrite(path.join(layout.items, name), json({ ...item, revision, fingerprint: state.signature }));
       }
       byteSizes[item.itemId] = state.byteSize;
+      if (modifiedDates) modifiedDates[item.itemId] = state.updatedAt.getTime();
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision, ...generation });
       if (isLegacyTemplateLibraryPath(item.relativePath)) {
         await templateSourceRole(layout, { ...item, revision });
@@ -3152,7 +3155,7 @@ async function manifestSnapshot(layout: Layout) {
       create: (target, value) => createExclusive(target, Buffer.from(value)),
     });
     problems.push(...folderProblems);
-    return { items, tombstones, folders, folderIdentities, problems, byteSizes,
+    return { items, tombstones, folders, folderIdentities, problems, byteSizes, ...(modifiedDates && { modifiedDates }),
       revision: hash(json([items, tombstones, folders, folderIdentities, problems])) };
 
 }

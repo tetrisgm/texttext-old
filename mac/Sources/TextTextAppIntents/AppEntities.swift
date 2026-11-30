@@ -86,7 +86,7 @@ public struct TextTextFolderEntityQuery: EntityStringQuery {
     public init() {}
 
     public func entities(for identifiers: [String]) async throws -> [TextTextFolderEntity] {
-        let folders = try WorkspaceIntentActions().folders()
+        let folders = try NativeItemActions().folders()
         return identifiers.compactMap { id in
             folders.first { $0.id == id }.map(TextTextFolderEntity.init(record:))
         }
@@ -94,14 +94,14 @@ public struct TextTextFolderEntityQuery: EntityStringQuery {
 
     public func entities(matching string: String) async throws -> [TextTextFolderEntity] {
         let query = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let folders = try WorkspaceIntentActions().folders()
+        let folders = try NativeItemActions().folders()
         return folders
             .filter { query.isEmpty || $0.folderPath.lowercased().contains(query) || $0.title.lowercased().contains(query) }
             .map(TextTextFolderEntity.init(record:))
     }
 
     public func suggestedEntities() async throws -> [TextTextFolderEntity] {
-        try WorkspaceIntentActions().folders().prefix(20).map(TextTextFolderEntity.init(record:))
+        try NativeItemActions().folders().prefix(20).map(TextTextFolderEntity.init(record:))
     }
 }
 
@@ -127,7 +127,7 @@ public struct TextTextBookmarkEntity: AppEntity {
         self.kind = record.kind
         self.folderPath = record.folderPath
         self.modifiedDate = record.modifiedDate
-        self.url = record.publishedURL
+        self.url = record.sourceURL
     }
 }
 
@@ -136,20 +136,23 @@ public struct TextTextBookmarkEntityQuery: EntityStringQuery {
     public init() {}
 
     public func entities(for identifiers: [String]) async throws -> [TextTextBookmarkEntity] {
-        let actions = WorkspaceIntentActions()
+        let actions = try NativeItemActions()
         return identifiers.compactMap { id in
-            try? TextTextBookmarkEntity(record: actions.document(id: id))
+            guard let document = try? actions.read(id: id), document.kind == "bookmark" else { return nil }
+            return TextTextBookmarkEntity(record: document)
         }
     }
 
     public func entities(matching string: String) async throws -> [TextTextBookmarkEntity] {
-        try WorkspaceIntentActions().searchDocuments(query: string, limit: 20)
-            .filter { $0.kind == "bookmark" || $0.relativePath.hasPrefix("Bookmarks/") }
+        try NativeItemActions().search(query: string, limit: 20)
+            .filter { $0.kind == "bookmark" }
             .map(TextTextBookmarkEntity.init(record:))
     }
 
     public func suggestedEntities() async throws -> [TextTextBookmarkEntity] {
-        try WorkspaceIntentActions().bookmarkDocuments(limit: 10).map(TextTextBookmarkEntity.init(record:))
+        try NativeItemActions().recentDocuments(limit: 50)
+            .filter { $0.kind == "bookmark" }
+            .prefix(10).map(TextTextBookmarkEntity.init(record:))
     }
 }
 
@@ -186,21 +189,21 @@ public struct TextTextPublicationEntityQuery: EntityStringQuery {
     public init() {}
 
     public func entities(for identifiers: [String]) async throws -> [TextTextPublicationEntity] {
-        let actions = WorkspaceIntentActions()
+        let actions = try NativeItemActions()
         return identifiers.compactMap { id in
-            guard let document = try? actions.document(id: id), document.status == "published" else { return nil }
+            guard let document = try? actions.read(id: id), document.status == "published" else { return nil }
             return TextTextPublicationEntity(record: WorkspacePublicationRecord(document: document, status: "published"))
         }
     }
 
     public func entities(matching string: String) async throws -> [TextTextPublicationEntity] {
-        try WorkspaceIntentActions().searchDocuments(query: string, limit: 20)
+        try NativeItemActions().search(query: string, limit: 20)
             .filter { $0.status == "published" }
             .map { TextTextPublicationEntity(record: WorkspacePublicationRecord(document: $0, status: "published")) }
     }
 
     public func suggestedEntities() async throws -> [TextTextPublicationEntity] {
-        try WorkspaceIntentActions().recentDocuments(limit: 20)
+        try NativeItemActions().recentDocuments(limit: 20)
             .filter { $0.status == "published" }
             .map { TextTextPublicationEntity(record: WorkspacePublicationRecord(document: $0, status: "published")) }
     }

@@ -13,7 +13,13 @@ vi.mock("@/lib/store", async () => {
     getUserIdBySub: async () => "owner", getOwnedBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlogEditRecord: async () => ({ id: "workspace", ownerId: "owner" }),
     listVaultTextpacks: engine.listVaultTextpacks,
     createVaultFolder: (input: Parameters<typeof engine.createVaultFolder>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.createVaultFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: mocks.audit }),
-    readVaultPreview: async (input: Parameters<typeof engine.readVaultTextpack>[0]) => { const pack = await engine.readVaultTextpack(input); return pack ? { ...await (await import("@/lib/vault/pack-preview.server")).previewTextpack(pack.bytes, true), sourceBytes: pack.bytes.byteLength } : null; },
+    readVaultPreview: async (input: Parameters<typeof engine.readVaultTextpack>[0]) => {
+      const pack = await engine.readVaultTextpack({ ...input, includeDates: true });
+      return pack ? { ...await (await import("@/lib/vault/pack-preview.server")).previewTextpack(pack.bytes, true),
+        sourceBytes: pack.bytes.byteLength, updatedAt: pack.updatedAt?.toISOString() } : null;
+    },
+    moveVaultTextpack: (input: Parameters<typeof engine.moveVaultTextpack>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) =>
+      engine.moveVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: mocks.audit }),
     searchVaultTextpacks: async (input: Parameters<typeof engine.listVaultTextpacks>[0], entries: { itemId: string }[], query: string) => {
       const items = [];
       for (const entry of entries) { const pack = await engine.readVaultTextpack({ ...input, itemId: entry.itemId }); if (!pack) continue; const preview = await (await import("@/lib/vault/pack-preview.server")).previewTextpack(pack.bytes, true); if ((preview.title + preview.excerpt).includes(query)) items.push({ path: pack.relativePath, title: preview.title, snippet: preview.excerpt }); }
@@ -61,6 +67,36 @@ describe("native file command response and human attribution", () => {
     expect(mocks.audit.mock.calls.length).toBeGreaterThanOrEqual(2);
     for (const [receipt] of mocks.audit.mock.calls as unknown as [{ actorType: string }][]) expect(receipt.actorType).toBe("human");
   });
+  it("files a shortcut bookmark in an ordinary folder, moves it by revision and lists newest files first", async () => {
+    await command("create_folder", { parent_path: "", name: "Projects", idempotency_key: "projects" });
+    await command("create_folder", { parent_path: "Projects", name: "Research", idempotency_key: "research" });
+    const folders = await command("list_folders", {});
+    expect(folders.folders).toContainEqual(expect.objectContaining({ id: expect.stringMatching(/^folder_/), path: "Projects/Research" }));
+
+    const older = await command("create_item", { kind: "note", title: "Old note", folder_path: "", idempotency_key: "old" });
+    const url = "https://example.test/article";
+    const created = await command("create_item", { kind: "bookmark", title: "Saved article", fields: { sourceUrl: url },
+      folder_path: "Projects/Research", idempotency_key: "bookmark" });
+    expect(created.item).toMatchObject({ kind: "bookmark", source_url: url, folder_path: "Projects/Research" });
+    const from = await command("read_item", { id: created.item.id });
+    const move = { id: created.item.id, path: from.item.path, if_match_hash: from.item.hash, folder_path: "", idempotency_key: "move-root" };
+    const receipt = await command("move_item", move);
+    expect(receipt).toMatchObject({ status: "moved", itemId: created.item.id, relativePath: expect.stringMatching(/^Saved article-.*\.textpack$/) });
+    expect(await command("move_item", move)).toEqual(receipt);
+    const moved = await command("read_item", { id: created.item.id });
+    expect(moved.item).toMatchObject({ id: created.item.id, hash: created.item.hash, folder_path: "", source_url: url });
+
+    const oldTime = new Date("2026-10-01T12:00:00.000Z");
+    const newTime = new Date("2026-11-01T12:00:00.000Z");
+    await fs.utimes(path.join(root, "workspace", older.item.path), oldTime, oldTime);
+    await fs.utimes(path.join(root, "workspace", moved.item.path), newTime, newTime);
+    const recent = await command("list_items", { sort: "modified", limit: 2 });
+    expect(recent.items).toMatchObject([
+      { id: moved.item.id, updated_at: newTime.toISOString(), kind: "bookmark", source_url: url, folder_path: "" },
+      { id: older.item.id, updated_at: oldTime.toISOString(), kind: "note", folder_path: "" },
+    ]);
+  });
+
   it("decodes create, capture, read, append and search using the production Swift response structs", async () => {
     const created = await command("create_item", { title: "Native decoder", body: "needle", kind: "note" });
     const captured = await command("create_item", { capture: "Capture decoder needle", idempotency_key: "capture" });

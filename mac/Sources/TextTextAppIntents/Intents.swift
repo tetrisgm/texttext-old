@@ -98,18 +98,18 @@ public struct SearchDocumentsIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct CreateFolderIntent: AppIntent {
     public static var title: LocalizedStringResource = "Create folder"
-    public static var description = IntentDescription("Create a local folder in the TextText workspace.")
+    public static var description = IntentDescription("Create a folder in your signed-in TextText workspace.")
 
     @Parameter(title: "Name")
     public var name: String
 
-    @Parameter(title: "Parent path", default: "Notes")
+    @Parameter(title: "Parent path", default: "")
     public var parentPath: String
 
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<TextTextFolderEntity> {
-        let folder = try WorkspaceIntentActions().createFolder(name: name, parentPath: parentPath)
+        let folder = try NativeItemActions().createFolder(name: name, parentPath: parentPath)
         return .result(value: TextTextFolderEntity(record: folder))
     }
 }
@@ -117,7 +117,7 @@ public struct CreateFolderIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct MoveDocumentIntent: AppIntent {
     public static var title: LocalizedStringResource = "Move document"
-    public static var description = IntentDescription("Move a local workspace document to another folder.")
+    public static var description = IntentDescription("Move a document to another folder in your workspace.")
 
     @Parameter(title: "Document")
     public var document: TextTextDocumentEntity
@@ -128,7 +128,7 @@ public struct MoveDocumentIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<TextTextDocumentEntity> {
-        let record = try WorkspaceIntentActions().moveDocument(id: document.id, toFolder: folderPath)
+        let record = try NativeItemActions().moveDocument(id: document.id, toFolder: folderPath)
         return .result(value: TextTextDocumentEntity(record: record))
     }
 }
@@ -136,7 +136,7 @@ public struct MoveDocumentIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct CreateBookmarkFromURLIntent: AppIntent {
     public static var title: LocalizedStringResource = "Create bookmark from URL"
-    public static var description = IntentDescription("Create a local markdown bookmark from a URL.")
+    public static var description = IntentDescription("Save a bookmark from a URL in your workspace.")
 
     @Parameter(title: "URL")
     public var url: URL
@@ -144,10 +144,13 @@ public struct CreateBookmarkFromURLIntent: AppIntent {
     @Parameter(title: "Title")
     public var titleText: String?
 
+    @Parameter(title: "Folder path", default: "")
+    public var folderPath: String
+
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<TextTextBookmarkEntity> {
-        let record = try WorkspaceIntentActions().createBookmark(from: url, title: titleText)
+        let record = try NativeItemActions().createBookmark(from: url, title: titleText, folder: folderPath)
         return .result(value: TextTextBookmarkEntity(record: record))
     }
 }
@@ -155,7 +158,7 @@ public struct CreateBookmarkFromURLIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct PublishDocumentIntent: AppIntent {
     public static var title: LocalizedStringResource = "Publish document"
-    public static var description = IntentDescription("Mark a local workspace document as published.")
+    public static var description = IntentDescription("Publish a document from your workspace.")
 
     @Parameter(title: "Document")
     public var document: TextTextDocumentEntity
@@ -163,7 +166,8 @@ public struct PublishDocumentIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<TextTextPublicationEntity> {
-        let publication = try WorkspaceIntentActions().publishDocument(id: document.id)
+        let item = try NativeItemActions().setPublication(id: document.id, published: true)
+        let publication = WorkspacePublicationRecord(document: item, status: "published")
         return .result(value: TextTextPublicationEntity(record: publication))
     }
 }
@@ -171,7 +175,7 @@ public struct PublishDocumentIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct UnpublishDocumentIntent: AppIntent {
     public static var title: LocalizedStringResource = "Unpublish document"
-    public static var description = IntentDescription("Mark a local workspace document as draft.")
+    public static var description = IntentDescription("Remove a document from public access.")
 
     @Parameter(title: "Document")
     public var document: TextTextDocumentEntity
@@ -179,7 +183,7 @@ public struct UnpublishDocumentIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<TextTextDocumentEntity> {
-        let record = try WorkspaceIntentActions().unpublishDocument(id: document.id)
+        let record = try NativeItemActions().setPublication(id: document.id, published: false)
         return .result(value: TextTextDocumentEntity(record: record))
     }
 }
@@ -187,7 +191,7 @@ public struct UnpublishDocumentIntent: AppIntent {
 @available(macOS 13.0, *)
 public struct GetRecentDocumentsIntent: AppIntent {
     public static var title: LocalizedStringResource = "Get recent documents"
-    public static var description = IntentDescription("Return recently modified local workspace documents.")
+    public static var description = IntentDescription("Return recently modified documents from your workspace.")
 
     @Parameter(title: "Limit", default: 10)
     public var limit: Int
@@ -195,7 +199,7 @@ public struct GetRecentDocumentsIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<[TextTextDocumentEntity]> {
-        let records = try WorkspaceIntentActions().recentDocuments(limit: limit)
+        let records = try NativeItemActions().recentDocuments(limit: limit)
         return .result(value: records.map(TextTextDocumentEntity.init(record:)))
     }
 }

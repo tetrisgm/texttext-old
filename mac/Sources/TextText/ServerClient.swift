@@ -401,6 +401,27 @@ final class ServerClient: SyncClient {
         }
     }
 
+    func setPublication(workspaceId: String, itemId: String, revision: String, published: Bool, operationId: UUID) throws -> URL? {
+        let segment = "^[A-Za-z0-9_-]{1,128}$"
+        guard workspaceId.range(of: segment, options: .regularExpression) == workspaceId.startIndex..<workspaceId.endIndex,
+              itemId.range(of: segment, options: .regularExpression) == itemId.startIndex..<itemId.endIndex else {
+            throw ClientFailure.badResponse("Invalid publication identity")
+        }
+        let path = "/api/vault/\(workspaceId)/items/\(itemId)/publication"
+        let body = try JSONSerialization.data(withJSONObject: [
+            "baseRevision": revision, "published": published, "operationId": operationId.uuidString
+        ])
+        let reply = try send("POST", path, headers: ["Content-Type": "application/json"], body: body).get()
+        guard (200..<300).contains(reply.status) else { throw httpFailure(reply) }
+        let publicPath = "/v/\(workspaceId)/\(itemId)"
+        guard let value = try JSONSerialization.jsonObject(with: reply.data) as? [String: Any],
+              value["itemId"] as? String == itemId, value["published"] as? Bool == published,
+              value["publicPath"] as? String == publicPath else {
+            throw ClientFailure.badResponse("Invalid publication response")
+        }
+        return published ? URL(string: publicPath, relativeTo: origin)?.absoluteURL : nil
+    }
+
     private func send(
         _ method: String, _ path: String,
         headers: [String: String] = [:], body: Data? = nil

@@ -355,7 +355,7 @@ export function readVaultTemplate(input: Omit<VaultLocation, "onReceipt"> & { it
   return readDirectoryTemplate({ ...input, ...folderMoveCoordinator(input.root) });
 }
 
-export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, beforeScan?: () => void) {
+export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt"> & { includeModifiedDates?: boolean }, beforeScan?: () => void) {
   if (!db) throw new Error(NO_DATABASE);
   return listDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) }, beforeScan);
 }

@@ -5,11 +5,9 @@ import TextTextAppIntents
 DebugLaunchMetric.begin()
 #endif
 
-// App Intents run in THIS process; give them server-backed workspace access so
-// create/list/search/open/append/move go through the sync API (the source of
-// truth), never by scanning or writing the File Provider mount. Registered
-// before the run loop so it is always in place before any intent runs.
+// Keep the legacy Blog entity resolver available to previously saved shortcuts.
 WorkspaceIntentServerRegistry.makeServer = { WorkspaceIntentServerFactory.make() }
+// Current actions use the authenticated file-workspace commands in this process.
 NativeWorkspaceCommandRegistry.makeServer = {
     guard let credentials = StateStore().loadCredentials() else { return nil }
     return ServerClient(origin: resolveServerOrigin(credentials: credentials), token: credentials.token)

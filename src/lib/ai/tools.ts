@@ -218,11 +218,9 @@ const createItemInput = z
       .describe(
         "Stable caller key for retry-safe creation. Reuse the same key after timeouts to receive the original item instead of creating a duplicate.",
       ),
-    folder_path: folderPath
+    folder_path: z.union([folderPath, z.literal("")])
       .optional()
-      .describe(
-        "The destination folder path. Omit it to use the kind default: Notes, Bookmarks, Blog, Gallery, or Presentations. Quick capture routes text to Notes and URLs to Bookmarks.",
-      ),
+      .describe("The destination folder path. An empty path or omission files at the workspace root."),
     capture: z
       .string()
       .trim()
@@ -230,7 +228,7 @@ const createItemInput = z
       .max(1_000_000)
       .optional()
       .describe(
-        "The raw thought, passage, transcript, or URL to save quickly. Pass this by itself and TextText derives the title, routes text to Notes or a URL to Bookmarks, and returns a save receipt.",
+        "The raw thought, passage, transcript, or URL to save quickly. TextText derives the title and kind and returns a save receipt.",
       ),
     title: z.string().trim().min(1).max(300).optional(),
     body: z.string().max(1_000_000).optional(),
@@ -566,6 +564,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
         folder_id: folderId.optional(),
         recursive: z.boolean().optional().describe("Include descendants of the selected folder. Omit both folder selectors to list the whole accessible workspace."),
         include_folders: z.boolean().optional().describe("Include folder items alongside documents."),
+        sort: z.literal("modified").optional().describe("Show the most recently modified documents first."),
         include_folder_view: z.boolean().optional().describe("Include the selected folder's design and each card's workflow status. Requires folder_id or folder_path."),
         limit: z
           .number()
@@ -922,7 +921,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
   }),
   move_item: defineTool("move_item", {
     title: "Move item",
-    description: "Move one item to another folder of the same mode.",
+    description: "Move one item to another folder or to the workspace root.",
     inputSchema: z
       .object({ id, folder_path: z.union([folderPath, z.literal("")]), if_match_hash: ifMatchHash, path: z.string().min(1).max(4096).optional(), idempotency_key: z.string().trim().min(1).max(500).optional(), project_memory: projectMemoryWrite })
       .strict(),
