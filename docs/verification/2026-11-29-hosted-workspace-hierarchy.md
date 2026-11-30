@@ -7,3 +7,9 @@ From **Workspace home**, **New note** created a real TextPack at the workspace r
 The selected row showed the saved title. An independent installed-Mac trial observed the unselected row falling back to its generated **Untitled** filename after navigation, although the saved content retained its title. Hosted listing rows on this release also omit the document title. This receipt verifies visibility, selection, filing and stable reopen. Unselected saved-title display needs its own retest after the fix.
 
 The test note was confirmed in recoverable Trash and the browser contexts closed. The single empty synthetic folder remains because the hosted file-vault folder endpoint supports creation and has no folder Trash action. Existing fixtures and owner records were preserved.
+
+## Saved title retest
+
+On Oracle build `texttext-oracle-20261130T010116Z-f5621f4f`, a fresh browser session opened **Workspace home** and expanded the two folders containing the earlier synthetic note. The sidebar showed **Hierarchy note dd861b7f** before the note was opened. The authenticated title response matched the saved title to the existing generated **Untitled** path. The same row showed the saved title while selected, after returning to **Workspace home**, and after reloading and revealing the row again.
+
+The note was temporarily restored from recoverable Trash to reuse its item ID and generated filename. The hosted archive SHA-256 stayed `f9e3c60237c91342c9b5d9b8023b23e0db101ff402c0e62bb1b6f446ec58f781` throughout the browser checks. An ETag-guarded Trash action returned it to recoverable Trash. The browser contexts closed without creating a device or sharing grant. This retest covers the hosted sidebar. [Installed Mac hierarchy receipt](2026-11-29-mac-workspace-hierarchy.md).
