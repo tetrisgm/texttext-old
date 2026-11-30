@@ -311,10 +311,12 @@ export function readVaultTextpackIdentity(input: Omit<VaultLocation, "onReceipt"
 }
 
 export async function readVaultPreview(input: Omit<VaultLocation, "onReceipt"> & { itemId: string; metadataOnly?: boolean; maxBytes?: number }) {
-  const item = await readVaultTextpack(input);
+  if (!db) throw new Error(NO_DATABASE);
+  const item = await readDirectoryTextpack({ ...input, ...folderMoveCoordinator(input.root), includeDates: true });
   if (!item || (input.maxBytes !== undefined && item.bytes.byteLength > input.maxBytes)) return null;
   const { previewTextpack } = await import("./vault/pack-preview.server");
-  return { ...await previewTextpack(item.bytes, input.metadataOnly), sourceBytes: item.bytes.byteLength };
+  return { ...await previewTextpack(item.bytes, input.metadataOnly), sourceBytes: item.bytes.byteLength,
+    createdAt: item.createdAt?.toISOString(), updatedAt: item.updatedAt?.toISOString() };
 }
 
 export function listVaultFolderViews(input: Omit<VaultLocation, "onReceipt"> & { folder: string }) {

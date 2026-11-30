@@ -41,7 +41,10 @@ describe("folder collection projections", () => {
   it("fails explicitly rather than treating unread metadata or unavailable dates as empty", () => {
     expect(() => queryFolderMembers([{ path: "a" }], {}, { ...spec, sort: [] })).toThrow(/details/);
     expect(() => queryFolderMembers([{ path: "a" }], { a: { ...preview("A", 1), metadataTruncated: true } }, { ...spec, sort: [] })).toThrow(/query limits/);
-    expect(() => queryFolderMembers([], {}, { ...spec, sort: [{ field: "updatedAt", direction: "desc" }] })).toThrow(/Date sorting/);
+    for (const field of ["createdAt", "updatedAt", "publishedAt"] as const) {
+      const metadata = { a: { ...preview("A", 1), [field]: "2026-01-01" }, b: { ...preview("B", 1), [field]: "2026-02-01" } };
+      expect(queryFolderMembers([{ path: "a" }, { path: "b" }], metadata, { ...spec, filters: [], sort: [{ field, direction: "desc" }] }).map(row => row.path)).toEqual(["b", "a"]);
+    }
   });
   it("uses only a bounded thumbnail and does not mutate the source snapshot", () => {
     const original = preview("Title", 1);

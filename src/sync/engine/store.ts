@@ -212,11 +212,11 @@ async function atomicWrite(target: string, bytes: Uint8Array | string): Promise<
   finally { await fs.rm(temp, { force: true }); }
 }
 
-async function fileFingerprint(file: string): Promise<{ signature: string; byteSize: number } | null> {
+async function fileFingerprint(file: string): Promise<{ signature: string; byteSize: number; createdAt: Date; updatedAt: Date } | null> {
   try {
     const info = await fs.lstat(file, { bigint: true });
     if (!info.isFile() || info.isSymbolicLink()) throw new Error("Vault path is not a regular file");
-    return { signature: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":"), byteSize: Number(info.size) };
+    return { signature: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":"), byteSize: Number(info.size), createdAt: info.birthtime, updatedAt: info.mtime };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -268,6 +268,8 @@ type StableIndexedItem =
       metadataFingerprint: string;
       target: string;
       targetFingerprint: string;
+      createdAt: Date;
+      updatedAt: Date;
       bytes?: Buffer;
     };
 
@@ -299,7 +301,8 @@ async function stableIndexedItem(
       : { status: "retry" };
   }
   const target = await targetPath(layout, item.relativePath);
-  const targetBefore = await fingerprint(target);
+  const fileState = await fileFingerprint(target);
+  const targetBefore = fileState?.signature ?? null;
   const bytes = includeBytes && targetBefore ? await maybeRead(target) : undefined;
   const [metadataAfter, targetAfter, pending] = await Promise.all([
     fingerprint(metadataPath),
@@ -307,7 +310,7 @@ async function stableIndexedItem(
     hasPendingWork(layout),
   ]);
   if (pending || metadataBefore !== metadataAfter || targetBefore !== targetAfter) return { status: "retry" };
-  if (!targetBefore || (includeBytes && !bytes)) return { status: "retry" };
+  if (!fileState || !targetBefore || (includeBytes && !bytes)) return { status: "retry" };
   return {
     status: "present",
     item,
@@ -315,6 +318,8 @@ async function stableIndexedItem(
     metadataFingerprint: metadataBefore,
     target,
     targetFingerprint: targetBefore,
+    createdAt: fileState.createdAt,
+    updatedAt: fileState.updatedAt,
     ...(bytes ? { bytes } : {}),
   };
 }
@@ -2436,8 +2441,8 @@ async function indexedItemForRead(layout: Layout, itemId: string): Promise<Index
   return current.deleted ? null : current;
 }
 
-export async function readVaultTextpack(input: VaultLocation & { itemId: string }): Promise<{
-  itemId: string; relativePath: string; revision: string; bytes: Uint8Array;
+export async function readVaultTextpack(input: VaultLocation & { itemId: string; includeDates?: boolean }): Promise<{
+  itemId: string; relativePath: string; revision: string; bytes: Uint8Array; createdAt?: Date; updatedAt?: Date;
 } | null> {
   segment(input.itemId);
   const layout = await setup(input);
@@ -2448,15 +2453,17 @@ export async function readVaultTextpack(input: VaultLocation & { itemId: string 
       stable.item.revision && /^[a-f0-9]{64}$/.test(stable.item.revision) &&
       hash(stable.bytes) === stable.item.revision) {
     return { itemId: input.itemId, relativePath: stable.item.relativePath,
-      revision: stable.item.revision, bytes: stable.bytes };
+      revision: stable.item.revision, bytes: stable.bytes, ...(input.includeDates && { createdAt: stable.createdAt, updatedAt: stable.updatedAt }) };
   }
   return locked(layout, async () => {
     await recover(layout);
     const item = await indexedItemForRead(layout, input.itemId);
     if (!item) return null;
-    const bytes = await maybeRead(await targetPath(layout, item.relativePath));
+    const target = await targetPath(layout, item.relativePath);
+    const bytes = await maybeRead(target);
+    const state = input.includeDates ? await fileFingerprint(target) : null;
     await observeCollaborationRevision(layout, input.itemId, bytes ? hash(bytes) : null, true);
-    return bytes ? { itemId: input.itemId, relativePath: item.relativePath, revision: hash(bytes), bytes } : null;
+    return bytes ? { ...(state && { createdAt: state.createdAt, updatedAt: state.updatedAt }), itemId: input.itemId, relativePath: item.relativePath, revision: hash(bytes), bytes } : null;
   });
 }
 

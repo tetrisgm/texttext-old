@@ -111,8 +111,7 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
   const [query, setQuery] = useState<{ key: string; listing?: VaultListing; previews: Record<string, FolderPreview>; done: boolean; error?: string }>({ key: "", previews: {}, done: false });
   const template = useMemo(() => folderTemplate ? { ...folderTemplate, collection: selectCollectionView(folderTemplate.collection, view || folderTemplate.collection.defaultView || "") } : undefined, [folderTemplate, view]);
   const members = useMemo(() => collectionMembers(listing.items, folder, excludedPath), [listing, folder, excludedPath]);
-  const unsupportedDates = Boolean(template?.collection.sort.some((entry) => ["createdAt", "updatedAt", "publishedAt"].includes(entry.field)));
-  const needsQuery = Boolean(template && !unsupportedDates && (template.collection.sort.length || template.collection.filters.length));
+  const needsQuery = Boolean(template && (template.collection.sort.length || template.collection.filters.length));
   const queryKey = JSON.stringify([listing.root, folder, members.map((item) => item.path), template?.collection.sort, template?.collection.filters]);
   useEffect(() => {
     // Opening a file takes priority over collection previews. A queued preview
@@ -134,7 +133,7 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
             }
             const fields = Object.fromEntries(Object.entries(preview.document?.content.fields || {}).filter(([id]) =>
               template?.collection.sort.some((entry) => entry.field === `content.fields.${id}`) || template?.collection.filters.some((entry) => entry.field === `content.fields.${id}`)));
-            metadata[item.path] = { title: preview.title, excerpt: "", metadataTruncated: preview.metadataTruncated, incompleteFields: preview.incompleteFields, document: preview.document ? { ...preview.document,
+            metadata[item.path] = { title: preview.title, excerpt: "", createdAt: preview.createdAt, updatedAt: preview.updatedAt, publishedAt: preview.publishedAt, metadataTruncated: preview.metadataTruncated, incompleteFields: preview.incompleteFields, document: preview.document ? { ...preview.document,
               content: { ...preview.document.content, body: "", tags: [], assets: [], fields } } : undefined };
           }
         } catch { /* Query validation exposes incomplete details instead of silently excluding files. */ }
@@ -143,7 +142,7 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
     });
     return () => { active = false; };
   }, [busy, needsQuery, queryKey, members, template, listing]);
-  let queryMessage = unsupportedDates ? "Date sorting is not available for this folder yet. Showing all files in their existing order." : "";
+  let queryMessage = "";
   let items = members;
   if (needsQuery && template) {
     if (members.length > 2048) queryMessage = "Folder sorting and filtering supports up to 2,048 files here. Showing all files in their existing order.";

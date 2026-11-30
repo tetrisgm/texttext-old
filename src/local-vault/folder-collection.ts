@@ -4,7 +4,7 @@ import type { CollectionRenderSpec } from "@/lib/presentation/schema";
 import type { VaultItem } from "./bridge";
 import { folderForItem } from "./folders";
 
-export type FolderPreview = { title: string; excerpt: string; publishedAt?: string; cardBody?: string; sourceURL?: string; document?: DocumentSnapshot; templateJSON?: string; metadataTruncated?: boolean; incompleteFields?: string[]; image?: { data: string; contentType: string }; images?: { data: string; contentType: string }[] };
+export type FolderPreview = { title: string; excerpt: string; createdAt?: string; updatedAt?: string; publishedAt?: string; cardBody?: string; sourceURL?: string; document?: DocumentSnapshot; templateJSON?: string; metadataTruncated?: boolean; incompleteFields?: string[]; image?: { data: string; contentType: string }; images?: { data: string; contentType: string }[] };
 
 const comparePaths = (left: string, right: string) => left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 
@@ -23,16 +23,13 @@ export function mergeFolderChildren(items: readonly VaultItem[], folders: readon
 }
 
 export function queryFolderMembers(items: VaultItem[], previews: Record<string, FolderPreview>, spec: CollectionRenderSpec): VaultItem[] {
-  if (spec.sort.some((sort) => ["createdAt", "updatedAt", "publishedAt"].includes(sort.field))) {
-    throw new Error("Date sorting is not available for this folder yet. Showing all files in their existing order.");
-  }
   const queriedFields = new Set([...spec.sort, ...spec.filters].map((entry) => entry.field));
   if (items.some((item) => {
     const preview = previews[item.path];
     return preview?.incompleteFields ? preview.incompleteFields.some((field) => field === "*" || queriedFields.has(field)) : preview?.metadataTruncated;
   })) throw new Error("Some folder details exceed the query limits. Showing all files without the requested sort or filters.");
   if (items.some((item) => !previews[item.path]?.document)) throw new Error("Some folder details could not be read. Showing all files without the requested sort or filters.");
-  return applyCollectionSpec(items.map((item) => ({ ...item, title: previews[item.path].document!.content.title, fields: previews[item.path].document!.content.fields })), spec);
+  return applyCollectionSpec(items.map((item) => ({ ...item, createdAt: previews[item.path].createdAt, updatedAt: previews[item.path].updatedAt, publishedAt: previews[item.path].publishedAt, title: previews[item.path].document!.content.title, fields: previews[item.path].document!.content.fields })), spec);
 }
 
 /** A display projection only. Original asset bytes never enter collection cards. */

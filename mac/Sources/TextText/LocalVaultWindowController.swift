@@ -1030,7 +1030,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     return try autoreleasepool {
                         let path = try Self.string(params, "path")
                         let metadataOnly = params["metadataOnly"] as? Bool == true
-                        return try Self.preview(metadataOnly ? store.readMetadata(path: path) : store.read(path: path), metadataOnly: metadataOnly)
+                        var result = try Self.preview(metadataOnly ? store.readMetadata(path: path) : store.read(path: path), metadataOnly: metadataOnly)
+                        let dates = try store.url(for: path).resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                        result["createdAt"] = dates.creationDate?.ISO8601Format()
+                        result["updatedAt"] = dates.contentModificationDate?.ISO8601Format()
+                        return result
                     }
                 case "importPack":
                     let maximumSize = 32 * 1024 * 1024
