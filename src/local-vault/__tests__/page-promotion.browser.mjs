@@ -25,8 +25,9 @@ try {
     const template = requireBuiltinTemplate("texttext.note");
     const planning = createFolderViewPack("Research/Planning", template);
     const planningDesign = openPack(planning.bytes, planning.path, "e".repeat(64)).file;
+    const sameTitle = new URL(window.location.href).searchParams.has("same-title");
     const documentSnapshot = emptyDocumentSnapshot({ id:template.id, version:template.version });
-    documentSnapshot.content.title = 'Original page';
+    documentSnapshot.content.title = sameTitle ? 'Research' : 'Original page';
     documentSnapshot.content.body = 'Durable introduction';
     let file = openPack(newItemPack(documentSnapshot, { template }), "Original.textpack", "d".repeat(64)).file;
     file.markdown = replacePackIdentity(file.markdown, "item-page");
@@ -38,18 +39,19 @@ try {
     const params = new URL(window.location.href).searchParams;
     const shared = params.has('shared');
     const linked = shared || params.has('item') || params.has('folder');
-    if (shared || params.has("preset")) file = { ...file, path: "Research/Folder page item-page.textpack" };
+    if (shared || params.has("preset") || sameTitle) file = { ...file, path: "Research/Folder page item-page.textpack" };
     setVaultTransport(async (method, params) => {
       const promoted = file.path.includes("/");
       if (method === "list") return { root: linked ? "vault:fixture" : "/fixture", name: "Fixture", localOnly: !linked, fullAccess: !shared, canCreateContent: !shared, items: [
-        { path:file.path, itemId:"item-page", title:"Original page", metadataRevision:file.hash },
+        { path:file.path, itemId:"item-page", title:documentSnapshot.content.title, metadataRevision:file.hash },
         ...(promoted ? [
           { path:"Research/Meeting.textpack", itemId:"item-meeting", title:"Meeting" },
           { path:planningDesign.path, itemId:"item-design", title:"Folder view", metadataRevision:planningDesign.hash }
         ] : []), ...(child ? [{ path:child.path, itemId:"item-child", title:"New subpage", metadataRevision:child.hash }] : []),
         ...(introduction ? [{path:introduction.path,itemId:introduction.itemId,title:"Empty",metadataRevision:introduction.hash,canEditContent:!shared}] : [])
       ], folders: promoted ? ["Research/Archive", "Research/Archive/Empty", "Research/Planning", "Research/Planning/Drafts"] : linked ? [] : ["Archive"],
-        folderIdentities: promoted ? [{ itemId: "folder-stable-empty", relativePath:"Research/Archive/Empty" }] : [] };
+        folderIdentities: promoted ? [{ itemId: "folder-stable-empty", relativePath:"Research/Archive/Empty" },
+          ...(sameTitle ? [{ itemId:"item-page", relativePath:"Research" }] : [])] : [] };
       if (method === "workspaceAccess") return {
         isOwner:!shared,fullAccess:!shared,canEditContent:!shared,canComment:!shared,canManageShares:!shared,
         grants:shared ? [
@@ -130,6 +132,7 @@ try {
   assert.equal(await tree.getByRole("button", { name: "Original page", exact: true }).count(), 0);
   await tree.locator("summary").filter({ hasText: "Research" }).waitFor();
   await page.getByRole("region", { name: "Folder page" }).getByText("Durable introduction", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "Folder page" }).getByRole("heading", { name: "Original page", exact: true }).waitFor();
   assert.equal(await page.getByText("Durable introduction", { exact: true }).count(), 1);
   const grid = page.getByRole("region", { name: "Documents" });
   const expected = ["Open folder Archive", "Meeting Research Open →", "Open folder Planning"];
@@ -237,6 +240,19 @@ try {
   const introductionCommands = await introduce.evaluate(() => window.introductionCreations);
   assert.deepEqual(introductionCommands[0], introductionCommands[1]);
   assert.equal(introductionCommands[0].folderId, "folder-stable-empty");
+
+  const duplicateTitle = await browser.newPage();
+  for (const colorScheme of ["light", "dark"]) {
+    await duplicateTitle.emulateMedia({ colorScheme });
+    await duplicateTitle.goto("file://" + path.join(directory, "index.html") + "?folder=item-page&same-title");
+    const folderPage = duplicateTitle.getByRole("region", { name: "Folder page" });
+    await folderPage.getByText("Durable introduction", { exact: true }).waitFor();
+    assert.equal(await duplicateTitle.getByRole("heading", { name: "Research", exact: true }).count(), 1);
+    assert.equal(await folderPage.getByRole("heading", { name: "Research", exact: true }).count(), 0);
+    await folderPage.getByRole("button", { name: "Open folder page" }).click();
+    await duplicateTitle.getByRole("button", { name: "Back to Research" }).waitFor();
+    await duplicateTitle.getByRole("heading", { name: "Research", exact: true, level: 1 }).waitFor();
+  }
   console.log("Page nesting replays promotion and starts creation inside that folder. A bare local or hosted folder can add one introduction.");
 } finally {
   await browser?.close();

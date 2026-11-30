@@ -11,7 +11,7 @@ function substituteAssetAddresses<T>(value: T, assets: readonly [string, string]
   return value;
 }
 
-export function FolderPageIntroduction({ page, busy, onOpen }: { page: VaultItem; busy: boolean; onOpen: (path: string) => void }) {
+export function FolderPageIntroduction({ page, folderTitle, busy, onOpen }: { page: VaultItem; folderTitle: string; busy: boolean; onOpen: (path: string) => void }) {
   const [file, setFile] = useState<VaultFile | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -31,7 +31,9 @@ export function FolderPageIntroduction({ page, busy, onOpen }: { page: VaultItem
     } catch { return null; }
   }, [file]);
   return <section aria-label="Folder page">
-    {rendered ? <DocumentRenderer {...rendered} /> : (error || file) ? <p role="status">The folder page could not be displayed.</p> : null}
+    {rendered ? <DocumentRenderer {...rendered}
+      slots={rendered.document.content.title === folderTitle ? { bindings: { "content.title": null } } : undefined} />
+      : (error || file) ? <p role="status">The folder page could not be displayed.</p> : null}
     <button type="button" disabled={busy} onClick={() => onOpen(page.path)}>Open folder page</button>
   </section>;
 }

@@ -1086,6 +1086,7 @@ function NodeRenderer({
       );
     case "text": {
       const slot = slots?.bindings?.[node.bind];
+      if (slot === null) return null;
       if (slot !== undefined) {
         return (
           <div {...attrs} className={`tt-text tt-text-${node.role}`}>

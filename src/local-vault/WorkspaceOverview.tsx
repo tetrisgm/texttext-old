@@ -35,7 +35,7 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
   const childrenListing = useMemo(() => page ? { ...listing, items: listing.items.filter(item => item.path !== page.path) } : listing,
     [listing, page]);
   return <div className="vault-overview">
-    {page && <FolderPageIntroduction key={JSON.stringify([listing.root, page.path, page.metadataRevision])} page={page} busy={busy} onOpen={onOpen} />}
+    {page && <FolderPageIntroduction key={JSON.stringify([listing.root, page.path, page.metadataRevision])} page={page} folderTitle={folder} busy={busy} onOpen={onOpen} />}
     {sharedView && !canReadFolderDesign ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} childFolders={children} onOpenFolder={onOpenFolder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
       <FolderPresentation onSurface={onSurface} key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} busy={busy} editable={canCreate}
         childFolders={children} onOpenFolder={onOpenFolder}
