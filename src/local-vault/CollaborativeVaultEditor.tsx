@@ -36,11 +36,13 @@ import { closeFileMutationOwner, guardFileMutationInput } from "./file-mutation-
 import { readOpenWorkspaceItemDraft, type WorkspaceItemTextSelection } from "@/lib/ai/workspace-item-draft";
 
 export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-capability").LocalHandoffCapability; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
+export type HostedPagePromotionBase = { itemId: string; path: string; revision: string };
 export type VaultEditorProps = {
   onEditPassage?: (selection: WorkspaceItemTextSelection) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
   onOpenReference?: (id: string) => void;
   referenceChoices?: readonly import("@/lib/presentation/workspace-reference-choices").WorkspaceReferenceChoice[];
+  registerHostedPagePromotion?: (prepare: () => Promise<HostedPagePromotionBase | null>) => () => void;
   readOnly?: boolean; initial: VaultFile; root: string; onChanged: () => void; onRemoved: () => void; onTitleChange?: (path: string, title: string) => void; registerFlush: (flush: (navigation?: boolean) => Promise<boolean>, currentFile: () => VaultFile, publishFlush: () => Promise<string | false>, saveStoryDetails: (details: StoryDetails) => Promise<string | false>, durabilityResult?: () => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>, mode?: "local-file", idleAfterRefusedOpen?: () => boolean) => void; startEditing?: boolean; focusNewNote?: boolean; focusNewNoteTitle?: boolean; focusNewNoteOrigin?: HTMLElement | null; focusNewNoteSelection?: { anchor: number; head: number; direction?: "forward" | "backward" | "none" } | null; onNewNoteFocusHandled?: () => void };
 function substitute<T>(value: T, assets: Map<string, string>): T {
   if (typeof value === "string") {
@@ -59,7 +61,7 @@ function avatarTextColor(color: string): string {
 }
 
 /** The relay owns shared writes; this component never snapshot-autosaves them. */
-export function CollaborativeVaultEditor({ onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
+export function CollaborativeVaultEditor({ onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
   const file = useRef(initial);
   const acquiredRef = useRef(onSessionAcquired); acquiredRef.current = onSessionAcquired;
   const surfaceRef = useRef<HTMLElement | null>(null);
@@ -244,6 +246,17 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
     } catch { /* The journal is durable; a temporarily unavailable file replica must not lose edits. */ }
     onChanged(); return true;
   }, [config.localFiles, waitingForExternalSync, onChanged, idleAfterRefusedOpen]);
+  useEffect(() => {
+    if (config.localFiles || !registerHostedPagePromotion) return;
+    return registerHostedPagePromotion(async () => {
+      const client = clientRef.current;
+      if (!client?.hasBaseline || !client.canEdit || !navigator.onLine) return null;
+      if (client.hasPendingChanges && !await client.flush()) return null;
+      if (clientRef.current !== client || !client.canEdit || client.hasPendingChanges || client.status !== "ready" ||
+          !client.revision || !client.relativePath) return null;
+      return { itemId: config.itemId, path: client.relativePath, revision: client.revision };
+    });
+  }, [config.localFiles, config.itemId, registerHostedPagePromotion]);
   const saveCapture = useCallback(async () => {
     const shared = clientRef.current;
     if (!shared) return null;

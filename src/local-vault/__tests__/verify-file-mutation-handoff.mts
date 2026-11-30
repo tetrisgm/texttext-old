@@ -14,11 +14,12 @@ import { seedVaultCollaboration, applyVaultCollaboration } from "@/sync/engine/c
 import { openPack } from "../pack";
 
 const flags = new Set(process.argv.slice(2));
-for (const flag of flags) assert.ok(["--hosted", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline", "--revoked-replacement", "--initial-lease-busy"].includes(flag));
+for (const flag of flags) assert.ok(["--hosted", "--hosted-promotion", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline", "--revoked-replacement", "--initial-lease-busy"].includes(flag));
 const revokedReplacement = flags.has("--revoked-replacement");
 const leaseBusyFixture = flags.has("--initial-lease-busy");
-const fullApp = flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline") || revokedReplacement || leaseBusyFixture;
-const localFiles = !flags.has("--hosted"), itemId = "owned-mutation", root = "/isolated/mutation";
+const hostedPromotion = flags.has("--hosted-promotion");
+const fullApp = flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline") || revokedReplacement || leaseBusyFixture || hostedPromotion;
+const localFiles = !flags.has("--hosted") && !hostedPromotion, itemId = "owned-mutation", root = hostedPromotion ? "vault:owned-workspace" : "/isolated/mutation";
 const config = { namespace: "https://mutation.test", workspaceId: "owned-workspace", accountId: "owned-account", itemId, localFiles };
 const document = emptyDocumentSnapshot(flags.has("--template") ? {id:"texttext.article",version:1} : undefined); document.content.title = "Owned mutation"; document.content.body = "Original";
 const files: Record<string, Uint8Array> = {};
@@ -36,6 +37,7 @@ let heldRead=false,releaseRead!:()=>void;const readGate=new Promise<void>(r=>{re
 let state = seedVaultCollaboration(current.bytes, itemId, 1), remoteBytes = current.bytes;
 let creates = 0, exists = leaseBusyFixture, failCheckpoint = false, recoveries = 0, baselineReady = false, leaseBusy = leaseBusyFixture;
 let recovered: ReturnType<typeof pack> | null = null;
+let promotionBase: string | null = null;
 let token: string | null = null, journal: string | null = null, opens = 0, closes = 0, writes = 0, closedCallbacks = 0;
 let heldReady = false, releaseReady!: () => void; const readyGate = new Promise<void>(r=>{releaseReady=r;});
 let heldWrite = false, releaseWrite!: () => void; const writeGate = new Promise<void>(r => { releaseWrite = r; });
@@ -43,7 +45,7 @@ const events: string[] = [], errors: string[] = [], transportErrors: string[] = 
 const dir = await mkdtemp(path.join(tmpdir(), "texttext-file-mutation-controlled-"));
 const entry = path.join(dir, "entry.tsx"), output = path.join(dir, "ui");
 const sourceRoot = path.resolve(".");
-const rendered = fullApp ? "<VaultApp/>" : `<CollaborativeVaultEditor initial={selectedInitial} root=${JSON.stringify(root)} config={selectedConfig} startEditing registerFlush={f=>window.fixtureFlush=f} onChanged={()=>{}} onRemoved={()=>window.fixtureReturn()}/>`;
+const rendered = fullApp ? `<VaultApp allowFolderPicker={${!hostedPromotion}}/>` : `<CollaborativeVaultEditor initial={selectedInitial} root=${JSON.stringify(root)} config={selectedConfig} startEditing registerFlush={f=>window.fixtureFlush=f} onChanged={()=>{}} onRemoved={()=>window.fixtureReturn()}/>`;
 await writeFile(entry, `import React,{useState} from 'react';import{createRoot}from'react-dom/client';
 import{CollaborativeVaultEditor}from ${JSON.stringify(path.join(sourceRoot,"src/local-vault/CollaborativeVaultEditor"))};
 import{VaultApp}from ${JSON.stringify(path.join(sourceRoot,"src/local-vault/VaultApp"))};
@@ -90,8 +92,16 @@ scenario: { try {
       if(writes===1&&!heldRead&&(flags.has("--switch-at-read")||flags.has("--unmount-at-read"))){heldRead=true;await readGate;}
       return captured;
     }
-    if(method==="list")return {root,folders:["Notes"],items:exists?[{path:current.file.path}]:[]};
-    if(method==="sidebarTitles"&&leaseBusyFixture)return {titles:p.paths.filter((path:string)=>path===current.file.path).map((path:string)=>({path,title:document.content.title}))};
+    if(method==="list")return {root,folders:promotionBase?["Notes","Follow-up"]:["Notes"],items:exists?[{path:current.file.path,
+      ...(hostedPromotion&&{itemId,canEditContent:true})}]:[],...(hostedPromotion&&{fullAccess:true,canCreateContent:true})};
+    if(method==="sidebarTitles"&&(leaseBusyFixture||hostedPromotion))return {titles:p.paths.filter((path:string)=>path===current.file.path).map((path:string)=>({path,title:document.content.title}))};
+    if(method==="promotePage"&&hostedPromotion) {
+      assert.equal(p.itemId,itemId);assert.equal(p.basePath,current.file.path);assert.equal(p.baseRevision,state.revision);
+      assert.notEqual(p.baseRevision,current.file.hash,"the opening pack still contains the pre-edit revision");
+      promotionBase=p.baseRevision;
+      current.file={...current.file,path:p.folder+"/Folder page "+itemId+".textpack"};
+      return {status:"moved",itemId,relativePath:current.file.path,revision:state.revision};
+    }
     if(method==="connection")return {connected:true,available:true,workspaceId:config.workspaceId,webURL:"https://mutation.test/vault/owned"};
     if(method==="accountRead")return {accountId:config.accountId,email:"owned@example.invalid"};
     if(method==="workspaceAccess")return {fullAccess:true,isOwner:true,canEditContent:true,canComment:true,canManageShares:true,grants:[]};
@@ -142,6 +152,21 @@ scenario: { try {
   if (leaseBusyFixture) await ownedRow.click();
   else if (fullApp) await page.getByRole("button",{name:"New note",exact:true}).click();
   const body=page.getByRole("textbox",{name:"Document body",exact:true});
+  if (hostedPromotion) {
+    await body.waitFor();
+    const initialHash=current.file.hash;
+    await body.click(); await page.keyboard.press("End"); await page.keyboard.insertText(" and newly saved words");
+    await page.getByLabel("File actions").click();
+    await page.getByRole("button",{name:"Add subpage",exact:true}).click();
+    const form=page.getByRole("form",{name:"Add subpage"});
+    await form.getByLabel("Folder name").fill("Follow-up");
+    await form.getByRole("button",{name:"Continue",exact:true}).click();
+    await page.getByRole("dialog",{name:"New from template"}).waitFor();
+    assert.equal(promotionBase,state.revision);
+    assert.notEqual(state.revision,initialHash);
+    assert.deepEqual(errors,[]);assert.deepEqual(transportErrors,[]);
+    console.log("PASS hosted promotion used newly acknowledged editor revision",dir); break scenario;
+  }
   if (leaseBusyFixture) {
     await page.getByRole("status").filter({hasText:"Controlled shared editing lease busy"}).waitFor();
     assert.equal(opens, 5);

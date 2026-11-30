@@ -62,7 +62,7 @@ import { CaptureDialog, captureInput } from "./CaptureDialog";
 import { FeedSubscribeDialog, FeedSubscriptionReader } from "./VaultFeeds";
 import { PersonalReadingScope } from "./personal-reading";
 import { RecoveryDialog } from "./RecoveryDialog";
-import { CollaborativeVaultEditor, type VaultCollaborationConfig, type VaultEditorProps } from "./CollaborativeVaultEditor";
+import { CollaborativeVaultEditor, type HostedPagePromotionBase, type VaultCollaborationConfig, type VaultEditorProps } from "./CollaborativeVaultEditor";
 import { flushDocumentSessions } from "./document-session";
 import { fileCollaborationJournalKey, hasPendingFileCollaborationJournal } from "@/sync/engine/client";
 import { applyStoryDetails, type StoryDetails } from "./story-details";
@@ -947,6 +947,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [fileAction, setFileAction] = useState<"rename" | "move" | "delete" | "promote" | null>(null);
   const [promotion, setPromotion] = useState<{ root: string; path: string; name: string; operationId: string; addChild: boolean; submitted?: true } | null>(null);
   const submittedPromotion = useRef<{ itemId: string; operationId: string; folder: string; basePath: string; baseRevision: string } | null>(null);
+  const hostedPagePromotion = useRef<(() => Promise<HostedPagePromotionBase | null>) | null>(null);
+  const registerHostedPagePromotion = useCallback<NonNullable<VaultEditorProps["registerHostedPagePromotion"]>>(prepare => {
+    hostedPagePromotion.current = prepare;
+    return () => { if (hostedPagePromotion.current === prepare) hostedPagePromotion.current = null; };
+  }, []);
   const introductionOperation = useRef<{ root: string; relativePath: string; folderId: string; operationId: string } | null>(null);
   const [newPath, setNewPath] = useState("");
   const imageInput = useRef<HTMLInputElement>(null);
@@ -1509,9 +1514,17 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       if (!name || name.includes("/")) throw new Error("Enter a name for the new folder.");
       const folder = [folderForItem(promotion.path), name].filter(Boolean).join("/");
       validatePortableFolderPath(folder);
-      const baseRevision = nativeWorkspaceId
-        ? (await vaultRequest<{ baseRevision: string }>("pagePromotionBase", { itemId: selectedItemId, basePath: observed.path, localHash: observed.hash })).baseRevision
-        : observed.hash;
+      let baseRevision = observed.hash;
+      if (nativeWorkspaceId) {
+        baseRevision = (await vaultRequest<{ baseRevision: string }>("pagePromotionBase", { itemId: selectedItemId, basePath: observed.path, localHash: observed.hash })).baseRevision;
+      } else if (hostedPagePromotion.current) {
+        const prepare = hostedPagePromotion.current;
+        const ready = await prepare();
+        if (hostedPagePromotion.current !== prepare || !ready || ready.itemId !== selectedItemId || ready.path !== observed.path) {
+          throw new Error("Wait for this page to finish syncing, then try again.");
+        }
+        baseRevision = ready.revision;
+      }
       if (listingRef.current?.root !== promotion.root) return;
       command = { itemId: selectedItemId, operationId: promotion.operationId, folder, basePath: observed.path, baseRevision };
       submittedPromotion.current = command;
@@ -2181,7 +2194,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
             setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
             setAssistantOpen(true);
-          } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
+          } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} registerHostedPagePromotion={registerHostedPagePromotion} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
               startEditing={noteEditPath === selected.path}
               focusNewNote={!busy && (newNoteFocus?.file === selected && newNoteFocus.focusPending || noteEditPath === selected.path)}
               focusNewNoteTitle={Boolean(newNoteFocus?.file === selected && newNoteFocus.focusTitle)}
