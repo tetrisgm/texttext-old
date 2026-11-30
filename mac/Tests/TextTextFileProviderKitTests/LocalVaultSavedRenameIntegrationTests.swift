@@ -76,6 +76,47 @@ final class LocalVaultSavedRenameIntegrationTests: XCTestCase {
             XCTFail("A local rename cannot reuse the old hosted path")
         } catch LocalVaultSyncFailure.changed {}
     }
+    func testPagePromotionUsesCleanEditorCheckpointAndRejectsExternalEdits() async throws {
+        let original = try fixture()
+        let sourceURL = root.appendingPathComponent(source)
+        let originalBytes = try Data(contentsOf: sourceURL)
+        let engine = try makeTestSync(root: root, binding: binding, transport: SavedRenameTransport(), accountId: "account-a")
+        _ = try await engine.sync()
+        _ = try await engine.sync()
+        let session = try await engine.beginSharedEditing(itemId: id, path: source, expectedHash: original.hash)
+        let hostedRevision = String(repeating: "c", count: 64)
+        let updated = try BuiltinTextPackDocument.create(title: "Note", body: "Editor projection")
+        func materialize(generation: UInt64, currentHash: String, pending: Bool) async throws -> LocalVaultSharedMaterialization {
+            let journal: [String: Any] = ["version": 1, "journalGeneration": generation, "accountId": "account-a", "epoch": 1, "seq": 1,
+                "revision": hostedRevision, "relativePath": source, "update": "AQ==", "pending": pending ? ["AQ=="] : [], "batch": NSNull()]
+            return try await engine.materializeSharedEditing(sessionToken: session.sessionToken, itemId: id, expectedHash: currentHash,
+                epoch: 1, seq: 1, acknowledgedRevision: hostedRevision, journalGeneration: generation,
+                journal: String(decoding: JSONSerialization.data(withJSONObject: journal), as: UTF8.self), pending: pending,
+                markdown: "---\ntextTextId: \"\(id)\"\ntitle: Note\n---\n\nEditor projection", documentJSON: updated.documentJSON)
+        }
+        let pending = try await materialize(generation: 1, currentHash: original.hash, pending: true)
+        do {
+            _ = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: pending.document.hash)
+            XCTFail("A pending editor journal cannot authorize a structural change")
+        } catch LocalVaultSyncFailure.changed {}
+        let clean = try await materialize(generation: 2, currentHash: pending.document.hash, pending: false)
+        let baselines = try XCTUnwrap(state()["baselines"] as? [String: [String: Any]])
+        XCTAssertEqual(baselines[id]?["localHash"] as? String, original.hash)
+        XCTAssertNotEqual(clean.document.hash, original.hash)
+        let resolved = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: clean.document.hash)
+        XCTAssertEqual(resolved, hostedRevision)
+
+        // An external writer restores an older pack with the same page identity.
+        try originalBytes.write(to: sourceURL, options: .atomic)
+        for hash in [clean.document.hash, original.hash] {
+            do {
+                _ = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: hash)
+                XCTFail("An external edit cannot reuse the editor checkpoint or the older baseline")
+            } catch LocalVaultSyncFailure.changed {}
+        }
+        XCTAssertEqual(try Data(contentsOf: sourceURL), originalBytes)
+        try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: id)
+    }
     func testMovedReceiptClearsIntentWithoutChangingProjectionHash() async throws {
         let transport = SavedRenameTransport(), (engine, original, token) = try await prepared(transport)
         let report = try await engine.sync()
