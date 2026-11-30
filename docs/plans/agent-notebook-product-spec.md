@@ -49,18 +49,11 @@ An agent needs a discoverable description of available document types, view comp
 
 ## Tools inside a document
 
-The sidebar shows documents and folders. A template determines how a document or collection looks. A tool acts on the selected link, passage, document, or set of records. A person and an authorized agent should be able to request the same action and see where its result went.
+Documents and folders have stable identities. People choose a template to change how one looks, and agents can apply the same template. Questions, requests to pull out a decision, and reviews belong in the ordinary conversation. TextText gives the agent the current selection, access to the relevant records, stable references and revision history so it can carry out those requests.
 
-These workflows are proposed for product review.
+**Save linked page** is a candidate for a contextual tool. Pasting a URL leaves it as a link. When a person selects it and asks to keep the page, TextText should create or reuse a private source document, preserve the original URL and surrounding prose, and link the source from that passage. An authorized agent should be able to invoke the same operation. The result should say whether readable content was captured or only the URL was saved.
 
-| Action | Example in an open note | Expected result |
-| --- | --- | --- |
-| Save linked page | Select a URL in research notes and choose **Save linked page**, or ask the agent to keep that source. | Keep the original URL and surrounding prose. Create or reuse a private source document with a stable link. Capture readable content when available and distinguish a saved URL from a successful page capture. Refresh protects personal annotations. |
-| Extract a document | Select a decision and its rationale, then ask to keep it as a project decision. | Preview the selected passage and destination, create a linked document, and keep a reference to its origin. Repeating the same operation reuses its result. |
-| Show a collection differently | Ask to see the existing project tasks as a board or saved sources as a reading list. | Apply a reusable presentation. Editing a card updates the same underlying task. Filing and record identities stay stable. |
-| Review a change | Ask what the agent changed in a note and why. | Open the affected passage and its revision, with the cited source when available. Reverting an edit preserves intervening human work. |
-
-An ordinary paste leaves a URL as a link. Capturing a reference, extracting its full text, and summarizing that text are distinct choices. Start with one end-to-end check. Select a URL in a note, capture it, reopen it from that note, annotate it, and have a fresh agent cite the saved source by its stable ID. A repeat capture must retain the annotation and avoid a duplicate in the chosen destination.
+To verify this workflow, save a linked page, add an annotation, then have a fresh agent cite the saved passage and the annotation. Repeating the capture should retain the same source ID and the person's annotation.
 
 ## How TextText fits an Artifact or another client
 
