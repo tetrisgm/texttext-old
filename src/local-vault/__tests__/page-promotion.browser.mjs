@@ -15,7 +15,7 @@ try {
     import React from '${root}/node_modules/react/index.js';
     import { createRoot } from '${root}/node_modules/react-dom/client.js';
     import { VaultApp } from '${root}/src/local-vault/VaultApp';
-    import { setVaultTransport } from '${root}/src/local-vault/bridge';
+    import { setVaultTransport, VaultError } from '${root}/src/local-vault/bridge';
     import { emptyDocumentSnapshot } from '${root}/src/lib/documents/model';
     import { newItemPack } from '${root}/src/local-vault/new-item-pack';
     import { openPack, replacePackIdentity } from '${root}/src/local-vault/pack';
@@ -31,11 +31,12 @@ try {
     documentSnapshot.content.body = 'Durable introduction';
     let file = openPack(newItemPack(documentSnapshot, { template }), "Original.textpack", "d".repeat(64)).file;
     file.markdown = replacePackIdentity(file.markdown, "item-page");
-    let child, introduction;
+    let child, introduction, unprojectedReads = 0;
     window.submissions = [];
     window.childCreations = [];
     window.introductionCreations = [];
     window.introductionWrites = [];
+    window.missingIntroductionReads = 0;
     const params = new URL(window.location.href).searchParams;
     const shared = params.has('shared');
     const linked = shared || params.has('item') || params.has('folder');
@@ -68,7 +69,14 @@ try {
         : { title:"Meeting", excerpt:"Meeting notes", path:params.path };
       if (method === "read") {
         if (params.path === child?.path) return child;
-        if (params.path === introduction?.path) return introduction;
+        if (params.path === introduction?.path) {
+          if (unprojectedReads > 0) {
+            unprojectedReads--;
+            window.missingIntroductionReads++;
+            throw new VaultError("Waiting for the Mac mirror.", "file-error");
+          }
+          return introduction;
+        }
         if (params.path !== file.path) throw Error("File moved");
         return file;
       }
@@ -97,12 +105,14 @@ try {
           const opened = openPack(newItemPack(created, { template }), path, "a".repeat(64)).file;
           introduction = { ...opened, markdown:replacePackIdentity(opened.markdown, itemId), itemId };
           if (linked) throw Error("Introduction reply lost.");
+          unprojectedReads = 2;
         }
         return { status:"written", itemId:introduction.itemId, relativePath:introduction.path };
       }
       if (method === "write" && params.path === introduction?.path) {
         window.introductionWrites.push(params);
         introduction = { ...introduction, ...params, hash:"b".repeat(64) };
+        if (!linked) unprojectedReads = 1;
         return introduction;
       }
       throw Error(method);
@@ -180,11 +190,16 @@ try {
   await localRecovery.getByRole("button", { name: "Close recovery", exact: true }).click();
   await native.getByLabel("More actions").click();
   await native.getByRole("button", { name: "Add folder introduction", exact: true }).click();
-  await native.getByLabel("Document body").waitFor();
+  const nativeIntroduction = native.getByLabel("Document body");
+  await nativeIntroduction.waitFor();
   const localCommands = await native.evaluate(() => window.introductionCreations);
   assert.equal(localCommands.length, 1);
   assert.equal(localCommands[0].folderId, "local-archive-id");
   assert.equal(localCommands[0].relativePath, "Archive");
+  await nativeIntroduction.fill("A native introduction");
+  await native.getByRole("button", { name: "Back to Archive" }).click();
+  await native.getByRole("region", { name: "Folder page" }).getByText("A native introduction", { exact: true }).waitFor();
+  assert.equal(await native.evaluate(() => window.missingIntroductionReads), 3);
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await narrow.goto("file://" + path.join(directory, "index.html") + "?shared#folder=Research");

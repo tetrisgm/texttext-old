@@ -46,7 +46,7 @@ import { NotebookInstructions } from "./NotebookInstructions";
 import { ParticipantsRow as LocalParticipantsRow } from "./LocalParticipants";
 import { FolderNavigation } from "./FolderNavigation";
 import { folderTree, folderPaths, folderForItem } from "./folders";
-import { folderPageFor, folderPagePath, isFolderPage } from "./folder-page";
+import { folderPageFor, folderPagePath, isFolderPage, readFolderPage } from "./folder-page";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { ArticleReader } from "./ArticleReader";
 import { toggleNoteTask, VaultNoteDisplay } from "./VaultNoteDisplay";
@@ -1493,7 +1493,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       if (listingRef.current?.root !== root) return;
       await refresh();
       try {
-        const file = await readForOpen(receipt.relativePath, !allowFolderPicker);
+        const file = await readFolderPage(receipt.relativePath, allowFolderPicker, undefined, !allowFolderPicker);
         if (listingRef.current?.root !== root || packIdentity(file.markdown) !== receipt.itemId) return;
         introductionOperation.current = null;
         rememberCreated(file, root);
@@ -2212,7 +2212,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 setNativePublishRefresh(value => value + 1);
               }} /></div>}
       </DocumentBoundary> : visibleListing?.root && !allowFolderPicker && !access ? <div className="vault-empty" role="status">Loading workspace permissions…</div>
-      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folders={folders} folder={currentFolder} busy={busy} canCreate={canCreate} sharedView={!capabilities.fullAccess} canReadFolderDesign={canViewVaultFolder(access, destinationFolder.trim())} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} decisionActions={decisionActions}
+      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folders={folders} folder={currentFolder} busy={busy} native={allowFolderPicker} canCreate={canCreate} sharedView={!capabilities.fullAccess} canReadFolderDesign={canViewVaultFolder(access, destinationFolder.trim())} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} decisionActions={decisionActions}
         onMoveBoardCard={sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId) ? async move => {
           if (!capabilities.edit(move.path)) throw new Error("Editing permission is required.");
           const nativeScope = nativeConnection?.accountId && nativeWorkspaceId ? {

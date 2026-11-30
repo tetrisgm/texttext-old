@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { DocumentRenderer } from "@/components/document/DocumentRenderer";
-import { vaultRequest, type VaultFile, type VaultItem } from "./bridge";
+import type { VaultFile, VaultItem } from "./bridge";
+import { readFolderPage } from "./folder-page";
 import { readDocument, readTemplate } from "./model";
 
 function substituteAssetAddresses<T>(value: T, assets: readonly [string, string][]): T {
@@ -11,16 +12,16 @@ function substituteAssetAddresses<T>(value: T, assets: readonly [string, string]
   return value;
 }
 
-export function FolderPageIntroduction({ page, folderTitle, busy, onOpen }: { page: VaultItem; folderTitle: string; busy: boolean; onOpen: (path: string) => void }) {
+export function FolderPageIntroduction({ page, folderTitle, busy, native, onOpen }: { page: VaultItem; folderTitle: string; busy: boolean; native: boolean; onOpen: (path: string) => void }) {
   const [file, setFile] = useState<VaultFile | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void vaultRequest<VaultFile>("read", { path: page.path }, controller.signal).then(document => {
+    void readFolderPage(page.path, native, controller.signal).then(document => {
       if (!controller.signal.aborted) setFile(document);
     }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [page.path, page.metadataRevision]);
+  }, [native, page.path, page.metadataRevision]);
   const rendered = useMemo(() => {
     if (!file) return null;
     try {
