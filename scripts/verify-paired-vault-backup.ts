@@ -53,6 +53,8 @@ async function main() {
     const root = process.argv[3];
     assert.match(path.basename(path.dirname(root)), /^texttext-pair-restore-/);
     const location = { root, workspaceId, actorUserId, actorType };
+    assert.deepEqual(await store.getVaultPersonalRead(workspaceId, viewerId, [itemId]), [itemId]);
+    assert.deepEqual(await store.getVaultPersonalRead(workspaceId, actorUserId, [itemId]), []);
     const active = await activeVaultGrants({ ...location, userId: viewerId });
     assert.deepEqual(active.map(row => row.id).sort(), [activeFolderGrant, liveItemGrant].sort());
     assert.equal(roleForVaultItem(active, "unrelated", "Shared/Allowed.textpack"), "editor");
@@ -111,6 +113,7 @@ async function main() {
   const share = async (type: "item" | "folder", key: string) =>
     inviteVaultGrant({ ...location, scope: { type, key }, role: "editor", email: guestEmail });
   const liveItemGrant = await share("item", itemId);
+  await store.setVaultPersonalRead(workspace.id, viewer.id, itemId, true);
   const activeFolderGrant = await share("folder", "Shared");
   await share("folder", "Stale");
   const stale = path.join(root, workspace.id, "Stale");
