@@ -301,6 +301,7 @@ final class AppHealthReporter {
     private let vaultSelectionProvider: VaultSelectionProvider
     private let finderReadinessProbe: FileProviderReadinessProbe
     private let bundle: Bundle
+    private let canonicalFinder: Bool
     private let clock: () -> Date
     private let queue = DispatchQueue(label: "app.texttext.health", qos: .utility)
     private let lock = NSLock()
@@ -320,6 +321,7 @@ final class AppHealthReporter {
         },
         finderReadinessProbe: FileProviderReadinessProbe = FileProviderReadinessProbe(),
         bundle: Bundle = .main,
+        canonicalFinder: Bool = false,
         clock: @escaping () -> Date = Date.init
     ) {
         self.stateStore = stateStore
@@ -331,6 +333,7 @@ final class AppHealthReporter {
         self.vaultSelectionProvider = vaultSelectionProvider
         self.finderReadinessProbe = finderReadinessProbe
         self.bundle = bundle
+        self.canonicalFinder = canonicalFinder
         self.clock = clock
     }
 
@@ -928,7 +931,7 @@ final class AppHealthReporter {
         // verify and finder.provider carries the live signal, so report pass
         // with mount_resolved = 0 instead of failing on a path that does not
         // exist by design.
-        guard let root = syncRootProvider() else {
+        guard !canonicalFinder, let root = syncRootProvider() else {
             return (.pass, common.merging([
                 "vault_selected": 0,
                 "mount_resolved": 0,
@@ -1020,6 +1023,13 @@ final class AppHealthReporter {
             // defective app binary. Record the state in metrics without
             // degrading an otherwise valid App Store-compatible update.
             status = .pass
+        } else if !linked && !mount.resolved && domainEnabled == nil && snapshot == .unavailable {
+            // A clean, signed-out verification has no applicable Finder domain.
+            status = .pass
+        } else if canonicalFinder {
+            // The canonical Location is optional. Only an enumerated mount
+            // and a measured idle queue can establish a healthy result.
+            status = mountUsable && snapshot.severity == .healthy && snapshot.pendingCountKnown ? .pass : .warning
         } else if vaultSelected {
             // With a selected folder the mount is an optional Finder feature,
             // not the workspace's home. A broken mount must not block the app
@@ -1048,7 +1058,7 @@ final class AppHealthReporter {
         return (status, [
             "vault_selected": vaultSelected ? 1 : 0,
             "mount_optional": vaultSelected ? 1 : 0,
-            "healthy": snapshot.severity == .healthy ? 1 : 0,
+            "healthy": snapshot.severity == .healthy && (!canonicalFinder || snapshot.pendingCountKnown) ? 1 : 0,
             "working": snapshot.severity == .working ? 1 : 0,
             "warning": snapshot.severity == .warning ? 1 : 0,
             "readiness_samples": Double(readiness.sampleCount),
@@ -1064,7 +1074,9 @@ final class AppHealthReporter {
             "workspace_visible": mount.workspaceVisible ? 1 : 0,
             "mount_entry_count": Double(mount.entryCount),
             // Why the provider called itself busy, not just that it did.
-            "pending_count": Double(snapshot.pendingCount),
+            "canonical_mode": canonicalFinder ? 1 : 0,
+            "pending_count_known": snapshot.pendingCountKnown ? 1 : 0,
+            "pending_count": snapshot.pendingCountKnown ? Double(snapshot.pendingCount) : -1,
             "uploading_fraction": snapshot.uploadingFraction ?? -1,
             "downloading_fraction": snapshot.downloadingFraction ?? -1,
         ])
@@ -1085,7 +1097,8 @@ final class AppHealthReporter {
                 resolved: true, enumerated: false,
                 workspaceVisible: false, entryCount: 0)
         }
-        let workspaceVisible = entries.contains { url in
+        // The canonical mount itself is the workspace and can be empty.
+        let workspaceVisible = canonicalFinder || entries.contains { url in
             url.lastPathComponent != "Data"
                 && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         }
@@ -1168,21 +1181,15 @@ enum AppHealthCLI {
             environment: ProcessInfo.processInfo.environment)
         defer { if let isolation { cleanUpIsolation(isolation) } }
         let stateStore = StateStore()
-        // Release verification runs in a fresh, isolated state and folder
-        // selection with no registered File Provider domain. Extension
-        // embedding and the real Finder lifecycle are verified independently
-        // by this report and the release test suite.
-        // The selected ordinary folder (if any) is the workspace's on-disk
-        // home and is verified from its saved configuration. The registered
-        // File Provider domain's user-visible root (blocking is fine in the
-        // CLI) is nil on a machine with no domain (signed out / isolated CI),
-        // which the checks report as mount_resolved = 0 rather than failing.
-        let providerState = Self.resolveFileProviderState()
+        let canonical = LocalVaultWindowController.entryURL != nil
+        let providerState = Self.resolveFileProviderState(canonical: canonical, credentials: stateStore.loadCredentials())
         let reporter = AppHealthReporter(
             stateStore: stateStore,
             syncRootProvider: { providerState.mountRoot },
-            finderStatusProvider: { .make(pendingCount: 0) },
-            fileProviderDomainEnabledProvider: { providerState.userEnabled })
+            finderStatusProvider: { providerState.snapshot },
+            fileProviderDomainEnabledProvider: { providerState.userEnabled },
+            finderReadinessProbe: FileProviderReadinessProbe(maximumSamples: 1),
+            canonicalFinder: canonical)
         let report = reporter.run(trigger: .releaseVerification)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -1272,29 +1279,68 @@ enum AppHealthCLI {
         }
     }
 
-    private static func resolveFileProviderState() -> (
-        mountRoot: URL?, userEnabled: Bool?
-    ) {
-        let semaphore = DispatchSemaphore(value: 0)
-        var resolved: URL?
-        var userEnabled: Bool?
-        NSFileProviderManager.getDomainsWithCompletionHandler { domains, _ in
-            guard let domain = domains.first(where: { $0.identifier.rawValue == "texttext" })
-            else {
-                semaphore.signal()
-                return
-            }
-            userEnabled = domain.userEnabled
-            guard let manager = NSFileProviderManager(for: domain) else {
-                semaphore.signal()
-                return
-            }
-            manager.getUserVisibleURL(for: .rootContainer) { url, _ in
-                resolved = url
-                semaphore.signal()
-            }
+    static func finderDomainIdentifier(canonical: Bool, activeIdentifier: String?,
+                                       descriptor: FileProviderWorkspace?, credentials: Credentials? = nil) -> String? {
+        guard canonical else { return "texttext" }
+        guard let activeIdentifier, let descriptor,
+              CanonicalFinderWorkspace.domainIdentifier(for: descriptor) == activeIdentifier else { return nil }
+        if let credentials {
+            let origin = credentials.serverOrigin.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            let handedOffOrigin = descriptor.origin.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            guard credentials.accountId == descriptor.accountId, origin == handedOffOrigin else { return nil }
         }
-        _ = semaphore.wait(timeout: .now() + 10)
-        return (resolved, userEnabled)
+        return activeIdentifier
+    }
+
+    private static func resolveFileProviderState(canonical: Bool, credentials: Credentials?) -> (
+        mountRoot: URL?, userEnabled: Bool?, snapshot: FileProviderStatusSnapshot
+    ) {
+        let unavailable = FileProviderStatusSnapshot.warning(NSError(
+            domain: NSFileProviderErrorDomain, code: NSFileProviderError.providerNotFound.rawValue))
+        let active = CanonicalFinderDomainController.installedActiveIdentifier
+        let descriptor = canonical ? active.flatMap { FileProviderHandoffStore.load(domain: $0)?.workspaces.first } : nil
+        guard let identifier = finderDomainIdentifier(canonical: canonical, activeIdentifier: active,
+            descriptor: descriptor, credentials: credentials) else {
+            return (nil, nil, canonical && active != nil ? unavailable : .unavailable)
+        }
+
+        let domainsReady = DispatchSemaphore(value: 0)
+        var domain: NSFileProviderDomain?
+        NSFileProviderManager.getDomainsWithCompletionHandler { domains, _ in
+            domain = domains.first { $0.identifier.rawValue == identifier }
+            domainsReady.signal()
+        }
+        guard domainsReady.wait(timeout: .now() + 5) == .success,
+              let domain, let manager = NSFileProviderManager(for: domain) else {
+            return (nil, nil, canonical ? unavailable : .unavailable)
+        }
+
+        let rootReady = DispatchSemaphore(value: 0)
+        var root: URL?
+        manager.getUserVisibleURL(for: .rootContainer) { url, _ in
+            root = url
+            rootReady.signal()
+        }
+        let resolved = rootReady.wait(timeout: .now() + 5) == .success ? root : nil
+        guard domain.userEnabled, let provider = SystemFileProviderStatusProvider(domain) else {
+            return (resolved, domain.userEnabled, .unavailable)
+        }
+
+        let pendingReady = DispatchSemaphore(value: 0)
+        var sample = unavailable
+        let pending = provider.enumeratePendingItems { count, error in
+            if let error { sample = .warning(error) }
+            else {
+                sample = .make(pendingCount: count,
+                    uploadingFraction: FileProviderStatusMonitor.activeFraction(provider.uploadingProgress),
+                    downloadingFraction: FileProviderStatusMonitor.activeFraction(provider.downloadingProgress))
+            }
+            pendingReady.signal()
+        }
+        guard pendingReady.wait(timeout: .now() + 5) == .success else {
+            pending.cancel()
+            return (resolved, domain.userEnabled, unavailable)
+        }
+        return (resolved, domain.userEnabled, sample)
     }
 }

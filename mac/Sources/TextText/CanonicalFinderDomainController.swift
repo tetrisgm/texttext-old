@@ -9,7 +9,12 @@ import TextTextFileProviderKit
 final class CanonicalFinderDomainController {
     nonisolated init() {}
 
-    private static let registrationKey = "TextTextCanonicalFinderDomain"
+    private let healthStatusMonitor = FileProviderStatusMonitor()
+    private(set) var healthRoot: URL?
+    private(set) var healthDomainEnabled: Bool?
+    var healthSnapshot: FileProviderStatusSnapshot { healthStatusMonitor.snapshot }
+
+    nonisolated private static let registrationKey = "TextTextCanonicalFinderDomain"
     private struct Binding: Equatable {
         let origin: URL
         let accountId: String?
@@ -27,9 +32,11 @@ final class CanonicalFinderDomainController {
         let next = Binding(origin: origin, accountId: credentials.accountId, token: credentials.token)
         if next != binding {
             stopRegistration()
-            if let active = activeIdentifier, let old = FileProviderHandoffStore.load(domain: active)?.workspaces.first,
-               old.origin != origin.absoluteString || old.accountId != next.accountId {
-                suspend()
+            if let active = activeIdentifier {
+                let old = FileProviderHandoffStore.load(domain: active)?.workspaces.first
+                if old?.origin != origin.absoluteString || old?.accountId != next.accountId {
+                    suspend()
+                }
             }
             binding = next
         }
@@ -62,8 +69,10 @@ final class CanonicalFinderDomainController {
         }
     }
 
-    private var activeIdentifier: String? {
-        guard let value = UserDefaults.standard.string(forKey: Self.registrationKey),
+    private var activeIdentifier: String? { Self.installedActiveIdentifier }
+
+    nonisolated static var installedActiveIdentifier: String? {
+        guard let value = UserDefaults.standard.string(forKey: registrationKey),
               value.hasPrefix(CanonicalFinderWorkspace.domainPrefix) else { return nil }
         return value
     }
@@ -102,6 +111,15 @@ final class CanonicalFinderDomainController {
         provisionalDomain = nil
         UserDefaults.standard.set(value, forKey: Self.registrationKey)
         manager = NSFileProviderManager(for: domain)
+        healthDomainEnabled = domain.userEnabled
+        if domain.userEnabled { healthStatusMonitor.bind(to: domain) }
+        else { healthStatusMonitor.unbind() }
+        manager?.getUserVisibleURL(for: .rootContainer) { [weak self] url, _ in
+            DispatchQueue.main.async {
+                guard let self, self.generation == generation, self.activeIdentifier == value else { return }
+                self.healthRoot = url
+            }
+        }
         signal()
     }
 
@@ -136,6 +154,9 @@ final class CanonicalFinderDomainController {
         stopRegistration()
         binding = nil
         manager = nil
+        healthRoot = nil
+        healthDomainEnabled = nil
+        healthStatusMonitor.unbind()
         if let identifier = activeIdentifier {
             FileProviderHandoffStore.clear(domain: identifier)
             UserDefaults.standard.removeObject(forKey: Self.registrationKey)

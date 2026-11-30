@@ -24,6 +24,7 @@ struct FileProviderStatusSnapshot: Equatable {
     /// itself busy forever was not diagnosable from a report: see the
     /// finder.provider entry in docs/HANDOFF.md for 2026-09-15.
     var pendingCount: Int = 0
+    var pendingCountKnown = false
     var uploadingFraction: Double? = nil
     var downloadingFraction: Double? = nil
 
@@ -69,6 +70,7 @@ struct FileProviderStatusSnapshot: Equatable {
                     : transferDetail + ". All Markdown remains available locally.",
                 severity: .working,
                 pendingCount: pendingCount,
+                pendingCountKnown: true,
                 uploadingFraction: uploadingFraction,
                 downloadingFraction: downloadingFraction)
         }
@@ -77,7 +79,7 @@ struct FileProviderStatusSnapshot: Equatable {
             symbolName: "checkmark.icloud",
             title: "Finder is up to date",
             detail: "All Markdown is downloaded and kept on this Mac.",
-            severity: .healthy)
+            severity: .healthy, pendingCountKnown: true)
     }
 
     private static func progressDescription(_ fraction: Double?, label: String) -> String? {
@@ -293,15 +295,15 @@ final class FileProviderStatusMonitor {
                 }
                 self.publish(FileProviderStatusSnapshot.make(
                     pendingCount: count,
-                    uploadingFraction: self.activeFraction(
+                    uploadingFraction: Self.activeFraction(
                         provider.uploadingProgress),
-                    downloadingFraction: self.activeFraction(
+                    downloadingFraction: Self.activeFraction(
                         provider.downloadingProgress)))
             }
         }
     }
 
-    private func activeFraction(_ progress: Progress) -> Double? {
+    static func activeFraction(_ progress: Progress) -> Double? {
         guard !progress.isCancelled,
               progress.totalUnitCount > 0,
               progress.completedUnitCount < progress.totalUnitCount else { return nil }

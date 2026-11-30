@@ -295,31 +295,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.wasBusy = busy
             self.refreshUI()
         }
+        let canonicalFinder = LocalVaultWindowController.entryURL != nil
         healthReporter = AppHealthReporter(
             stateStore: store,
             syncRootProvider: { [weak self] in
-                // The File Provider mount; nil until the domain resolves
-                // (workspace.storage treats that as nothing-to-verify, never a
-                // failure on a retired path). With a selected folder the mount
-                // is optional and the reporter verifies the folder instead.
-                self?.fileProviderUserVisibleURL
+                guard let self else { return nil }
+                if canonicalFinder {
+                    if Thread.isMainThread { return self.canonicalFinderDomain.healthRoot }
+                    return DispatchQueue.main.sync { self.canonicalFinderDomain.healthRoot }
+                }
+                return self.fileProviderUserVisibleURL
             },
             finderStatusProvider: { [weak self] in
                 guard let self else { return .unavailable }
-                if Thread.isMainThread { return self.fileProviderStatusMonitor.snapshot }
+                if Thread.isMainThread {
+                    return canonicalFinder ? self.canonicalFinderDomain.healthSnapshot : self.fileProviderStatusMonitor.snapshot
+                }
                 return DispatchQueue.main.sync {
-                    self.fileProviderStatusMonitor.snapshot
+                    canonicalFinder ? self.canonicalFinderDomain.healthSnapshot : self.fileProviderStatusMonitor.snapshot
                 }
             },
             fileProviderDomainEnabledProvider: { [weak self] in
                 guard let self else { return nil }
                 if Thread.isMainThread {
-                    return self.registeredFileProviderDomain?.userEnabled
+                    return canonicalFinder ? self.canonicalFinderDomain.healthDomainEnabled : self.registeredFileProviderDomain?.userEnabled
                 }
                 return DispatchQueue.main.sync {
-                    self.registeredFileProviderDomain?.userEnabled
+                    canonicalFinder ? self.canonicalFinderDomain.healthDomainEnabled : self.registeredFileProviderDomain?.userEnabled
                 }
-            })
+            },
+            canonicalFinder: canonicalFinder)
         if localVaultWindow == nil { healthReporter?.start() }
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter

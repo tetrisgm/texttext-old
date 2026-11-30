@@ -1,9 +1,51 @@
 import Foundation
+import TextTextFileProviderKit
 import TextTextWorkspaceCore
 import XCTest
 @testable import TextTextApp
 
 final class AppHealthReporterTests: XCTestCase {
+    func testCanonicalFinderHealthSelectsOnlyTheActiveAccountDomain() throws {
+        let first = FileProviderWorkspace(name: "Fixture", handle: "291debad-a7af-477c-ab82-d3e2739a27be",
+            origin: "https://example.test", token: "fixture", accountId: "first")
+        var second = first
+        second.accountId = "second"
+        let identifier = try XCTUnwrap(CanonicalFinderWorkspace.domainIdentifier(for: first))
+        XCTAssertEqual(AppHealthCLI.finderDomainIdentifier(canonical: true, activeIdentifier: identifier, descriptor: first), identifier)
+        XCTAssertNil(AppHealthCLI.finderDomainIdentifier(canonical: true, activeIdentifier: identifier, descriptor: second))
+        XCTAssertNil(AppHealthCLI.finderDomainIdentifier(canonical: true, activeIdentifier: "texttext", descriptor: first))
+        XCTAssertNil(AppHealthCLI.finderDomainIdentifier(canonical: true, activeIdentifier: identifier, descriptor: nil))
+        var credential = Credentials.healthFixture
+        credential.accountId = "second"
+        XCTAssertNil(AppHealthCLI.finderDomainIdentifier(canonical: true, activeIdentifier: identifier,
+            descriptor: first, credentials: credential))
+        XCTAssertEqual(AppHealthCLI.finderDomainIdentifier(canonical: false, activeIdentifier: identifier, descriptor: first), "texttext")
+    }
+
+    func testCanonicalFinderHealthRecordsUnknownPendingCountAndAllowsEmptyWorkspace() throws {
+        let root = try temporaryDirectory(name: "canonical-empty")
+        let state = try temporaryDirectory(name: "canonical-state")
+        let bundle = try releaseBundle()
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: state), groupContainer: nil, cliCredentialsURL: nil)
+        func report(_ snapshot: FileProviderStatusSnapshot) -> TextTextHealthCheckResult? {
+            AppHealthReporter(stateStore: store, syncRootProvider: { root },
+                finderStatusProvider: { snapshot }, fileProviderDomainEnabledProvider: { true },
+                vaultSelectionProvider: { .none }, bundle: bundle, canonicalFinder: true)
+                .run(trigger: .manual).checks.first { $0.id == "finder.provider" }
+        }
+        let unmeasured = try XCTUnwrap(report(.healthyFixture))
+        XCTAssertEqual(unmeasured.status, .warning)
+        XCTAssertEqual(unmeasured.metrics["healthy"], 0)
+        XCTAssertEqual(unmeasured.metrics["pending_count_known"], 0)
+        XCTAssertEqual(unmeasured.metrics["pending_count"], -1)
+        let measured = try XCTUnwrap(report(.make(pendingCount: 0)))
+        XCTAssertEqual(measured.status, .pass)
+        XCTAssertEqual(measured.metrics["pending_count_known"], 1)
+        XCTAssertEqual(measured.metrics["pending_count"], 0)
+        XCTAssertEqual(measured.metrics["mount_entry_count"], 0)
+        XCTAssertEqual(measured.metrics["workspace_visible"], 1)
+    }
+
     func testReleaseCheckUsesRuntimeChecksAndStoresOnlyContentBlindData() throws {
         let root = try temporaryDirectory(name: "workspace")
         let state = try temporaryDirectory(name: "state")
