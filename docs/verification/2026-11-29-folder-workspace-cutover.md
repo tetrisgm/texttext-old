@@ -43,3 +43,10 @@ Oracle release `texttext-oracle-20261130T063342Z-986ffe56` passed the authentica
 In the disposable workspace, anonymous requests to RSS, Atom and JSON feeds each omitted a private file, included its canonical public link after explicit publication, and omitted it after unpublish. All nine assertions passed. The fixture was moved to Trash.
 
 A local paired backup and scratch restore exercised a trashed folder, its descendants and folder grants. A grant revoked while the folder was in Trash stayed revoked on restore. The core implementation is in `02a283cf` and the restore drill is in `24ee9fa3`.
+
+## Private Mac 1339 and Oracle
+
+- Signed Mac 0.211 (1339) and Oracle `texttext-oracle-20261130T071344Z-e98df02e` used commit `e98df02e`. The installed app passed deep signature verification. The installer reported advisory runtime attestation and workflow warnings. Oracle applied 51 migrations and passed its authenticated write, retry, Trash, restore and recovery smoke.
+- The installed CLI opened an owner's ordinary folder by ID. Its stable URL and both immediate child IDs matched a separate hosted folder listing. Rechecking anonymous RSS, Atom and JSON feeds again passed all nine visibility checks. The temporary publication was unpublished and the file moved to Trash.
+- The standard Mac-hosted `npm test` command passed its browser groups and Vitest suite. Vitest ran 5,652 passing cases and skipped 170. The database-enabled publication and paired restore checks ran separately.
+- [Finder and OPML](2026-11-29-finder-structure-opml.md) · [Hosted subtree restore](2026-11-29-hosted-folder-trash.md) · [Page nesting](2026-11-29-page-nesting-and-introduction.md) · [Unbound local folder](2026-11-29-unbound-mac-workspace.md)
