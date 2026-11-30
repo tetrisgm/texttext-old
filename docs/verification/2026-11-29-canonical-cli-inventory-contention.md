@@ -1,0 +1,7 @@
+# Canonical CLI inventory under contention
+
+On Oracle build `texttext-oracle-20261130T033441Z-0355371a`, the installed CLI reported that it could not verify the canonical inventory. An independent authenticated read-only probe got HTTP 200 from the directory endpoint in 0.07 s. The first manifest request returned 362 items and five folders in 16.36 s. The next returned HTTP 503 **Vault is busy** in 10.15 s, with a one-second retry hint. The Oracle service journal also showed 41 active manifest reads at shutdown.
+
+[1e205d13](https://github.com/tetrisgm/TextText/commit/1e205d13) batches only requests queued for the same workspace scan. It closes each batch when the scan acquires the lock, so a later request gets a fresh snapshot. Access and capability filtering still run separately for every response. The revised CLI retries one HTTP 503 after confirming the same account and reports the transport failure if it persists. Sixteen focused Vitest tests, five Swift inventory tests, and TypeScript passed.
+
+On Oracle build `texttext-oracle-20261130T034336Z-4ef78f95`, four concurrent authenticated manifest requests returned HTTP 200 and the same revision with 367 items and five folders. Each took 0.35–0.37 s. The installed CLI independently read the existing changelog by its exact path twice, in 2.11 s and 1.51 s, and returned a content hash both times. The production test performed only reads and used the already configured credential. The Swift retry was verified in the focused test.
