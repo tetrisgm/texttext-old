@@ -23,7 +23,7 @@ export function migrationSources(projectRoot) {
     throw new Error("The release migration order does not cover every migration exactly once.");
   }
   const compiled = [...source.matchAll(/^npx tsx (scripts\/[\w-]+\.ts)$/gm)].map((match) => match[1]);
-  if (compiled.length !== 3) throw new Error("Review the changed TypeScript release migration chain.");
+  if (compiled.length !== 1 || compiled[0] !== "scripts/audit-canonical-documents.ts") throw new Error("Review the changed TypeScript release migration chain.");
   return { migrations, compiled };
 }
 

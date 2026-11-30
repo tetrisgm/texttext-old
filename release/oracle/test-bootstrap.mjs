@@ -68,6 +68,7 @@ try {
   await bootstrapDatabase({ directory, environment, migrateOnly: true });
   const after = (await scratch.query("SELECT document, file_representation FROM posts WHERE id = $1", [post.id])).rows[0];
   assert.deepEqual(after.document, document);
+  assert.equal((await scratch.query("SELECT count(*)::int AS n FROM posts WHERE blog_id = $1", [workspace.id])).rows[0].n, 1, "Running migrations must not seed SQL documents");
   assert.equal(after.file_representation, "textpack");
   assert.equal((await scratch.query("SELECT name FROM users WHERE id = $1", [user.id])).rows[0].name, "Keep this owner");
   assert.ok(BigInt((await scratch.query("SELECT change_seq FROM blogs WHERE id = $1", [workspace.id])).rows[0].change_seq) >= BigInt(cursor));
