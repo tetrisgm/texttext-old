@@ -11,20 +11,25 @@ import { PathCollisionRecovery, type PathCollisionEntry } from "./PathCollisionR
 
 export type TrashItem = { itemId: string; relativePath: string; revision: string };
 export type TrashRestore = TrashItem & { operationId: string; basePath: string; baseRevision: string };
+type TrashFolder = { folderId: string; trashId: string; relativePath: string; itemCount: number; deletedAt: string };
+type TrashPage = { items: TrashItem[]; folders?: TrashFolder[]; truncated: boolean };
+type TrashFolderRestore = TrashFolder & { operationId: string };
 type RecoveryEntry = { id: string; path: string; kind: "deleted" | "revision" | "conflict"; savedAt: string; hash: string };
 type RecoveryPage = { entries: RecoveryEntry[]; truncated: boolean; replacements?: ReplacementRecoveryEntry[]; folderRenames?: FolderRenameRecoveryEntry[]; folderSyncMoves?: FolderSyncMoveRecoveryEntry[]; savedFileMoves?: SavedFileMoveRecoveryEntry[]; savedFileMovesTruncated?: boolean; pathCollisions?: PathCollisionEntry[]; warning?: string; assets?: RecoveryAssetEntry[]; assetsTruncated?: boolean };
 type RecoveryFile = VaultFile & { data: string };
 const labels = { deleted: "Deleted file", revision: "Saved revision", conflict: "Conflict copy" };
 
-export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, onRestoreDeleted }: {
+export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, onRestoreDeleted, onRestoreFolder }: {
   path?: string; workspaceRoot?: string; onClose: () => void;
   onRestoreDeleted: (request: TrashRestore) => Promise<void>;
+  onRestoreFolder: (request: TrashFolderRestore) => Promise<void>;
   onRestore: (file: RecoveryFile, folder: string) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [request] = useState(() => (window as unknown as { webkit?: { messageHandlers?: { localVault?: unknown } } }).webkit?.messageHandlers?.localVault ? vaultRequest : captureVaultRequest());
-  const [trash, setTrash] = useState<{ items: TrashItem[]; truncated: boolean } | null>(null);
+  const [trash, setTrash] = useState<TrashPage | null>(null);
   const [deleted, setDeleted] = useState<TrashRestore | null>(null);
+  const [deletedFolder, setDeletedFolder] = useState<TrashFolderRestore | null>(null);
   const [trashError, setTrashError] = useState("");
   const [page, setPage] = useState<RecoveryPage | null>(null);
   const [file, setFile] = useState<RecoveryFile | null>(null);
@@ -40,10 +45,10 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
     active.current = true;
     const generation = ++lifetime.current;
     const controller = new AbortController();
-    setPage(null); setFile(null); setChosen(null); setDeleted(null); setError(""); setTrash(null); setTrashError("");
+    setPage(null); setFile(null); setChosen(null); setDeleted(null); setDeletedFolder(null); setError(""); setTrash(null); setTrashError("");
     const element = dialog.current;
     element?.showModal();
-    if (!path) void request<{ items: TrashItem[]; truncated: boolean }>("trashList", {}, controller.signal).then(value => { if (active.current && lifetime.current === generation) setTrash(value); }).catch((error: Error) => { if (active.current && lifetime.current === generation) setTrashError(error.message); });
+    if (!path) void request<TrashPage>("trashList", {}, controller.signal).then(value => { if (active.current && lifetime.current === generation) setTrash(value); }).catch((error: Error) => { if (active.current && lifetime.current === generation) setTrashError(error.message); });
     void request<RecoveryPage>("recoveryList", { ...(path ? { path } : {}), workspaceRoot }, controller.signal).then((value) => { if (active.current && lifetime.current === generation) setPage(value); })
       .catch((error: Error) => { if (active.current && lifetime.current === generation) setError(error.message); });
     return () => { active.current = false; ++sequence.current; ++lifetime.current; controller.abort(); element?.close(); };
@@ -58,7 +63,7 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
   const dismiss = () => { dialog.current?.close(); onClose(); };
   const preview = async (entry: RecoveryEntry) => {
     const captured = ++sequence.current;
-    setDeleted(null); setFolder(folderForItem(entry.path)); setChosen(entry); setFile(null); setLoading(true); setError("");
+    setDeleted(null); setDeletedFolder(null); setFolder(folderForItem(entry.path)); setChosen(entry); setFile(null); setLoading(true); setError("");
     try {
       const recovered = await request<RecoveryFile>("recoveryRead", { id: entry.id });
       if (recovered.hash !== entry.hash) throw new Error("This recovery copy changed. Close and reopen recovery before restoring it.");
@@ -69,26 +74,31 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
     finally { if (active.current && sequence.current === captured) setLoading(false); }
   };
   const restore = async () => {
-    if ((!file && !deleted) || restoring) return;
+    if ((!file && !deleted && !deletedFolder) || restoring) return;
     setRestoring(true); setError("");
-    try { if (deleted) await onRestoreDeleted(deleted); else if (file) await onRestore(file, folder.trim()); dismiss(); }
+    try {
+      if (deletedFolder) await onRestoreFolder(deletedFolder);
+      else if (deleted) await onRestoreDeleted(deleted);
+      else if (file) await onRestore(file, folder.trim());
+      dismiss();
+    }
     catch (error) { if (active.current) setError(error instanceof Error ? error.message : "The recovery copy could not be restored."); }
     finally { if (active.current) setRestoring(false); }
   };
   const document = file ? readDocument(file) : null;
   return <dialog ref={dialog} className="vault-recovery" aria-labelledby="vault-recovery-title">
     <header><h2 id="vault-recovery-title">{path ? "Version history" : "Trash and recovery"}</h2><button autoFocus disabled={restoring} onClick={dismiss}>Close recovery</button></header>
-    <p>{path || "Deleted files and conflict copies retained in this workspace."}</p>
+    <p>{path || "Deleted folders, files and conflict copies retained in this workspace."}</p>
     <p>Restore deleted items to their original location. Saved versions and conflict copies can be restored as separate files.</p>
     {trashError && <p role="status">Trash is unavailable. {trashError}</p>}
     {error && <p role="alert">{error}</p>}
     {!page && !error && <p role="status">Loading recovery files…</p>}
-    {page && !page.entries.length && !page.replacements?.length && !page.folderRenames?.length && !page.folderSyncMoves?.length && !page.savedFileMoves?.length && !page.savedFileMovesTruncated && !page.pathCollisions?.length && !page.assets?.length && !trash?.items.length && <p>No retained {path ? "versions for this file" : "deleted files or conflict copies"}.</p>}
+    {page && !page.entries.length && !page.replacements?.length && !page.folderRenames?.length && !page.folderSyncMoves?.length && !page.savedFileMoves?.length && !page.savedFileMovesTruncated && !page.pathCollisions?.length && !page.assets?.length && !trash?.items.length && !trash?.folders?.length && <p>No retained {path ? "versions for this file" : "deleted folders, files or conflict copies"}.</p>}
     {page?.warning && <p role="status">{page.warning}</p>}
     {page?.truncated && <p role="status">Recovery reached its scan limit. More copies may exist in the workspace’s .texttext folder.</p>}
     {!!page?.pathCollisions?.length && <PathCollisionRecovery entries={page.pathCollisions} workspaceRoot={workspaceRoot} disabled={restoring} onResolved={() => {
       const captured = ++sequence.current, generation = lifetime.current;
-      setFile(null); setChosen(null); setDeleted(null);
+      setFile(null); setChosen(null); setDeleted(null); setDeletedFolder(null);
       void request<RecoveryPage>("recoveryList", { ...(path ? { path } : {}), workspaceRoot }).then(value => {
         if (active.current && lifetime.current === generation && sequence.current === captured) setPage(value);
       }).catch(() => { if (active.current && lifetime.current === generation && sequence.current === captured) setError("Recovery could not be refreshed. Close and reopen it to inspect the current files."); });
@@ -101,31 +111,35 @@ export function RecoveryDialog({ path, workspaceRoot = "", onClose, onRestore, o
     }} />}
     {!!page?.folderSyncMoves?.length && <FolderSyncMoveRecovery entries={page.folderSyncMoves} workspaceRoot={workspaceRoot} disabled={restoring} onResolved={() => {
       const captured = ++sequence.current, generation = lifetime.current;
-      setFile(null); setChosen(null); setDeleted(null);
+      setFile(null); setChosen(null); setDeleted(null); setDeletedFolder(null);
       void request<RecoveryPage>("recoveryList", { ...(path ? { path } : {}), workspaceRoot }).then(value => {
         if (active.current && lifetime.current === generation && sequence.current === captured) setPage(value);
       }).catch((cause: Error) => { if (active.current && lifetime.current === generation && sequence.current === captured) setError(cause.message); });
-      if (!path) void request<{ items: TrashItem[]; truncated: boolean }>("trashList", {}).then(value => {
+      if (!path) void request<TrashPage>("trashList", {}).then(value => {
         if (active.current && lifetime.current === generation && sequence.current === captured) { setTrash(value); setTrashError(""); }
       }).catch((cause: Error) => { if (active.current && lifetime.current === generation && sequence.current === captured) setTrashError(cause.message); });
     }} />}
     {!!page?.folderRenames?.length && <FolderRenameRecovery entries={page.folderRenames} workspaceRoot={workspaceRoot} disabled={restoring} onResolved={() => {
       const captured = ++sequence.current, generation = lifetime.current;
-      setFile(null); setChosen(null); setDeleted(null);
+      setFile(null); setChosen(null); setDeleted(null); setDeletedFolder(null);
       void request<RecoveryPage>("recoveryList", { ...(path ? { path } : {}), workspaceRoot }).then(value => {
         if (active.current && lifetime.current === generation && sequence.current === captured) setPage(value);
       }).catch((cause: Error) => { if (active.current && lifetime.current === generation && sequence.current === captured) setError(cause.message); });
-      if (!path) void request<{ items: TrashItem[]; truncated: boolean }>("trashList", {}).then(value => {
+      if (!path) void request<TrashPage>("trashList", {}).then(value => {
         if (active.current && lifetime.current === generation && sequence.current === captured) { setTrash(value); setTrashError(""); }
       }).catch((cause: Error) => { if (active.current && lifetime.current === generation && sequence.current === captured) setTrashError(cause.message); });
     }} />}
     {!!page?.replacements?.length && <ReplacementRecovery entries={page.replacements} workspaceRoot={workspaceRoot} disabled={restoring} onRestore={async file => { await onRestore(file, folderForItem(file.path)); dismiss(); }} />}
     {(!!page?.assets?.length || page?.assetsTruncated) && <RecoveryAssets entries={page.assets ?? []} truncated={page.assetsTruncated} workspaceRoot={workspaceRoot} />}
     <div className="vault-recovery-columns">
-      <nav aria-label="Recovery files">{trash?.items.map(item => <button key={`trash:${item.itemId}`} disabled={restoring} aria-pressed={deleted?.itemId === item.itemId} onClick={() => { ++sequence.current; setFile(null); setChosen(null); setLoading(false); setError(""); setDeleted(current => current?.itemId === item.itemId ? current : { ...item, operationId: crypto.randomUUID(), basePath: item.relativePath, baseRevision: item.revision }); }}><strong>{item.relativePath}</strong><span>Deleted item</span></button>)}{page?.entries.map((entry) => <button key={entry.id} disabled={restoring} aria-pressed={chosen?.id === entry.id} onClick={() => void preview(entry)}>
+      <nav aria-label="Recovery files">{trash?.folders?.map(entry => <button key={`folder-trash:${entry.trashId}`} disabled={restoring} aria-pressed={deletedFolder?.trashId === entry.trashId} onClick={() => {
+        ++sequence.current; setFile(null); setChosen(null); setDeleted(null); setLoading(false); setError("");
+        setDeletedFolder(current => current?.trashId === entry.trashId ? current : { ...entry, operationId: crypto.randomUUID() });
+      }}><strong>{entry.relativePath}</strong><span>Deleted folder</span></button>)}{trash?.items.map(item => <button key={`trash:${item.itemId}`} disabled={restoring} aria-pressed={deleted?.itemId === item.itemId} onClick={() => { ++sequence.current; setFile(null); setChosen(null); setDeletedFolder(null); setLoading(false); setError(""); setDeleted(current => current?.itemId === item.itemId ? current : { ...item, operationId: crypto.randomUUID(), basePath: item.relativePath, baseRevision: item.revision }); }}><strong>{item.relativePath}</strong><span>Deleted item</span></button>)}{page?.entries.map((entry) => <button key={entry.id} disabled={restoring} aria-pressed={chosen?.id === entry.id} onClick={() => void preview(entry)}>
         <strong>{entry.path}</strong><span>{labels[entry.kind]}</span><time dateTime={entry.savedAt}>{Number.isNaN(Date.parse(entry.savedAt)) ? "Date unavailable" : new Date(entry.savedAt).toLocaleString()}</time>
       </button>)}</nav>
       <section aria-label="Recovery preview">
+        {deletedFolder && <><h3>{deletedFolder.relativePath}</h3><p>Restore this folder and its {deletedFolder.itemCount} {deletedFolder.itemCount === 1 ? "file" : "files"} to their original location.</p><button disabled={restoring} onClick={() => void restore()}>{restoring ? "Restoring…" : "Restore folder"}</button></>}
         {deleted && <><h3>{deleted.relativePath}</h3><p>Restore this item with its existing links and comments.</p><button disabled={restoring} onClick={() => void restore()}>{restoring ? "Restoring…" : "Restore item"}</button></>}
         {loading && <p role="status">Loading saved version…</p>}
         {document && file && <><h3>{document.content.title || "Untitled"}</h3>

@@ -200,6 +200,30 @@ final class LocalVaultCollaboration {
             if method == "trashRestore" { request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = try JSONSerialization.data(withJSONObject: params) }
             return request
         }
+        if ["folderTrashPreview", "folderTrash", "folderTrashRestore"].contains(method) {
+            let preview = method == "folderTrashPreview"
+            let guardKey = method == "folderTrash" ? "baseManifestRevision" : "trashId"
+            let expectedKeys: Set<String> = preview ? ["relativePath"] : ["relativePath", "folderId", "operationId", guardKey]
+            guard identifier(workspaceId), Set(params.keys) == expectedKeys,
+                  let relativePath = params["relativePath"] as? String, !relativePath.isEmpty, relativePath.utf8.count <= 4096,
+                  preview || ((params["folderId"] as? String).map(identifier) == true &&
+                    (params["operationId"] as? String).flatMap(UUID.init(uuidString:)) != nil &&
+                    (params[guardKey] as? String)?.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil) else {
+                throw LocalVaultCollaborationError(code: "400", message: "Invalid folder Trash request.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("folder-trash")
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            if preview { components.queryItems = [URLQueryItem(name: "path", value: relativePath)] }
+            var request = URLRequest(url: components.url!, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if !preview {
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: params)
+            }
+            return request
+        }
         if method == "createFolder" {
             guard identifier(workspaceId), Set(params.keys) == ["relativePath", "operationId"],
                   let path = params["relativePath"] as? String, !path.isEmpty, path.utf8.count <= 1024,

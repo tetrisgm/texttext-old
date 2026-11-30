@@ -202,6 +202,31 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     }
   }
   if (name === "move_folder_tree") return error("Folder moves require a stored owner-approved review. Stage this command through the proposal entry point.");
+  if (name === "trash_folder_tree") return error("Moving a folder to Trash requires stored owner approval.");
+  const authorizeTreeOwner = async () => {
+    const currentUser = await getUserIdBySub(sub as string);
+    const workspace = await getBlogEditRecord(blog.handle);
+    if (itemScope || folderScoped || currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId) {
+      throw new Error("Workspace owner permission is required.");
+    }
+  };
+  if (name === "restore_folder_tree" || name === "promote_page") {
+    if (!canWrite) return error("This connection is read-only.");
+    try {
+      await authorizeTreeOwner();
+      const operationId = createHash("sha256").update(JSON.stringify([userId, name, args.idempotency_key])).digest("hex");
+      const { promoteVaultPage, restoreVaultFolder } = await import("@/lib/store");
+      const input = { ...location, actorUserId: userId, actorType, operationId };
+      if (name === "restore_folder_tree") {
+        return json(await restoreVaultFolder({ ...input, relativePath: String(args.folder_path), folderId: String(args.folder_id),
+          trashId: String(args.trash_id), authorize: authorizeTreeOwner }));
+      }
+      const receipt = await promoteVaultPage({ ...input, itemId: String(args.id), basePath: String(args.path),
+        baseRevision: String(args.if_match_hash), folder: String(args.folder_path), beforeCommit: authorizeTreeOwner });
+      if (receipt.status === "conflict") return error("The page changed or the sibling folder is occupied. Read the current page and choose an available folder.");
+      return json({ ...receipt, folder_path: args.folder_path, url: workspaceLink(location.workspaceId, { item: receipt.itemId }) });
+    } catch (cause) { return error(cause instanceof Error ? cause.message : "The folder command could not finish."); }
+  }
   if (["list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template"].includes(name)) {
     if (name !== "list_document_templates" && !canWrite) return error("This connection is read-only.");
     const authorize = async (itemId: string, path: string, write: boolean) => {
@@ -359,7 +384,11 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       const trash = await listVaultTrash(location);
       const items = [];
       for (const item of trash.items) if (await allowedNow(item)) items.push({ id: item.itemId, path: item.relativePath, hash: item.revision });
-      return json({ items, truncated: trash.truncated });
+      if (!owner || itemScope || folderScoped) return json({ items, truncated: trash.truncated });
+      const { listVaultFolderTrash } = await import("@/lib/store");
+      const folderTrash = await listVaultFolderTrash({ ...location, actorUserId: userId, authorize: authorizeTreeOwner });
+      return json({ items, folders: folderTrash.folders.map(folder => ({ id: folder.folderId, path: folder.relativePath,
+        trash_id: folder.trashId, deleted_at: folder.deletedAt, item_count: folder.itemCount })), truncated: trash.truncated || folderTrash.truncated });
     } catch (cause) { return error(cause instanceof Error ? cause.message : "Could not read Trash."); }
   }
   let bytesRead = 0;
@@ -478,7 +507,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         page_id: authorizedPage?.itemId ?? null, hash: authorizedPage?.revision ?? null,
         url: workspaceLink(location.workspaceId, { folder: path, folderId }) });
     }
-    if (name === "list_folders") return json({ folders });
+    if (name === "list_folders") return json({ folders, ...(currentMember === "editor" && owner && !folderScoped && { base_manifest_revision: manifest.revision }) });
   }
   const limit = Math.min(name === "search" ? 50 : 100, Math.max(1, typeof args.limit === "number" ? args.limit : name === "search" ? 25 : 50));
   const terms = typeof args.query === "string" ? args.query.toLocaleLowerCase().split(/\s+/).filter(Boolean) : [];

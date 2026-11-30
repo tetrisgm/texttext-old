@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildTextpack, parseTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { writeVaultTextpack, readVaultTextpack } from "@/sync/engine/store";
+import { writeVaultTextpack, readVaultTextpack, VaultFolderTrashConflict } from "@/sync/engine/store";
 import { runWorkspaceToolForSession } from "@/lib/mcp/tools";
 const feedRead = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/vault/rss-feed.server", () => ({ readVaultFeed: feedRead }));
@@ -244,6 +244,25 @@ describe("workspace write proposals", () => {
     expect(h.execute).toHaveBeenCalledExactlyOnceWith("move_folder_tree",{source_path:"Source",destination_path:"Archive/Moved",idempotency_key:`proposal:${proposal.id}`},expect.objectContaining({actorType,approvedFolderMove:{review,accessAcknowledged:true},receiptOnly:false}));
     expect(await decideWorkspaceWriteProposal({actor:owner,proposalId:proposal.id,decision:"approve"},h.dependencies)).toMatchObject({status:"completed"});
     expect(h.execute).toHaveBeenCalledOnce();
+  });
+  it("freezes a recursive Trash preview, deduplicates staging, and closes a stale review", async () => {
+    const h = harness();
+    const arguments_ = { folder_path: "Notes/Archive", folder_id: "folder_123", base_manifest_revision: "a".repeat(64), idempotency_key: "agent-key" };
+    const preview = { kind: "folder_trash", tool: "trash_folder_tree", path: arguments_.folder_path, folderId: arguments_.folder_id,
+      manifestRevision: arguments_.base_manifest_revision, itemCount: 3, folderCount: 2 } as const;
+    h.dependencies.resolveFolderTrash = vi.fn(async () => preview);
+    const input = { actor: owner, tool: "trash_folder_tree", arguments: arguments_, stagingKey: "folder-trash-stage" } as const;
+    const proposal = await createWorkspaceWriteProposal(input, h.dependencies);
+    expect(proposal.summary).toContain('Move "Notes/Archive" to Trash with 3 files in 2 folders.');
+    expect(await createWorkspaceWriteProposal(input, h.dependencies)).toEqual(proposal);
+    expect(h.dependencies.resolveFolderTrash).toHaveBeenCalledOnce();
+    expect(h.execute).not.toHaveBeenCalled();
+    h.execute.mockRejectedValueOnce(new VaultFolderTrashConflict("The folder or workspace changed. Refresh it before trying again."));
+    expect(await decideWorkspaceWriteProposal({ actor: owner, proposalId: proposal.id, decision: "approve" }, h.dependencies)).toMatchObject({
+      status: "failed", message: "The folder or workspace changed. Refresh it before trying again.",
+    });
+    expect(h.execute).toHaveBeenCalledWith("trash_folder_tree", { ...arguments_, idempotency_key: `proposal:${proposal.id}` }, expect.anything());
+    expect(h.repository.rows.get(proposal.id)?.status).toBe("failed");
   });
   it("rejects caller-supplied reviews and an authoritative review for different paths before storing anything", async () => {
     const h = harness(), arguments_ = {source_path:"Source",destination_path:"Archive/Moved",idempotency_key:"agent-key"};

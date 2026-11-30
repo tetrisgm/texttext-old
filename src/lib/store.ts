@@ -44,6 +44,9 @@ import {
   moveVaultFinderFolder as moveDirectoryFinderFolder,
   promoteVaultPage as promoteDirectoryPage,
   deleteVaultTextpack as deleteDirectoryTextpack,
+  trashVaultFolder as trashDirectoryFolder,
+  restoreVaultFolder as restoreDirectoryFolder,
+  listVaultFolderTrash as listDirectoryFolderTrash,
   restoreVaultTextpack as restoreDirectoryTextpack,
   listVaultTrash as listDirectoryTrash,
   writeVaultTextpack as writeDirectoryTextpack,
@@ -83,15 +86,25 @@ async function recordVaultReceipt(receipt: VaultMutationReceipt): Promise<void> 
   if (!db) throw new Error(NO_DATABASE);
   const digest = createHash("sha256").update(`vault:${receipt.workspaceId}:${receipt.operationId}`).digest("hex");
   const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+  const result = receipt.result;
+  if ("trashId" in result) {
+    await db.insert(actionAudit).values({
+      id, actorUserId: receipt.actorUserId, actorType: receipt.actorType,
+      actionName: result.status === "folder_trashed" ? "vault.folder.trash" : "vault.folder.restore",
+      targetType: "folder", targetId: `${receipt.workspaceId}:${result.folderId}`,
+      inputSummary: `operation ${receipt.operationId}`, outputSummary: `folder ${result.relativePath}`,
+    }).onConflictDoNothing({ target: actionAudit.id });
+    return;
+  }
   await db.insert(actionAudit).values({
     id,
     actorUserId: receipt.actorUserId,
     actorType: receipt.actorType,
-    actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[receipt.result.status],
-    targetType: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? "folder" : "item",
-    targetId: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? `${receipt.workspaceId}:${receipt.result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${receipt.result.itemId}` : receipt.result.itemId,
+    actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[result.status],
+    targetType: (result.status === "folder_created" || result.status === "folder_moved") ? "folder" : "item",
+    targetId: (result.status === "folder_created" || result.status === "folder_moved") ? `${receipt.workspaceId}:${result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${result.itemId}` : result.itemId,
     inputSummary: `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
-    outputSummary: (receipt.result.status === "folder_created" || receipt.result.status === "folder_moved") ? `folder ${receipt.result.relativePath}` : `revision ${receipt.result.revision ?? "none"}`,
+    outputSummary: (result.status === "folder_created" || result.status === "folder_moved") ? `folder ${result.relativePath}` : `revision ${result.revision ?? "none"}`,
   }).onConflictDoNothing({ target: actionAudit.id });
 }
 
@@ -403,6 +416,34 @@ export function listVaultTrash(input: Omit<VaultLocation, "onReceipt">) {
 export function restoreVaultTextpack(input: AuditedVaultEntry & { relativePath: string }) {
   if (!db) throw new Error(NO_DATABASE);
   return restoreDirectoryTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
+type FolderTrashActor = FolderMoveActor & { actorType: "human" | "external_agent"; receiptOnly?: boolean; signal?: AbortSignal };
+
+async function authorizeFolderTrashOwner(input: FolderMoveActor) {
+  await input.authorize?.();
+  const workspace = await getVaultWorkspaceIdentity(input.workspaceId);
+  if (workspace?.ownerId !== input.actorUserId) throw new Error("Only the workspace owner can use folder Trash.");
+}
+
+export function trashVaultFolder(input: FolderTrashActor & import("@/sync/engine/store").VaultFolderTrashRequest) {
+  if (!db) throw new Error(NO_DATABASE);
+  return trashDirectoryFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType },
+    ...folderMoveCoordinator(input.root), authorize: () => authorizeFolderTrashOwner(input) });
+}
+
+export function restoreVaultFolder(input: FolderTrashActor & import("@/sync/engine/store").VaultFolderRestoreRequest) {
+  if (!db) throw new Error(NO_DATABASE);
+  return restoreDirectoryFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType },
+    ...folderMoveCoordinator(input.root), authorize: () => authorizeFolderTrashOwner(input) });
+}
+
+export async function listVaultFolderTrash(input: FolderMoveActor) {
+  if (!db) throw new Error(NO_DATABASE);
+  await authorizeFolderTrashOwner(input);
+  const entries = await listDirectoryFolderTrash({ ...input, ...folderMoveCoordinator(input.root) });
+  await authorizeFolderTrashOwner(input);
+  return entries;
 }
 
 import {

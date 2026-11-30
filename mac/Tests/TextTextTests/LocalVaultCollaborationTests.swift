@@ -238,6 +238,27 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "promotePage", params: input))
     }
 
+    func testFolderTrashUsesBoundEndpointsAndGuardsMutations() throws {
+        let workspace = "workspace"
+        let path = "Library/Notes & Ideas"
+        let preview = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "folderTrashPreview", params: ["relativePath": path])
+        let url = try XCTUnwrap(preview.url)
+        XCTAssertEqual(url.path, "/api/vault/workspace/folder-trash")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [URLQueryItem(name: "path", value: path)])
+        XCTAssertEqual(preview.httpMethod, "GET")
+        let shared = ["relativePath": path, "folderId": "folder_123", "operationId": UUID().uuidString]
+        for (method, key) in [("folderTrash", "baseManifestRevision"), ("folderTrashRestore", "trashId")] {
+            let command = shared.merging([key: String(repeating: "a", count: 64)]) { old, _ in old }
+            let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture", method: method, params: command)
+            XCTAssertEqual(request.url?.absoluteString, "https://texttext.app/api/vault/workspace/folder-trash")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String], command)
+            XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture", method: method, params: shared))
+        }
+    }
+
     func testFolderReviewUsesBoundEndpointAndCannotSupplyApproval() throws {
         let params: [String: Any] = ["source": "Notes", "destination": "Archive/Notes"]
         let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",

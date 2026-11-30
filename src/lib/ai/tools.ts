@@ -1188,6 +1188,39 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     confirmation: "audience",
     idempotent: true,
   }),
+  trash_folder_tree: defineTool("trash_folder_tree", {
+    title: "Move folder to Trash",
+    description: "Stage an owner review to move an entire folder to Trash. Use the folder ID, path and manifest revision from list_folders.",
+    inputSchema: z.object({
+      folder_id: folderId, folder_path: folderPath,
+      base_manifest_revision: z.string().regex(/^[a-f0-9]{64}$/),
+      idempotency_key: z.string().trim().min(1).max(500),
+    }).strict(),
+    mutability: "write",
+    confirmation: "destructive",
+    idempotent: true,
+  }),
+  restore_folder_tree: defineTool("restore_folder_tree", {
+    title: "Restore folder from Trash",
+    description: "Restore a deleted folder and all its contents to its original location. Use the folder ID, path and Trash ID from list_trash. If the original location is occupied, move the item currently there first. Existing grants resume and previously public documents can be republished.",
+    inputSchema: z.object({
+      folder_id: folderId, folder_path: folderPath, trash_id: z.string().regex(/^[a-f0-9]{64}$/),
+      idempotency_key: z.string().trim().min(1).max(500),
+    }).strict(),
+    mutability: "write",
+    confirmation: "audience",
+    idempotent: true,
+  }),
+  promote_page: defineTool("promote_page", {
+    title: "Turn page into a folder",
+    description: "Turn a document into the landing page of a new sibling folder. The page keeps its identity, content and link. Use its current path and hash from read_item.",
+    inputSchema: z.object({
+      id, path: z.string().min(1).max(1000), if_match_hash: z.string().regex(/^[a-f0-9]{64}$/),
+      folder_path: folderPath, idempotency_key: z.string().trim().min(1).max(500),
+    }).strict(),
+    mutability: "write",
+    idempotent: true,
+  }),
   delete_folder: defineTool("delete_folder", {
     title: "Move folder to Trash",
     description:

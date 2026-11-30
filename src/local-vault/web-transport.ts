@@ -247,6 +247,17 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "folderTrashPreview" || method === "folderTrash" || method === "folderTrashRestore") {
+      const preview = method === "folderTrashPreview";
+      const query = preview ? `?${new URLSearchParams({ path: String(params.relativePath) })}` : "";
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/folder-trash${query}`, {
+        method: preview ? "GET" : "POST", credentials: "same-origin", cache: "no-store", signal,
+        ...(!preview && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(params) }),
+      });
+      if (!response.ok) throw await failure(response);
+      if (!preview) manifest = null;
+      return response.json();
+    }
     if (method === "workspacesList") {
       if (Object.keys(params).length) throw new Error("Invalid workspace request.");
       const response = await request("/api/vault/workspaces", { credentials: "same-origin", cache: "no-store", signal });

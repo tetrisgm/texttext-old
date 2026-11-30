@@ -11,7 +11,8 @@ import { folderPagePath } from "@/local-vault/folder-page";
 import boardDesign from "../../../../presets/folder-designs/media-production-task-board.folder-design.json";
 const mock = vi.hoisted(() => ({ list: vi.fn(), folderViews: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
 const moveTimes = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, listVaultFolderViews: mock.folderViews, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, readVaultHumanBoardMoveTimes: moveTimes, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite }));
+const folderCommands = vi.hoisted(() => ({ trash: vi.fn(), restore: vi.fn(), promote: vi.fn() }));
+vi.mock("@/lib/store", () => ({ getUserIdBySub: mock.user, getOwnedBlog: async () => ({ handle: "owner", name: "Files" }), getBlog: async () => ({ handle: "owner", name: "Files" }), getBlogEditRecord: mock.owner, listVaultTextpacks: mock.list, listVaultFolderViews: mock.folderViews, readVaultTextpack: mock.read, readVaultTextpackIdentity: mock.identity, readVaultPreview: mock.preview, readVaultHumanBoardMoveTimes: moveTimes, searchVaultTextpacks: mock.search, listVaultItemComments: mock.comments, mutateVaultItemComments: mock.commentWrite, moveVaultTextpack: mock.move, deleteVaultTextpack: mock.remove, listVaultTrash: mock.trash, restoreVaultTextpack: mock.restore, readVaultTemplate: mock.template, mutateVaultDocument: mock.mutate, readVaultDecisionHistory: mock.decision, supersedeVaultDecision: mock.decisionWrite, listVaultFolderTrash: folderCommands.trash, restoreVaultFolder: folderCommands.restore, promoteVaultPage: folderCommands.promote }));
 vi.mock("@/lib/vault/grants", () => ({ activeVaultGrants: mock.grants, isVaultMemoryPrivate: mock.memoryPrivate, roleForVaultFolder: (grants: { folder?: string; role?: string }[], folder: string) => grants.find(g => g.folder === folder)?.role ?? null, roleForVaultItem: (grants: { id: string; role?: string }[], id: string) => { const grant = grants.find(g => g.id === id); return grant ? grant.role ?? "viewer" : null; } }));
 vi.mock("../vault-agent-presence", () => ({ recordRecentVaultAgentActivity: mock.recent, withVaultAgentPresence: async (context: {authorize: (path: string) => Promise<void>}, action: () => Promise<unknown>) => { await context.authorize("Notes/Note.textpack"); return action(); } }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
@@ -25,6 +26,7 @@ beforeEach(() => {
   mock.list.mockResolvedValue({ items: [{ itemId: id, relativePath: "Notes/Note.textpack", revision: "hash" }, { itemId: secret, relativePath: "Private/Secret.textpack", revision: "hash" }], problems: [], folders: ["Notes", "Private"] });
   mock.identity.mockImplementation(async ({ itemId }) => ({ itemId, relativePath: itemId === id ? "Notes/Note.textpack" : "Private/Secret.textpack", revision: "hash" }));
   mock.trash.mockResolvedValue({ items: [{ itemId: id, relativePath: "Notes/Note.textpack", revision: "a".repeat(64) }], truncated: false });
+  folderCommands.trash.mockResolvedValue({ folders: [], truncated: false });
   mock.restore.mockImplementation(async input => { await input.beforeCommit(input.basePath); return { status: "restored", itemId: input.itemId, relativePath: input.relativePath, revision: "b".repeat(64) }; });
   mock.move.mockImplementation(async input => { await input.beforeCommit(input.basePath); return { status: "moved", itemId: input.itemId, relativePath: input.relativePath, revision: input.baseRevision }; });
   mock.remove.mockImplementation(async input => { await input.beforeCommit(input.basePath); return { status: "deleted", itemId: input.itemId, relativePath: input.basePath, revision: input.baseRevision }; });
@@ -230,7 +232,7 @@ describe("canonical file MCP read adapter", () => {
     const { listTools, callTool } = await import("../registry");
     expect(result(await executeMcpTool("read_item", { id }, { authInfo: auth })).item.id).toBe(id);
     expect(result(await runWorkspaceToolForAuth("list_folders", {}, { authInfo: auth })).folders.map((folder: { path: string }) => folder.path)).toEqual(["Notes", "Private"]);
-    expect(listTools().map((tool) => tool.name)).toEqual(["add_feed", "get_workspace", "list_folders", "create_folder", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "move_folder_tree"]);
+    expect(listTools().map((tool) => tool.name)).toEqual(["add_feed", "get_workspace", "list_folders", "create_folder", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"]);
     expect((await callTool("delete_item", { id }, { authInfo: { ...auth, scopes: ["sync"] } })).isError).toBe(true);
     const update = listTools().find((tool) => tool.name === "update_item")!;
     expect(update.inputSchema.properties).toHaveProperty("markdown.type", "string");
@@ -304,6 +306,34 @@ describe("canonical file MCP read adapter", () => {
     expect(result(response).status).toBe("restored");
     mock.user.mockResolvedValue("guest"); mock.grants.mockResolvedValue([{ id: secret }]);
     expect(result(await executeMcpTool("list_trash", {}, { authInfo: auth })).items).toEqual([]);
+  });
+  it("lists folder Trash only for the owner and dispatches guarded restore and promotion", async () => {
+    const { callTool } = await import("../registry");
+    const folderId = "folder_1";
+    const trashId = "a".repeat(64);
+    const deletedAt = "2026-11-29T00:00:00.000Z";
+    folderCommands.trash.mockResolvedValue({ folders: [{ folderId, relativePath: "Notes/Deleted", trashId, deletedAt, itemCount: 1 }], truncated: false });
+    folderCommands.restore.mockImplementation(async input => {
+      await input.authorize();
+      return { status: "folder_restored", folderId: input.folderId, relativePath: input.relativePath };
+    });
+    folderCommands.promote.mockImplementation(async input => {
+      await input.beforeCommit(input.basePath);
+      return { status: "moved", itemId: input.itemId, relativePath: folderPagePath(input.folder, input.itemId), revision: input.baseRevision };
+    });
+    expect(result(await callTool("list_trash", {}, { authInfo: auth })).folders).toEqual([
+      { id: folderId, path: "Notes/Deleted", trash_id: trashId, deleted_at: deletedAt, item_count: 1 },
+    ]);
+    const restore = { folder_id: folderId, folder_path: "Notes/Deleted", trash_id: trashId, idempotency_key: "restore-folder" };
+    expect((await callTool("restore_folder_tree", restore, { authInfo: auth })).isError).toBe(true);
+    const author = { ...auth, scopes: ["sync"], extra: { ...auth.extra, userId: "owner", connectionId: "connection" } };
+    expect(result(await callTool("restore_folder_tree", restore, { authInfo: author })).status).toBe("folder_restored");
+    const promote = { id, path: "Notes/Note.textpack", if_match_hash: "b".repeat(64), folder_path: "Notes/Promoted", idempotency_key: "promote" };
+    expect(result(await callTool("promote_page", promote, { authInfo: author }))).toMatchObject({ itemId: id, folder_path: promote.folder_path });
+    expect(folderCommands.promote.mock.calls[0][0]).toMatchObject({ itemId: id, basePath: promote.path, baseRevision: promote.if_match_hash });
+    mock.user.mockResolvedValue("guest"); mock.grants.mockResolvedValue([{ id }]);
+    expect(result(await callTool("list_trash", {}, { authInfo: auth })).folders).toBeUndefined();
+    expect((await callTool("promote_page", promote, { authInfo: author })).isError).toBe(true);
   });
   it("attributes native human comments without the assistant connection label", async () => {
     const response = await executeVaultReadTool("add_comment", { id, body: "Human note" }, { ...auth, scopes: ["sync"], extra: { ...auth.extra, actorType: "human", connectionName: "Assistant" } });

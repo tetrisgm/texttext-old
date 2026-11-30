@@ -1,21 +1,27 @@
-import { authorizeVault } from "@/app/api/vault/auth";
-import { listVaultTrash, restoreVaultTextpack } from "@/lib/store";
+import { authorizeVaultWorkspaceOrScoped } from "@/app/api/vault/scoped-auth";
+import { listVaultFolderTrash, listVaultTrash, restoreVaultTextpack } from "@/lib/store";
 import { readBoundedJson } from "@/lib/http/bounded-json";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ workspaceId: string }> };
 const headers = { "Cache-Control": "no-store" };
 function privateResponse(response: Response) { response.headers.set("Cache-Control", "no-store"); return response; }
+async function authorizeVault(request: Request, workspaceId: string) {
+  const access = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
+  if (access instanceof Response) return access;
+  return access.isOwner ? access : Response.json({ error: "Workspace not found." }, { status: 404, headers });
+}
 export async function GET(request: Request, context: Context) {
   const { workspaceId } = await context.params;
   const actor = await authorizeVault(request, workspaceId);
   if (actor instanceof Response) return privateResponse(actor);
   try {
     const page = await listVaultTrash(actor);
+    const folderPage = await listVaultFolderTrash(actor);
     const current = await authorizeVault(request, workspaceId);
     if (current instanceof Response) return privateResponse(current);
     if (current.actorUserId !== actor.actorUserId) return Response.json({ error: "Session changed." }, { status: 403, headers });
-    return Response.json(page, { headers });
+    return Response.json({ ...page, folders: folderPage.folders, truncated: page.truncated || folderPage.truncated }, { headers });
   }
   catch { return Response.json({ error: "Trash could not be loaded. Try again when connected." }, { status: 503, headers }); }
 }

@@ -106,13 +106,13 @@ describe("hosted MCP durable proposal boundary", () => {
     );
     expect(staged.sort()).toEqual([
       "add_feed", "add_item_asset", "delete_folder", "delete_item", "delete_items", "empty_trash",
-      "move_folder_tree", "remove_item_asset", "retire_document_template", "set_item_status",
+      "move_folder_tree", "remove_item_asset", "retire_document_template", "set_item_status", "trash_folder_tree",
     ]);
     for (const name of staged) {
-      if (name === "add_feed" || name === "delete_item" || name === "retire_document_template" || name === "remove_item_asset" || name === "add_item_asset" || name === "move_folder_tree") expect(listTools().find((tool) => tool.name === name)).toBeDefined();
+      if (name === "add_feed" || name === "delete_item" || name === "retire_document_template" || name === "remove_item_asset" || name === "add_item_asset" || name === "move_folder_tree" || name === "trash_folder_tree") expect(listTools().find((tool) => tool.name === name)).toBeDefined();
       else expect(listTools().find((tool) => tool.name === name)).toBeUndefined();
     }
-    for (const name of ["restore_item", "restore_folder", "set_access", "revoke_access", "update_item"] as const) {
+    for (const name of ["restore_item", "restore_folder", "restore_folder_tree", "promote_page", "set_access", "revoke_access", "update_item"] as const) {
       expect(hostedToolNeedsProposal(name, { status: "draft" }), name).toBe(false);
     }
   });

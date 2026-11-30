@@ -6,7 +6,7 @@ import { renameDirectoryExclusively } from "./exclusive-directory-rename";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
-import { snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
+import { assertFolderDestinationAvailable, folderDirectoryIdentity, snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
 import { initializeFolderMarker, reconcileFolderIdentities, type FolderIdentity } from "./folder-identities";
 import { folderMovePlanHash, reviewedFolderMoveManifest, type planFolderMove } from "./folder-move-plan";
 import { detachDocumentAsset } from "@/lib/vault/asset-detachment";
@@ -122,13 +122,23 @@ interface Intent {
 export type VaultFolderCaseRequest = { operationId: string; source: string; destination: string; baseManifestRevision: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[] };
 export type VaultFolderCaseResult = {operationId: string; status: "moved"; source: string; destination: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[]; manifestRevision: string};
 export type VaultFolderResult = { status: "folder_created"; relativePath: string; folderId?: string } | { status: "folder_moved"; relativePath: string; caseMove?: VaultFolderCaseResult };
+export type VaultFolderTrashEntry = { folderId: string; relativePath: string; trashId: string; deletedAt: string; itemCount: number };
+export type VaultFolderTrashResult = VaultFolderTrashEntry & { status: "folder_trashed" | "folder_restored"; operationId: string };
+type FolderTrashRecord = VaultFolderTrashEntry & {
+  treeIdentity: string; treeHash: string; parentIdentity: string;
+  items: { itemId: string; relativePath: string; revision: string }[];
+};
+type FolderTrashIntent = ({ kind: "trash_folder_tree" } | { kind: "restore_folder_tree" }) & {
+  workspaceId: string; operationId: string; requestHash: string;
+  audit: NonNullable<VaultWrite["audit"]>; record: FolderTrashRecord;
+};
 interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true; finderParentId?: string | null }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
   actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move";
   boardMoves?: string[];
-  result: VaultWriteResult | VaultEntryResult | VaultFolderResult;
+  result: VaultWriteResult | VaultEntryResult | VaultFolderResult | VaultFolderTrashResult;
 }
 interface Receipt<T = VaultWriteResult | VaultEntryResult> { templateSource?: { itemId: string }; requestHash: string; result: T; mutation?: VaultMutationReceipt }
 
@@ -142,6 +152,11 @@ export const boardMoveStatusDigest = (field: string, value: string) => hash(json
 function segment(value: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) throw new Error("Invalid vault identifier");
   return value;
+}
+
+function archivedFolderEntry(record: FolderTrashRecord): VaultFolderTrashEntry {
+  const { folderId, relativePath, trashId, deletedAt, itemCount } = record;
+  return { folderId, relativePath, trashId, deletedAt, itemCount };
 }
 function packPath(value: string): string {
   const components = value.split("/");
@@ -569,14 +584,14 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
   const metadataPath = path.join(layout.items, `${segment(intent.itemId)}.json`);
   const metadata = await maybeRead(metadataPath);
   const item = metadata ? JSON.parse(metadata.toString()) as {
-    itemId: string; relativePath: string; revision?: string; deleted?: boolean;
+    itemId: string; relativePath: string; revision?: string; deleted?: boolean; trashFolder?: string;
   } : null;
   let result: VaultEntryResult;
   const resolve = intent.finderParentId === undefined ? targetPath : existingTargetPath;
-  const source = await resolve(layout, intent.basePath);
+  const source = item?.deleted ? path.join(layout.workspace, packPath(intent.basePath)) : await resolve(layout, intent.basePath);
   const removedPath = path.join(layout.removed, `${intent.operationId}.textpack`);
   let removed = await maybeRead(removedPath);
-  let current = await maybeRead(source);
+  let current = item?.deleted ? null : await maybeRead(source);
   const movedCurrent = item && !item.deleted && item.relativePath !== intent.basePath
     ? await maybeRead(await targetPath(layout, item.relativePath)) : null;
   const conflict = (): VaultEntryResult => ({
@@ -584,7 +599,7 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
     revision: item?.deleted ? item.revision ?? null : movedCurrent ? hash(movedCurrent) : current ? hash(current) : null,
     ...(item?.deleted ? { deleted: true as const } : {}),
   });
-  if (item?.deleted && intent.kind === "delete" && item.relativePath === intent.basePath && item.revision === intent.baseRevision) {
+  if (item?.deleted && !item.trashFolder && intent.kind === "delete" && item.relativePath === intent.basePath && item.revision === intent.baseRevision) {
     result = { status: "deleted", itemId: intent.itemId, relativePath: intent.basePath, revision: intent.baseRevision };
   } else if (!await finderParentMatches(layout, intent.relativePath, intent.finderParentId)) {
     if (removed && !current && !item?.deleted) await createExclusive(source, removed);
@@ -760,7 +775,7 @@ export async function listVaultTrash(input: VaultLocation) {
       const raw = await maybeRead(path.join(layout.items, name));
       if (!raw || raw.length > 1024 * 1024) throw new Error("Invalid item metadata");
       const item = JSON.parse(raw.toString());
-      if (!item.deleted) continue;
+      if (!item.deleted || item.trashFolder) continue;
       segment(item.itemId); packPath(item.relativePath);
       if (!/^[a-f0-9]{64}$/.test(item.revision)) throw new Error("Invalid deleted revision");
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision: item.revision });
@@ -840,7 +855,8 @@ export async function restoreVaultTextpack(input: VaultEntryMutation & { relativ
     input.signal?.throwIfAborted();
     const raw = await maybeRead(path.join(layout.items, `${input.itemId}.json`));
     const item = raw ? JSON.parse(raw.toString()) : null;
-    if (!item?.deleted || item.relativePath !== input.basePath || item.revision !== input.baseRevision) throw new Error("The deleted file changed. Refresh Trash before restoring it.");
+    if (!item?.deleted || item.trashFolder || item.relativePath !== input.basePath || item.revision !== input.baseRevision) throw new Error("The deleted file changed. Refresh Trash before restoring it.");
+    await verifyFolderParents(layout.workspace, input.relativePath);
     for (const name of await fs.readdir(layout.items)) {
       const indexed = JSON.parse((await fs.readFile(path.join(layout.items, name))).toString());
       if (!indexed.deleted && indexed.relativePath.normalize("NFC").toLowerCase() === input.relativePath.normalize("NFC").toLowerCase()) throw new Error("Restore destination is occupied");
@@ -875,8 +891,9 @@ async function recover(layout: Layout): Promise<void> {
     const saved = await maybeRead(path.join(pendingDir, "intent.json"));
     // A payload without a committed intent never changed a visible document.
     if (!saved) { await fs.rm(pendingDir, { recursive: true }); continue; }
-    const intent = JSON.parse(saved.toString()) as Intent | EntryIntent | RestoreIntent | FolderIntent | FolderMoveIntent;
+    const intent = JSON.parse(saved.toString()) as Intent | EntryIntent | RestoreIntent | FolderIntent | FolderMoveIntent | FolderTrashIntent;
     if ("kind" in intent && intent.kind === "move_folder") await applySubtreeMove(layout, intent, pendingDir);
+    else if ("kind" in intent && (intent.kind === "trash_folder_tree" || intent.kind === "restore_folder_tree")) await applyFolderTrash(layout, intent, pendingDir);
     else if ("kind" in intent && intent.kind === "create_folder") await applyFolder(layout, intent, pendingDir);
     else if ("kind" in intent && intent.kind === "restore") await applyRestore(layout, intent, pendingDir);
     else if ("kind" in intent) await applyEntry(layout, intent, pendingDir);
@@ -1090,9 +1107,9 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     // Compare the resolved merge, so an offline edit may safely preserve a
     // marker published since its baseline without being allowed to forge one.
     const resolveCurrent = input.finderParentId === undefined ? targetPath : existingTargetPath;
-    const current = await maybeRead(await resolveCurrent(layout, input.relativePath));
+    const current = deletedRevision ? null : await maybeRead(await resolveCurrent(layout, input.relativePath));
     if (input.finderParentId !== undefined && current) throw new Error("Finder destination is occupied");
-    if (!lifecycleMismatch && !samePublicationEntries(current, committedBytes)) throw new Error("Use Publish or Unpublish to change public visibility");
+    if (!deletedRevision && !lifecycleMismatch && !samePublicationEntries(current, committedBytes)) throw new Error("Use Publish or Unpublish to change public visibility");
     await input.beforeCommit?.(input.relativePath);
     if (templateSource) {
       await input.beforeTemplateRead!(templateSource.itemId, templateSource.relativePath);
@@ -2335,13 +2352,13 @@ function recoveryToken(id: string): RecoveryToken {
   segment(token.key);
   return token;
 }
-async function recoveryNames(directoryPath: string, limit: number) {
+async function recoveryNames(directoryPath: string, limit: number, entryType: "file" | "directory" = "file") {
   const names: string[] = [];
   const directoryHandle = await fs.opendir(directoryPath);
   let truncated = false, scanned = 0;
   for await (const entry of directoryHandle) {
     if (scanned++ >= limit) { truncated = true; break; }
-    if (entry.isFile() && !entry.isSymbolicLink()) names.push(entry.name);
+    if (entryType === "file" ? entry.isFile() : entry.isDirectory()) names.push(entry.name);
   }
   return { names: names.sort(), truncated };
 }
@@ -2427,7 +2444,7 @@ export async function listVaultRecovery(input: VaultLocation & { path?: string }
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.json$/.test(name)) continue;
       try {
         const item = await readMetadata(path.join(layout.items, name));
-        if (item.deleted === true && /^[a-f0-9]{64}$/.test(item.revision)) {
+        if (item.deleted === true && !item.trashFolder && /^[a-f0-9]{64}$/.test(item.revision)) {
           segment(item.itemId); packPath(item.relativePath);
           candidates.push({ kind: "deleted", key: item.itemId, hash: item.revision, source: "history" });
         }
@@ -3102,6 +3119,247 @@ export async function waitVaultCollaboration(input: VaultLocation & {
     watcher.close();
     signal.removeEventListener("abort", wake);
   }
+}
+
+export type VaultFolderTrashRequest = { relativePath: string; folderId: string; operationId: string; baseManifestRevision: string; requireEmpty?: boolean };
+export type VaultFolderRestoreRequest = { relativePath: string; folderId: string; operationId: string; trashId: string };
+type FolderTrashActor = VaultLocation & { audit: NonNullable<VaultWrite["audit"]>; authorize: () => Promise<void>; signal?: AbortSignal };
+export class VaultFolderTrashConflict extends Error {}
+export class VaultFolderTrashNotEmpty extends Error {}
+
+async function directoryIdentity(location: string): Promise<string | null> {
+  try {
+    const stat = await fs.lstat(location, { bigint: true });
+    return stat.isDirectory() ? folderDirectoryIdentity(stat) : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function folderArchive(layout: Layout, trashId: string) {
+  const root = await directory(layout.control, "folder-trash");
+  const archive = await directory(root, segment(trashId));
+  await syncDirectory(layout.control);
+  await syncDirectory(root);
+  return archive;
+}
+
+async function restoreArchivedPack(layout: Layout, tree: string, intent: FolderTrashIntent, item: FolderTrashRecord["items"][number]) {
+  const relativePath = packPath(item.relativePath);
+  const suffix = relativePath.slice(intent.record.relativePath.length + 1);
+  const file = path.join(tree, suffix);
+  const previous = await maybeRead(path.join(layout.history, segment(item.itemId), `${item.revision}.textpack`));
+  if (!previous || hash(previous) !== item.revision) throw new Error("Archived folder history is unavailable");
+  validatePack(previous, item.itemId);
+  const marker = json({ version: 1, generation: intent.operationId });
+  const entries = unzipSync(previous);
+  entries["texttext-lifecycle.json"] = strToU8(marker);
+  // A restore preserves private grants. A previously public document must be
+  // explicitly published again, as with a single document restored from Trash.
+  for (const name of Object.keys(entries)) if (name === "publication.json" || name.endsWith("/publication.json")) delete entries[name];
+  // Rebuild the same archive if the process stopped after replacing this
+  // child but before writing its index. ZIP's default timestamp is current.
+  const edition = zipSync(entries, { mtime: new Date(1980, 0, 1) });
+  const revision = hash(edition);
+  const current = await maybeRead(file);
+  const currentRevision = current && hash(current);
+  if (currentRevision !== item.revision && currentRevision !== revision) throw new Error("Archived folder content changed during recovery");
+  const lifecycles = await directory(layout.control, "lifecycles");
+  await atomicWrite(path.join(lifecycles, `${item.itemId}.json`), json({ marker, lifecycle: intent.operationId, restoreFromRevision: item.revision }));
+  await atomicWrite(path.join(layout.history, item.itemId, `${revision}.textpack`), edition);
+  if (currentRevision !== revision) await atomicWrite(file, edition);
+  return revision;
+}
+
+/** The pending intent gates canonical readers and writers until the exclusive
+ * directory rename and each derived index operation are durable. A rename
+ * keeps the physical directory identities that existing grant rows verify. */
+async function applyFolderTrash(layout: Layout, intent: FolderTrashIntent, pendingDir: string): Promise<VaultFolderTrashResult> {
+  const { workspaceId, operationId, record, audit } = intent;
+  const restoring = intent.kind === "restore_folder_tree";
+  const receiptPath = path.join(layout.receipts, `${segment(operationId)}.json`);
+  const archive = await folderArchive(layout, record.trashId);
+  const recordPath = path.join(archive, "record.json");
+  const retained = path.join(archive, "tree");
+  const saved = await maybeRead(receiptPath);
+  let receipt: Receipt<VaultFolderTrashResult>;
+  if (saved) {
+    receipt = JSON.parse(saved.toString()) as Receipt<VaultFolderTrashResult>;
+    if (receipt.requestHash !== intent.requestHash) throw new Error("Operation id was reused");
+  } else {
+    let live: string;
+    try { live = await verifyFolderParents(layout.workspace, record.relativePath); }
+    catch (error) {
+      if (restoring && await directoryIdentity(retained) === record.treeIdentity) {
+        await fs.rm(pendingDir, { recursive: true });
+        await syncDirectory(layout.pending);
+        throw new VaultFolderTrashConflict("The original parent folder is unavailable.");
+      }
+      throw error;
+    }
+    const parent = path.dirname(live);
+    const source = restoring ? retained : live;
+    const destination = restoring ? live : retained;
+    const sourceIdentity = await directoryIdentity(source);
+    const destinationIdentity = await directoryIdentity(destination);
+    const published = sourceIdentity !== record.treeIdentity && destinationIdentity === record.treeIdentity;
+    if (!published) {
+      // A pre-publication conflict leaves the directory where it already is.
+      // Other commands can continue and the same Trash entry can be retried.
+      try {
+        if (sourceIdentity !== record.treeIdentity || await directoryIdentity(parent) !== record.parentIdentity) {
+          throw new VaultFolderTrashConflict("The original folder or its parent changed.");
+        }
+        await assertFolderDestinationAvailable(destination);
+        if ((await snapshotFolderTree(source)).hash !== record.treeHash) {
+          throw new VaultFolderTrashConflict("The folder contents changed. Refresh the workspace before retrying.");
+        }
+      } catch (error) {
+        await fs.rm(pendingDir, { recursive: true });
+        await syncDirectory(layout.pending);
+        if (error instanceof VaultFolderTrashConflict) throw error;
+        if (error instanceof Error && /occupied/.test(error.message)) throw new VaultFolderTrashConflict("The original location is occupied.");
+        throw error;
+      }
+    }
+    if (!published) {
+      if (!await renameDirectoryExclusively(source, destination)) {
+        await fs.rm(pendingDir, { recursive: true });
+        await syncDirectory(layout.pending);
+        throw new VaultFolderTrashConflict("The original location is occupied.");
+      }
+      await syncDirectory(path.dirname(source));
+      await syncDirectory(path.dirname(destination));
+    }
+    if (!restoring && (await snapshotFolderTree(retained)).hash !== record.treeHash) {
+      if (!await renameDirectoryExclusively(retained, live)) throw new Error("Both versions of the folder were retained after a concurrent replacement.");
+      await syncDirectory(parent);
+      await syncDirectory(archive);
+      await fs.rm(pendingDir, { recursive: true });
+      await syncDirectory(layout.pending);
+      throw new VaultFolderTrashConflict("The folder changed during Trash. Refresh it before retrying.");
+    }
+    for (const item of record.items) {
+      await observeCollaborationRevision(layout, item.itemId, null);
+      const revision = restoring ? await restoreArchivedPack(layout, live, intent, item) : item.revision;
+      await atomicWrite(path.join(layout.items, `${segment(item.itemId)}.json`), json({
+        ...item, revision, ...(!restoring && { deleted: true, trashFolder: record.trashId }),
+      }));
+    }
+    if (!restoring) await atomicWrite(recordPath, json(record));
+    const result: VaultFolderTrashResult = { ...archivedFolderEntry(record), operationId, status: restoring ? "folder_restored" : "folder_trashed" };
+    receipt = { requestHash: intent.requestHash, result, mutation: { workspaceId, operationId, ...audit, result } };
+    await atomicWrite(receiptPath, json(receipt));
+  }
+  if (restoring) {
+    await fs.rm(recordPath, { force: true });
+    await fs.rmdir(archive).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOTEMPTY") throw error;
+    });
+    await syncDirectory(path.dirname(archive));
+  }
+  await deliverReceipt(layout, receipt);
+  await fs.rm(pendingDir, { recursive: true });
+  await syncDirectory(layout.pending);
+  return receipt.result;
+}
+
+async function changeFolderTrash(input: FolderTrashActor & (VaultFolderTrashRequest | VaultFolderRestoreRequest)): Promise<VaultFolderTrashResult> {
+  const restoring = "trashId" in input;
+  const kind = restoring ? "restore_folder_tree" : "trash_folder_tree";
+  const { relativePath, folderId, operationId, workspaceId, audit } = input;
+  if (!relativePath) throw new Error("Invalid folder path");
+  packPath(`${relativePath}/placeholder.textpack`);
+  segment(folderId);
+  segment(operationId);
+  if (restoring) segment(input.trashId);
+  else if (!/^[a-f0-9]{64}$/.test(input.baseManifestRevision)) throw new Error("Invalid workspace revision");
+  if (!input.onReceipt) throw new Error("Folder Trash requires its audit sink");
+  const requestHash = hash(json([kind, relativePath, folderId, restoring ? input.trashId : [input.baseManifestRevision, input.requireEmpty === true], audit]));
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await input.authorize();
+    if (!input.receiptOnly) await recover(layout);
+    input.signal?.throwIfAborted();
+    const saved = await maybeRead(path.join(layout.receipts, `${operationId}.json`));
+    if (saved) {
+      const receipt = JSON.parse(saved.toString()) as Receipt<VaultFolderTrashResult>;
+      if (receipt.requestHash !== requestHash) throw new Error("Operation id was reused");
+      if (!input.receiptOnly) await deliverReceipt(layout, receipt);
+      return receipt.result;
+    }
+    if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    const live = await verifyFolderParents(layout.workspace, relativePath).catch(() => null);
+    if (!live) throw new VaultFolderTrashConflict("The original parent folder is unavailable.");
+    const parentIdentity = await directoryIdentity(path.dirname(live));
+    if (!parentIdentity) throw new VaultFolderTrashConflict("The original parent folder is unavailable.");
+    let record: FolderTrashRecord;
+    if (restoring) {
+      const archive = path.join(await directory(layout.control, "folder-trash"), input.trashId);
+      if (!await directoryIdentity(archive)) throw new VaultFolderTrashConflict("This folder is no longer in Trash.");
+      const raw = await maybeRead(path.join(archive, "record.json"));
+      if (!raw) throw new VaultFolderTrashConflict("This folder is no longer in Trash.");
+      record = JSON.parse(raw.toString()) as FolderTrashRecord;
+      if (record.folderId !== folderId || record.relativePath !== relativePath || record.trashId !== input.trashId || record.parentIdentity !== parentIdentity) {
+        throw new VaultFolderTrashConflict("This Trash entry or its original parent changed.");
+      }
+      try { await assertFolderDestinationAvailable(live); }
+      catch { throw new VaultFolderTrashConflict("The original location is occupied. Rename or move the item there before restoring this folder."); }
+      if (await directoryIdentity(path.join(archive, "tree")) !== record.treeIdentity) throw new Error("Archived folder is unavailable");
+    } else {
+      const within = (candidate: string) => candidate === relativePath || candidate.startsWith(`${relativePath}/`);
+      const manifest = await manifestSnapshot(layout);
+      if (manifest.revision !== input.baseManifestRevision || manifest.folderIdentities.find(entry => entry.relativePath === relativePath)?.itemId !== folderId) {
+        throw new VaultFolderTrashConflict("The folder or workspace changed. Refresh it before trying again.");
+      }
+      if (manifest.problems.some(problem => within(problem.relativePath))) throw new VaultFolderTrashConflict("Resolve the folder's file conflicts before moving it to Trash.");
+      const tree = await snapshotFolderTree(live);
+      if (input.requireEmpty && tree.entries.some(entry => entry.path && entry.path !== ".texttext-folder-id")) {
+        throw new VaultFolderTrashNotEmpty("The folder is not empty.");
+      }
+      const items = manifest.items.filter(item => within(item.relativePath)).map(({ itemId, relativePath, revision }) => ({ itemId, relativePath, revision }));
+      for (const item of items) {
+        const bytes = await maybeRead(path.join(layout.workspace, packPath(item.relativePath)));
+        if (!bytes || hash(bytes) !== item.revision) throw new VaultFolderTrashConflict("Folder contents changed. Refresh the workspace first.");
+      }
+      record = { folderId, relativePath, trashId: operationId, deletedAt: new Date().toISOString(), itemCount: items.length,
+        treeIdentity: tree.entries[0].identity, treeHash: tree.hash, parentIdentity, items };
+    }
+    await input.authorize();
+    input.signal?.throwIfAborted();
+    const pendingDir = await directory(layout.pending, operationId);
+    const intent: FolderTrashIntent = { kind, workspaceId, operationId, requestHash, record, audit };
+    await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
+    await syncDirectory(layout.pending);
+    return applyFolderTrash(layout, intent, pendingDir);
+  });
+}
+
+export function trashVaultFolder(input: FolderTrashActor & VaultFolderTrashRequest) {
+  return changeFolderTrash(input);
+}
+
+export function restoreVaultFolder(input: FolderTrashActor & VaultFolderRestoreRequest) {
+  return changeFolderTrash(input);
+}
+
+export async function listVaultFolderTrash(input: VaultLocation) {
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await recover(layout);
+    const archiveRoot = await directory(layout.control, "folder-trash");
+    const names = await recoveryNames(archiveRoot, 5000, "directory");
+    const folders: VaultFolderTrashEntry[] = [];
+    for (const name of names.names) {
+      if (name.startsWith(".")) continue;
+      const archive = path.join(archiveRoot, segment(name));
+      if (!await directoryIdentity(archive)) continue;
+      const raw = await maybeRead(path.join(archive, "record.json"));
+      if (raw) folders.push(archivedFolderEntry(JSON.parse(raw.toString()) as FolderTrashRecord));
+    }
+    return { folders: folders.sort((left, right) => right.deletedAt.localeCompare(left.deletedAt)), truncated: names.truncated };
+  });
 }
 
 async function applySubtreeMove(layout: Layout, intent: FolderMoveIntent, pendingDir: string): Promise<VaultFolderResult> {

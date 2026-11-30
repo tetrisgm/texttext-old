@@ -1,5 +1,6 @@
 // The inbound boundary only. Approved writes use the canonical executor without
 // coming back through this gate, so approval cannot recursively stage a write.
+import { createHash } from "node:crypto";
 import { hasItemAgentScope } from "@/lib/item-agent-access";
 import { type WorkspaceToolName } from "@/lib/ai/tools";
 import { getOwnedBlog } from "@/lib/store";
@@ -25,6 +26,7 @@ const HOSTED_STAGED_TOOLS: ReadonlySet<WorkspaceToolName> = new Set<WorkspaceToo
   "add_feed",
   "retire_document_template",
   "move_folder_tree",
+  "trash_folder_tree",
 ]);
 
 export function hostedToolNeedsProposal(
@@ -58,11 +60,15 @@ export async function stageAgentToolProposal(
     const blog = await getOwnedBlog(sub);
     if (!blog) return error("Workspace not found.");
     const { createWorkspaceWriteProposal } = await import("@/lib/ai/write-proposals.server");
+    const stagingKey = name === "trash_folder_tree" && typeof args.idempotency_key === "string" && args.idempotency_key.trim().length > 0 && args.idempotency_key.length <= 500
+      ? createHash("sha256").update(JSON.stringify([name, connectionId ?? null, args.idempotency_key.trim()])).digest("hex")
+      : undefined;
     const proposal = await createWorkspaceWriteProposal({
       actor: { sub, userId, handle: blog.handle, actorType: "external_agent", ...(typeof connectionId === "string" && connectionId ? { connectionId } : {}) },
       expectedWorkspaceId,
       tool: name,
       arguments: args,
+      stagingKey,
       origin: { surface, connectionName: typeof connectionName === "string" ? connectionName : "Connected agent" },
     });
     const result = {

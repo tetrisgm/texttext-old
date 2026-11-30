@@ -936,6 +936,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [feedSubscribeOpen, setFeedSubscribeOpen] = useState(false);
   const [folderDesignOpen, setFolderDesignOpen] = useState(false);
   const [movingFolder, setMovingFolder] = useState<string | null>(null);
+  const [trashingFolder, setTrashingFolder] = useState<{ root: string; relativePath: string; folderId: string; baseManifestRevision: string; itemCount: number; operationId: string } | null>(null);
   const [creatingFolder, setCreatingFolder] = useState<{ root: string; parent: string; name: string; operationId: string } | null>(null);
   const [moveToFolder, setMoveToFolder] = useState<{ path: string; destination: string } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1089,6 +1090,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, [templateIntent, listing, canCreate]);
   const canManageFiles = capabilities.manageFiles;
   const canOpenRecovery = canManageFiles && (allowFolderPicker || Boolean(access?.isOwner));
+  const canTrashFolders = Boolean(sharingWorkspaceId && access?.isOwner && canManageFiles);
   const canReadFeeds = Boolean(capabilities.fullAccess && (webWorkspaceId || nativeWorkspaceId));
   const canSubscribeFeed = canCreate && canReadFeeds && capabilities.create(destinationFolder.trim());
   const canShare = Boolean(access?.canManageShares);
@@ -1402,6 +1404,16 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     });
   };
   const openRecovery = (path?: string) => { closeMoreActions(); setRecovery({ path, scope: recoveryScope }); };
+  const openFolderTrash = () => {
+    const root = listing?.root;
+    const relativePath = destinationFolder.trim();
+    if (!canTrashFolders || !root || !relativePath) return;
+    closeMoreActions();
+    void operate(async () => {
+      const preview = await vaultRequest<{ relativePath: string; folderId: string; baseManifestRevision: string; itemCount: number }>("folderTrashPreview", { relativePath });
+      if (listingRef.current?.root === root) setTrashingFolder({ ...preview, root, operationId: crypto.randomUUID() });
+    }, true);
+  };
   const openFolderDesign = () => { closeMoreActions(); setFolderDesignOpen(true); };
   const openCreateFolder = () => {
     if (!canManageFiles || !listing?.root) return;
@@ -1842,6 +1854,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                     onChange={(event) => { setDestinationFolder(event.target.value); setFolderDesignOpen(false); }} />
                 </label>}
                 {canManageFiles && destinationFolder.trim() && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(async () => setMovingFolder(destinationFolder.trim())); }}>Rename or move folder</button>}
+                {canTrashFolders && destinationFolder.trim() && <button disabled={busy} onClick={openFolderTrash}>Move folder to Trash</button>}
                 {canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose folder design</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(customizeCurrent); }}>Customize folder</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); beginFolderAgent(); }}>Add agent</button>}
@@ -1923,6 +1936,21 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <button disabled={busy || !creatingFolder.name.trim()} type="submit">Create folder</button>
         <button type="button" onClick={() => setCreatingFolder(null)}>Cancel</button>
       </form></div>}
+      {trashingFolder && trashingFolder.root === listing?.root && canTrashFolders && <div className="vault-file-operation" role="group" aria-label="Confirm folder deletion">
+        <p>Move <strong>{trashingFolder.relativePath}</strong> and its contents to Trash? The folder contains {trashingFolder.itemCount} {trashingFolder.itemCount === 1 ? "file" : "files"}. You can restore the whole folder.</p>
+        <button disabled={busy} onClick={() => void operate(async () => {
+          const { relativePath, folderId, baseManifestRevision, operationId } = trashingFolder;
+          const receipt = await vaultRequest<{ status: string; folderId: string }>("folderTrash", { relativePath, folderId, baseManifestRevision, operationId });
+          if (receipt.status !== "folder_trashed" || receipt.folderId !== folderId) throw new Error("Folder Trash could not be confirmed.");
+          if (listingRef.current?.root !== trashingFolder.root) return;
+          closeRemoved();
+          setFolderDesignOpen(false);
+          setDestinationFolder(folderForItem(relativePath));
+          setTrashingFolder(null);
+          await refresh();
+        }, true)}>Move folder to Trash</button>
+        <button disabled={busy} onClick={() => setTrashingFolder(null)}>Cancel</button>
+      </div>}
       {selected && canManageFiles && fileAction === "delete" && <div className="vault-file-operation" role="group" aria-label="Confirm file deletion">
           <p>Delete <strong>{selected.path}</strong>?</p>
           <button disabled={busy} onClick={() => void operate(async () => {
@@ -1951,6 +1979,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         assertScope();
         if (packIdentity(file.markdown) !== itemId) throw new Error("The restored item is still arriving. Try Restore item again.");
         closeRemoved(); setSelected(file); setDestinationFolder(folderForItem(file.path)); refresh();
+      }} onRestoreFolder={async ({ relativePath, folderId, trashId, operationId }) => {
+        if (!await flushRef.current()) throw new Error("Save the current document before restoring a folder.");
+        const assertScope = () => { if (recovery.scope !== recoveryScopeRef.current) throw new Error("The workspace changed. Reopen recovery to continue."); };
+        assertScope();
+        const receipt = await vaultRequest<{ status: string; folderId: string }>("folderTrashRestore", { relativePath, folderId, trashId, operationId });
+        assertScope();
+        if (receipt.status !== "folder_restored" || receipt.folderId !== folderId) throw new Error("The restored folder could not be confirmed.");
+        closeRemoved(); setDestinationFolder(relativePath); await refresh();
       }} onRestore={async (file, folder) => {
         if (!await flushRef.current()) throw new Error("Save or resolve the current document before restoring a copy.");
         const assertScope = () => { if (recovery.scope !== recoveryScopeRef.current) throw new Error("The workspace changed. Reopen recovery to continue."); };

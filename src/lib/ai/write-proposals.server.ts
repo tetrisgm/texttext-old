@@ -26,6 +26,8 @@ import { runWorkspaceToolForSession } from "@/lib/mcp/tools";
 import { getBlogEditRecord } from "@/lib/store";
 import { validateFolderMoveReview } from "@/lib/vault/folder-move-review";
 import { executeApprovedFolderMove, previewFolderMoveCommand, type ApprovedFolderMove } from "@/lib/vault/folder-move-command.server";
+import { executeApprovedFolderTrash, previewFolderTrashCommand, validFolderTrashReview } from "@/lib/vault/folder-trash-command.server";
+import { VaultFolderTrashConflict } from "@/sync/engine/store";
 
 export type WorkspaceWriteProposalActor = {
   folderAgentPath?: string;
@@ -138,6 +140,7 @@ type WorkspaceRecord = {
 
 export type WorkspaceWriteProposalDependencies = {
   resolveFolderMove?(actor: WorkspaceWriteProposalActor, requested: { source: string; destination: string }): Promise<import("@/lib/ai/write-proposal-preview").FrozenFolderMovePreview>;
+  resolveFolderTrash?: typeof previewFolderTrashCommand;
   repository: WorkspaceWriteProposalRepository;
   resolveWorkspace(handle: string): Promise<WorkspaceRecord | null>;
   execute(
@@ -389,11 +392,16 @@ const defaultDependencies: WorkspaceWriteProposalDependencies = {
   repository: databaseWorkspaceWriteProposalRepository,
   resolveWorkspace: getBlogEditRecord,
   execute: async (name, args, actor) => {
+    if (name === "trash_folder_tree") {
+      const result = await executeApprovedFolderTrash(actor, args);
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+    }
     if (name !== "move_folder_tree") return runWorkspaceToolForSession(name, args, actor);
     const result = await executeApprovedFolderMove(actor, args, actor.approvedFolderMove);
     return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
   },
   resolveFolderMove: previewFolderMoveCommand,
+  resolveFolderTrash: previewFolderTrashCommand,
   now: () => new Date(),
   randomId: randomUUID,
   resolveItems: resolveProposalItems,
@@ -504,6 +512,11 @@ export async function createWorkspaceWriteProposal(
     preview = validateFolderMoveReview(await dependencies.resolveFolderMove(input.actor, {
       source: validated.arguments.source_path as string, destination: validated.arguments.destination_path as string,
     }), {source: validated.arguments.source_path as string, destination: validated.arguments.destination_path as string});
+  } else if (validated.name === "trash_folder_tree") {
+    if (!dependencies.resolveFolderTrash) throw new Error("Folder Trash review is unavailable.");
+    const review = await dependencies.resolveFolderTrash(input.actor, validated.arguments);
+    if (!validFolderTrashReview(review, validated.arguments)) throw new Error("Folder Trash review changed.");
+    preview = review;
   } else if (requiresFrozenPreview(validated.name)) {
     const singleId = validated.name === "retire_document_template" ? validated.arguments.source_item_id : validated.arguments.id;
     const ids = typeof singleId === "string"
@@ -750,6 +763,11 @@ export async function decideWorkspaceWriteProposal(
       await dependencies.repository.fail(input.proposalId,owner.binding,"preview_missing",dependencies.now());
       return {status:"failed",proposalId:input.proposalId,message:"The stored folder review is invalid. Ask for a new proposal."};
     }
+  } else if (validated.name === "trash_folder_tree") {
+    if (!validFolderTrashReview(frozen, validated.arguments)) {
+      await dependencies.repository.fail(input.proposalId, owner.binding, "preview_missing", dependencies.now());
+      return { status: "failed", proposalId: input.proposalId, message: "The stored Trash review is invalid. Ask for a new proposal." };
+    }
   } else if (validated.name === "add_feed") {
     if (frozen?.kind !== "feed" || frozen.sourceUrl !== validated.arguments.url || frozen.folderPath !== validated.arguments.parent_path || frozen.name !== (validated.arguments.name ?? null)) {
       await dependencies.repository.fail(input.proposalId, owner.binding, "preview_missing", dependencies.now());
@@ -875,9 +893,13 @@ export async function decideWorkspaceWriteProposal(
       };
     }
     return { status: "completed", receipt };
-  } catch {
+  } catch (error) {
     const stored = await dependencies.repository.state(input.proposalId, owner.binding).catch(() => null);
     if (stored?.status === "completed" && stored.receipt) return { status: "completed", receipt: stored.receipt as WorkspaceWriteReceipt };
+    if (validated.name === "trash_folder_tree" && error instanceof VaultFolderTrashConflict) {
+      await dependencies.repository.fail(input.proposalId, owner.binding, "state_drifted", dependencies.now());
+      return { status: "failed", proposalId: input.proposalId, message: error.message };
+    }
     return { status: "ambiguous", proposalId: input.proposalId, message: "The approved change could not be confirmed. Retry this same proposal." };
   }
 }
@@ -937,6 +959,7 @@ export async function getWorkspaceWriteProposalForReview(
     try { validateFolderMoveReview(preview,{source:validated.arguments.source_path as string,destination:validated.arguments.destination_path as string}); }
     catch { return null; }
   }
+  if (validated.name === "trash_folder_tree" && !validFolderTrashReview(preview, validated.arguments)) return null;
   return {
     id: stored.id,
     workspaceUrl: `/vault/${encodeURIComponent(owner.binding.blogId)}`,

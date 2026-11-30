@@ -7,6 +7,10 @@ export type FrozenFolderMovePreview = {
   plan: ReturnType<typeof planFolderMove>;
   reviewedPlanHash: string;
 };
+export type FrozenFolderTrashPreview = {
+  kind: "folder_trash"; tool: "trash_folder_tree"; path: string; folderId: string; manifestRevision: string;
+  itemCount: number; folderCount: number;
+};
 
 /**
  * What a destructive proposal will actually do, frozen when it is staged.
@@ -38,7 +42,7 @@ export type FrozenItemPreview = {
   missing?: true;
 };
 
-export type FrozenProposalPreview = { kind: "feed"; tool: "add_feed"; sourceUrl: string; folderPath: string; name: string | null } | FrozenFolderMovePreview | {
+export type FrozenProposalPreview = { kind: "feed"; tool: "add_feed"; sourceUrl: string; folderPath: string; name: string | null } | FrozenFolderMovePreview | FrozenFolderTrashPreview | {
   kind: "items";
   tool: WorkspaceToolName;
   items: FrozenItemPreview[];
@@ -66,6 +70,9 @@ export function describeFrozenPreview(preview: FrozenProposalPreview): string {
     const { plan } = preview;
     const added = plan.addedAccess.map(access => `${access.email} (${access.role})`).join(", ");
     return `Move "${plan.source}" to "${plan.destination}", including ${plan.items.length} file${plan.items.length === 1 ? "" : "s"} and ${plan.folders.length} folder${plan.folders.length === 1 ? "" : "s"}. File contents and existing access stay intact.${added ? ` Additional access from the destination: ${added}.` : " No additional access is granted."}`;
+  }
+  if (preview.kind === "folder_trash") {
+    return `Move "${preview.path}" to Trash with ${preview.itemCount} file${preview.itemCount === 1 ? "" : "s"} in ${preview.folderCount} folder${preview.folderCount === 1 ? "" : "s"}. You can restore the whole folder tree from Trash.`;
   }
   if (preview.kind === "trash") return `Permanently delete all ${preview.trashCount ?? 0} items and folders in Trash. This cannot be undone.`;
   if (preview.kind === "access") {
