@@ -3460,7 +3460,7 @@ export async function ensureWorkspaceFolders(
 async function provisionNewWorkspaceDefaults(blogId: string, actorUserId: string): Promise<void> {
   const root = process.env.TEXTTEXT_VAULT_ROOT;
   if (!root) throw new Error("TextText file storage is not configured");
-  await provisionFileWorkspace({ root, workspaceId: blogId, ...folderMoveCoordinator(root) }, actorUserId);
+  await provisionFileWorkspace({ root, workspaceId: blogId, ...folderMoveCoordinator(root) });
   const digest = createHash("sha256").update(`provision-complete-v1:${blogId}`).digest("hex");
   const id = `${digest.slice(0,8)}-${digest.slice(8,12)}-${digest.slice(12,16)}-${digest.slice(16,20)}-${digest.slice(20,32)}`;
   await db!.insert(actionAudit).values({ id, actorUserId, actorType: "human",
