@@ -46,7 +46,7 @@ import { NotebookInstructions } from "./NotebookInstructions";
 import { ParticipantsRow as LocalParticipantsRow } from "./LocalParticipants";
 import { FolderNavigation } from "./FolderNavigation";
 import { folderTree, folderPaths, folderForItem } from "./folders";
-import { folderPagePath, isFolderPage } from "./folder-page";
+import { folderPageFor, folderPagePath, isFolderPage } from "./folder-page";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { ArticleReader } from "./ArticleReader";
 import { toggleNoteTask, VaultNoteDisplay } from "./VaultNoteDisplay";
@@ -945,8 +945,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [publishing, setPublishing] = useState<{ workspaceId: string; itemId: string; label: string } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [fileAction, setFileAction] = useState<"rename" | "move" | "delete" | "promote" | null>(null);
-  const [promotion, setPromotion] = useState<{ path: string; name: string; operationId: string } | null>(null);
+  const [promotion, setPromotion] = useState<{ root: string; path: string; name: string; operationId: string; addChild: boolean; submitted?: true } | null>(null);
   const submittedPromotion = useRef<{ itemId: string; operationId: string; folder: string; basePath: string; baseRevision: string } | null>(null);
+  const introductionOperation = useRef<{ root: string; relativePath: string; folderId: string; operationId: string } | null>(null);
   const [newPath, setNewPath] = useState("");
   const imageInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -1095,8 +1096,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const canSubscribeFeed = canCreate && canReadFeeds && capabilities.create(destinationFolder.trim());
   const canShare = Boolean(access?.canManageShares);
   const selectedItemId = useMemo(() => selected ? selectedIdentity(selected) : null, [selected]);
+  const selectedFolderPage = Boolean(selected && selectedItemId && isFolderPage({ path: selected.path, itemId: selectedItemId }));
   const canPromotePage = Boolean((canManageFiles && sharingWorkspaceId || allowFolderPicker && listing?.localOnly === true) && selected && selectedItemId &&
-    !isFolderPage({ path: selected.path, itemId: selectedItemId }) && !/^(Templates|Recovered)(\/|$)/i.test(selected.path));
+    !selectedFolderPage && !/^(Templates|Recovered)(\/|$)/i.test(selected.path));
+  const canAddSubpage = canPromotePage || Boolean(selected && selectedFolderPage && capabilities.create(folderForItem(selected.path)));
   const documentReferences = useMemo(() => createVaultDocumentReferences(selectedItemId ?? undefined, selected?.path), [selectedItemId, listing?.root, selected?.path]);
   const selectedFeed = useMemo(() => {
     if (!selected) return { subscription: null, error: "" };
@@ -1359,6 +1362,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     refresh();
   });
   const currentFolder = destinationFolder.trim();
+  const currentFolderId = browseListing?.folderIdentities?.find(folder => folder.relativePath === currentFolder)?.itemId;
+  const canAddIntroduction = Boolean(!selected && canManageFiles && sharingWorkspaceId && currentFolderId &&
+    !/^(Templates|Recovered)(\/|$)/i.test(currentFolder) && !folderPageFor(browseListing?.items ?? [], currentFolder));
   const [folderSurface, setFolderSurface] = useState<{ root: string; folder: string; surface: CollectionRenderSpec["surface"] }>();
   const onFolderSurface = useCallback((surface: CollectionRenderSpec["surface"]) => {
     if (browseListing?.root) setFolderSurface({ root: browseListing.root, folder: currentFolder, surface });
@@ -1427,33 +1433,80 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     setMoveToFolder({ path: selected.path, destination: folderForItem(selected.path) });
     setFileAction("move");
   };
-  const openPagePromotion = () => {
-    if (!canPromotePage || !selected) return;
+  const openPagePromotion = (addChild = false) => {
+    if (!canPromotePage || !selected || !listing?.root) return;
     closeMoreActions();
     submittedPromotion.current = null;
     const name = contextTitle.replace(/[\/\\:*?"<>|]/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 180);
-    setPromotion({ path: selected.path, name, operationId: crypto.randomUUID() });
+    setPromotion({ root: listing.root, path: selected.path, name, operationId: crypto.randomUUID(), addChild });
     setFileAction("promote");
   };
+  const openSubpage = () => {
+    if (!canAddSubpage || !selected) return;
+    if (!selectedFolderPage) { openPagePromotion(true); return; }
+    closeMoreActions();
+    const folder = folderForItem(selected.path);
+    void operate(async () => {
+      closeRemoved();
+      setDestinationFolder(folder);
+      setTemplateQuery("");
+      setTemplatePicker(true);
+    }, true);
+  };
+  const openFolderIntroduction = () => {
+    if (!canAddIntroduction || !currentFolderId || !listing?.root) return;
+    closeMoreActions();
+    const { root } = listing;
+    const previous = introductionOperation.current;
+    const command = previous?.root === root && previous.relativePath === currentFolder && previous.folderId === currentFolderId
+      ? previous : { root, relativePath: currentFolder, folderId: currentFolderId, operationId: crypto.randomUUID() };
+    introductionOperation.current = command;
+    void operate(async () => {
+      const { relativePath, folderId, operationId } = command;
+      const receipt = await vaultRequest<{ status: string; itemId: string; relativePath: string }>("createFolderIntroduction", { relativePath, folderId, operationId });
+      if (receipt.status !== "written" || receipt.relativePath !== folderPagePath(relativePath, receipt.itemId)) throw new Error("The folder introduction could not be confirmed.");
+      if (listingRef.current?.root !== root) return;
+      await refresh();
+      try {
+        const file = await readForOpen(receipt.relativePath, !allowFolderPicker);
+        if (listingRef.current?.root !== root || packIdentity(file.markdown) !== receipt.itemId) return;
+        introductionOperation.current = null;
+        rememberCreated(file, root);
+        setSelected(file);
+        setNoteEditPath(file.path);
+      } catch {
+        if (listingRef.current?.root === root) setError("The introduction was saved. Open it when it appears in the folder.");
+      }
+    }, true);
+  };
   const finishPagePromotion = async () => {
-    if (!promotion || !selectedItemId || selected?.path !== promotion.path) return;
-    const observed = currentFileRef.current?.();
-    if (!observed || observed.path !== promotion.path) throw new Error("Wait for this file to finish opening.");
-    const name = promotion.name.trim();
-    if (!name || name.includes("/")) throw new Error("Enter a name for the new folder.");
-    const folder = [folderForItem(promotion.path), name].filter(Boolean).join("/");
-    validatePortableFolderPath(folder);
-    const command = submittedPromotion.current ?? { itemId: selectedItemId, operationId: promotion.operationId,
-      folder, basePath: observed.path, baseRevision: observed.hash };
-    submittedPromotion.current = command;
+    if (!promotion || listingRef.current?.root !== promotion.root) return;
+    let command = submittedPromotion.current;
+    if (!command) {
+      const observed = currentFileRef.current?.();
+      if (!selectedItemId || selected?.path !== promotion.path || !observed || observed.path !== promotion.path) throw new Error("Wait for this file to finish opening.");
+      const name = promotion.name.trim();
+      if (!name || name.includes("/")) throw new Error("Enter a name for the new folder.");
+      const folder = [folderForItem(promotion.path), name].filter(Boolean).join("/");
+      validatePortableFolderPath(folder);
+      command = { itemId: selectedItemId, operationId: promotion.operationId, folder, basePath: observed.path, baseRevision: observed.hash };
+      submittedPromotion.current = command;
+      setPromotion(current => current?.operationId === promotion.operationId ? { ...current, submitted: true } : current);
+    }
     const receipt = await vaultRequest<{ status: string; itemId: string; relativePath: string }>("promotePage", command);
-    if (receipt.status !== "moved" || receipt.itemId !== selectedItemId || receipt.relativePath !== folderPagePath(folder, selectedItemId)) {
+    if (receipt.status !== "moved" || receipt.itemId !== command.itemId || receipt.relativePath !== folderPagePath(command.folder, command.itemId)) {
       throw new Error("The folder page could not be confirmed.");
     }
+    if (listingRef.current?.root !== promotion.root) return;
     closeRemoved();
+    submittedPromotion.current = null;
     setPromotion(null);
-    setDestinationFolder(folder);
+    setDestinationFolder(command.folder);
     await refresh();
+    if (promotion.addChild && listingRef.current?.root === promotion.root) {
+      setTemplateQuery("");
+      setTemplatePicker(true);
+    }
   };
   const renameOrMove = async (newPath: string) => {
     const observed = currentFileRef.current?.();
@@ -1613,6 +1666,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   if (canSubscribeFeed) commandActions.push({ id: "subscribe-feed", label: "Add source", description: "Follow a site in this folder.", shortcut: "F", keywords: ["rss", "atom", "news", "feed"] });
   if (allowFolderPicker && listing?.root) commandActions.push({ id: "import-file", label: "Import file", description: `Add a file to ${commandLocation}.`, shortcut: "P", keywords: ["textpack", "document"] });
   if (!selected && canCreate) commandActions.push({ id: "folder-design", label: "Choose folder design", description: `Change how ${commandLocation} is presented.`, shortcut: "V", keywords: ["view", "layout", "gallery", "table"] });
+  if (canAddIntroduction) commandActions.push({ id: "add-folder-introduction", label: "Add folder introduction", description: "Write an introduction for the current folder.", keywords: ["page", "body", "overview"] });
   if ((allowFolderPicker || webAssistant) && listing?.root && (selected ? canEditSelected : canCreate)) commandActions.push({
     id: "customize",
     label: selected ? "Customize this item" : "Customize this folder",
@@ -1629,6 +1683,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   });
   const contextualActions: VaultSearchAction[] = [];
   if (selected && !selectedFeed.subscription && canEditSelected) contextualActions.push({ id: "edit-current", label: "Edit this item", description: "Open the editor for this item.", shortcut: "E", keywords: ["write", "change"] });
+  if (canAddSubpage) contextualActions.push({ id: "add-subpage", label: "Add subpage", description: "Create a document inside this page.", keywords: ["nest", "child", "folder"] });
   if (canShare && sharingWorkspaceId && (selected || commandFolder)) contextualActions.push({ id: "share-current", label: selected ? "Share this item" : "Share this folder", description: "Manage access to the current location.", keywords: ["collaborate", "invite", "permissions"] });
   if (canOpenComments) contextualActions.push({ id: "show-comments", label: "Show comments", description: "Discuss the open item.", keywords: ["discussion", "replies"] });
   if (selected && canPublish) contextualActions.push({ id: "publish-current", label: "Publish this item", description: "Review public access before publishing.", keywords: ["public", "website"] });
@@ -1652,6 +1707,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const runCommandAction = (id: string) => {
     if (id === "go-home") return operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true);
     if (id === "edit-current") { window.dispatchEvent(new Event("texttext:vault-edit-item")); return; }
+    if (id === "add-subpage") { openSubpage(); return; }
+    if (id === "add-folder-introduction") { openFolderIntroduction(); return; }
     if (id.startsWith("go-to-folder:")) return operate(async () => {
       closeRemoved(); setDestinationFolder(id.slice("go-to-folder:".length)); setFolderDesignOpen(false);
     }, true);
@@ -1837,7 +1894,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 {canPublish && sharingWorkspaceId && selectedItemId && !selectedStory && <button disabled={busy} onClick={() => { closeMoreActions(); openPublish(); }}>Publish</button>}
                 {selectedStory && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void createForFolder(folderForItem(selected.path), undefined, BUILTIN_TEMPLATES.find(template => template.id === "texttext.article")); }}>Write another story</button>}
                 {canManageFiles && <button disabled={busy} onClick={openMoveToFolder}>Move to folder</button>}
-                {canPromotePage && <button disabled={busy} onClick={openPagePromotion}>Turn into folder</button>}
+                {canAddSubpage && <button disabled={busy} onClick={openSubpage}>Add subpage</button>}
+                {canPromotePage && <button disabled={busy} onClick={() => openPagePromotion()}>Turn into folder</button>}
                 {canManageFiles && <button disabled={busy} onClick={() => { closeMoreActions(); setNewPath(selected.path); setFileAction("rename"); }}>Rename or move</button>}
                 {canManageFiles && <button disabled={busy} onClick={() => { closeMoreActions(); setFileAction("delete"); }}>Delete</button>}
                 {(allowFolderPicker || webAssistant) && <button disabled={busy} onClick={() => { closeMoreActions(); beginCustomize(selected.path); }}>Customize</button>}
@@ -1855,6 +1913,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 </label>}
                 {canManageFiles && destinationFolder.trim() && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(async () => setMovingFolder(destinationFolder.trim())); }}>Rename or move folder</button>}
                 {canTrashFolders && destinationFolder.trim() && <button disabled={busy} onClick={openFolderTrash}>Move folder to Trash</button>}
+                {canAddIntroduction && <button disabled={busy} onClick={openFolderIntroduction}>Add folder introduction</button>}
                 {canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose folder design</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(customizeCurrent); }}>Customize folder</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); beginFolderAgent(); }}>Add agent</button>}
@@ -1887,14 +1946,17 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           <button disabled={busy || !newPath.trim()} type="submit">Save path</button>
           <button type="button" onClick={() => setFileAction(null)}>Cancel</button>
         </form></div>}
-      {selected && canPromotePage && fileAction === "promote" && promotion?.path === selected.path && <div className="vault-file-operation">
-        <form aria-label="Turn into folder" onSubmit={(event) => { event.preventDefault(); void operate(finishPagePromotion, true); }}>
-          <label>Folder name<input autoFocus maxLength={180} value={promotion.name} onChange={event => {
+      {promotion && promotion.root === listing?.root && (promotion.submitted || canPromotePage && fileAction === "promote" && promotion.path === selected?.path) && <div className="vault-file-operation">
+        <form aria-label={promotion.addChild ? "Add subpage" : "Turn into folder"} onSubmit={(event) => { event.preventDefault(); void operate(finishPagePromotion, true); }}>
+          {promotion.addChild && <p>This page becomes the folder introduction.</p>}
+          <label>Folder name<input autoFocus maxLength={180} disabled={busy || selected?.path !== promotion.path} value={promotion.name} onChange={event => {
             submittedPromotion.current = null;
-            setPromotion({ ...promotion, name: event.target.value, operationId: crypto.randomUUID() });
+            setPromotion({ ...promotion, name: event.target.value, operationId: crypto.randomUUID(), submitted: undefined });
           }} /></label>
-          <button disabled={busy || !promotion.name.trim()} type="submit">Create folder from page</button>
-          <button disabled={busy} type="button" onClick={() => setFileAction(null)}>Cancel</button>
+          <button disabled={busy || !promotion.name.trim()} type="submit">{promotion.addChild ? "Continue" : "Create folder from page"}</button>
+          <button disabled={busy} type="button" onClick={() => {
+            submittedPromotion.current = null; setPromotion(null); setFileAction(null);
+          }}>Cancel</button>
         </form>
       </div>}
       {selected && canManageFiles && fileAction === "move" && moveToFolder?.path === selected.path && <div className="vault-file-operation"><form aria-label="Move to folder" onSubmit={(event) => {

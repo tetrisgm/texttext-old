@@ -59,6 +59,7 @@ export interface VaultLocation {
 export class VaultFeedSnapshotSkipped extends Error {}
 export interface VaultWrite extends VaultLocation {
   finderParentId?: string | null;
+  folderIntroductionId?: string;
   feedSnapshot?: { sourceId: string; sourcePath: string; sourceRevision: string };
   beforeCommit?: (relativePath: string) => Promise<void>;
   projectMemoryCreation?: boolean;
@@ -110,6 +111,7 @@ interface RestoreIntent {
 interface Intent {
   templateSource?: { itemId: string };
   finderParentId?: string | null;
+  folderIntroductionId?: string;
   itemId: string; operationId: string; relativePath: string;
   baseRevision: string | null; revision: string; requestHash: string;
   workspaceId: string;
@@ -464,8 +466,9 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
   const bytes = await maybeRead(path.join(pendingDir, "payload.textpack"));
   if (!bytes || hash(bytes) !== intent.revision) throw new Error("Pending TextPack is missing or corrupt");
   let target: string | null = null;
-  if (!intent.deletedRevision && await finderParentMatches(layout, intent.relativePath, intent.finderParentId)) {
-    const resolve = intent.finderParentId === undefined ? targetPath : existingTargetPath;
+  const parentId = intent.folderIntroductionId ?? intent.finderParentId;
+  if (!intent.deletedRevision && await finderParentMatches(layout, intent.relativePath, parentId)) {
+    const resolve = parentId === undefined ? targetPath : existingTargetPath;
     target = await resolve(layout, intent.relativePath);
   }
   const current = target ? await maybeRead(target) : null;
@@ -695,6 +698,9 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
 
 async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delete", relativePath: string, promotionFolder?: string): Promise<VaultEntryResult> {
   segment(input.itemId); segment(input.operationId); packPath(input.basePath); packPath(relativePath);
+  if (kind === "move" && !promotionFolder && input.basePath !== relativePath && isFolderPage({ path: relativePath, itemId: input.itemId })) {
+    throw new Error("Choose an ordinary filename. This name is reserved for the folder introduction.");
+  }
   if (!/^[a-f0-9]{64}$/.test(input.baseRevision)) throw new Error("Invalid base revision");
   if (input.audit && !input.onReceipt) throw new Error("Vault mutation requires its audit sink");
   const requestHash = hash(json([kind, input.itemId, input.basePath, relativePath, input.baseRevision, input.audit ?? null,
@@ -862,6 +868,10 @@ export async function restoreVaultTextpack(input: VaultEntryMutation & { relativ
     const item = raw ? JSON.parse(raw.toString()) : null;
     if (!item?.deleted || item.trashFolder || item.relativePath !== input.basePath || item.revision !== input.baseRevision) throw new Error("The deleted file changed. Refresh Trash before restoring it.");
     await verifyFolderParents(layout.workspace, input.relativePath);
+    if (isFolderPage({ path: input.relativePath, itemId: input.itemId })) {
+      if (input.relativePath !== input.basePath) throw new Error("Restore this folder introduction to its original location.");
+      await requireNoFolderIntroduction(layout, input.relativePath);
+    }
     for (const name of await fs.readdir(layout.items)) {
       const indexed = JSON.parse((await fs.readFile(path.join(layout.items, name))).toString());
       if (!indexed.deleted && indexed.relativePath.normalize("NFC").toLowerCase() === input.relativePath.normalize("NFC").toLowerCase()) throw new Error("Restore destination is occupied");
@@ -924,7 +934,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
   const requestFingerprint = (relativePath: string) => hash(json([input.itemId, relativePath, input.baseRevision, revision,
     ...(input.liveReconcile ? ["local-file"] : []), ...(input.audit ? [input.audit] : []), ...(input.templateCreation ? [input.templateCreation] : []), ...(input.folderDefaultCreation ? [input.folderDefaultCreation] : []),
     ...(input.templateSnapshot ? [input.templateSnapshot] : []),
-    ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }])]));
+    ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }]),
+    ...(input.folderIntroductionId === undefined ? [] : [{ folderIntroductionId: input.folderIntroductionId }])]));
   const requestHash = requestFingerprint(input.relativePath);
   const layout = await setup(input);
   return locked(layout, async () => {
@@ -964,10 +975,20 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       return saved.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (input.folderIntroductionId !== undefined) {
+      segment(input.folderIntroductionId);
+      if (input.baseRevision !== null || !isFolderPage({ path: input.relativePath, itemId: input.itemId }) ||
+          !await finderParentMatches(layout, input.relativePath, input.folderIntroductionId)) {
+        throw new Error("The folder changed. Reopen it before adding an introduction.");
+      }
+    }
     if (input.finderParentId !== undefined) {
       if (input.baseRevision !== null) throw new Error("Invalid Finder creation");
       assertFinderDocument(input.relativePath, input.itemId);
       await requireFinderParent(layout, input.relativePath, input.finderParentId);
+    }
+    if (input.baseRevision === null && isFolderPage({ path: input.relativePath, itemId: input.itemId })) {
+      await requireNoFolderIntroduction(layout, input.relativePath);
     }
     if (input.baseRevision === null) await requirePortableCreationParents(layout, input.relativePath);
     let templateSource: { itemId: string; revision: string; relativePath: string } | undefined;
@@ -1113,7 +1134,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     // Public visibility is changed only by the explicit publication writer.
     // Compare the resolved merge, so an offline edit may safely preserve a
     // marker published since its baseline without being allowed to forge one.
-    const resolveCurrent = input.finderParentId === undefined ? targetPath : existingTargetPath;
+    const resolveCurrent = input.finderParentId === undefined && input.folderIntroductionId === undefined ? targetPath : existingTargetPath;
     const current = deletedRevision ? null : await maybeRead(await resolveCurrent(layout, input.relativePath));
     if (input.finderParentId !== undefined && current) throw new Error("Finder destination is occupied");
     if (!deletedRevision && !lifecycleMismatch && !samePublicationEntries(current, committedBytes)) throw new Error("Use Publish or Unpublish to change public visibility");
@@ -1129,6 +1150,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     await atomicWrite(path.join(pendingDir, "payload.textpack"), committedBytes);
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: input.relativePath, baseRevision: committedBase, revision: hash(committedBytes), requestHash,
+      ...(input.folderIntroductionId !== undefined && { folderIntroductionId: input.folderIntroductionId }),
       ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
       workspaceId: input.workspaceId, ...(templateSource ? { templateSource: { itemId: templateSource.itemId } } : {}), ...(input.audit ? { audit: input.audit } : {}) };
     if (lifecycleMismatch) intent.lifecycleMismatch = true;
@@ -2870,6 +2892,19 @@ async function finderParentMatches(layout: Layout, relativePath: string, folderI
 
 async function requireFinderParent(layout: Layout, relativePath: string, folderId: string | null) {
   if (!await finderParentMatches(layout, relativePath, folderId)) throw new Error("Finder destination parent changed");
+}
+
+async function requireNoFolderIntroduction(layout: Layout, relativePath: string) {
+  const folder = await existingFolder(layout, path.posix.dirname(relativePath)).catch(() => null);
+  if (!folder) return;
+  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+    const itemId = /^Folder page ([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.textpack$/.exec(entry.name)?.[1];
+    if (!itemId || !entry.isFile()) continue;
+    const bytes = await maybeRead(path.join(folder, entry.name));
+    if (!bytes) continue;
+    try { validatePack(bytes, itemId); } catch { continue; }
+    throw new Error("This folder already has an introduction.");
+  }
 }
 const PROJECT_FOLDER_MARKER = ".texttext-project";
 async function projectFolderStatus(parent: string, name: string, operationId?: string) {

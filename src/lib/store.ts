@@ -6,6 +6,8 @@ import type { FolderMoveIntent } from "@/sync/engine/folder-move-operation";
 import { provisionFileWorkspace } from "@/lib/vault/provision-workspace";
 import { validatedLookSource } from "./presentation/template-library";
 import { searchVaultPack } from "./vault/pack-search.server";
+import { folderPagePath } from "@/local-vault/folder-page";
+import { buildTextpack } from "./github/textpack";
 // Fresh file vault access shares the application's content boundary. Callers
 // must authorize the workspace and supply its trusted server root first.
 import {
@@ -402,6 +404,17 @@ export function moveVaultTextpack(input: AuditedVaultEntry & { relativePath: str
 export function promoteVaultPage(input: AuditedVaultEntry & { folder: string }) {
   if (!db) throw new Error(NO_DATABASE);
   return promoteDirectoryPage({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
+export function createVaultFolderIntroduction(input: Omit<VaultLocation, "onReceipt"> & {
+  itemId: string; operationId: string; folderId: string; folder: string;
+  actorUserId: string; beforeCommit: () => Promise<void>; signal?: AbortSignal;
+}) {
+  const document = emptyDocumentSnapshot({ id: "texttext.note", version: 1 });
+  document.content.title = input.folder.split("/").at(-1) ?? "Introduction";
+  const bytes = buildTextpack("Introduction", { document, markdown: `---\ntextTextId: ${JSON.stringify(input.itemId)}\n---\n\n` });
+  return writeVaultTextpack({ ...input, bytes, actorType: "human", baseRevision: null,
+    relativePath: folderPagePath(input.folder, input.itemId), folderIntroductionId: input.folderId });
 }
 
 export function deleteVaultTextpack(input: AuditedVaultEntry) {

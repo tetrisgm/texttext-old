@@ -30,11 +30,15 @@ try {
     documentSnapshot.content.body = 'Durable introduction';
     let file = openPack(newItemPack(documentSnapshot, { template }), "Original.textpack", "d".repeat(64)).file;
     file.markdown = replacePackIdentity(file.markdown, "item-page");
+    let child, introduction;
     window.submissions = [];
+    window.childCreations = [];
+    window.introductionCreations = [];
+    window.introductionWrites = [];
     const params = new URL(window.location.href).searchParams;
     const shared = params.has('shared');
     const linked = shared || params.has('item') || params.has('folder');
-    if (shared) file = { ...file, path: "Research/Folder page item-page.textpack" };
+    if (shared || params.has("preset")) file = { ...file, path: "Research/Folder page item-page.textpack" };
     setVaultTransport(async (method, params) => {
       const promoted = file.path.includes("/");
       if (method === "list") return { root: linked ? "vault:fixture" : "/fixture", name: "Fixture", localOnly: !linked, fullAccess: !shared, canCreateContent: !shared, items: [
@@ -42,7 +46,8 @@ try {
         ...(promoted ? [
           { path:"Research/Meeting.textpack", itemId:"item-meeting", title:"Meeting" },
           { path:planningDesign.path, itemId:"item-design", title:"Folder view", metadataRevision:planningDesign.hash }
-        ] : [])
+        ] : []), ...(child ? [{ path:child.path, itemId:"item-child", title:"New subpage", metadataRevision:child.hash }] : []),
+        ...(introduction ? [{path:introduction.path,itemId:introduction.itemId,title:"Empty",metadataRevision:introduction.hash,canEditContent:!shared}] : [])
       ], folders: promoted ? ["Research/Archive", "Research/Archive/Empty", "Research/Planning", "Research/Planning/Drafts"] : linked ? [] : ["Archive"],
         folderIdentities: promoted ? [{ itemId: "folder-stable-empty", relativePath:"Research/Archive/Empty" }] : [] };
       if (method === "workspaceAccess") return {
@@ -55,14 +60,46 @@ try {
       if (method === "connection") return { available:false, connected:false };
       if (method === "folderViews") return { files:params.folder === "Research/Planning" ? [planningDesign] : [] };
       if (method === "preview") return params.path === file.path ? { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash }
+        : params.path === introduction?.path ? { title:"Empty", document:JSON.parse(introduction.documentJSON), path:introduction.path, hash:introduction.hash }
         : { title:"Meeting", excerpt:"Meeting notes", path:params.path };
-      if (method === "read") { if (params.path !== file.path) throw Error("File moved"); return file; }
+      if (method === "read") {
+        if (params.path === child?.path) return child;
+        if (params.path === introduction?.path) return introduction;
+        if (params.path !== file.path) throw Error("File moved");
+        return file;
+      }
       if (method === "collaborationConfig") return null;
       if (method === "promotePage") {
         window.submissions.push(params);
         if (window.submissions.length === 1) throw Error("Reply lost. Try again.");
         file = { ...file, path: params.folder + "/Folder page item-page.textpack" };
         return { status:"moved", revision:file.hash, relativePath:file.path, itemId:"item-page" };
+      }
+      if (method === "importPack") {
+        window.childCreations.push(params.folder);
+        const created = emptyDocumentSnapshot({ id:template.id, version:template.version });
+        created.content.title = "New subpage";
+        child = openPack(newItemPack(created, { template }), params.folder + "/New subpage.textpack", "f".repeat(64)).file;
+        child.markdown = replacePackIdentity(child.markdown, "item-child");
+        return child;
+      }
+      if (method === "createFolderIntroduction") {
+        window.introductionCreations.push(params);
+        if (!introduction) {
+          const created = emptyDocumentSnapshot({ id:template.id, version:template.version });
+          created.content.title = "Empty";
+          const itemId = params.operationId;
+          const path = params.relativePath + "/Folder page " + itemId + ".textpack";
+          const opened = openPack(newItemPack(created, { template }), path, "a".repeat(64)).file;
+          introduction = { ...opened, markdown:replacePackIdentity(opened.markdown, itemId), itemId };
+          throw Error("Introduction reply lost.");
+        }
+        return { status:"written", itemId:introduction.itemId, relativePath:introduction.path };
+      }
+      if (method === "write" && params.path === introduction?.path) {
+        window.introductionWrites.push(params);
+        introduction = { ...introduction, ...params, hash:"b".repeat(64) };
+        return introduction;
       }
       throw Error(method);
     });
@@ -141,7 +178,42 @@ try {
   assert.equal(await narrowGrid.getByRole("button", { name: /^Open folder/ }).count(), 0);
   await narrow.goto("file://" + path.join(directory, "index.html") + "?shared&folder=folder-revoked#folder=Research");
   await narrow.getByRole("alert").filter({ hasText: "This folder is unavailable" }).waitFor();
-  console.log("Page promotion keeps one introduction. List and Cards share folder and document ordering. Stable folder links open authorized empty folders.");
+
+  const nested = await browser.newPage();
+  await nested.goto("file://" + path.join(directory, "index.html") + "?item=item-page");
+  await nested.getByRole("heading", { name: "Original page", exact: true }).waitFor();
+  await nested.locator('summary[aria-label="File actions"]').click();
+  await nested.getByRole("button", { name: "Add subpage", exact: true }).click();
+  const nesting = nested.getByRole("form", { name: "Add subpage" });
+  await nesting.getByLabel("Folder name").fill("Research");
+  await nesting.getByRole("button", { name: "Continue", exact: true }).click();
+  await nested.getByRole("alert").filter({ hasText: "Reply lost" }).waitFor();
+  await nesting.getByRole("button", { name: "Continue", exact: true }).click();
+  await nested.getByRole("dialog", { name: "New from template" }).getByRole("button", { name: "Note", exact: true }).click();
+  await nested.getByRole("heading", { name: "New subpage", exact: true, level: 2 }).waitFor();
+  assert.deepEqual(await nested.evaluate(() => window.childCreations), ["Research"]);
+  const nestedCommands = await nested.evaluate(() => window.submissions);
+  assert.deepEqual(nestedCommands[0], nestedCommands[1]);
+  const introduce = await browser.newPage();
+  await introduce.goto("file://" + path.join(directory, "index.html") + "?preset&folder=folder-stable-empty");
+  await introduce.getByRole("heading", { name: "Research/Archive/Empty", exact: true }).waitFor();
+  const addIntroduction = async () => {
+    await introduce.getByLabel("More actions").click();
+    await introduce.getByRole("button", { name: "Add folder introduction", exact: true }).click();
+  };
+  await addIntroduction();
+  await introduce.getByRole("alert").filter({ hasText:"Introduction reply lost." }).waitFor();
+  await addIntroduction();
+  const body = introduce.getByLabel("Document body");
+  await body.waitFor();
+  await body.pressSequentially("A short introduction");
+  await introduce.getByRole("button", { name: "Back to Research/Archive/Empty" }).click();
+  await introduce.getByRole("region", { name: "Folder page" }).getByText("A short introduction", { exact: true }).waitFor();
+  assert.equal(await introduce.getByText("A short introduction", { exact: true }).count(), 1);
+  const introductionCommands = await introduce.evaluate(() => window.introductionCreations);
+  assert.deepEqual(introductionCommands[0], introductionCommands[1]);
+  assert.equal(introductionCommands[0].folderId, "folder-stable-empty");
+  console.log("Page nesting replays promotion and starts creation inside that folder. A bare folder can add, edit and display one introduction without changing its link.");
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

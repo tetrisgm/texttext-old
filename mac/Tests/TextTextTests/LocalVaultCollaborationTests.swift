@@ -273,6 +273,17 @@ final class LocalVaultCollaborationTests: XCTestCase {
         }
     }
 
+    func testCreateFolderIntroductionBindsTheExistingFolderAndRetryKey() throws {
+        let parameters = ["relativePath": "Library/Empty", "folderId": "folder_123", "operationId": UUID().uuidString]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "createFolderIntroduction", params: parameters)
+        XCTAssertEqual(request.url?.absoluteString, "https://texttext.app/api/vault/workspace/folder-introduction")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String], parameters)
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "createFolderIntroduction", params: parameters.filter { $0.key != "folderId" }))
+    }
+
     func testFolderReviewUsesBoundEndpointAndCannotSupplyApproval() throws {
         let params: [String: Any] = ["source": "Notes", "destination": "Archive/Notes"]
         let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
