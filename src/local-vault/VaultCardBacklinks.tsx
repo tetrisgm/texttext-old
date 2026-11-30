@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { noteCardBacklinkExcerpt, noteCardHref } from "@/lib/note-card-links";
 import { captureVaultRequest, vaultRequest, type VaultFile } from "./bridge";
+import { isWorkspaceDocumentPath } from "./folders";
+import { isWorkspaceMetadataDocument } from "./folder-view";
 
 type Source = { path: string; title: string; excerpt: string };
 
@@ -24,12 +26,13 @@ export function VaultCardBacklinks({ itemId, onOpen }: { itemId: string; onOpen:
       try {
         const page = await request<{ items: { path: string; title: string }[]; truncated?: boolean }>("search", { query: noteCardHref(itemId).slice(1) });
         if (!current()) return;
-        const candidates = page.items.filter(item => item.path.startsWith("Notes/") && item.path.endsWith(".textpack"));
+        const candidates = page.items.filter(item => isWorkspaceDocumentPath(item.path));
         const found: Source[] = [];
         for (let offset = 0; offset < candidates.length; offset += 4) {
           if (!current()) return;
           const batch = await Promise.allSettled(candidates.slice(offset, offset + 4).map(async item => {
             const file = await request<VaultFile>("read", { path: item.path });
+            if (file.path !== item.path || isWorkspaceMetadataDocument(file.documentJSON)) return null;
             const excerpt = noteCardBacklinkExcerpt(file.markdown, itemId);
             const content = file.documentJSON ? JSON.parse(file.documentJSON) as { content?: { title?: string } } : null;
             const title = content?.content?.title?.trim() || item.title.split("/").at(-1)?.replace(/\.textpack$/i, "") || "Untitled card";

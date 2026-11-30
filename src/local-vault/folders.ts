@@ -30,3 +30,7 @@ export function folderPaths(tree: VaultFolder): string[] {
   return tree.folders.flatMap((folder) => [folder.path, ...folderPaths(folder)]);
 }
 export function folderForItem(path: string): string { return path.split("/").slice(0, -1).join("/"); }
+export function isWorkspaceDocumentPath(path: string): boolean {
+  return path.endsWith(".textpack") &&
+    path.split("/").every(part => part && !part.startsWith(".") && !part.includes("\\"));
+}
