@@ -206,7 +206,7 @@ export async function smoke({ scratch = false, environment = process.env, origin
     assert.ok(captured.receipt, "Capture omitted native receipt.");
     assert.equal(captured.receipt.item_id, captured.item?.id, "Capture receipt item differs.");
     assert.equal(captured.receipt.kind, "note", "Capture receipt kind differs.");
-    assert.equal(captured.receipt.saved_to, "Notes", "Capture receipt destination differs.");
+    assert.equal(captured.receipt.saved_to, "", "Capture receipt destination differs.");
     assert.equal(captured.receipt.title, captured.item?.title, "Capture receipt title differs.");
     assert.equal(typeof captured.receipt.title, "string", "Capture omitted its title.");
     assert.match(captured.item?.hash ?? "", /^[a-f0-9]{64}$/, "Capture omitted native hash.");

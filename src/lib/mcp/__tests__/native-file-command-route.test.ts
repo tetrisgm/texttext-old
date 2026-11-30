@@ -64,12 +64,12 @@ describe("native file command response and human attribution", () => {
   it("decodes create, capture, read, append and search using the production Swift response structs", async () => {
     const created = await command("create_item", { title: "Native decoder", body: "needle", kind: "note" });
     const captured = await command("create_item", { capture: "Capture decoder needle", idempotency_key: "capture" });
-    expect(captured.receipt).toMatchObject({ item_id: captured.item.id, kind: "note", saved_to: "Notes", title: captured.item.title, path: captured.item.path });
+    expect(captured.receipt).toMatchObject({ item_id: captured.item.id, kind: "note", saved_to: "", title: captured.item.title, path: captured.item.path });
     const read = await command("read_item", { id: created.item.id });
     const appended = await command("append_to_item", { id: created.item.id, markdown: "next", if_match_hash: read.item.hash });
     const search = await command("search", { query: "needle" });
     expect(search.results).toHaveLength(2);
-    expect(search.results[0]).toMatchObject({ slug: expect.any(String), kind: "note", status: "draft", folder_path: "Notes", hash: expect.any(String), title: expect.any(String), snippet: expect.any(String) });
+    expect(search.results[0]).toMatchObject({ slug: expect.any(String), kind: "note", status: "draft", folder_path: "", hash: expect.any(String), title: expect.any(String), snippet: expect.any(String) });
     expect(search.items).toEqual(search.results);
     // Compile the actual shipped Decodable definitions, not a TS approximation.
     if (process.platform === "darwin") {

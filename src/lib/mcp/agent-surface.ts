@@ -188,7 +188,7 @@ export function registerAgentSurface(server: CapabilityCollector): void {
         folder_path: z
           .string()
           .optional()
-          .describe('Destination folder path. Defaults to "Notes".'),
+          .describe('Destination folder path. Omit to use the workspace root.'),
         namespace: z
           .string()
           .optional()
@@ -206,7 +206,7 @@ export function registerAgentSurface(server: CapabilityCollector): void {
 Projects:
 ${projects}
 
-Destination: ${folder_path || "Notes"}
+Destination: ${folder_path || "Workspace root (omit folder_path)"}
 Namespace: ${namespace || "projects"}
 
 For each project, call create_item with a stable idempotency_key in the form
@@ -234,7 +234,7 @@ Do not publish, share, or delete anything without explicit confirmation.`,
         folder_path: z
           .string()
           .optional()
-          .describe('Destination folder path. Defaults to "Notes".'),
+          .describe('Destination folder path. Omit to use the workspace root.'),
         source_id: z
           .string()
           .min(1)
@@ -251,7 +251,7 @@ Do not publish, share, or delete anything without explicit confirmation.`,
 
 Title: ${title}
 Goal: ${goal}
-Destination: ${folder_path || "Notes"}
+Destination: ${folder_path || "Workspace root (omit folder_path)"}
 Stable source ID: ${source_id}
 
 Search for the existing item first. If it does not exist, call create_item once
@@ -290,8 +290,8 @@ not publish, share, delete, or change access without explicit confirmation.`,
           role: "user",
           content: {
             type: "text",
-            text: `Create a draft TextText item titled "${title}" in
-"${folder_path || "Notes"}". Preserve useful prompts, answers, decisions, and
+            text: `Create a draft TextText item titled "${title}".
+Destination: ${folder_path || "Workspace root (omit folder_path)"}. Preserve useful prompts, answers, decisions, and
 source context as readable Markdown. Use create_item with idempotency_key
 "conversation:${source_id}". Do not publish it.
 

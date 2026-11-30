@@ -415,7 +415,8 @@ do {
                 withJSONObject: receipt, options: [.sortedKeys])
             emit(String(decoding: data, as: UTF8.self))
         } else {
-            emit("Saved \(authoritative.title) to \(authoritative.savedTo) (\(relative))")
+            let destination = authoritative.savedTo.isEmpty ? "workspace root" : authoritative.savedTo
+            emit("Saved \(authoritative.title) to \(destination) (\(relative))")
         }
 
     case "commands":

@@ -80,7 +80,7 @@ describe("MCP agent surface", () => {
     expect(guide.contents[0].text).toContain("original if_match_hash");
     expect(guide.contents[0].text).not.toContain("replayed: true");
     const prompt = await prompts[0].callback({ projects: "Example" });
-    expect(JSON.stringify(prompt)).toContain("Destination: Notes");
+    expect(JSON.stringify(prompt)).toContain("Destination: Workspace root (omit folder_path)");
   });
 
   it("publishes reusable project, live canvas, conversation, and release prompts", () => {
