@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
-import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentTags, documentText, type DocumentMutation } from "@/lib/collab/document";
+import { applyDocumentSnapshot, encodeDocumentBaseline, documentSnapshotFromYDoc, documentFields, documentTags, documentText, type DocumentMutation } from "@/lib/collab/document";
 import { MAX_UPDATE_CHARS } from "@/lib/collab/limits";
 import { documentAssetSchema, validateDocumentSnapshot } from "@/lib/documents/model";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
@@ -24,6 +24,32 @@ function canonicalJSON(value: unknown): string {
 function canonicalDocument(snapshot: ReturnType<typeof validateDocumentSnapshot>): string {
   return canonicalJSON({ ...snapshot, content: { ...snapshot.content, subtitle: snapshot.content.subtitle || undefined } });
 }
+/** Legacy singleton URL projection emitted a labeled link in text.md even
+ * when the Yjs snapshot had only sourceUrl. Fill those derived keys only if
+ * the full resulting document equals the authoritative file projection. */
+function alignSingletonSource(doc: Y.Doc, source: ReturnType<typeof checkedSnapshot>, projected: typeof source): boolean {
+  const fields = source.content.fields;
+  const expected = projected.content.fields;
+  const href = fields.sourceUrl;
+  if (typeof href !== "string" || !href || expected.sourceUrl !== href ||
+      (fields.sourceLabel !== undefined && fields.links !== undefined)) return false;
+  const label = fields.sourceLabel ?? href;
+  if (typeof label !== "string" || expected.sourceLabel !== label ||
+      !Array.isArray(expected.links) || expected.links.length !== 1 ||
+      canonicalJSON(expected.links[0]) !== canonicalJSON({ label, href })) return false;
+  const additions = {
+    ...(fields.sourceLabel === undefined ? { sourceLabel: label } : {}),
+    ...(fields.links === undefined ? { links: expected.links } : {}),
+  };
+  const aligned = { ...source, content: { ...source.content, fields: { ...fields, ...additions } } };
+  if (canonicalDocument(aligned) !== canonicalDocument(projected)) return false;
+  doc.transact(() => {
+    const map = documentFields(doc);
+    for (const [key, value] of Object.entries(additions)) map.set(key, value);
+  }, "canonical-singleton-source");
+  return true;
+}
+
 function fail(): never { throw new Error("Invalid or incomplete file collaboration state."); }
 function decode(value: string, maximumChars: number): Uint8Array {
   if (typeof value !== "string" || !value.length || value.length > maximumChars || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) fail();
@@ -209,7 +235,7 @@ export function prepareVaultMarkdownReplacement(file: VaultFile, input: string):
   } };
 }
 
-export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack", authoredMarkdown?: string): { state: VaultCollaborationState; bytes: Uint8Array; boardMoves: BoardIntent[] } {
+export function applyVaultCollaboration(state: VaultCollaborationState, currentPackBytes: Uint8Array, updates: string[], relativePath = "Document.textpack", authoredMarkdown?: string): { state: VaultCollaborationState; bytes: Uint8Array; boardMoves: BoardIntent[]; repairedBaseline?: true } {
   if (!Number.isSafeInteger(state.epoch) || state.epoch < 1 || !Number.isSafeInteger(state.seq) || state.seq < 0 || state.seq >= Number.MAX_SAFE_INTEGER || state.revision !== hash(currentPackBytes)) fail();
   if (!Array.isArray(updates) || updates.length < 1 || updates.length > 64) fail();
   const baseline = decode(state.update, Math.ceil(MAX_VAULT_COLLABORATION_BYTES / 3) * 4);
@@ -222,7 +248,9 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
   try {
     doc.getMap("document");
     Y.applyUpdate(doc, baseline);
-    if (canonicalDocument(checkedSnapshot(doc)) !== canonicalDocument(before)) fail();
+    const previous = checkedSnapshot(doc);
+    const repairedBaseline = canonicalDocument(previous) !== canonicalDocument(before);
+    if (repairedBaseline && !alignSingletonSource(doc, previous, before)) fail();
     for (const update of decoded) Y.applyUpdate(doc, update);
     let snapshot = checkedSnapshot(doc);
     const boardMoves = verifyBoardIntents(doc, before, snapshot, relativePath);
@@ -238,7 +266,6 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
       }, "canonical-authored-tags");
       snapshot = checkedSnapshot(doc);
     }
-    const update = boundedState(doc);
     const changedReference = JSON.stringify(before.presentation.template) !== JSON.stringify(snapshot.presentation.template);
     if (changedReference) {
       if (!pack.file.templateJSON) fail();
@@ -254,11 +281,19 @@ export function applyVaultCollaboration(state: VaultCollaborationState, currentP
         bytes = encodePack(pack, { ...pack.file, markdown: authoredMarkdown, documentJSON });
       }
     } else if (canonicalDocument(before) !== canonicalDocument(snapshot)) {
-      const payload = writePayload(pack.file, snapshot);
+      let payload = writePayload(pack.file, snapshot);
+      const fields = snapshot.content.fields;
+      if (typeof fields.sourceUrl === "string" && (fields.sourceLabel === undefined || fields.links === undefined)) {
+        const projected = readDocument({ ...pack.file, ...payload, projectionJSON: null });
+        if (canonicalDocument(snapshot) !== canonicalDocument(projected) && alignSingletonSource(doc, snapshot, projected)) {
+          payload = writePayload(pack.file, checkedSnapshot(doc));
+        }
+      }
       // Keep the original template bytes and opaque authoring metadata intact.
       bytes = encodePack(pack, { ...payload, templateJSON: pack.file.templateJSON, templateAuthoringSourceJSON: pack.file.templateAuthoringSourceJSON });
     }
-    return { state: { epoch: state.epoch, seq: state.seq + 1, revision: hash(bytes), update }, bytes, boardMoves };
+    return { state: { epoch: state.epoch, seq: state.seq + 1, revision: hash(bytes), update: boundedState(doc) }, bytes, boardMoves,
+      ...(repairedBaseline ? { repairedBaseline: true as const } : {}) };
   } finally { doc.destroy(); }
 }
 

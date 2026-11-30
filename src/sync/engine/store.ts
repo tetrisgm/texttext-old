@@ -1248,7 +1248,11 @@ async function collaborationCheckpoint(layout: Layout, itemId: string, item: Non
   if (saved?.revision === item.revision) {
     // A valid JSON file is not necessarily a valid Yjs baseline. Validate the
     // complete persisted state with a canonical empty update before serving it.
-    applyVaultCollaboration(saved, item.bytes, ["AAA="], item.relativePath);
+    const checked = applyVaultCollaboration(saved, item.bytes, ["AAA="], item.relativePath);
+    if (checked.repairedBaseline) {
+      await atomicWrite(file, json(checked.state));
+      return checked.state;
+    }
     return saved;
   }
   if (saved) {
