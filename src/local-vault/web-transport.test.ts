@@ -326,6 +326,23 @@ describe("web file vault transport", () => {
     transport.destroy();
   });
 
+  it("binds personal reading to the current account and sends only stable file IDs", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const transport = createWebVaultTransport("workspace", "Workspace", async (url, init) => {
+      calls.push({ url: String(url), init });
+      return Response.json({ readIds: [], isRead: true });
+    }, undefined, "current-reader");
+    await transport.request("personalReadList", { itemIds: ["stable-id"], workspaceId: "forged", userId: "forged" });
+    await transport.request("personalReadSet", { itemId: "stable-id", isRead: true, relativePath: "Ignored/Path.textpack" });
+    expect(calls.map(({ url }) => url)).toEqual(Array(2).fill("/api/vault/workspace/personal-reading"));
+    expect(calls.map(({ init }) => new Headers(init?.headers).get("X-TextText-Account"))).toEqual(Array(2).fill("current-reader"));
+    expect(calls.map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
+      { action: "list", itemIds: ["stable-id"] },
+      { action: "set", itemId: "stable-id", isRead: true },
+    ]);
+    transport.destroy();
+  });
+
   it("searches saved text through one scoped server request", async () => {
     const calls: string[] = [];
     const transport = createWebVaultTransport("workspace", "Workspace", async url => {

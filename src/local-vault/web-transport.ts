@@ -269,6 +269,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "personalReadList" || method === "personalReadSet") {
+      const body = method === "personalReadList" ? { action: "list", itemIds: params.itemIds } : { action: "set", itemId: params.itemId, isRead: params.isRead };
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/personal-reading`, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "feedChildren" || method === "feedKeep" || method === "feedDismiss") {
       const action = method === "feedChildren" ? "children" : method === "feedKeep" ? "keep" : "dismiss";
       const body = { action, subscriptionId: params.subscriptionId, ...(action === "children" ? {} : { itemId: params.itemId }) };

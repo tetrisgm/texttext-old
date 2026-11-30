@@ -265,6 +265,32 @@ final class LocalVaultCollaboration {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             return request
         }
+        if method == "personalReadList" || method == "personalReadSet" {
+            guard identifier(workspaceId) else {
+                throw LocalVaultCollaborationError(code: "400", message: "Invalid workspace.")
+            }
+            let body: [String: Any]
+            if method == "personalReadList",
+               Set(params.keys) == ["itemIds"], let ids = params["itemIds"] as? [String], ids.count <= 200,
+               ids.allSatisfy({ identifier($0) }) {
+                body = ["action": "list", "itemIds": ids]
+            } else if method == "personalReadSet",
+                      Set(params.keys) == ["itemId", "isRead"], let itemId = params["itemId"] as? String,
+                      identifier(itemId), let isRead = params["isRead"] as? NSNumber,
+                      CFGetTypeID(isRead) == CFBooleanGetTypeID() {
+                body = ["action": "set", "itemId": itemId, "isRead": isRead.boolValue]
+            } else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose an item and read status.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("personal-reading")
+            var request = URLRequest(url: endpoint, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return request
+        }
         if ["feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
             var body: [String: String]
             if ["feedChildren", "feedKeep", "feedDismiss"].contains(method) {

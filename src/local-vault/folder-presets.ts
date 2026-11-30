@@ -23,7 +23,7 @@ const libraryDesigns = [
       fields: [...base.fields,
         { id: "feedTitle", label: "Source", type: "text" },
         { id: "publishedAt", label: "Published", type: "date" }],
-      collection: { ...base.collection, layout: "list", columns: 1, filters: [], views: [],
+      collection: { ...base.collection, layout: "list", columns: 1, personalReading: true, filters: [], views: [],
         sort: [{ field: "content.fields.publishedAt", direction: "desc" }],
         item: { type: "stack", gap: "xs", children: [
           { type: "facts", variant: "strip", entries: [

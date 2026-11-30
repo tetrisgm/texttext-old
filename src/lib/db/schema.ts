@@ -254,6 +254,13 @@ export const blogs = pgTable(
   ],
 );
 
+/** Personal state for stable canonical file IDs. The file may move or be restored. */
+export const vaultPersonalRead = pgTable("vault_personal_read", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  itemId: text("item_id").notNull(),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.userId, t.itemId] })]);
+
 // File-vault grants are deliberately separate from collaborators. Those rows
 // refer to legacy posts/folders; a TextPack's portable id is only unique inside
 // its workspace. A folder grant also pins the server directory identity, so a

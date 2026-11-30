@@ -60,6 +60,7 @@ import { ArticleEnrichmentWorker } from "./ArticleEnrichmentWorker";
 import { queueArticleEnrichment } from "./article-enrichment";
 import { CaptureDialog, captureInput } from "./CaptureDialog";
 import { FeedSubscribeDialog, FeedSubscriptionReader } from "./VaultFeeds";
+import { PersonalReadingScope } from "./personal-reading";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { CollaborativeVaultEditor, type VaultCollaborationConfig, type VaultEditorProps } from "./CollaborativeVaultEditor";
 import { flushDocumentSessions } from "./document-session";
@@ -830,7 +831,7 @@ export function OpenVaultEditor(props: VaultEditorProps & { awaitSharedMode?: bo
 function selectedIdentity(file: VaultFile): string | null {
   try { return packIdentity(file.markdown); } catch { return null; }
 }
-export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent = null, webAssistant = false, inputDisabled = false }: { inputDisabled?: boolean; allowFolderPicker?: boolean; webAssistant?: boolean; accountMenu?: ReactNode; templateIntent?: { query: string } | null }) {
+export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent = null, webAssistant = false, inputDisabled = false, webAccountId }: { inputDisabled?: boolean; webAccountId?: string; allowFolderPicker?: boolean; webAssistant?: boolean; accountMenu?: ReactNode; templateIntent?: { query: string } | null }) {
   const shortcut = useShortcutLabel();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarReady, setSidebarReady] = useState(false);
@@ -964,6 +965,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const webWorkspaceId = !allowFolderPicker ? workspaceIdFromWebRoot(listing?.root) : null;
   const nativeWorkspaceId = allowFolderPicker && nativeConnection?.root === listing?.root ? nativeConnection?.workspaceId ?? null : null;
   const sharingWorkspaceId = webWorkspaceId ?? nativeWorkspaceId;
+  const readingAccountId = webWorkspaceId ? webAccountId : nativeConnection?.accountId;
+  const personalReadingScope = !inputDisabled && readingAccountId && sharingWorkspaceId
+    ? JSON.stringify([readingAccountId, sharingWorkspaceId]) : null;
   const accessScope = useMemo(() => sharingWorkspaceId && listing?.root
     ? { root: listing.root, workspaceId: sharingWorkspaceId, connection: allowFolderPicker ? nativeConnection : null } : null,
     [sharingWorkspaceId, listing?.root, allowFolderPicker, nativeConnection]);
@@ -1724,7 +1728,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     try { label = readDocument(selected).content.title || label; } catch { /* The file label remains usable. */ }
     setPublishing({ workspaceId: sharingWorkspaceId, itemId: selectedItemId, label });
   }
-  return <div inert={inputDisabled} className={`vault-app${assistantOpen ? " has-assistant" : ""}${commentsOpen && canOpenComments ? " has-comments" : ""}${selectedStory ? " has-story" : ""}${sidebarOpen ? "" : " sidebar-collapsed"}${sidebarReady ? " sidebar-ready" : ""}`}
+  return <PersonalReadingScope.Provider value={personalReadingScope}><div inert={inputDisabled} className={`vault-app${assistantOpen ? " has-assistant" : ""}${commentsOpen && canOpenComments ? " has-comments" : ""}${selectedStory ? " has-story" : ""}${sidebarOpen ? "" : " sidebar-collapsed"}${sidebarReady ? " sidebar-ready" : ""}`}
     onDragOver={(event) => { if (!selected && (event.dataTransfer.types.includes("Files") || currentSurface === "bookmarks" && event.dataTransfer.types.includes("text/uri-list"))) event.preventDefault(); }}
     onDrop={(event) => { if (selected) return; if (event.dataTransfer.files.length) { event.preventDefault(); if (canCreate) void importImages(Array.from(event.dataTransfer.files)); } else if (currentSurface === "bookmarks" && event.dataTransfer.types.includes("text/uri-list")) { event.preventDefault(); if (canCreate) saveDroppedBookmark(event.dataTransfer.getData("text/uri-list").split("\n").find(line => line.trim() && !line.startsWith("#")) || ""); } }}
     onPaste={(event) => {
@@ -2084,5 +2088,5 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       label: instructionsFolder || undefined,
       available: instructionsAvailable, canTeach: instructionsVisible,
     } : undefined} folder={!selected ? destinationFolder.trim() : undefined} targetTitle={selected ? { path: selected.path, title: contextTitle } : undefined} webAssistant={webAssistant} key={listing?.root || "no-workspace"} open={assistantOpen} root={listing?.root ?? ""} path={assistantTargetPath ?? selected?.path ?? (folderTargetMatches ? folderAssistantTarget?.path : undefined)} request={folderAssistantTarget && !folderTargetMatches ? null : assistantRequest} onClose={closeAssistant} beforeSend={() => flushRef.current()} />}
-  </div>;
+  </div></PersonalReadingScope.Provider>;
 }

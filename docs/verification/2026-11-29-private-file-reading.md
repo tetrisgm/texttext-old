@@ -1,0 +1,7 @@
+# Private file reading status
+
+Mark read and Mark unread use one account-private row keyed by workspace, viewer and stable file ID. Bookmark Library, an individual feed subscription and a portable list with `collection.personalReading` use the same state. The Feed reader preset opts in. Read-only collaborators can change their own state. The file and its revision stay intact. Existing shared read/progress metadata is retained in the original archives and ignored by the current reader controls.
+
+The scoped PostgreSQL and real temporary vault regression used two distinct viewer accounts and one exact TextPack. The permitted read-only viewer marked it read. The owner remained unread and an ungranted principal could neither see nor change the preference. An ordinary file move preserved the viewer's state. The owner marked it read and the second viewer marked it unread independently. The archive bytes and current revision matched exactly before and after each private operation. Three account audit records contained no file ID or read/unread value.
+
+The headless browser exercised the saved bookmark, subscription and portable Feed reader layouts as two accounts over the same moved file ID. It recorded three private status updates and zero file writes. Sixty focused Vitest tests and two Mac bridge tests passed. The additive migration applied twice against local PostgreSQL and both migration packaging and fresh-install schema checks passed.

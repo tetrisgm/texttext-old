@@ -1,3 +1,4 @@
+import { usePersonalReading } from "./personal-reading";
 import { useEffect, useRef, useState } from "react";
 import { createFeedSubscriptionPack, type FeedSubscription } from "@/lib/vault/rss";
 import { encodeBase64 } from "./image-import";
@@ -72,6 +73,7 @@ export function FeedSubscriptionReader({ subscription, subscriptionId, canRead, 
 }) {
   const [entries, setEntries] = useState<FeedChild[] | null>(null);
   const [version, setVersion] = useState(0);
+  const reading = usePersonalReading((entries ?? []).map(entry => entry.itemId));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const actionController = useRef<AbortController | null>(null);
@@ -102,6 +104,13 @@ export function FeedSubscriptionReader({ subscription, subscriptionId, canRead, 
       if (!controller.signal.aborted) setBusy(null);
     }
   };
+  const markRead = async (entry: FeedChild) => {
+    if (busy !== null || !reading.ready) return;
+    setBusy(entry.itemId); setError("");
+    try { await reading.setRead(entry.itemId, !reading.readIds.has(entry.itemId)); }
+    catch (reason) { setError(message(reason)); }
+    finally { setBusy(null); }
+  };
   return <section className={styles.reader} aria-label={`${subscription.title} feed`}>
     <header className={styles.readerHeader}>
       <div><span className={styles.eyebrow}>Feed subscription</span><h2>{subscription.title}</h2>
@@ -109,13 +118,14 @@ export function FeedSubscriptionReader({ subscription, subscriptionId, canRead, 
       <button type="button" disabled={!canRead || busy !== null} onClick={() => setVersion(value => value + 1)}>Refresh list</button>
     </header>
     {!canRead && <p className={styles.notice}>Connect this folder to your TextText workspace to see its feed articles.</p>}
-    {error && <p className={styles.notice} role="alert">{error}</p>}
+    {(error || reading.error) && <p className={styles.notice} role="alert">{error || reading.error}</p>}
     {canRead && !entries && !error && <p className={styles.notice} role="status">Loading saved articles…</p>}
     {canRead && entries?.length === 0 && <p className={styles.notice}>New articles will appear here after TextText checks this source.</p>}
     {canRead && !!entries?.length && <ol className={styles.entries}>{entries.map(entry => <li key={entry.itemId}>
       <div className={styles.entryHeading}>
         <button type="button" className={styles.articleTitle} onClick={() => onOpenEntry(entry.itemId)}>{entry.title}</button>
         <div className={styles.articleActions}>
+          <button type="button" disabled={!reading.ready || busy !== null} onClick={() => void markRead(entry)}>{reading.readIds.has(entry.itemId) ? "Mark unread" : "Mark read"}</button>
           <button type="button" disabled={!canKeep || busy !== null || entry.kept} onClick={() => void change(entry, "feedKeep")}>{entry.kept ? "Kept" : "Keep"}</button>
           <button type="button" disabled={!canKeep || busy !== null} onClick={() => void change(entry, "feedDismiss")}>Dismiss</button>
         </div>

@@ -1,3 +1,4 @@
+import { usePersonalReading } from "./personal-reading";
 import { isPortableFolderDesign } from "./folder-view";
 import type { DecisionActions } from "./DecisionHistory";
 import { previewLabels, rememberPreviewLabel } from "./preview-labels";
@@ -522,6 +523,17 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const supported = ["cards", "list", "index", "board"].includes(requestedLayout);
   const layout = supported ? requestedLayout : "list";
   const photoFolder = galleryFolder;
+  const personalReading = !previewOnly && template?.collection.personalReading === true && layout === "list" && !template.collection.surface;
+  const reading = usePersonalReading(personalReading ? visible.flatMap(item => item.itemId ?? []) : []);
+  const [readingError, setReadingError] = useState("");
+  const [markingRead, setMarkingRead] = useState(false);
+  const markRead = async (itemId: string) => {
+    if (!reading.ready || markingRead) return;
+    setReadingError(""); setMarkingRead(true);
+    try { await reading.setRead(itemId, !reading.readIds.has(itemId)); }
+    catch (error) { setReadingError(error instanceof Error ? error.message : "Reading status could not be saved."); }
+    finally { setMarkingRead(false); }
+  };
   const bookmarkFolder = template?.collection.surface === "bookmarks";
   const referenceFolder = photoFolder || bookmarkFolder || notesFolder || blogFolder;
   const layoutPreferenceKey = `texttext:document-layout:v1:${listing.root}`;
@@ -661,6 +673,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
       return <PreviewImage key={item.path} preview={preview}>{(source) => template ? <div className="vault-folder-item">
         <DocumentCollectionRenderer document={collectionDocument(preview, fallback, source)} template={template} documentId={`folder-${item.path}`} />
         <button disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallback}`}>Open</button>
+        {personalReading && item.itemId && <button type="button" disabled={busy || !reading.ready || markingRead} onClick={() => void markRead(item.itemId!)}>{reading.readIds.has(item.itemId) ? "Mark unread" : "Mark read"}</button>}
       </div> : <button disabled={busy || previewOnly} aria-label={savedTitle ? `${savedTitle} ${folderLabel} Open →` : `Open file in ${folderLabel}`} aria-busy={!savedTitle} onClick={() => onOpen(item.path)}>
         {!source && <span className="vault-file-type-icon" aria-hidden="true">▤</span>}
         {source ? /* eslint-disable-next-line @next/next/no-img-element */
@@ -671,6 +684,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
         {preview?.sourceURL && <small className="vault-file-source">{preview.sourceURL}</small>}<span>Open →</span>
       </button>}</PreviewImage>;
     })}</div>}
+    {personalReading && (readingError || reading.error) && <p role="alert">{readingError || reading.error}</p>}
     {!items.length && <p>{members.length ? "No files match this view." : emptyMessage ?? "No files here yet. Choose a template to get started."}</p>}
     {galleryState && <VaultGalleryLightbox entries={galleryState.entries} initialSelection={galleryState.selection} onClose={() => setGalleryState(null)} onEdit={path => { setGalleryState(null); onOpen(path); }} commentsAccess={galleryCommentsAccess} onAskAgent={onAskGalleryAgent} />}
     {filePages}

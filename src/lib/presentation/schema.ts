@@ -802,6 +802,8 @@ export type CollectionViewSpec = z.infer<typeof collectionViewSchema>;
 export const collectionRenderSchema = z
   .object({
     surface: z.enum(["notes", "bookmarks", "gallery", "publication"]).optional(),
+    /** Show account-private read controls in this collection’s ordinary list. */
+    personalReading: z.boolean().optional(),
     layout: z.enum([
       "list",
       "cards",

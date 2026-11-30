@@ -1,3 +1,4 @@
+import { usePersonalReading } from "./personal-reading";
 import { ReaderWriteBaselines } from "./reader-write-baselines";
 import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultItem } from "./bridge";
@@ -16,7 +17,7 @@ function host(url?: string): string {
 }
 const PAGE_SIZE = 24;
 type BookmarkFilter = "inbox" | "unread" | "favorites" | "archive";
-type BookmarkFlags = { favorite: boolean; readAt: string | null; archivedAt: string | null; tags?: string[] };
+type BookmarkFlags = { favorite: boolean; archivedAt: string | null; tags?: string[] };
 
 function savedTime(entry?: FolderPreview): number {
   const fields = entry?.document?.content.fields;
@@ -43,6 +44,8 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
   const [compactReaderOpen, setCompactReaderOpen] = useState(Boolean(preferredPath));
   const pendingPreferred = useRef(preferredPath || "");
   const [filter, setFilter] = useState<BookmarkFilter>("inbox");
+  const reading = usePersonalReading(previewOnly ? [] : items.flatMap(item => item.itemId ?? []));
+  const [markingRead, setMarkingRead] = useState(false);
   const [search, setSearch] = useState("");
   const [contentSearch, setContentSearch] = useState<{ query: string; paths: Set<string>; searching: boolean; truncated: boolean; error: string }>({ query: "", paths: new Set(), searching: false, truncated: false, error: "" });
   const [tagFilter, setTagFilter] = useState("");
@@ -93,7 +96,7 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
             const entry = await vaultRequest<FolderPreview>("preview", { path: item.path, metadataOnly: true });
             if (!active || failed) return;
             const incomplete = entry.incompleteFields || [];
-            if (!entry.document || incomplete.some(field => ["*", "title", "tags", "content.fields.sourceUrl", "content.fields.texttextBookmarkFavorite", "content.fields.texttextBookmarkReadAt", "content.fields.texttextBookmarkArchivedAt"].includes(field))) {
+            if (!entry.document || incomplete.some(field => ["*", "title", "tags", "content.fields.sourceUrl", "content.fields.texttextBookmarkFavorite", "content.fields.texttextBookmarkArchivedAt"].includes(field))) {
               failed = true;
               return;
             }
@@ -128,9 +131,9 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
     const entry = metadata[item.path];
     const fields = entry?.document?.content.fields;
     const favorite = flags[item.path]?.favorite ?? Boolean(fields?.texttextBookmarkFavorite);
-    const readAt = flags[item.path] ? flags[item.path].readAt : fields?.texttextBookmarkReadAt;
+    const isRead = Boolean(item.itemId && reading.readIds.has(item.itemId));
     const archivedAt = flags[item.path] ? flags[item.path].archivedAt : fields?.texttextBookmarkArchivedAt;
-    const matchesStatus = filter === "favorites" ? favorite : filter === "archive" ? Boolean(archivedAt) : filter === "unread" ? !archivedAt && !readAt : !archivedAt;
+    const matchesStatus = filter === "favorites" ? favorite : filter === "archive" ? Boolean(archivedAt) : filter === "unread" ? !archivedAt && (!reading.ready || !isRead) : !archivedAt;
     const matchesTag = !tagFilter || (flags[item.path]?.tags ?? entry?.document?.content.tags ?? []).includes(tagFilter);
     const localText = `${entry?.title || item.title || ""} ${entry?.sourceURL || ""} ${entry?.excerpt || ""} ${(flags[item.path]?.tags ?? entry?.document?.content.tags ?? []).join(" ")}`.toLocaleLowerCase();
     return matchesStatus && matchesTag && (!searchQuery || localText.includes(searchQuery.toLocaleLowerCase()) || searchReady && contentSearch.paths.has(item.path));
@@ -229,25 +232,10 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
   }
   const isSavedLink = Boolean(document && articleSource(document));
   const favorite = Boolean(document?.content.fields.texttextBookmarkFavorite);
-  const readAt = typeof document?.content.fields.texttextBookmarkReadAt === "string" ? document.content.fields.texttextBookmarkReadAt : null;
+  const isRead = Boolean(current?.itemId && reading.readIds.has(current.itemId));
   const archivedAt = typeof document?.content.fields.texttextBookmarkArchivedAt === "string" ? document.content.fields.texttextBookmarkArchivedAt : null;
   const personalNote = typeof document?.content.fields.texttextBookmarkNote === "string" ? document.content.fields.texttextBookmarkNote : "";
   const summary = document?.content.subtitle ?? "";
-  const savedProgress = document?.content.fields.texttextFeedReadingProgress;
-  const resumeProgress = document?.content.fields.texttextFeedEntry === "v1" && !readAt &&
-    typeof savedProgress === "number" && Number.isInteger(savedProgress) && savedProgress >= 15 && savedProgress < 90 ? savedProgress : 0;
-  const resumeReading = () => {
-    const scroller = window.document.querySelector<HTMLElement>(".vault-app>main");
-    const content = scroller?.querySelector<HTMLElement>(".vault-bookmark-reader .tt-document");
-    if (!scroller || !content || !resumeProgress) return;
-    const viewport = scroller.getBoundingClientRect();
-    const bounds = content.getBoundingClientRect();
-    const targetTop = scroller.scrollTop + bounds.top - viewport.bottom + Math.max(bounds.height, viewport.height) * resumeProgress / 100;
-    scroller.scrollTop = Math.max(0, Math.min(targetTop, scroller.scrollHeight - scroller.clientHeight));
-    const blocks = content.querySelectorAll<HTMLElement>(".tt-prose p,.tt-prose h2,.tt-prose h3,.tt-prose li,.tt-prose blockquote");
-    const visible = [...blocks].find(block => block.getBoundingClientRect().bottom > viewport.top + 32);
-    if (visible) { visible.tabIndex = -1; visible.focus({ preventScroll: true }); }
-  };
   const captureStatus = document?.content.fields.captureStatus;
   const captureFailed = captureStatus === "failed" || document?.content.fields.captureMediaStatus === "failed";
   const linkPlaceholder = document && articleSource(document) && isLinkPlaceholder(document.content.body, articleSource(document)!);
@@ -375,7 +363,14 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
     } catch (reason) { setError(reason instanceof Error ? reason.message : "The summary could not be saved."); }
     finally { setUpdating(false); }
   };
-  const changeFlag = async (field: "texttextBookmarkFavorite" | "texttextBookmarkReadAt" | "texttextBookmarkArchivedAt") => {
+  const changeReading = async () => {
+    if (!current?.itemId || !reading.ready || markingRead || busy || previewOnly) return;
+    setMarkingRead(true); setError("");
+    try { await reading.setRead(current.itemId, !isRead); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Reading status could not be saved."); }
+    finally { setMarkingRead(false); }
+  };
+  const changeFlag = async (field: "texttextBookmarkFavorite" | "texttextBookmarkArchivedAt") => {
     if (!opened || opened.path !== current?.path || updating || busy || !canWrite) return;
     setUpdating(true); setError("");
     try {
@@ -384,7 +379,7 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
         : typeof canonical.content.fields[field] === "string" ? null : new Date().toISOString() };
       const updated = await vaultRequest<VaultFile>("write", writePayload(opened.file, { ...canonical, content: { ...canonical.content, fields: nextFields } }));
       setOpened(previous => previous?.path === updated.path ? { ...previous, file: updated, document: { ...previous.document, content: { ...previous.document.content, fields: nextFields } } } : previous);
-      setFlags(previous => ({ ...previous, [updated.path]: { favorite: Boolean(nextFields.texttextBookmarkFavorite), readAt: typeof nextFields.texttextBookmarkReadAt === "string" ? nextFields.texttextBookmarkReadAt : null, archivedAt: typeof nextFields.texttextBookmarkArchivedAt === "string" ? nextFields.texttextBookmarkArchivedAt : null, tags: previous[updated.path]?.tags } }));
+      setFlags(previous => ({ ...previous, [updated.path]: { favorite: Boolean(nextFields.texttextBookmarkFavorite), archivedAt: typeof nextFields.texttextBookmarkArchivedAt === "string" ? nextFields.texttextBookmarkArchivedAt : null, tags: previous[updated.path]?.tags } }));
       window.dispatchEvent(new Event("texttext:vault-changed"));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Bookmark status could not be saved."); }
     finally { setUpdating(false); }
@@ -396,12 +391,12 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
       const canonical = readDocument(opened.file);
       const updated = await vaultRequest<VaultFile>("write", writePayload(opened.file, { ...canonical, content: { ...canonical.content, tags: nextTags } }));
       setOpened(previous => previous?.path === updated.path ? { ...previous, file: updated, document: { ...previous.document, content: { ...previous.document.content, tags: nextTags } } } : previous);
-      setFlags(previous => ({ ...previous, [updated.path]: { favorite: Boolean(canonical.content.fields.texttextBookmarkFavorite), readAt: typeof canonical.content.fields.texttextBookmarkReadAt === "string" ? canonical.content.fields.texttextBookmarkReadAt : null, archivedAt: typeof canonical.content.fields.texttextBookmarkArchivedAt === "string" ? canonical.content.fields.texttextBookmarkArchivedAt : null, tags: nextTags } }));
+      setFlags(previous => ({ ...previous, [updated.path]: { favorite: Boolean(canonical.content.fields.texttextBookmarkFavorite), archivedAt: typeof canonical.content.fields.texttextBookmarkArchivedAt === "string" ? canonical.content.fields.texttextBookmarkArchivedAt : null, tags: nextTags } }));
       window.dispatchEvent(new Event("texttext:vault-changed"));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Bookmark tags could not be saved."); }
     finally { setUpdating(false); }
   };
-  const readerActions = <div className="vault-bookmark-inspector-actions">{document && (captureFailed || linkPlaceholder) && canWrite && <button type="button" disabled={busy || updating || retryingCapture} onClick={() => void retryCapture()}>{retryingCapture ? "Reading page…" : captureFailed ? "Retry capture" : "Read page now"}</button>}<button disabled={busy || !canWrite || updating || !document} onClick={() => void changeFlag("texttextBookmarkReadAt")}>{readAt ? "Mark unread" : "Mark read"}</button><button disabled={busy || !canWrite || updating || !document} onClick={() => void changeFlag("texttextBookmarkArchivedAt")}>{archivedAt ? "Move to inbox" : "Archive"}</button><button disabled={busy || !canWrite} onClick={() => onOpen(current!.path)}>Edit</button></div>;
+  const readerActions = <div className="vault-bookmark-inspector-actions">{document && (captureFailed || linkPlaceholder) && canWrite && <button type="button" disabled={busy || updating || retryingCapture} onClick={() => void retryCapture()}>{retryingCapture ? "Reading page…" : captureFailed ? "Retry capture" : "Read page now"}</button>}<button disabled={busy || previewOnly || markingRead || !current?.itemId || !reading.ready} onClick={() => void changeReading()}>{isRead ? "Mark unread" : "Mark read"}</button><button disabled={busy || !canWrite || updating || !document} onClick={() => void changeFlag("texttextBookmarkArchivedAt")}>{archivedAt ? "Move to inbox" : "Archive"}</button><button disabled={busy || !canWrite} onClick={() => onOpen(current!.path)}>Edit</button></div>;
   return <div className="vault-bookmark-library" data-compact-reader={compactReaderOpen ? "open" : "list"} onPaste={event => {
     if (!onQuickSave || busy || previewOnly || quickSaving || (event.target as HTMLElement).closest("input,textarea,[contenteditable=true]")) return;
     const pasted = event.clipboardData.getData("text/plain").trim();
@@ -418,7 +413,7 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
   }}>
     <div className="vault-bookmark-list">
       {onQuickSave && !previewOnly && (showQuickSave ? <form className="vault-bookmark-quick-save" onSubmit={event => { event.preventDefault(); void saveQuickLink(); }}><label><span className="ac-sr-only">Web address to save</span><input autoFocus type="text" inputMode="url" autoCapitalize="none" spellCheck={false} aria-label="Web address to save" placeholder="Paste a link to save" value={quickLink} disabled={quickSaving || busy} onChange={event => setQuickLink(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setShowQuickSave(false); setQuickError(""); } }} maxLength={4096} /></label><button type="submit" disabled={quickSaving || busy}>{quickSaving ? "Saving…" : quickLink.trim() ? "Save" : "Save copied link"}</button><button type="button" className="vault-bookmark-save-cancel" disabled={quickSaving} onClick={() => { setShowQuickSave(false); setQuickError(""); }}>Cancel</button>{quickError && <p role="alert">{quickError}</p>}</form> : <button className="vault-bookmark-add-link" type="button" onClick={() => setShowQuickSave(true)}>+ Add link</button>)}
-      <div className="vault-bookmark-toolbar"><label><span className="ac-sr-only">Search saved links</span><input type="search" value={search} disabled={!canFilter} onChange={event => { setSearch(event.target.value); setContentSearch(previous => ({ ...previous, searching: true })); setPage(0); }} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (search) { setSearch(""); setPage(0); } else event.currentTarget.blur(); } }} placeholder="Search saved links" /></label><div role="group" aria-label="Bookmark filters">{(["inbox", "unread", "favorites", "archive"] as const).map(option => <button key={option} aria-pressed={filter === option} disabled={!canFilter} onClick={() => { setFilter(option); setPage(0); }}>{option === "inbox" ? "Inbox" : option === "unread" ? "Unread" : option === "archive" ? "Archive" : "Favorites"}</button>)}</div>{(tags.length > 0 || tagFilter) && <div className="vault-bookmark-tag-filters" role="group" aria-label="Filter bookmark tags"><button aria-pressed={!tagFilter} onClick={() => { setTagFilter(""); setPage(0); }}>All tags</button>{tags.map(tag => <button key={tag} aria-pressed={tagFilter === tag} onClick={() => { setTagFilter(tag); setPage(0); }}>#{tag}</button>)}</div>}</div>
+      <div className="vault-bookmark-toolbar"><label><span className="ac-sr-only">Search saved links</span><input type="search" value={search} disabled={!canFilter} onChange={event => { setSearch(event.target.value); setContentSearch(previous => ({ ...previous, searching: true })); setPage(0); }} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (search) { setSearch(""); setPage(0); } else event.currentTarget.blur(); } }} placeholder="Search saved links" /></label><div role="group" aria-label="Bookmark filters">{(["inbox", "unread", "favorites", "archive"] as const).map(option => <button key={option} aria-pressed={filter === option} disabled={!canFilter || (option === "unread" && !reading.ready)} onClick={() => { setFilter(option); setPage(0); }}>{option === "inbox" ? "Inbox" : option === "unread" ? "Unread" : option === "archive" ? "Archive" : "Favorites"}</button>)}</div>{(tags.length > 0 || tagFilter) && <div className="vault-bookmark-tag-filters" role="group" aria-label="Filter bookmark tags"><button aria-pressed={!tagFilter} onClick={() => { setTagFilter(""); setPage(0); }}>All tags</button>{tags.map(tag => <button key={tag} aria-pressed={tagFilter === tag} onClick={() => { setTagFilter(tag); setPage(0); }}>#{tag}</button>)}</div>}</div>
       {searchQuery && !searchReady && !contentSearch.error && <p role="status" className="vault-bookmark-index-status">Searching saved articles…</p>}
       {searchQuery && contentSearch.query === searchQuery && contentSearch.error && <p role="alert" className="vault-bookmark-index-status">{contentSearch.error}</p>}
       {searchQuery && contentSearch.query === searchQuery && contentSearch.truncated && <p role="status" className="vault-bookmark-index-status">Search reached its limit. Try more specific words.</p>}
@@ -426,7 +421,7 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
       {metadataState === "unavailable" && <p role="status" className="vault-bookmark-index-status">Filters are unavailable for this folder. Saved links remain accessible.</p>}
       <div ref={bookmarkList} role="listbox" aria-label="Saved bookmarks">{groups.map(group => <div role="group" aria-label={group.label} key={group.label}><div className="vault-bookmark-day">{group.label}</div>{group.items.map(item => { const entry = previews[item.path] || metadata[item.path]; const title = entry?.title || item.title || item.path.split("/").at(-1)?.replace(/\.textpack$/i, "") || "Untitled";
         const itemFavorite = flags[item.path]?.favorite ?? Boolean(entry?.document?.content.fields.texttextBookmarkFavorite);
-        const itemRead = flags[item.path] ? flags[item.path].readAt : (typeof entry?.document?.content.fields.texttextBookmarkReadAt === "string" ? entry.document.content.fields.texttextBookmarkReadAt : null);
+        const itemRead = item.itemId && reading.readIds.has(item.itemId);
         return <button role="option" aria-selected={current?.path === item.path} key={item.path} disabled={busy || previewOnly} onClick={() => selectBookmark(item.path)} onDoubleClick={() => onOpen(item.path)} onKeyDown={event => {
           const itemIndex = filtered.findIndex(entry => entry.path === item.path);
           const nextIndex = event.key === "ArrowDown" ? itemIndex + 1
@@ -463,9 +458,8 @@ export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnl
         return <div className="vault-bookmark-custom-field" key={field.id}><div><strong>{field.label}</strong>{editable && editingField !== key && canWrite && <button type="button" disabled={busy || updating} aria-label={`Edit ${field.label}`} onClick={() => { setEditingField(key); setFieldDraft(value == null ? "" : String(value)); }}>Edit</button>}</div>{editingField === key ? <form onSubmit={event => { event.preventDefault(); void saveCustomField(field); }}>{field.type === "enum" ? <select aria-label={field.label} value={fieldDraft} onChange={event => setFieldDraft(event.target.value)} disabled={updating}><option value="">Not set</option>{field.options.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select> : field.type === "boolean" ? <select aria-label={field.label} value={fieldDraft} onChange={event => setFieldDraft(event.target.value)} disabled={updating}><option value="false">No</option><option value="true">Yes</option></select> : field.type === "richtext" ? <textarea aria-label={field.label} value={fieldDraft} onChange={event => setFieldDraft(event.target.value)} disabled={updating} /> : <input aria-label={field.label} type={field.type === "number" ? "number" : field.type === "date" ? "date" : field.type === "url" ? "url" : "text"} value={fieldDraft} onChange={event => setFieldDraft(event.target.value)} disabled={updating} />}<div><button type="button" onClick={() => setEditingField("")} disabled={updating}>Cancel</button><button type="submit" disabled={updating}>Save</button></div></form> : <p>{display}</p>}</div>;
       })}</section>}
       </div></details></header>}
-      {error && <p role="alert" className="vault-bookmark-error">{error}</p>}
+      {(error || reading.error) && <p role="alert" className="vault-bookmark-error">{error || reading.error}</p>}
       {document && (captureFailed || linkPlaceholder) && <div className="vault-bookmark-capture-status" role="status"><p>{captureFailed ? "The page could not be captured. Your link is still saved." : "The link is saved. A readable copy is being prepared."}</p></div>}
-      {document && resumeProgress > 0 && <button type="button" className="vault-bookmark-resume" onClick={resumeReading}>Continue at {resumeProgress}%</button>}
       {document && template ? <ArticleReader key={current?.path} document={document} template={template} update={!canWrite || busy ? undefined : updateReader} flushUpdate={flushReaderDraft} compact /> : <p>{current ? "Reading saved page…" : "Save a link to start reading."}</p>}
       {onAskAgent && current && document && !previewOnly && <form className="vault-bookmark-ask" aria-label="Ask about saved link" onSubmit={event => { event.preventDefault(); const question = askDraft.path === current.path ? askDraft.text.trim() : ""; if (question) onAskAgent(current.path, question); }}><input aria-label="Question about this link" placeholder="Ask anything about this link…" maxLength={4000} value={askDraft.path === current.path ? askDraft.text : ""} onChange={event => setAskDraft({ path: current.path, text: event.target.value })} /><button type="submit" aria-label="Review question with agent" disabled={askDraft.path !== current.path || !askDraft.text.trim()} title="Review with agent">↗</button></form>}
       </>}

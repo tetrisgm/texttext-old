@@ -300,6 +300,23 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertEqual(request.timeoutInterval, 35)
     }
+    func testPersonalReadingUsesBoundWorkspaceAndStableFileIdentifiers() throws {
+        let list = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "personalReadList", params: ["itemIds": ["legacy-portable-id"]])
+        XCTAssertEqual(list.url?.absoluteString, "https://texttext.app/api/vault/workspace/personal-reading")
+        XCTAssertEqual(list.httpMethod, "POST")
+        XCTAssertEqual(list.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        let listBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(list.httpBody)) as? [String: Any])
+        XCTAssertEqual(listBody["action"] as? String, "list")
+        XCTAssertEqual(listBody["itemIds"] as? [String], ["legacy-portable-id"])
+        let set = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "personalReadSet", params: ["itemId": "legacy-portable-id", "isRead": true])
+        let setBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(set.httpBody)) as? [String: Any])
+        XCTAssertEqual(setBody["action"] as? String, "set")
+        XCTAssertEqual(setBody["isRead"] as? Bool, true)
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "personalReadSet", params: ["itemId": "legacy-portable-id", "isRead": true, "userId": "spoof"]))
+    }
     func testFeedRequestsUseBoundWorkspaceAndWhitelistedBodies() throws {
         let subscription = "6884a6c0-8824-4a39-bfd5-3982ff51e8d3", article = "7e324bad-5d66-8c82-8479-34d36a39a3f6"
         for (method, params, expected) in [

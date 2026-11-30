@@ -60,7 +60,7 @@ export type { VaultLocation, VaultWrite, VaultWriteResult, VaultEntryMutation, V
 import { documentFromStarter } from "./documents/starter";
 import { agentTextChanges } from "@/lib/agent-changes";
 import type { TimelineFilter, TimelinePage } from "@/lib/workspace/timeline";
-import { retentionHolds } from "./db/schema";
+import { retentionHolds, vaultPersonalRead } from "./db/schema";
 import { agentChangeContext } from "@/lib/agent-change-context.server";
 import { agentChangeCte } from "@/lib/agent-change-sql.server";
 import { agentChanges } from "./db/schema";
@@ -274,6 +274,30 @@ export function readVaultRecovery(input: Omit<VaultLocation, "onReceipt"> & { id
 export function readVaultTextpack(input: Omit<VaultLocation, "onReceipt"> & { itemId: string }) {
   if (!db) throw new Error(NO_DATABASE);
   return readDirectoryTextpack({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export async function getVaultPersonalRead(workspaceId: string, actorUserId: string, itemIds: readonly string[]) {
+  if (!db) throw new Error(NO_DATABASE);
+  if (!itemIds.length) return [];
+  const rows = await db.select({ id: vaultPersonalRead.itemId }).from(vaultPersonalRead)
+    .where(and(eq(vaultPersonalRead.workspaceId, workspaceId), eq(vaultPersonalRead.userId, actorUserId),
+      inArray(vaultPersonalRead.itemId, [...itemIds])));
+  return rows.map(row => row.id);
+}
+
+export async function setVaultPersonalRead(workspaceId: string, actorUserId: string, itemId: string, isRead: boolean) {
+  if (!db) throw new Error(NO_DATABASE);
+  await db.transaction(async tx => {
+    const changed = isRead
+      ? await tx.insert(vaultPersonalRead).values({ workspaceId, userId: actorUserId, itemId })
+          .onConflictDoNothing().returning({ id: vaultPersonalRead.itemId })
+      : await tx.delete(vaultPersonalRead).where(and(eq(vaultPersonalRead.workspaceId, workspaceId),
+          eq(vaultPersonalRead.userId, actorUserId), eq(vaultPersonalRead.itemId, itemId)))
+          .returning({ id: vaultPersonalRead.itemId });
+    if (changed.length) await tx.insert(actionAudit).values({
+      actorUserId, actorType: "human", actionName: "account.reading.updated", targetType: "account", targetId: actorUserId,
+    });
+  });
 }
 
 export function readVaultTextpackPath(input: Omit<VaultLocation, "onReceipt"> & { itemId: string }) {
