@@ -41,6 +41,7 @@ import {
   listVaultTextpacks as listDirectoryTextpacks,
   waitVaultTextpacks as waitDirectoryTextpacks,
   moveVaultTextpack as moveDirectoryTextpack,
+  moveVaultFinderFolder as moveDirectoryFinderFolder,
   promoteVaultPage as promoteDirectoryPage,
   deleteVaultTextpack as deleteDirectoryTextpack,
   restoreVaultTextpack as restoreDirectoryTextpack,
@@ -8712,6 +8713,17 @@ export async function moveVaultFolderCase(input: FolderMoveActor & import("@/syn
  if(!db)throw new Error(NO_DATABASE);
  return moveDirectoryFolderCase({...input,...folderMoveCoordinator(input.root),authorize:()=>authorizeFolderMoveOwner(input),
   preparePlan: current=>previewFolderMoveMetadata({...input,folders:current.folders,items:current.items,manifestRevision:current.revision,caseOnly:true})});
+}
+
+export async function moveVaultFinderFolder(input: FolderMoveActor & import("@/sync/engine/store").VaultFinderFolderMove) {
+  if (!db) throw new Error(NO_DATABASE);
+  return moveDirectoryFinderFolder({
+    ...input, ...folderMoveCoordinator(input.root), authorize: () => authorizeFolderMoveOwner(input),
+    preparePlan: (current, caseOnly) => previewFolderMoveMetadata({
+      ...input, source: input.relativePath, folders: current.folders, items: current.items,
+      manifestRevision: current.revision, caseOnly,
+    }),
+  });
 }
 
 export async function recoverVaultFolderCase(input:FolderMoveActor & import("@/sync/engine/store").VaultFolderCaseRequest & {action:"inspect"|"cancel";inspection?:string}) {

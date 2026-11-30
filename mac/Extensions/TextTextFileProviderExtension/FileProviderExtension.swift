@@ -164,6 +164,8 @@ public final class FileProviderExtension: NSObject,
     private static func canonicalError(_ error: Error) -> TextTextSyncError {
         switch error {
         case LocalVaultSyncFailure.httpStatus(404): return .notFound
+        case LocalVaultSyncFailure.httpStatus(400), LocalVaultSyncFailure.httpStatus(422):
+            return .rejected("Choose a portable name and a valid TextPack.")
         case LocalVaultSyncFailure.httpStatus(let status): return .http(status, "")
         case LocalVaultSyncFailure.conflict: return .conflict
         default: return .network("")
@@ -190,7 +192,11 @@ public final class FileProviderExtension: NSObject,
         }
         if isCanonical {
             if wid == .rootContainer {
-                finish(Self.syntheticRootItem(name: domain.displayName), nil)
+                let task = Task {
+                    let writable = (try? await canonicalWorkspace().canAddAtRoot()) == true
+                    finish(Self.syntheticRootItem(name: domain.displayName, writable: writable), nil)
+                }
+                requestState.install(task)
             } else {
                 let task = Task {
                     do {
@@ -686,14 +692,56 @@ public final class FileProviderExtension: NSObject,
         let done: (NSFileProviderItem?, (any Error)?) -> Void = { item, error in
             finish(item, [], false, error)
         }
-        if isCanonical {
-            done(nil, Self.readOnlyError())
-            return requestState.progress
-        }
         requestState.progress.cancellationHandler = { [weak requestState] in
             requestState?.cancel {
                 completionHandler(nil, [], false, Self.cancelledError())
             }
+        }
+        if isCanonical {
+            guard let parent = TextTextItemIdentifier(itemTemplate.parentItemIdentifier) else {
+                done(nil, Self.fpError(.noSuchItem))
+                return requestState.progress
+            }
+            let isFolder = itemTemplate.contentType == .folder
+            let name = itemTemplate.filename
+            guard itemTemplate.contentType != .symbolicLink, isFolder || name.hasSuffix(".textpack") else {
+                done(nil, Self.excludedFromSyncError())
+                return requestState.progress
+            }
+            let task = Task {
+                do {
+                    let workspace = try canonicalWorkspace()
+                    if options.contains(.mayAlreadyExist), let id = TextTextItemIdentifier(itemTemplate.itemIdentifier),
+                       let current = try await workspace.items().first(where: { $0.identifier == id }) {
+                        done(TextTextFileProviderItem(current), nil)
+                    } else if isFolder {
+                        let folder = try await workspace.createFolder(named: name, under: parent,
+                            requestId: itemTemplate.itemIdentifier.rawValue)
+                        done(TextTextFileProviderItem(folder), nil)
+                    } else if let url, let temporary = fpTemporaryDirectory() {
+                        let (file, shouldFetch) = try await workspace.createFile(named: name, under: parent,
+                            requestId: itemTemplate.itemIdentifier.rawValue, contents: url, temporaryDirectory: temporary)
+                        finish(TextTextFileProviderItem(file), [], shouldFetch, nil)
+                    } else if options.contains(.mayAlreadyExist) && url == nil {
+                        done(nil, nil)
+                    } else {
+                        done(nil, Self.fpError(.cannotSynchronize))
+                    }
+                } catch LocalVaultSyncFailure.conflict {
+                    if let workspace = try? canonicalWorkspace(),
+                       let collision = try? await workspace.items().first(where: {
+                           $0.parentIdentifier == parent && $0.filename.caseInsensitiveCompare(name) == .orderedSame
+                       }) {
+                        done(nil, NSError.fileProviderErrorForCollision(with: TextTextFileProviderItem(collision)))
+                    } else {
+                        done(nil, Self.fpError(.cannotSynchronize))
+                    }
+                } catch {
+                    done(nil, Self.nsError(from: Self.canonicalError(error)))
+                }
+            }
+            requestState.install(task)
+            return requestState.progress
         }
         if options.contains(.mayAlreadyExist) {
             // Releases 0.65-0.67 exposed bookmark assets as visible sibling
@@ -1076,21 +1124,39 @@ public final class FileProviderExtension: NSObject,
             }
         }
         if isCanonical {
-            guard changedFields.contains(.contents), changedFields.intersection([.filename, .parentItemIdentifier]).isEmpty,
-                  let newContents, let identifier = TextTextItemIdentifier(item.itemIdentifier),
-                  let baseRevision = TextTextFileProviderItem.serverHash(from: version.contentVersion),
-                  baseRevision.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
-            else {
-                finish(nil, changedFields, false, Self.readOnlyError())
+            guard let identifier = TextTextItemIdentifier(item.itemIdentifier) else {
+                finish(nil, changedFields, false, Self.fpError(.noSuchItem))
                 return requestState.progress
             }
             let task = Task {
                 do {
-                    let data = try CanonicalFinderWorkspace.readPendingContents(at: newContents)
-                    try Task.checkCancellation()
-                    let (uploaded, shouldFetch) = try await canonicalWorkspace().upload(identifier, data: data, baseRevision: baseRevision)
-                    if let exactSize = uploaded.documentSize { canonicalSizes?.record(uploaded, exactSize: exactSize) }
-                    finish(TextTextFileProviderItem(uploaded), [], shouldFetch, nil)
+                    let workspace = try canonicalWorkspace()
+                    let baseRevision = Self.usableBaseHash(version)
+                    if !changedFields.intersection(Self.serverMetadataFields).isEmpty {
+                        let parent = TextTextItemIdentifier(item.parentItemIdentifier)
+                        if changedFields.contains(.parentItemIdentifier) && parent == nil {
+                            throw LocalVaultSyncFailure.httpStatus(404)
+                        }
+                        let moved = try await workspace.move(identifier,
+                            name: changedFields.contains(.filename) ? item.filename : nil,
+                            parent: changedFields.contains(.parentItemIdentifier) ? parent : nil,
+                            baseRevision: baseRevision, matchesMetadata: { Self.metadataBase(version, matches: $0) })
+                        finish(TextTextFileProviderItem(moved), changedFields.intersection(.contents), false, nil)
+                    } else if changedFields.contains(.contents) {
+                        guard let newContents, let baseRevision,
+                              baseRevision.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+                            throw LocalVaultSyncFailure.conflict
+                        }
+                        let data = try CanonicalFinderWorkspace.readPendingContents(at: newContents)
+                        let (uploaded, shouldFetch) = try await workspace.upload(identifier, data: data, baseRevision: baseRevision)
+                        if let exactSize = uploaded.documentSize { canonicalSizes?.record(uploaded, exactSize: exactSize) }
+                        finish(TextTextFileProviderItem(uploaded), [], shouldFetch, nil)
+                    } else {
+                        guard let current = try await workspace.items().first(where: { $0.identifier == identifier }) else {
+                            throw LocalVaultSyncFailure.httpStatus(404)
+                        }
+                        finish(TextTextFileProviderItem(current), [], false, nil)
+                    }
                 } catch LocalVaultSyncFailure.conflict {
                     // Preserve the dirty replica on a stale base. Finder can
                     // surface the conflict without discarding local bytes.
@@ -1449,7 +1515,24 @@ public final class FileProviderExtension: NSObject,
             requestState?.cancel { completionHandler(Self.cancelledError()) }
         }
         if isCanonical {
-            done(Self.readOnlyError())
+            guard let id = TextTextItemIdentifier(identifier) else {
+                done(Self.fpError(.noSuchItem))
+                return requestState.progress
+            }
+            let task = Task {
+                do {
+                    let result = try await canonicalWorkspace().delete(id, baseRevision: Self.usableBaseHash(version),
+                        recursive: options.contains(.recursive), matchesMetadata: { Self.metadataBase(version, matches: $0) })
+                    switch result {
+                    case .deleted: done(nil)
+                    case .rejected(let current): done(Self.rejectedDeletionError(current: current))
+                    case .directoryNotEmpty: done(Self.fpError(.directoryNotEmpty))
+                    }
+                } catch {
+                    done(Self.nsError(from: Self.canonicalError(error)))
+                }
+            }
+            requestState.install(task)
             return requestState.progress
         }
         // Only files delete; folder delete is deferred (not advertised).
@@ -1950,13 +2033,13 @@ public final class FileProviderExtension: NSObject,
     }
 
     /// The synthetic domain-root item (its children are the workspace folders).
-    private static func syntheticRootItem(name: String) -> TextTextFileProviderItem {
+    private static func syntheticRootItem(name: String, writable: Bool = false) -> TextTextFileProviderItem {
         TextTextFileProviderItem(TextTextItem(
             identifier: .rootContainer, parentIdentifier: .rootContainer,
             filename: name, isFolder: true, kind: .folder,
             typeIdentifier: TextTextItem.folderTypeIdentifier, serverId: nil,
             contentHash: nil, documentSize: nil, creationDate: nil,
-            contentModificationDate: nil, capabilities: .readOnlyFolder))
+            contentModificationDate: nil, capabilities: writable ? [.contentEnumerating, .addingSubItems] : .readOnlyFolder))
     }
 
     private static func nsError(from error: TextTextSyncError) -> NSError {

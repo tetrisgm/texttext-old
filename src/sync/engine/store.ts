@@ -16,6 +16,8 @@ import { buildTemplateRetirement, templateRetirementIdentity } from "@/lib/prese
 import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
 import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
+import { matchesClaimedFolderMarker } from "./folder-identities";
+import { FOLDER_VIEW_FILENAME } from "@/local-vault/folder-view";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
 import * as Y from "yjs";
 import { applyDocumentMutation, applyDocumentSnapshot, type DocumentMutation } from "@/lib/collab/document";
@@ -54,6 +56,7 @@ export interface VaultLocation {
 /** The publisher snapshot is create-only, even when the previous item was trashed. */
 export class VaultFeedSnapshotSkipped extends Error {}
 export interface VaultWrite extends VaultLocation {
+  finderParentId?: string | null;
   feedSnapshot?: { sourceId: string; sourcePath: string; sourceRevision: string };
   beforeCommit?: (relativePath: string) => Promise<void>;
   projectMemoryCreation?: boolean;
@@ -84,6 +87,7 @@ export type VaultEntryResult =
   | { status: "moved" | "deleted" | "restored"; itemId: string; relativePath: string; revision: string }
   | { status: "conflict"; itemId: string; relativePath: string; revision: string | null; deleted?: true };
 export interface VaultEntryMutation extends VaultLocation {
+  finderParentId?: string | null;
   beforeCommit?: (relativePath: string) => Promise<void>;
   signal?: AbortSignal;
   itemId: string; operationId: string; basePath: string; baseRevision: string;
@@ -91,6 +95,7 @@ export interface VaultEntryMutation extends VaultLocation {
 }
 interface EntryIntent {
   kind: "move" | "delete"; workspaceId: string; itemId: string; operationId: string;
+  finderParentId?: string | null;
   promotionFolder?: string;
   basePath: string; baseRevision: string; relativePath: string; requestHash: string;
   audit?: VaultWrite["audit"];
@@ -102,6 +107,7 @@ interface RestoreIntent {
 
 interface Intent {
   templateSource?: { itemId: string };
+  finderParentId?: string | null;
   itemId: string; operationId: string; relativePath: string;
   baseRevision: string | null; revision: string; requestHash: string;
   workspaceId: string;
@@ -116,7 +122,7 @@ interface Intent {
 export type VaultFolderCaseRequest = { operationId: string; source: string; destination: string; baseManifestRevision: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[] };
 export type VaultFolderCaseResult = {operationId: string; status: "moved"; source: string; destination: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[]; manifestRevision: string};
 export type VaultFolderResult = { status: "folder_created"; relativePath: string; folderId?: string } | { status: "folder_moved"; relativePath: string; caseMove?: VaultFolderCaseResult };
-interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true }
+interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true; finderParentId?: string | null }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
@@ -440,11 +446,15 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
   }
   const bytes = await maybeRead(path.join(pendingDir, "payload.textpack"));
   if (!bytes || hash(bytes) !== intent.revision) throw new Error("Pending TextPack is missing or corrupt");
-  const target = await targetPath(layout, intent.relativePath);
-  const current = await maybeRead(target);
+  let target: string | null = null;
+  if (!intent.deletedRevision && await finderParentMatches(layout, intent.relativePath, intent.finderParentId)) {
+    const resolve = intent.finderParentId === undefined ? targetPath : existingTargetPath;
+    target = await resolve(layout, intent.relativePath);
+  }
+  const current = target ? await maybeRead(target) : null;
   const revision = current ? hash(current) : null;
   let result: VaultWriteResult;
-  if (intent.deletedRevision || intent.lifecycleMismatch || (revision !== intent.baseRevision && revision !== intent.revision)) {
+  if (!target || intent.lifecycleMismatch || (revision !== intent.baseRevision && revision !== intent.revision)) {
     const conflictPath = `.texttext/conflicts/${intent.operationId}.textpack`;
     await atomicWrite(path.join(layout.workspace, conflictPath), bytes);
     result = { status: "conflict", itemId: intent.itemId, relativePath: intent.relativePath,
@@ -562,7 +572,8 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
     itemId: string; relativePath: string; revision?: string; deleted?: boolean;
   } : null;
   let result: VaultEntryResult;
-  const source = await targetPath(layout, intent.basePath);
+  const resolve = intent.finderParentId === undefined ? targetPath : existingTargetPath;
+  const source = await resolve(layout, intent.basePath);
   const removedPath = path.join(layout.removed, `${intent.operationId}.textpack`);
   let removed = await maybeRead(removedPath);
   let current = await maybeRead(source);
@@ -575,6 +586,9 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
   });
   if (item?.deleted && intent.kind === "delete" && item.relativePath === intent.basePath && item.revision === intent.baseRevision) {
     result = { status: "deleted", itemId: intent.itemId, relativePath: intent.basePath, revision: intent.baseRevision };
+  } else if (!await finderParentMatches(layout, intent.relativePath, intent.finderParentId)) {
+    if (removed && !current && !item?.deleted) await createExclusive(source, removed);
+    result = conflict();
   } else if (!removed && (!item || item.deleted || item.relativePath !== intent.basePath || !current || hash(current) !== intent.baseRevision)) {
     result = conflict();
   } else if (intent.kind === "move" && intent.relativePath === intent.basePath) {
@@ -593,7 +607,7 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
           (target, value) => createExclusive(target, Buffer.from(value)));
       }
       const destination = promotion ? path.join(promotion.directory, path.basename(intent.relativePath))
-        : intent.kind === "move" ? await targetPath(layout, intent.relativePath) : null;
+        : intent.kind === "move" ? await resolve(layout, intent.relativePath) : null;
       const destinationBytes = destination ? await maybeRead(destination) : null;
       let destinationAliasesSource = false;
       if (!removed && destinationBytes && destination &&
@@ -663,7 +677,8 @@ async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delet
   segment(input.itemId); segment(input.operationId); packPath(input.basePath); packPath(relativePath);
   if (!/^[a-f0-9]{64}$/.test(input.baseRevision)) throw new Error("Invalid base revision");
   if (input.audit && !input.onReceipt) throw new Error("Vault mutation requires its audit sink");
-  const requestHash = hash(json([kind, input.itemId, input.basePath, relativePath, input.baseRevision, input.audit ?? null, ...(promotionFolder ? [promotionFolder] : [])]));
+  const requestHash = hash(json([kind, input.itemId, input.basePath, relativePath, input.baseRevision, input.audit ?? null,
+    ...(promotionFolder ? [promotionFolder] : []), ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }])]));
   const layout = await setup(input);
   return locked(layout, async () => {
     if (promotionFolder) await input.beforeCommit?.(input.basePath);
@@ -679,6 +694,16 @@ async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delet
       return receipt.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (input.finderParentId !== undefined) {
+      assertFinderDocument(input.basePath, input.itemId);
+      assertFinderDocument(relativePath, input.itemId);
+      await requireFinderParent(layout, relativePath, input.finderParentId);
+      const metadata = await maybeRead(path.join(layout.items, `${input.itemId}.json`));
+      const current = metadata ? JSON.parse(metadata.toString()) : null;
+      if (!current || current.deleted || current.relativePath !== input.basePath || current.revision !== input.baseRevision) {
+        throw new Error("Finder source changed");
+      }
+    }
     if (kind === "move") {
       for (const name of await fs.readdir(layout.items)) {
         const raw = await maybeRead(path.join(layout.items, name));
@@ -695,6 +720,7 @@ async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delet
     const intent: EntryIntent = { kind, workspaceId: input.workspaceId, itemId: input.itemId,
       operationId: input.operationId, basePath: input.basePath, baseRevision: input.baseRevision,
       relativePath, requestHash, ...(input.audit ? { audit: input.audit } : {}), ...(promotionFolder ? { promotionFolder } : {}),
+      ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
     };
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
@@ -874,7 +900,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
   const revision = hash(input.bytes);
   const requestFingerprint = (relativePath: string) => hash(json([input.itemId, relativePath, input.baseRevision, revision,
     ...(input.liveReconcile ? ["local-file"] : []), ...(input.audit ? [input.audit] : []), ...(input.templateCreation ? [input.templateCreation] : []), ...(input.folderDefaultCreation ? [input.folderDefaultCreation] : []),
-    ...(input.templateSnapshot ? [input.templateSnapshot] : [])]));
+    ...(input.templateSnapshot ? [input.templateSnapshot] : []),
+    ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }])]));
   const requestHash = requestFingerprint(input.relativePath);
   const layout = await setup(input);
   return locked(layout, async () => {
@@ -914,6 +941,11 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       return saved.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (input.finderParentId !== undefined) {
+      if (input.baseRevision !== null) throw new Error("Invalid Finder creation");
+      assertFinderDocument(input.relativePath, input.itemId);
+      await requireFinderParent(layout, input.relativePath, input.finderParentId);
+    }
     if (input.baseRevision === null) await requirePortableCreationParents(layout, input.relativePath);
     let templateSource: { itemId: string; revision: string; relativePath: string } | undefined;
     if (input.templateSnapshot) {
@@ -1005,6 +1037,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       const raw = await maybeRead(path.join(layout.items, item));
       if (!raw) continue;
       const saved = JSON.parse(raw.toString()) as { itemId: string; relativePath: string; deleted?: boolean; revision?: string };
+      if (input.finderParentId !== undefined && saved.itemId === input.itemId) throw new Error("Finder item identity already exists");
       if (saved.deleted) {
         if (saved.itemId === input.itemId) deletedRevision = saved.revision;
         continue;
@@ -1056,7 +1089,9 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     // Public visibility is changed only by the explicit publication writer.
     // Compare the resolved merge, so an offline edit may safely preserve a
     // marker published since its baseline without being allowed to forge one.
-    const current = await maybeRead(await targetPath(layout, input.relativePath));
+    const resolveCurrent = input.finderParentId === undefined ? targetPath : existingTargetPath;
+    const current = await maybeRead(await resolveCurrent(layout, input.relativePath));
+    if (input.finderParentId !== undefined && current) throw new Error("Finder destination is occupied");
     if (!lifecycleMismatch && !samePublicationEntries(current, committedBytes)) throw new Error("Use Publish or Unpublish to change public visibility");
     await input.beforeCommit?.(input.relativePath);
     if (templateSource) {
@@ -1070,6 +1105,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     await atomicWrite(path.join(pendingDir, "payload.textpack"), committedBytes);
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: input.relativePath, baseRevision: committedBase, revision: hash(committedBytes), requestHash,
+      ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
       workspaceId: input.workspaceId, ...(templateSource ? { templateSource: { itemId: templateSource.itemId } } : {}), ...(input.audit ? { audit: input.audit } : {}) };
     if (lifecycleMismatch) intent.lifecycleMismatch = true;
     if (!lifecycleMismatch && input.liveReconcile && input.baseRevision !== null && current && committedBase === hash(current) &&
@@ -2637,6 +2673,28 @@ async function existingFolder(layout: Layout, relativePath: string): Promise<str
   }
   return current;
 }
+
+const finderReservedPath = (relativePath: string) => /^(templates|recovered)(\/|$)/i.test(relativePath);
+
+function assertFinderDocument(relativePath: string, itemId: string) {
+  if (finderReservedPath(relativePath) || isFolderPage({ itemId, path: relativePath }) ||
+      path.posix.basename(relativePath).toLowerCase() === FOLDER_VIEW_FILENAME.toLowerCase()) {
+    throw new Error("Finder structural changes to this item are unavailable");
+  }
+}
+
+async function finderParentMatches(layout: Layout, relativePath: string, folderId: string | null | undefined) {
+  if (folderId === undefined) return true;
+  const parent = path.posix.dirname(relativePath);
+  if (parent === ".") return folderId === null;
+  if (folderId === null || finderReservedPath(parent)) return false;
+  const directory = await existingFolder(layout, parent).catch(() => null);
+  return directory !== null && await matchesClaimedFolderMarker({ ...layout, directory, id: folderId, read: maybeRead });
+}
+
+async function requireFinderParent(layout: Layout, relativePath: string, folderId: string | null) {
+  if (!await finderParentMatches(layout, relativePath, folderId)) throw new Error("Finder destination parent changed");
+}
 const PROJECT_FOLDER_MARKER = ".texttext-project";
 async function projectFolderStatus(parent: string, name: string, operationId?: string) {
   const occupant = (await fs.readdir(parent)).find((entry) => entry.toLowerCase() === name.toLowerCase());
@@ -2693,6 +2751,11 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
     return receipt.result;
   }
   packPath(`${intent.relativePath}/placeholder.textpack`);
+  if (!await finderParentMatches(layout, intent.relativePath, intent.finderParentId)) {
+    await fs.rm(pendingDir, { recursive: true });
+    await syncDirectory(layout.pending);
+    throw new Error("Finder destination parent changed");
+  }
   const slash = intent.relativePath.lastIndexOf("/");
   const parent = await existingFolder(layout, slash < 0 ? "" : intent.relativePath.slice(0, slash));
   const name = intent.relativePath.slice(slash + 1);
@@ -2732,14 +2795,15 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
   await syncDirectory(layout.pending);
   return result;
 }
-export async function createVaultFolder(input: VaultLocation & { operationId: string; relativePath: string; project?: true; audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (path: string) => Promise<void> }): Promise<VaultFolderResult> {
+export async function createVaultFolder(input: VaultLocation & { operationId: string; relativePath: string; project?: true; finderParentId?: string | null; audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (path: string) => Promise<void> }): Promise<VaultFolderResult> {
   if (!input.onReceipt) throw new Error("Vault mutation requires its audit sink");
   segment(input.operationId); packPath(`${input.relativePath}/placeholder.textpack`);
   if (input.relativePath.split("/").some(part => part.toLowerCase().endsWith(".textpack") || /[?*"<>|]/.test(part) || /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error("Invalid folder path");
   if (input.project && input.relativePath.includes("/")) throw new Error("Expected a workspace-root project folder.");
+  if (input.finderParentId !== undefined && (input.project || finderReservedPath(input.relativePath))) throw new Error("Invalid Finder folder creation");
   const requestHash = hash(json(input.project
     ? ["create_project_folder", input.relativePath, input.audit.actorUserId]
-    : ["create_folder", input.relativePath, input.audit]));
+    : ["create_folder", input.relativePath, input.audit, ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }])]));
   const layout = await setup(input);
   return locked(layout, async () => {
     // Authorization precedes replay as well as any new directory mutation.
@@ -2756,13 +2820,15 @@ export async function createVaultFolder(input: VaultLocation & { operationId: st
       return receipt.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (input.finderParentId !== undefined) await requireFinderParent(layout, input.relativePath, input.finderParentId);
     const slash = input.relativePath.lastIndexOf("/");
     const parent = await existingFolder(layout, slash < 0 ? "" : input.relativePath.slice(0, slash));
     const name = input.relativePath.slice(slash + 1);
     if ((await fs.readdir(parent)).some(entry => entry.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase())) throw new Error("Folder destination is occupied");
     await input.beforeCommit(input.relativePath);
     const pendingDir = await directory(layout.pending, input.operationId);
-    const intent: FolderIntent = { kind: "create_folder", workspaceId: input.workspaceId, operationId: input.operationId, relativePath: input.relativePath, requestHash, audit: input.audit, ...(input.project && { project: true }) };
+    const intent: FolderIntent = { kind: "create_folder", workspaceId: input.workspaceId, operationId: input.operationId, relativePath: input.relativePath, requestHash, audit: input.audit, ...(input.project && { project: true }),
+      ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }) };
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
     return applyFolder(layout, intent, pendingDir);
@@ -3101,6 +3167,71 @@ export function folderCaseRequestHash(input: VaultFolderCaseRequest & {actorUser
  if(new Set(folders).size!==folders.length||new Set(items.map(row=>row.itemId)).size!==items.length)throw Error("Duplicate folder case topology");
  return hash(json(["folder-case-v1",input.actorUserId,input.source,input.destination,input.baseManifestRevision,folders,items]));
 }
+
+export type VaultFinderFolderMove = {
+  operationId: string;
+  relativePath: string;
+  destination: string;
+  folderId: string;
+  baseManifestRevision: string;
+};
+
+/** A native file-manager move may retain existing access. Expanding access
+ * requires the same explicit proposal review as any other folder move. */
+export async function moveVaultFinderFolder(input: VaultLocation & VaultFinderFolderMove & {
+  actorUserId: string;
+  authorize: () => Promise<void>;
+  preparePlan: (current: Awaited<ReturnType<typeof manifestSnapshot>>, caseOnly: true | undefined) => Promise<ReturnType<typeof planFolderMove>>;
+}): Promise<VaultFolderResult> {
+  if (!input.onReceipt || !input.onFolderMove) throw new Error("Folder move requires metadata and audit coordinators");
+  const { relativePath: source, destination, folderId, operationId, baseManifestRevision } = input;
+  segment(operationId);
+  segment(folderId);
+  validatePortableFolderPath(source);
+  validatePortableFolderPath(destination);
+  if (!source || !destination || source === destination || finderReservedPath(source) || finderReservedPath(destination)) {
+    throw new Error("This folder cannot be moved in Finder");
+  }
+  const caseOnly = path.posix.dirname(source) === path.posix.dirname(destination) &&
+    source.normalize("NFC").toLowerCase() === destination.normalize("NFC").toLowerCase() ? true : undefined;
+  const requestHash = hash(json(["finder-folder-move", input.actorUserId, source, destination, folderId, baseManifestRevision]));
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await input.authorize();
+    await recover(layout);
+    const saved = await maybeRead(path.join(layout.receipts, `${operationId}.json`));
+    if (saved) {
+      const receipt = JSON.parse(saved.toString()) as Receipt<VaultFolderResult>;
+      if (receipt.requestHash !== requestHash || receipt.result.status !== "folder_moved") throw Error("Operation id was reused");
+      await input.authorize();
+      await deliverReceipt(layout, receipt);
+      return receipt.result;
+    }
+    const current = await manifestSnapshot(layout);
+    const within = (value: string) => value === source || value.startsWith(source + "/");
+    if (current.revision !== baseManifestRevision ||
+        current.folderIdentities.find(row => row.relativePath === source)?.itemId !== folderId ||
+        current.problems.some(row => within(row.relativePath))) throw Error("Folder contents or identity changed");
+    const plan = await input.preparePlan(current, caseOnly);
+    if (plan.source !== source || plan.destination !== destination || plan.manifestRevision !== current.revision ||
+        plan.caseOnly !== caseOnly || plan.addedAccess.length) throw Error("Review the additional folder access before moving");
+    if ((await manifestSnapshot(layout)).revision !== current.revision) throw Error("Workspace changed before folder publication");
+    await input.authorize();
+    const sourceDirectory = await verifyFolderParents(layout.workspace, source);
+    const tree = await snapshotFolderTree(sourceDirectory);
+    if (!await matchesClaimedFolderMarker({ ...layout, directory: sourceDirectory, id: folderId, read: maybeRead })) {
+      throw Error("Folder identity changed");
+    }
+    const intent: FolderMoveIntent = { kind: "move_folder", workspaceId: input.workspaceId, operationId, requestHash,
+      actorUserId: input.actorUserId, actorType: "human", plan, manifest: { folders: current.folders, items: current.items },
+      treeHash: tree.hash, treeIdentity: tree.entries[0].identity };
+    const pendingDir = await directory(layout.pending, operationId);
+    await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
+    await syncDirectory(layout.pending);
+    return applySubtreeMove(layout, intent, pendingDir);
+  });
+}
+
 function folderCaseCancellationPath(layout:Layout,operationId:string){return path.join(layout.control,"folder-case-cancellations",`${segment(operationId)}.json`);}
 
 /** Narrow owner-only native sync lane. The stable request freezes exact original

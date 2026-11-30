@@ -1,6 +1,7 @@
 import { authorizeVaultItem, authorizeVaultItemAtPath, authorizeVaultItemUsingMetadata } from "@/app/api/vault/scoped-auth";
 import { readVaultTextpack, readVaultTextpackIdentity, readVaultTemplate, readVaultPreview, writeVaultTextpack, moveVaultTextpack, deleteVaultTextpack, VaultBusyError } from "@/lib/store";
 import { readBoundedJson } from "@/lib/http/bounded-json";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,19 @@ function commitGuard(request: Request, context: Context, actorUserId: string,
     if (latest.actorUserId !== actorUserId) throw Response.json({ error: "Session changed" }, { status: 403, headers: noCache });
     if (requireWorkspaceEdit && !latest.fullAccess) throw Response.json({ error: "Workspace editing permission is required" }, { status: 403, headers: noCache });
     if (requireNativeEditor && !latest.canAttributeNativeEditor) throw Response.json({ error: "An app token is required for native editor attribution" }, { status: 403, headers: noCache });
+    const finder = finderDestination(request, latest);
+    if (finder instanceof Response) throw finder;
   } };
+}
+
+function finderDestination(request: Request, access: { canManageShares: boolean; fullAccess: boolean; canAttributeNativeEditor: boolean }) {
+  const header = request.headers.get("X-TextText-Finder-Parent");
+  if (header === null) return undefined;
+  if (!access.canManageShares || !access.fullAccess || !access.canAttributeNativeEditor || !request.headers.has("X-TextText-Account")) {
+    return Response.json({ error: "The workspace owner must connect TextText before organizing files in Finder." }, { status: 403, headers: noCache });
+  }
+  if (header === "~") return null;
+  return validVaultItemId(header) ? header : Response.json({ error: "Invalid Finder parent folder" }, { status: 400, headers: noCache });
 }
 
 function failure(error: unknown): Response {
@@ -34,7 +47,7 @@ function failure(error: unknown): Response {
   if (error instanceof VaultBusyError) return Response.json({ error: "Vault is busy. Retry this operation." }, {
     status: 503, headers: { ...noCache, "Retry-After": "1" },
   });
-  if (error instanceof Error && /reused|another item|move operation|Template source changed/.test(error.message)) {
+  if (error instanceof Error && /reused|another item|move operation|Template source changed|Finder (destination|source|item identity)/.test(error.message)) {
     return Response.json({ error: error.message }, { status: 409, headers: noCache });
   }
   if (error instanceof Error && /Invalid |TextPack|text.md|document.json|identifier/.test(error.message)) {
@@ -115,7 +128,12 @@ export async function PUT(request: Request, context: Context) {
   const { workspaceId, itemId } = await context.params;
   const authorized = await authorizeVaultItemAtPath(request, workspaceId, itemId, relativePath, "edit");
   if (authorized instanceof Response) return authorized;
+  const finderParentId = finderDestination(request, authorized);
+  if (finderParentId instanceof Response) return finderParentId;
   const templateHeader = request.headers.get("X-TextText-Template-Source");
+  if (finderParentId !== undefined && (match || templateHeader !== null)) {
+    return Response.json({ error: "Invalid Finder creation" }, { status: 400, headers: noCache });
+  }
   const templateSnapshot = templateHeader?.match(/^([A-Za-z0-9][A-Za-z0-9_-]{0,127}):([a-f0-9]{64})$/);
   if (templateHeader !== null && (!templateSnapshot || match)) {
     return Response.json({ error: "A template source requires a new item and its source revision." }, { status: 400, headers: noCache });
@@ -151,6 +169,7 @@ export async function PUT(request: Request, context: Context) {
       liveReconcile: editOrigin === "local-file",
       ...commitGuard(request, context, current.actorUserId, false, editOrigin !== null), operationId, relativePath,
       baseRevision: match ? match.slice(1, -1) : null,
+      ...(finderParentId !== undefined && { finderParentId }),
       ...(templateSnapshot ? {
         templateSnapshot: { itemId: templateSnapshot[1], revision: templateSnapshot[2] },
         beforeTemplateRead: async (sourceId: string, sourcePath: string) => {
@@ -170,6 +189,8 @@ async function mutateEntry(request: Request, context: Context, kind: "move" | "d
   const authorized = await authorize(request, context, "edit");
   if (authorized instanceof Response) return authorized;
   if (!authorized.fullAccess) return Response.json({ error: "Workspace editing permission is required" }, { status: 403, headers: noCache });
+  const finderParentId = finderDestination(request, authorized);
+  if (finderParentId instanceof Response) return finderParentId;
   const operationId = request.headers.get("X-TextText-Operation-Id");
   const encodedBase = request.headers.get("X-TextText-Base-Path");
   const match = request.headers.get("If-Match");
@@ -190,7 +211,8 @@ async function mutateEntry(request: Request, context: Context, kind: "move" | "d
     }
     const current = authorized;
     if (request.signal.aborted) return new Response(null, { status: 204, headers: noCache });
-    const input = { ...current, ...commitGuard(request, context, current.actorUserId, true), operationId, basePath, baseRevision: match.slice(1, -1) };
+    const input = { ...current, ...commitGuard(request, context, current.actorUserId, true), operationId, basePath, baseRevision: match.slice(1, -1),
+      ...(finderParentId !== undefined && { finderParentId }) };
     const result = kind === "move" ? await moveVaultTextpack({ ...input, relativePath: relativePath! }) : await deleteVaultTextpack(input);
     return Response.json(result, { status: result.status === "conflict" ? 409 : 200, headers: noCache });
   } catch (error) { return failure(error); }

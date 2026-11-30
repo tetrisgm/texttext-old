@@ -70,6 +70,7 @@ public struct LocalVaultSyncCapabilities: Sendable, Codable, Equatable {
     public var knownPaths: Set<String> = []
     public var writablePaths: Set<String> = []
     public var pathIdentities: [String: String]? = nil
+    public var folderIdentities: [LocalVaultFinderCatalog.Folder]? = nil
     public func canEdit(path: String) -> Bool {
         if knownPaths.contains(path) { return writablePaths.contains(path) }
         return canCreateContent || writableFolders.contains { path.hasPrefix($0 + "/") }
@@ -94,6 +95,38 @@ public struct LocalVaultFolderCaseContext: Sendable {
     public let folders: [String]
 }
 
+public struct LocalVaultFinderCatalog: Sendable {
+    public struct Folder: Codable, Sendable, Equatable {
+        public let relativePath: String
+        public let itemId: String
+        public init(relativePath: String, itemId: String) {
+            self.relativePath = relativePath
+            self.itemId = itemId
+        }
+    }
+
+    public let items: [LocalVaultRemoteItem]
+    public let folders: [String]
+    public let identities: [Folder]
+    public let structureRevision: String?
+
+    public init(items: [LocalVaultRemoteItem], folders: [String], identities: [Folder], structureRevision: String?) {
+        self.items = items
+        self.folders = folders
+        self.identities = identities
+        self.structureRevision = structureRevision
+    }
+}
+
+public struct LocalVaultFinderFolderMutation: Codable, Sendable {
+    public let relativePath: String
+    public let folderId: String
+    public let operationId: String
+    public let baseManifestRevision: String
+    public let destination: String?
+    public let requireEmpty: Bool?
+}
+
 public protocol LocalVaultSyncTransport: Sendable {
     var protectedRenameBinding: LocalVaultProtectedRenameScope? { get }
     func folderCaseContext() async -> LocalVaultFolderCaseContext?
@@ -107,6 +140,12 @@ public protocol LocalVaultSyncTransport: Sendable {
     /// optional-lifecycle cache. Legacy transports cannot certify absence.
     func generationEvidence(itemId: String) async throws -> LocalVaultManifestGenerationEvidence?
     func folders() async -> [String]
+    func finderCatalog() async throws -> LocalVaultFinderCatalog
+    func createFinderFolder(path: String, parentId: String?, operationId: String) async throws -> String
+    func mutateFinderFolder(_ mutation: LocalVaultFinderFolderMutation) async throws
+    func createFinderFile(itemId: String, path: String, parentId: String?, data: Data, operationId: String) async throws -> String
+    func moveFinderFile(itemId: String, from: String, to: String, parentId: String?, baseRevision: String, operationId: String) async throws -> String
+    func deleteFinderFile(itemId: String, path: String, parentId: String?, baseRevision: String, operationId: String) async throws
     func authoritativeFolders() async -> [String]?
     func download(itemId: String) async throws -> LocalVaultRemotePack
     func upload(itemId: String, path: String, data: Data, baseRevision: String?, operationId: String, nativeEditor: Bool) async throws -> String
@@ -137,6 +176,15 @@ public extension LocalVaultSyncTransport {
     func folderCaseContext() async -> LocalVaultFolderCaseContext? { nil }
     func moveFolderCase(_ request: LocalVaultFolderCaseRequest) async throws -> LocalVaultFolderCaseReceipt { throw LocalVaultSyncFailure.invalidResponse }
     func folders() async -> [String] { [] }
+    func finderCatalog() async throws -> LocalVaultFinderCatalog {
+        let items = try await manifest()
+        return .init(items: items, folders: await folders(), identities: [], structureRevision: nil)
+    }
+    func createFinderFolder(path: String, parentId: String?, operationId: String) async throws -> String { throw LocalVaultSyncFailure.invalidResponse }
+    func mutateFinderFolder(_ mutation: LocalVaultFinderFolderMutation) async throws { throw LocalVaultSyncFailure.invalidResponse }
+    func createFinderFile(itemId: String, path: String, parentId: String?, data: Data, operationId: String) async throws -> String { throw LocalVaultSyncFailure.invalidResponse }
+    func moveFinderFile(itemId: String, from: String, to: String, parentId: String?, baseRevision: String, operationId: String) async throws -> String { throw LocalVaultSyncFailure.invalidResponse }
+    func deleteFinderFile(itemId: String, path: String, parentId: String?, baseRevision: String, operationId: String) async throws { throw LocalVaultSyncFailure.invalidResponse }
     func authoritativeFolders() async -> [String]? { nil }
     func canOrganize() async -> Bool { true }
     func canWrite(itemId: String, path: String, existing: Bool) async -> Bool { true }
@@ -164,6 +212,8 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     public func folders() -> [String] { cachedFolders }
     public func authoritativeFolders() async -> [String]? { hasFolderCatalog && fullAccess && canCreateContent ? cachedFolders : nil }
     private var folderCaseRevision: String?
+    private var finderRevision: String?
+    private var folderIdentities: [LocalVaultFinderCatalog.Folder]?
     public func folderCaseContext() async -> LocalVaultFolderCaseContext? {
         guard accountId != nil, fullAccess, canCreateContent, hasFolderCatalog, let folderCaseRevision else { return nil }
         return .init(manifestRevision: folderCaseRevision, folders: cachedFolders)
@@ -227,6 +277,7 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
         value.writablePaths = Set(cachedManifest.filter { $0.canEditContent == true }.map(\.relativePath))
         value.pathIdentities = Dictionary(grouping: cachedManifest.filter { $0.deleted != true }, by: \.relativePath)
             .compactMapValues { $0.count == 1 ? $0[0].itemId : nil }
+        value.folderIdentities = folderIdentities
         return value
     }
     public func canWrite(itemId: String, path: String, existing: Bool) async -> Bool {
@@ -267,6 +318,7 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
             let items: [LocalVaultRemoteItem]
             let tombstones: [LocalVaultRemoteItem]?
             let folders: [String]?
+            let folderIdentities: [LocalVaultFinderCatalog.Folder]?
             let fullAccess: Bool?
             let canCreateContent: Bool?
             let writableFolders: [String]?
@@ -283,6 +335,7 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
             url = components.url!
         }
         var request = request(url)
+        request.setValue("1", forHTTPHeaderField: "X-TextText-Folder-Identities")
         if let manifestETag { request.setValue(manifestETag, forHTTPHeaderField: "If-None-Match") }
         if wait { request.timeoutInterval = 35 }
         let (data, response) = try await send(request)
@@ -296,8 +349,12 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
         fullAccess = decoded.fullAccess == true
         canCreateContent = decoded.canCreateContent == true
         writableFolders = (decoded.writableFolders ?? []).filter { !$0.isEmpty && !$0.hasPrefix("/") && !$0.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) && !$0.contains("\\") }
-        let nextCaseRevision = decoded.syncCapabilities?.contains("folder-case-moves-v1") == true && decoded.manifestRevision?.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil ? decoded.manifestRevision : nil
-        let caseChanged = nextCaseRevision != folderCaseRevision
+        let revision = decoded.manifestRevision?.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil ? decoded.manifestRevision : nil
+        let nextCaseRevision = decoded.syncCapabilities?.contains("folder-case-moves-v1") == true ? revision : nil
+        finderRevision = accountId != nil && fullAccess && canCreateContent && decoded.folderIdentities != nil &&
+            decoded.syncCapabilities?.contains("finder-structure-v1") == true ? revision : nil
+        let caseChanged = nextCaseRevision != folderCaseRevision || folderIdentities != decoded.folderIdentities
+        folderIdentities = decoded.folderIdentities
         folderCaseRevision = nextCaseRevision
         let changed = caseChanged || hasFolderCatalog != (decoded.folders != nil && decoded.fullAccess == true && decoded.canCreateContent == true) || manifest != cachedManifest || folders != cachedFolders || previousCapabilities.0 != fullAccess || previousCapabilities.1 != canCreateContent || previousCapabilities.2 != writableFolders
         cachedFolders = folders
@@ -310,6 +367,40 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     public func manifest() async throws -> [LocalVaultRemoteItem] {
         _ = try await loadManifest(wait: false)
         return cachedManifest
+    }
+
+    public func finderCatalog() async throws -> LocalVaultFinderCatalog {
+        _ = try await loadManifest(wait: false)
+        return .init(items: cachedManifest, folders: cachedFolders, identities: folderIdentities ?? [], structureRevision: finderRevision)
+    }
+
+    public func createFinderFolder(path: String, parentId: String?, operationId: String) async throws -> String {
+        struct Body: Encodable { let relativePath: String; let operationId: String; let finderParentId: String }
+        struct Receipt: Decodable { let status: String; let relativePath: String; let folderId: String }
+        var request = finderFolderRequest("folders")
+        request.httpBody = try JSONEncoder().encode(Body(relativePath: path, operationId: operationId, finderParentId: parentId ?? "~"))
+        let (data, _) = try await send(request)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.status == "folder_created", receipt.relativePath == path else { throw LocalVaultSyncFailure.invalidResponse }
+        return try LocalVaultAccountIdentity.validate(receipt.folderId)
+    }
+
+    public func mutateFinderFolder(_ command: LocalVaultFinderFolderMutation) async throws {
+        struct Receipt: Decodable { let status: String; let relativePath: String; let operationId: String; let folderId: String }
+        var request = finderFolderRequest(command.destination == nil ? "folder-trash" : "folder-finder-moves")
+        request.httpBody = try JSONEncoder().encode(command)
+        let (data, _) = try await send(request)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        let status = command.destination == nil ? "folder_trashed" : "folder_moved"
+        guard receipt.status == status, receipt.relativePath == (command.destination ?? command.relativePath),
+              receipt.operationId == command.operationId, receipt.folderId == command.folderId else { throw LocalVaultSyncFailure.invalidResponse }
+    }
+
+    private func finderFolderRequest(_ route: String) -> URLRequest {
+        var request = request(endpoint.deletingLastPathComponent().appendingPathComponent(route))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
     }
 
     public func generationEvidence(itemId: String) async throws -> LocalVaultManifestGenerationEvidence? {
@@ -374,12 +465,24 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     }
 
     public func upload(itemId: String, path: String, data: Data, baseRevision: String?, operationId: String, nativeEditor: Bool) async throws -> String {
+        try await upload(itemId: itemId, path: path, data: data, baseRevision: baseRevision,
+                         operationId: operationId, nativeEditor: nativeEditor, finderParent: nil)
+    }
+
+    public func createFinderFile(itemId: String, path: String, parentId: String?, data: Data, operationId: String) async throws -> String {
+        try await upload(itemId: itemId, path: path, data: data, baseRevision: nil,
+                         operationId: operationId, nativeEditor: false, finderParent: parentId ?? "~")
+    }
+
+    private func upload(itemId: String, path: String, data: Data, baseRevision: String?, operationId: String,
+                        nativeEditor: Bool, finderParent: String?) async throws -> String {
         var request = request(endpoint.appendingPathComponent(itemId))
         request.httpMethod = "PUT"; request.httpBody = data
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue(path.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "X-TextText-Path")
         request.setValue(operationId, forHTTPHeaderField: "X-TextText-Operation-Id")
         request.setValue(nativeEditor ? "native-editor" : "local-file", forHTTPHeaderField: "X-TextText-Edit-Origin")
+        if let finderParent { request.setValue(finderParent, forHTTPHeaderField: "X-TextText-Finder-Parent") }
         if let baseRevision { request.setValue("\"\(baseRevision)\"", forHTTPHeaderField: "If-Match") }
         else { request.setValue("*", forHTTPHeaderField: "If-None-Match") }
         struct Receipt: Decodable { let revision: String }
@@ -387,6 +490,17 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
         return try JSONDecoder().decode(Receipt.self, from: response).revision
     }
     public func rename(itemId: String, from: String, to: String, baseRevision: String, operationId: String) async throws -> String {
+        try await rename(itemId: itemId, from: from, to: to, baseRevision: baseRevision,
+                         operationId: operationId, finderParent: nil)
+    }
+
+    public func moveFinderFile(itemId: String, from: String, to: String, parentId: String?, baseRevision: String, operationId: String) async throws -> String {
+        try await rename(itemId: itemId, from: from, to: to, baseRevision: baseRevision,
+                         operationId: operationId, finderParent: parentId ?? "~")
+    }
+
+    private func rename(itemId: String, from: String, to: String, baseRevision: String,
+                        operationId: String, finderParent: String?) async throws -> String {
         var request = request(endpoint.appendingPathComponent(itemId))
         request.httpMethod = "PATCH"
         request.httpBody = try JSONSerialization.data(withJSONObject: ["relativePath": to])
@@ -394,6 +508,7 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
         request.setValue("\"\(baseRevision)\"", forHTTPHeaderField: "If-Match")
         request.setValue(from.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "X-TextText-Base-Path")
         request.setValue(operationId, forHTTPHeaderField: "X-TextText-Operation-Id")
+        if let finderParent { request.setValue(finderParent, forHTTPHeaderField: "X-TextText-Finder-Parent") }
         struct Receipt: Decodable { let revision: String }
         let (data, _) = try await send(request)
         return try JSONDecoder().decode(Receipt.self, from: data).revision
@@ -487,11 +602,20 @@ public actor HTTPLocalVaultSyncTransport: LocalVaultSyncTransport {
     }
 
     public func delete(itemId: String, path: String, baseRevision: String, operationId: String) async throws {
+        try await delete(itemId: itemId, path: path, baseRevision: baseRevision, operationId: operationId, finderParent: nil)
+    }
+
+    public func deleteFinderFile(itemId: String, path: String, parentId: String?, baseRevision: String, operationId: String) async throws {
+        try await delete(itemId: itemId, path: path, baseRevision: baseRevision, operationId: operationId, finderParent: parentId ?? "~")
+    }
+
+    private func delete(itemId: String, path: String, baseRevision: String, operationId: String, finderParent: String?) async throws {
         var request = request(endpoint.appendingPathComponent(itemId))
         request.httpMethod = "DELETE"
         request.setValue("\"\(baseRevision)\"", forHTTPHeaderField: "If-Match")
         request.setValue(path.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "X-TextText-Base-Path")
         request.setValue(operationId, forHTTPHeaderField: "X-TextText-Operation-Id")
+        if let finderParent { request.setValue(finderParent, forHTTPHeaderField: "X-TextText-Finder-Parent") }
         _ = try await send(request)
     }
 

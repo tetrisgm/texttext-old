@@ -1267,6 +1267,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         value["fullAccess"] = capability?.fullAccess ?? false
         value["canCreateContent"] = capability?.canCreateContent ?? false
         value["writableFolders"] = capability?.writableFolders ?? []
+        if let identities = capability?.folderIdentities {
+            let localFolders = Set(listing["folders"] as? [String] ?? [])
+            value["folderIdentities"] = identities.filter { localFolders.contains($0.relativePath) }
+                .map { ["itemId": $0.itemId, "relativePath": $0.relativePath] }
+        }
         value["items"] = (listing["items"] as? [[String: Any]] ?? []).map { row in
             var row = row
             row["canEditContent"] = (row["path"] as? String).map { capability?.canEdit(path: $0) ?? false } ?? false
