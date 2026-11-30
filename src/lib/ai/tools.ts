@@ -563,9 +563,10 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     inputSchema: z
       .object({
         folder_path: z.union([folderPath, z.literal("")]).optional(),
-        recursive: z.boolean().optional().describe("Include descendants of folder_path. Omit folder_path to list the whole accessible workspace."),
+        folder_id: folderId.optional(),
+        recursive: z.boolean().optional().describe("Include descendants of the selected folder. Omit both folder selectors to list the whole accessible workspace."),
         include_folders: z.boolean().optional().describe("Include folder items alongside documents."),
-        include_folder_view: z.boolean().optional().describe("Include the folder design and each card's workflow status. Requires folder_path."),
+        include_folder_view: z.boolean().optional().describe("Include the selected folder's design and each card's workflow status. Requires folder_id or folder_path."),
         limit: z
           .number()
           .int()

@@ -374,7 +374,7 @@ describe("canonical durable folder creation", () => {
     onReceipt.mockRejectedValueOnce(new Error("lost receipt acknowledgement"));
     await expect(createVaultFolder(input())).rejects.toThrow();
     await fs.unlink(path.join(root, "workspace", ".texttext", "receipts", "create-folder.json"));
-    await fs.rmdir(path.join(root, "workspace", "Research"));
+    await fs.rename(path.join(root, "workspace", "Research"), path.join(root, "removed-first-attempt"));
     await fs.mkdir(path.join(root, "workspace", "research"));
     await expect(createVaultFolder(input())).rejects.toThrow("occupied");
     await fs.rmdir(path.join(root, "workspace", "research"));
@@ -406,7 +406,7 @@ describe("canonical durable folder creation", () => {
     expect(result.relativePath).toBe("Research");
     const receipts = await fs.readdir(path.join(root, "workspace", ".texttext", "receipts"));
     expect(receipts).toHaveLength(1);
-    await fs.rmdir(path.join(root, "workspace", "Research"));
+    await fs.rename(path.join(root, "workspace", "Research"), path.join(root, "removed-after-receipt"));
     expect(await createVaultFolder(input())).toEqual(result);
     await expect(fs.stat(path.join(root, "workspace", "Research"))).rejects.toThrow();
   });

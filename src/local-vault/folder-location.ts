@@ -1,11 +1,18 @@
 import type { VaultListing } from "./bridge";
 import { folderPaths, folderTree } from "./folders";
 
-/** Follow a whole-folder relocation only when stable file identities agree.
- * Missing or ambiguous evidence returns to a surviving ancestor; editors are
- * deliberately not replaced, flushed or closed by this navigation update. */
+/** Follow a stable folder ID, or infer a relocation on older manifests when
+ * all known file identities agree. Missing folders fall back to an ancestor. */
 export function reconcileFolderLocation(folder: string, before: VaultListing | null, after: VaultListing): string {
-  if (!folder || !before || before.root !== after.root || after.fullAccess !== true || !after.folders) return folder;
+  if (!folder || !before || before.root !== after.root || !after.folders) return folder;
+  const previousId = before.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId;
+  if (previousId && after.folderIdentities) {
+    const matches = after.folderIdentities.filter(entry => entry.itemId === previousId);
+    if (matches.length === 1) return matches[0].relativePath;
+    const paths = new Set(after.folders);
+    return survivingAncestor(folder, paths);
+  }
+  if (after.fullAccess !== true) return folder;
   const paths = new Set(folderPaths(folderTree(after.items, after.folders)));
   if (paths.has(folder)) return folder;
   const oldPaths = new Set(folderPaths(folderTree(before.items, before.folders)));
@@ -28,6 +35,10 @@ export function reconcileFolderLocation(folder: string, before: VaultListing | n
     destination = candidate;
   }
   if (coherent && destination && paths.has(destination)) return destination;
+  return survivingAncestor(folder, paths);
+}
+
+function survivingAncestor(folder: string, paths: ReadonlySet<string>): string {
   let ancestor = folder;
   while (ancestor) {
     ancestor = ancestor.split("/").slice(0, -1).join("/");

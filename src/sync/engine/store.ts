@@ -7,6 +7,7 @@ import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
 import { snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
+import { initializeFolderMarker, reconcileFolderIdentities, type FolderIdentity } from "./folder-identities";
 import { folderMovePlanHash, reviewedFolderMoveManifest, type planFolderMove } from "./folder-move-plan";
 import { detachDocumentAsset } from "@/lib/vault/asset-detachment";
 import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asset-command";
@@ -114,7 +115,7 @@ interface Intent {
 }
 export type VaultFolderCaseRequest = { operationId: string; source: string; destination: string; baseManifestRevision: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[] };
 export type VaultFolderCaseResult = {operationId: string; status: "moved"; source: string; destination: string; folders: string[]; items: {itemId: string; relativePath: string; revision: string}[]; manifestRevision: string};
-export type VaultFolderResult = { status: "folder_created"; relativePath: string } | { status: "folder_moved"; relativePath: string; caseMove?: VaultFolderCaseResult };
+export type VaultFolderResult = { status: "folder_created"; relativePath: string; folderId?: string } | { status: "folder_moved"; relativePath: string; caseMove?: VaultFolderCaseResult };
 interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
@@ -587,6 +588,10 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
       }
       result = conflict();
     } else {
+      if (promotion) {
+        await initializeFolderMarker(promotion.directory, intent.itemId,
+          (target, value) => createExclusive(target, Buffer.from(value)));
+      }
       const destination = promotion ? path.join(promotion.directory, path.basename(intent.relativePath))
         : intent.kind === "move" ? await targetPath(layout, intent.relativePath) : null;
       const destinationBytes = destination ? await maybeRead(destination) : null;
@@ -2692,6 +2697,8 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
   const parent = await existingFolder(layout, slash < 0 ? "" : intent.relativePath.slice(0, slash));
   const name = intent.relativePath.slice(slash + 1);
   if ((await fs.readdir(parent)).some(entry => entry !== name && entry.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase())) throw new Error("Folder destination is occupied");
+  const createMarker = (target: string, value: string) => createExclusive(target, Buffer.from(value));
+  let folderId: string;
   if (intent.project) {
     const status = await projectFolderStatus(parent, name, intent.operationId);
     if (status === "conflict") throw new Error("Project folder destination is occupied.");
@@ -2700,14 +2707,23 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
       // distinguish a committed rename from a directory that was never ours.
       const staged = await directory(pendingDir, "project");
       await atomicWrite(path.join(staged, PROJECT_FOLDER_MARKER), intent.operationId);
+      await initializeFolderMarker(staged, undefined, createMarker);
       await fs.rename(staged, path.join(parent, name));
       await syncDirectory(pendingDir);
     }
+    folderId = await initializeFolderMarker(path.join(parent, name), undefined, createMarker);
+  } else if ("finderParentId" in intent) {
+    const staged = await preparePromotion(layout, intent.relativePath, pendingDir);
+    if (!staged) throw new Error("Folder destination is occupied");
+    folderId = await initializeFolderMarker(staged.directory, undefined, createMarker);
+    if (!await staged.publish()) throw new Error("Folder destination is occupied");
   } else {
-    await directory(parent, name);
+    const target = await directory(parent, name);
+    folderId = await initializeFolderMarker(target, undefined, createMarker);
   }
   await syncDirectory(parent);
-  const result: VaultFolderResult = { status: "folder_created", relativePath: intent.relativePath };
+  const result: VaultFolderResult = { status: "folder_created", relativePath: intent.relativePath,
+    ...("finderParentId" in intent && { folderId }) };
   const receipt: Receipt<VaultFolderResult> = { requestHash: intent.requestHash, result,
     mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit, result } };
   await atomicWrite(receiptPath, json(receipt));
@@ -2776,6 +2792,7 @@ export async function ensureVaultFolders(input: VaultLocation, folders: readonly
 
 export async function listVaultTextpacks(input: VaultLocation, beforeScan?: () => void): Promise<{
   folders: string[];
+  folderIdentities: FolderIdentity[];
   byteSizes: Record<string, number>;
   items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[];
   tombstones: { itemId: string; relativePath: string; revision: string; deleted: true; lifecycle?: string; restoreFromRevision?: string }[];
@@ -2790,6 +2807,7 @@ async function manifestSnapshot(layout: Layout) {
     const byteSizes: Record<string, number> = Object.create(null);
     const { problems, ambiguousIds } = await discoverFiles(layout, folders);
     folders.sort();
+    const pageIds = new Map<string, string | null>();
     const items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[] = [];
     const tombstones: { itemId: string; relativePath: string; revision: string; deleted: true; lifecycle?: string; restoreFromRevision?: string }[] = [];
     for (const name of (await fs.readdir(layout.items)).sort()) {
@@ -2837,8 +2855,18 @@ async function manifestSnapshot(layout: Layout) {
       }
       byteSizes[item.itemId] = state.byteSize;
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision, ...generation });
+      if (isFolderPage({ path: item.relativePath, itemId: item.itemId })) {
+        const folder = path.posix.dirname(item.relativePath);
+        pageIds.set(folder, pageIds.has(folder) ? null : item.itemId);
+      }
     }
-    return { items, tombstones, folders, problems, byteSizes, revision: hash(json([items, tombstones, folders, problems])) };
+    const { identities: folderIdentities, problems: folderProblems } = await reconcileFolderIdentities({
+      ...layout, folders, pageIds, read: maybeRead, write: atomicWrite,
+      create: (target, value) => createExclusive(target, Buffer.from(value)),
+    });
+    problems.push(...folderProblems);
+    return { items, tombstones, folders, folderIdentities, problems, byteSizes,
+      revision: hash(json([items, tombstones, folders, folderIdentities, problems])) };
 
 }
 

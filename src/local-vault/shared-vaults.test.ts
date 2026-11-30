@@ -6,6 +6,7 @@ import {
   parseVaultAccess,
   sharedFileHref,
   sharedFolderHref,
+  sharedFolderIdHref,
   sharedVaultHashTarget,
   sharedVaultLinkTarget,
   sharedWorkspaceHref,
@@ -96,5 +97,17 @@ describe("shared file-vault navigation data", () => {
     expect(sharedVaultLinkTarget("?item=../private", "", current, ["Projects"])).toBeNull();
     expect(sharedVaultLinkTarget("", "#file=Projects%2FRenamed.textpack", current, ["Projects"]))
       .toEqual({ type: "file", path: "Projects/Renamed.textpack" });
+  });
+
+  it("resolves a folder URL after a move, without falling back when the ID is inaccessible", () => {
+    const folderId = "folder_f9860e66-a7fa-4b25-9e92-448382007c77";
+    const url = new URL(sharedFolderIdHref(workspaceId, folderId), "https://texttext.test");
+    const paths = ["Previous", "New/Location"];
+    const current = [{ itemId: folderId, relativePath: "New/Location" }];
+    expect(url.search).toBe(`?folder=${folderId}`);
+    expect(sharedVaultLinkTarget(url.search, "#folder=Previous", [], paths, current))
+      .toEqual({ type: "folder", path: "New/Location" });
+    expect(sharedVaultLinkTarget(url.search, "#folder=Previous", [], ["Previous"], current)).toBeNull();
+    expect(sharedVaultLinkTarget(url.search, "#folder=Previous", [], paths)).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ vi.mock("@/app/api/vault/scoped-auth", () => ({ authorizeVaultWorkspaceOrScoped:
   canSeeVaultFolder: mocks.folder, canSeeVaultItem: mocks.visible }));
 vi.mock("@/lib/store", () => ({ listVaultTextpacks: mocks.list, waitVaultTextpacks: mocks.wait, listVaultFolderViews: mocks.views, listVaultKeptFeedEntries: mocks.kept, listVaultReadFeedEntries: mocks.reads, VaultBusyError: class extends Error {} }));
 import { GET } from "./route";
+import { FOLDER_IDENTITIES_HEADER } from "@/local-vault/shared-vaults";
 const context = { params: Promise.resolve({ workspaceId: "shared-workspace" }) };
 const identity = { root: "/vault", workspaceId: "shared-workspace", actorUserId: "viewer", actorType: "human", fullAccess: true, grants: [], canEditContent: false };
 const manifest = { revision: "a".repeat(64), items: [], tombstones: [], folders: [], problems: [] };
@@ -28,6 +29,23 @@ describe("shared workspace manifests", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).not.toHaveProperty("byteSize");
     expect(response.headers.get("ETag")).not.toBe(ordinary.headers.get("ETag"));
+  });
+  it("keeps scoped folder IDs and ETags restricted to currently visible paths", async () => {
+    mocks.auth.mockResolvedValue({ ...identity, fullAccess: false });
+    mocks.folder.mockImplementation((_grants, folder) => folder === "Visible");
+    const folderIdentities = [{ relativePath: "Visible", itemId: "visible-id" }, { relativePath: "Private", itemId: "private-id" }];
+    mocks.list.mockResolvedValue({ ...manifest, folders: ["Visible", "Private"], folderIdentities });
+    const request = new Request("https://texttext.test/items", { headers: { [FOLDER_IDENTITIES_HEADER]: "1" } });
+    const before = await GET(request, context);
+    expect((await before.json()).folderIdentities).toEqual([folderIdentities[0]]);
+    const oldClient = await GET(new Request(request.url), context);
+    expect((await oldClient.json()).folderIdentities).toBeUndefined();
+    expect(oldClient.headers.get("ETag")).not.toBe(before.headers.get("ETag"));
+    mocks.list.mockResolvedValue({ ...manifest, folders: ["Visible", "Private"],
+      folderIdentities: [folderIdentities[0], { ...folderIdentities[1], itemId: "private-replaced" }] });
+    expect((await GET(request, context)).headers.get("ETag")).toBe(before.headers.get("ETag"));
+    mocks.folder.mockReturnValue(false);
+    expect((await (await GET(request, context)).json()).folderIdentities).toEqual([]);
   });
   it("shares one in-flight disk scan while reauthorizing and projecting each requested view independently", async () => {
     let release!: (snapshot: typeof manifest) => void;
@@ -160,9 +178,9 @@ describe("shared workspace manifests", () => {
   });
 });
 
-it("advertises raw folder-case revision only to exact owners and invalidates ETag on owner loss",async()=>{
+it("advertises structural capabilities only to exact owners and invalidates ETag on owner loss",async()=>{
  mocks.auth.mockResolvedValue({...identity,canEditContent:true,canManageShares:true});mocks.list.mockResolvedValue(manifest);mocks.wait.mockResolvedValue(manifest);
- const owner=await GET(new Request("https://texttext.test/items"),context);const data=await owner.json();expect(data.manifestRevision).toBe(manifest.revision);expect(data.syncCapabilities).toEqual(["folder-case-moves-v1"]);
+ const owner=await GET(new Request("https://texttext.test/items",{headers:{[FOLDER_IDENTITIES_HEADER]:"1"}}),context);const data=await owner.json();expect(data.manifestRevision).toBe(manifest.revision);expect(data.syncCapabilities).toEqual(["folder-case-moves-v1","finder-structure-v1"]);
  mocks.auth.mockResolvedValue({...identity,canEditContent:true,canManageShares:false});
  const editor=await GET(new Request("https://texttext.test/items?wait=25",{headers:{"If-None-Match":owner.headers.get("ETag")!}}),context);expect(editor.status).toBe(200);const current=await editor.json();expect(current.manifestRevision).toBeUndefined();expect(current.syncCapabilities).toBeUndefined();expect(editor.headers.get("ETag")).not.toBe(owner.headers.get("ETag"));
 });

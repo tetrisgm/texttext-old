@@ -1,5 +1,5 @@
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
-import { validVaultItemId, vaultFolderSignature } from "@/lib/vault/folder-identity";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
 import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
@@ -13,7 +13,7 @@ import type { DocumentSnapshot } from "@/lib/documents/model";
 import { readDocument, readTemplate } from "@/local-vault/model";
 import { FOLDER_VIEW_FIELD, FOLDER_VIEW_FILENAME, folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolderDesign, readFolderView, resolveFolderView } from "@/local-vault/folder-view";
 import { isFolderPage } from "@/local-vault/folder-page";
-import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
+import { sharedFileHref, sharedFolderHref, sharedFolderIdHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
@@ -33,9 +33,10 @@ function summary(id: string, path: string, hash: string, title: string, document
 const reads = ["get_workspace", "list_folders", "list_items", "read_item", "search", "list_comments", "list_trash", "list_document_templates"] as const;
 const json = (value: Record<string, unknown>): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value });
 const error = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
-function workspaceLink(workspaceId: string, target: { item: string } | { folder: string }): string | undefined {
+function workspaceLink(workspaceId: string, target: { item: string } | { folder: string; folderId?: string }): string | undefined {
   try {
     const path = "item" in target ? sharedFileHref(workspaceId, target.item)
+      : target.folderId ? sharedFolderIdHref(workspaceId, target.folderId)
       : target.folder ? sharedFolderHref(workspaceId, target.folder) : sharedWorkspaceHref(workspaceId);
     return new URL(path, rootDomainUrl()).href;
   } catch { return undefined; }
@@ -416,7 +417,18 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   }
   const manifest = await listVaultTextpacks(location);
   const visible = manifest.items.filter(allowed);
-  const folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
+  const folderIdentities = manifest.folderIdentities ?? [];
+  const idsByPath = new Map(folderIdentities.map(entry => [entry.relativePath, entry.itemId]));
+  let folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
+  const folderSelectionId = name === "list_items" ? args.folder_id : undefined;
+  if (folderSelectionId !== undefined) {
+    if (folder !== null || typeof folderSelectionId !== "string" || !validVaultItemId(folderSelectionId)) {
+      return error("Provide a folder ID or a folder path.");
+    }
+    const candidates = folderIdentities.filter(entry => entry.itemId === folderSelectionId);
+    if (candidates.length !== 1 || !await canReadFolder(candidates[0].relativePath)) return error("Folder not found.");
+    folder = candidates[0].relativePath;
+  }
   const recursive = args.recursive === true;
   const includeView = args.include_folder_view === true;
   const includeFolders = args.include_folders === true;
@@ -446,25 +458,25 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       (name === "list_folders" || path === folder || matchesParent(path)));
     const entries = [];
     for (const path of candidates) {
-      const signature = await vaultFolderSignature(root, location.workspaceId, path);
       const page = pages.get(path);
       const current = page && await readVaultTextpackIdentity({ ...location, itemId: page.itemId });
-      entries.push({ path, signature, page: current && current.relativePath === page?.relativePath ? current : null });
+      entries.push({ path, page: current && current.relativePath === page?.relativePath ? current : null });
     }
     const access = await folderAccess();
     if (!access) return error("Workspace access changed.");
     const { currentMember, currentGrants, canBrowse } = access;
-    for (const { path, signature, page } of entries) {
+    for (const { path, page } of entries) {
       if (!canBrowse(path)) continue;
       const authorizedPage = page && (currentMember || roleForVaultItem(currentGrants, page.itemId, page.relativePath)) ? page : null;
-      const id = authorizedPage?.itemId ?? (signature && `folder_${createHash("sha256").update(`${location.workspaceId}:${signature}`).digest("hex")}`);
+      const folderId = idsByPath.get(path);
+      const id = folderId ?? authorizedPage?.itemId ?? null;
       const parent = parentPath(path);
       if (authorizedPage) folderPageIds.add(authorizedPage.itemId);
       if (name === "list_items" && path === folder) continue;
       const title = path.split("/").at(-1)!;
       folders.push({ id, kind: "folder", path, name: title, title, parent_path: canBrowse(parent) ? parent : null,
         page_id: authorizedPage?.itemId ?? null, hash: authorizedPage?.revision ?? null,
-        url: workspaceLink(location.workspaceId, { folder: path }) });
+        url: workspaceLink(location.workspaceId, { folder: path, folderId }) });
     }
     if (name === "list_folders") return json({ folders });
   }
@@ -495,7 +507,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   }
   let design: ReturnType<typeof resolveFolderView> = null;
   if (includeView) {
-    if (folder === null || !validFolderAgentPath(folder)) return error("Provide an exact folder_path to read its view.");
+    if (folder === null || !validFolderAgentPath(folder)) return error("Provide a folder ID or an exact folder path to read its view.");
     if (!await canReadFolder(folder) || !manifest.folders.includes(folder) && folder !== "") return error("Folder not found.");
     try { design = resolveFolderView((await listVaultFolderViews({ ...location, folder })).files, folder); }
     catch (cause) { return error(cause instanceof Error ? cause.message : "The folder view could not be read."); }
@@ -552,6 +564,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (moveTimes.has(id) && !await allowedNow({ itemId: id, relativePath: path })) return error("Item access changed.");
   }
   if (includeView && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
+  if (folderSelectionId && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
   const access = includeFolders ? await folderAccess() : null;
   if (includeFolders && !access) return error("Workspace access changed.");
   const browsableParent = (path: string) => access?.canBrowse(parentPath(path)) ? parentPath(path) : null;
@@ -563,7 +576,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return { ...item, ...(time && { last_human_board_move_at: time }), ...(access && { parent_path: browsableParent(item.path) }) };
   }), ...visibleFolders.slice(0, Math.max(0, limit - visibleItems.length))], truncated: scanned > 500 || items.length >= limit || visibleItems.length + visibleFolders.length > limit,
     ...(includeView && folder !== null && { folder_view: {
-      path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder }),
+      path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder, folderId: idsByPath.get(folder) }),
       layout: collection?.layout ?? "standard",
       ...(layout && { template_id: layout.id, template_version: layout.version }),
       ...(group && { group_by: group.id, columns: group.options }),

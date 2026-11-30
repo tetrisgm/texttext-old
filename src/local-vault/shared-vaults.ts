@@ -1,8 +1,13 @@
+import type { FolderIdentity } from "@/sync/engine/folder-identities";
+
+export const FOLDER_IDENTITIES_HEADER = "X-TextText-Folder-Identities";
+
 export type SharedVaultWorkspace = {
   id: string;
   name: string;
   items: { itemId: string; relativePath: string }[];
   folders: string[];
+  folderIdentities?: FolderIdentity[];
 };
 export type VaultAccess = {
   fullAccess: boolean;
@@ -33,7 +38,13 @@ export function parseSharedVaults(value: unknown): SharedVaultWorkspace[] {
         row.folders.some(folder => !validPath(folder, false))) {
       throw new Error("The shared workspace list is invalid.");
     }
-    return { id: row.id, name: row.name, items: row.items, folders: row.folders };
+    const folderSet = new Set(row.folders);
+    const folderIdentities = row.folderIdentities;
+    if (folderIdentities !== undefined && (!Array.isArray(folderIdentities) || folderIdentities.length > row.folders.length ||
+        folderIdentities.some(entry => !entry || typeof entry.itemId !== "string" || !itemIdPattern.test(entry.itemId) ||
+          !folderSet.has(entry.relativePath)))) throw new Error("The shared workspace list is invalid.");
+    return { id: row.id, name: row.name, items: row.items, folders: row.folders,
+      ...(folderIdentities && { folderIdentities }) };
   });
 }
 
@@ -78,6 +89,11 @@ export function sharedFolderHref(workspaceId: string, relativePath: string): str
   return `${sharedWorkspaceHref(workspaceId)}#folder=${encodeURIComponent(relativePath)}`;
 }
 
+export function sharedFolderIdHref(workspaceId: string, folderId: string): string {
+  if (!itemIdPattern.test(folderId)) throw new Error("Invalid shared folder identifier");
+  return `${sharedWorkspaceHref(workspaceId)}?folder=${encodeURIComponent(folderId)}`;
+}
+
 /** Interpret a local fragment only against the current authorized listing. */
 export function sharedVaultHashTarget(hash: string, files: readonly string[], folders: readonly string[]):
   { type: "file" | "folder"; path: string } | null {
@@ -89,9 +105,9 @@ export function sharedVaultHashTarget(hash: string, files: readonly string[], fo
   return null;
 }
 
-/** Resolve a stable item link only through the current permission-filtered listing. */
+/** Resolve stable links only through the current permission-filtered listing. */
 export function sharedVaultLinkTarget(search: string, hash: string,
-  items: readonly { path: string; itemId?: string }[], folders: readonly string[]):
+  items: readonly { path: string; itemId?: string }[], folders: readonly string[], folderIdentities: readonly FolderIdentity[] = []):
   { type: "file" | "folder"; path: string } | null {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const itemId = params.get("item");
@@ -99,6 +115,12 @@ export function sharedVaultLinkTarget(search: string, hash: string,
     if (!itemIdPattern.test(itemId)) return null;
     const item = items.find(candidate => candidate.itemId === itemId);
     return item ? { type: "file", path: item.path } : null;
+  }
+  const folderId = params.get("folder");
+  if (folderId !== null) {
+    if (!itemIdPattern.test(folderId)) return null;
+    const paths = folderIdentities.filter(entry => entry.itemId === folderId);
+    return paths.length === 1 && folders.includes(paths[0].relativePath) ? { type: "folder", path: paths[0].relativePath } : null;
   }
   return sharedVaultHashTarget(hash, items.map(item => item.path), folders);
 }

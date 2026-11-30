@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/session";
 import { getVaultWorkspaceIdentity } from "@/lib/store";
 import { resolveWorkspaceAccess } from "@/lib/permissions";
 import { activeVaultGrants } from "@/lib/vault/grants";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
 import { WebVault } from "@/local-vault/WebVault";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export const metadata = { title: "Workspace", robots: { index: false, follow: fa
 
 export default async function VaultPage({ params, searchParams }: {
   params: Promise<{ workspaceId: string }>;
-  searchParams: Promise<{ item?: string | string[]; template?: string | string[] }>;
+  searchParams: Promise<{ item?: string | string[]; folder?: string | string[]; template?: string | string[] }>;
 }) {
   const { workspaceId } = await params;
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(workspaceId)) notFound();
@@ -19,6 +20,7 @@ export default async function VaultPage({ params, searchParams }: {
   const item = typeof requestedItem === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(requestedItem) ? requestedItem : null;
   const callbackQuery = new URLSearchParams();
   if (item) callbackQuery.set("item", item);
+  if (typeof query.folder === "string" && validVaultItemId(query.folder)) callbackQuery.set("folder", query.folder);
   if (typeof query.template === "string" && /^[a-z][a-z0-9-]{0,80}$/.test(query.template)) callbackQuery.set("template", query.template);
   const user = await getCurrentUser();
   if (!user) redirect(`/api/auth/signin?callbackUrl=${encodeURIComponent(`/vault/${workspaceId}${callbackQuery.size ? `?${callbackQuery.toString()}` : ""}`)}`);

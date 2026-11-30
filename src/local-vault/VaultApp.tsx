@@ -1001,10 +1001,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         setLocationReadyRoot(root);
         return;
       }
-      if (webWorkspaceId && new URLSearchParams(window.location.search).has("item")) {
-        if (!sharedVaultLinkTarget(window.location.search, window.location.hash, visibleListing.items, folders)) {
+      const query = new URLSearchParams(webWorkspaceId ? window.location.search : "");
+      if (query.has("item") || query.has("folder")) {
+        if (!sharedVaultLinkTarget(window.location.search, window.location.hash, visibleListing.items, folders, visibleListing.folderIdentities)) {
           setSelected(null);
-          setError("This file is unavailable or you no longer have access.");
+          setError(query.has("item") ? "This file is unavailable or you no longer have access." : "This folder is unavailable or you no longer have access.");
         }
         setLocationReadyRoot(root);
         return;
@@ -1014,7 +1015,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         return;
       }
       const saved = readVaultLocation(localStorage, root);
-      const location = resolveVaultLocation(saved, visibleListing.items.map(item => item.path), folders);
+      const location = resolveVaultLocation(saved, visibleListing.items.map(item => item.path), folders, visibleListing.folderIdentities);
       setDestinationFolder(location.folder);
       if (!location.path) {
         setSelected(null);
@@ -1036,11 +1037,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   useEffect(() => {
     if (!listing?.root || locationReadyRoot !== listing.root) return;
     try {
+      const folder = destinationFolder.trim();
+      const folderId = listing.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId;
       writeVaultLocation(localStorage, listing.root, selected
         ? { folder: folderForItem(selected.path), path: selected.path }
-        : { folder: destinationFolder.trim() });
+        : { folder, folderId });
     } catch { /* Browsing still works when local storage is disabled. */ }
-  }, [destinationFolder, listing?.root, locationReadyRoot, selected]);
+  }, [destinationFolder, listing?.root, listing?.folderIdentities, locationReadyRoot, selected]);
   const flushRef = useRef<(navigation?: boolean) => Promise<boolean>>(async () => true);
   const durabilityResultRef = useRef<() => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>>(async () => null);
   const localFileModeRef = useRef(false);
@@ -1199,15 +1202,19 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   useEffect(() => {
     const changed = () => setHashRevision(value => value + 1);
     window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    window.addEventListener("popstate", changed);
+    return () => {
+      window.removeEventListener("hashchange", changed);
+      window.removeEventListener("popstate", changed);
+    };
   }, []);
   const openedLink = useRef<{ key: string; path: string; opened: boolean } | null>(null);
   useEffect(() => {
     if (!webWorkspaceId || !listing) return;
-    const target = sharedVaultLinkTarget(window.location.search, window.location.hash, listing.items, folders);
+    const target = sharedVaultLinkTarget(window.location.search, window.location.hash, listing.items, folders, listing.folderIdentities);
     if (!target) { openedLink.current = null; return; }
-    const itemId = target.type === "file" ? new URLSearchParams(window.location.search).get("item") : null;
-    const key = JSON.stringify([listing.root, target.type, itemId ?? target.path]);
+    const targetId = new URLSearchParams(window.location.search).get(target.type === "file" ? "item" : "folder");
+    const key = JSON.stringify([listing.root, target.type, targetId ?? target.path]);
     const previous = openedLink.current;
     // Refreshing an already-followed ID link must not take focus back after
     // promotion or ordinary navigation. An initial read can still follow a move.
@@ -1536,7 +1543,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const shareCurrent = () => {
     if (!canShare || !sharingWorkspaceId) return;
     if (selected) setSharing({ workspaceId: sharingWorkspaceId, scopeType: "item", scopeKey: packIdentity(selected.markdown), label: selected.path.split("/").at(-1)?.replace(/\.textpack$/i, "") || "file" });
-    else if (destinationFolder.trim()) setSharing({ workspaceId: sharingWorkspaceId, scopeType: "folder", scopeKey: destinationFolder.trim(), label: destinationFolder.trim().split("/").at(-1) || destinationFolder.trim() });
+    else if (destinationFolder.trim()) {
+      const folder = destinationFolder.trim();
+      const folderId = listing?.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId;
+      setSharing({ workspaceId: sharingWorkspaceId, scopeType: "folder", scopeKey: folder, folderId, label: folder.split("/").at(-1) || folder });
+    }
   };
   useEffect(() => {
     const openFile = (event: Event) => {

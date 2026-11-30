@@ -30,7 +30,10 @@ export async function GET() {
       const items = manifest.items.filter(item => canSeeVaultItem(currentGrants, item.itemId, item.relativePath))
         .map(({ itemId, relativePath }) => ({ itemId, relativePath }));
       const folders = [...new Set(currentGrants.filter(grant => grant.scope.type === "folder").map(grant => grant.scope.key))];
-      if (items.length || folders.length) workspaces.push({ id: workspaceId, name: identity.name, items, folders });
+      const sharedFolders = new Set(folders);
+      const folderIdentities = manifest.folderIdentities?.filter(entry => sharedFolders.has(entry.relativePath));
+      if (items.length || folders.length) workspaces.push({ id: workspaceId, name: identity.name, items, folders,
+        ...(folderIdentities && { folderIdentities }) });
     }
     return Response.json({ workspaces }, { headers });
   } catch {

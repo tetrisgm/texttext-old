@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { parseSharedVaults, sharedFileHref, sharedFolderHref, sharedWorkspaceHref, type SharedVaultWorkspace } from "@/local-vault/shared-vaults";
+import { parseSharedVaults, sharedFileHref, sharedFolderHref, sharedFolderIdHref, sharedWorkspaceHref, type SharedVaultWorkspace } from "@/local-vault/shared-vaults";
 
 export function SharedVaults() {
   const [workspaces, setWorkspaces] = useState<SharedVaultWorkspace[] | null>(null);
@@ -26,8 +26,10 @@ export function SharedVaults() {
       workspaces.length === 0 ? <p>No file workspaces have been shared with you yet.</p> :
       <ul className="shared-vault-list">{workspaces.map(workspace => <li className="shared-vault-card" key={workspace.id}>
         <a className="shared-vault-title" href={sharedWorkspaceHref(workspace.id)}>{workspace.name}</a>
-        {!!workspace.folders.length && <ul aria-label={`Shared folders in ${workspace.name}`}>{workspace.folders.slice(0, 5).map(folder =>
-          <li key={folder}><a href={sharedFolderHref(workspace.id, folder)}>{folder}/</a></li>)}</ul>}
+        {!!workspace.folders.length && <ul aria-label={`Shared folders in ${workspace.name}`}>{workspace.folders.slice(0, 5).map(folder => {
+          const id = workspace.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId;
+          return <li key={folder}><a href={id ? sharedFolderIdHref(workspace.id, id) : sharedFolderHref(workspace.id, folder)}>{folder}/</a></li>;
+        })}</ul>}
         {!!workspace.items.length && <ul aria-label={`Shared files in ${workspace.name}`}>{workspace.items.slice(0, 8).map(item =>
           <li key={item.itemId}><a href={sharedFileHref(workspace.id, item.itemId)}>{item.relativePath}</a></li>)}</ul>}
         {(workspace.items.length > 8 || workspace.folders.length > 5) && <p>Open this workspace to see all shared files.</p>}

@@ -657,8 +657,10 @@ export function createWorkspaceAgentTools(
 
       case "list_items": {
         const input = args as WorkspaceToolInput<"list_items">;
+        const indexed = input.folder_id ? pool().folders.find(folder => folder.id === input.folder_id) : undefined;
+        if (input.folder_id && (input.folder_path !== undefined || !indexed)) throw new Error("Select an accessible folder by ID or path.");
         const folderPath = normalizeFolderPath(
-          input.folder_path ?? "blog",
+          indexed?.path ?? input.folder_path ?? "blog",
           pool().folders,
         );
         const items = poolPostsForFolder(pool(), folderPath).slice(

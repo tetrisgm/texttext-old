@@ -9,6 +9,7 @@ export type VaultShareScope = {
   workspaceId: string;
   scopeType: "item" | "folder";
   scopeKey: string;
+  folderId?: string;
   label: string;
 };
 

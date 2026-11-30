@@ -55,7 +55,7 @@ describe("directory TextPack store", () => {
     expect(after.revision).not.toBe(before.revision);
     await ensureVaultFolders({ root, workspaceId }, ["Feeds", "Notes/Research"]);
     expect((await listVaultTextpacks({ root, workspaceId })).revision).toBe(after.revision);
-    await fs.rmdir(path.join(root, workspaceId, "Feeds"));
+    await fs.rename(path.join(root, workspaceId, "Feeds"), path.join(root, "Removed Feeds"));
     expect((await listVaultTextpacks({ root, workspaceId })).folders).toEqual(["Notes", "Notes/Research"]);
   });
 

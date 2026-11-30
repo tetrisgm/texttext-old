@@ -1,6 +1,7 @@
 import { readCheckpointFailureKind, type CheckpointFailureKind } from "../sync/engine/checkpoint-diagnostic";
+import type { FolderIdentity } from "@/sync/engine/folder-identities";
 export type VaultItem = { path: string; title?: string; metadataRevision?: string; itemId?: string; canEditContent?: boolean };
-export type VaultListing = { root: string; name?: string; folders?: string[]; localOnly?: boolean; items: VaultItem[]; fullAccess?: boolean; canCreateContent?: boolean; writableFolders?: string[] };
+export type VaultListing = { root: string; name?: string; folders?: string[]; folderIdentities?: FolderIdentity[]; localOnly?: boolean; items: VaultItem[]; fullAccess?: boolean; canCreateContent?: boolean; writableFolders?: string[] };
 export type VaultFile = {
   path: string; hash: string; markdown: string;
   documentJSON?: string | null; templateJSON?: string | null;

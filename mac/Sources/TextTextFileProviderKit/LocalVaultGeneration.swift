@@ -68,12 +68,23 @@ enum LocalVaultGenerationManifest {
         // keys before Foundation's keyed decoding can erase them.
         try LocalVaultSharedRename.validateStateBytes(bytes)
         guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              Set(root.keys).isSubset(of: ["items", "tombstones", "folders", "problems", "revision", "fullAccess", "canCreateContent", "writableFolders", "manifestRevision", "syncCapabilities"]),
+              Set(root.keys).isSubset(of: ["items", "tombstones", "folders", "folderIdentities", "problems", "revision", "fullAccess", "canCreateContent", "writableFolders", "manifestRevision", "syncCapabilities"]),
               let items = root["items"] as? [[String: Any]], let tombstones = root["tombstones"] as? [[String: Any]],
               items.count + tombstones.count <= 40_000,
               let problems = root["problems"] as? [Any], let folders = root["folders"] as? [String],
               root["writableFolders"] is [String], let revision = root["revision"] as? String,
               digest(revision), !folders.contains(where: { $0.isEmpty }) else { throw LocalVaultSyncFailure.invalidResponse }
+        if let value = root["folderIdentities"] {
+            let folderPaths = Set(folders)
+            guard let rows = value as? [[String: String]], rows.count <= folderPaths.count else { throw LocalVaultSyncFailure.invalidResponse }
+            var ids = Set<String>(), paths = Set<String>()
+            for row in rows {
+                guard Set(row.keys) == ["itemId", "relativePath"],
+                      let path = row["relativePath"], folderPaths.contains(path), paths.insert(path).inserted,
+                      let id = row["itemId"], id.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\\z", options: .regularExpression) != nil,
+                      ids.insert(id).inserted else { throw LocalVaultSyncFailure.invalidResponse }
+            }
+        }
         func boolean(_ value: Any?) -> Bool? {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
             return number.boolValue

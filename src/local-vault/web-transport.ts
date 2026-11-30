@@ -7,8 +7,9 @@ import { emptyPack, encodePack, openPack, packIdentity, replacePackIdentity, typ
 import { readDocument, readTemplate, writePayload } from "./model";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { imageType } from "./image-import";
+import { FOLDER_IDENTITIES_HEADER } from "./shared-vaults";
 
-type Manifest = { fullAccess?: boolean; canCreateContent?: boolean; writableFolders?: string[]; folders?: string[]; items: { itemId: string; relativePath: string; revision: string; canEditContent?: boolean }[]; revision: string };
+type Manifest = { fullAccess?: boolean; canCreateContent?: boolean; writableFolders?: string[]; folders?: string[]; folderIdentities?: VaultListing["folderIdentities"]; items: { itemId: string; relativePath: string; revision: string; canEditContent?: boolean }[]; revision: string };
 type OpenCollaborationPrefetch = {
   itemId: string; controller: AbortController; result: Promise<unknown | null>;
   revision?: string; path?: string; timer?: ReturnType<typeof setTimeout>;
@@ -92,7 +93,8 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
     if (listingRequest) return listingRequest;
     listingRequest = (async () => {
       const next = await boundedBootstrapRead(async signal => {
-        const response = await request(base, { signal, credentials: "same-origin", cache: "no-store", headers: manifest ? { "If-None-Match": `"${manifest.revision}"` } : {} });
+        const response = await request(base, { signal, credentials: "same-origin", cache: "no-store",
+          headers: { [FOLDER_IDENTITIES_HEADER]: "1", ...(manifest ? { "If-None-Match": `"${manifest.revision}"` } : {}) } });
         if (response.status === 304) return null;
         if (!response.ok) throw await failure(response);
         return await response.json() as Manifest;
@@ -101,7 +103,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       // A late timed-out response must never replace a newer manifest.
       if (next) manifest = next;
       if (!manifest) throw new Error("The workspace listing was empty.");
-      return { root: accountId ? `vault:${JSON.stringify([accountId, workspaceId])}` : `vault:${workspaceId}`, name, fullAccess: manifest.fullAccess, canCreateContent: manifest.canCreateContent, writableFolders: manifest.writableFolders, folders: manifest.folders ?? [], items: manifest.items.map((item) => ({ path: item.relativePath, itemId: item.itemId, metadataRevision: item.revision, canEditContent: item.canEditContent })) };
+      return { root: accountId ? `vault:${JSON.stringify([accountId, workspaceId])}` : `vault:${workspaceId}`, name, fullAccess: manifest.fullAccess, canCreateContent: manifest.canCreateContent, writableFolders: manifest.writableFolders, folders: manifest.folders ?? [], folderIdentities: manifest.folderIdentities, items: manifest.items.map((item) => ({ path: item.relativePath, itemId: item.itemId, metadataRevision: item.revision, canEditContent: item.canEditContent })) };
     })().finally(() => { listingRequest = null; });
     return listingRequest;
   };
@@ -671,7 +673,8 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
     wait: async (signal) => {
       if (!manifest) await listing();
       const previous = manifest!.revision;
-      const response = await request(`${base}?wait=25`, { signal, credentials: "same-origin", cache: "no-store", headers: { "If-None-Match": `"${previous}"` } });
+      const response = await request(`${base}?wait=25`, { signal, credentials: "same-origin", cache: "no-store",
+        headers: { "If-None-Match": `"${previous}"`, [FOLDER_IDENTITIES_HEADER]: "1" } });
       if (response.status === 304) return false;
       if (!response.ok) throw await failure(response);
       const next = await response.json() as Manifest;

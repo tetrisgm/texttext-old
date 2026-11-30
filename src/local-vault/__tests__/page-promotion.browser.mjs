@@ -33,7 +33,7 @@ try {
     window.submissions = [];
     const params = new URL(window.location.href).searchParams;
     const shared = params.has('shared');
-    const linked = shared || params.has('item');
+    const linked = shared || params.has('item') || params.has('folder');
     if (shared) file = { ...file, path: "Research/Folder page item-page.textpack" };
     setVaultTransport(async (method, params) => {
       const promoted = file.path.includes("/");
@@ -43,7 +43,8 @@ try {
           { path:"Research/Meeting.textpack", itemId:"item-meeting", title:"Meeting" },
           { path:planningDesign.path, itemId:"item-design", title:"Folder view", metadataRevision:planningDesign.hash }
         ] : [])
-      ], folders: promoted ? ["Research/Archive", "Research/Archive/Empty", "Research/Planning", "Research/Planning/Drafts"] : linked ? [] : ["Archive"] };
+      ], folders: promoted ? ["Research/Archive", "Research/Archive/Empty", "Research/Planning", "Research/Planning/Drafts"] : linked ? [] : ["Archive"],
+        folderIdentities: promoted ? [{ itemId: "folder-stable-empty", relativePath:"Research/Archive/Empty" }] : [] };
       if (method === "workspaceAccess") return {
         isOwner:!shared,fullAccess:!shared,canEditContent:!shared,canComment:!shared,canManageShares:!shared,
         grants:shared ? [
@@ -135,7 +136,12 @@ try {
   }
   await narrowGrid.getByRole("button", { name: "Open folder Archive" }).click();
   await narrowGrid.getByRole("button", { name: "Open folder Empty" }).waitFor();
-  console.log("Page promotion keeps one introduction. List and Cards share folder and document ordering at root and inside the promoted folder, including narrow shared navigation.");
+  await narrow.goto("file://" + path.join(directory, "index.html") + "?shared&folder=folder-stable-empty#folder=Research");
+  await narrow.getByRole("heading", { name: "Research/Archive/Empty", exact: true }).waitFor();
+  assert.equal(await narrowGrid.getByRole("button", { name: /^Open folder/ }).count(), 0);
+  await narrow.goto("file://" + path.join(directory, "index.html") + "?shared&folder=folder-revoked#folder=Research");
+  await narrow.getByRole("alert").filter({ hasText: "This folder is unavailable" }).waitFor();
+  console.log("Page promotion keeps one introduction. List and Cards share folder and document ordering. Stable folder links open authorized empty folders.");
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

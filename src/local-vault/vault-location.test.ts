@@ -36,6 +36,16 @@ describe("vault location", () => {
     )).toEqual({ folder: "Projects" });
   });
 
+  it("reopens a relocated empty folder without choosing a replacement at the old path", () => {
+    const storage = memoryStorage();
+    writeVaultLocation(storage, "/Writing", { folder: "Drafts", folderId: "folder-stable" });
+    const saved = readVaultLocation(storage, "/Writing");
+    const folderIdentities = [{ itemId: "folder-stable", relativePath: "Moved" }];
+    expect(resolveVaultLocation(saved, [], ["Drafts", "Moved"], folderIdentities))
+      .toEqual({ folder: "Moved", folderId: "folder-stable" });
+    expect(resolveVaultLocation(saved, [], ["Drafts"], [])).toEqual({ folder: "" });
+  });
+
   it("falls back to the workspace root for stale or malformed state", () => {
     const storage = memoryStorage();
     storage.setItem("texttext:vault-location:/Writing", JSON.stringify({ folder: "Bad\nfolder" }));

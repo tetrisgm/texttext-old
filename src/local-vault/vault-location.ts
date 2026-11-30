@@ -1,6 +1,7 @@
 import { folderForItem } from "./folders";
+import type { FolderIdentity } from "@/sync/engine/folder-identities";
 
-export type VaultLocation = { folder: string; path?: string };
+export type VaultLocation = { folder: string; path?: string; folderId?: string };
 
 const PREFIX = "texttext:vault-location:";
 const MAX_PATH_LENGTH = 4096;
@@ -13,10 +14,10 @@ export function readVaultLocation(storage: Pick<Storage, "getItem">, root: strin
   try {
     const value = JSON.parse(storage.getItem(PREFIX + root) ?? "null") as unknown;
     if (!value || typeof value !== "object") return null;
-    const folder = (value as { folder?: unknown }).folder;
-    const path = (value as { path?: unknown }).path;
-    if (!ordinaryPath(folder) || (path !== undefined && !ordinaryPath(path))) return null;
-    return { folder, ...(path ? { path } : {}) };
+    const { folder, path, folderId } = value as { folder?: unknown; path?: unknown; folderId?: unknown };
+    if (!ordinaryPath(folder) || path !== undefined && !ordinaryPath(path) ||
+        folderId !== undefined && (typeof folderId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(folderId))) return null;
+    return { folder, ...(path ? { path } : {}), ...(folderId ? { folderId } : {}) };
   } catch {
     return null;
   }
@@ -26,9 +27,15 @@ export function resolveVaultLocation(
   saved: VaultLocation | null,
   itemPaths: readonly string[],
   folderPaths: readonly string[],
+  folderIdentities?: readonly FolderIdentity[],
 ): VaultLocation {
   if (saved?.path && itemPaths.includes(saved.path)) {
     return { folder: folderForItem(saved.path), path: saved.path };
+  }
+  if (saved?.folderId && folderIdentities) {
+    const matches = folderIdentities.filter(entry => entry.itemId === saved.folderId);
+    return matches.length === 1 && folderPaths.includes(matches[0].relativePath)
+      ? { folder: matches[0].relativePath, folderId: saved.folderId } : { folder: "" };
   }
   if (saved && (saved.folder === "" || folderPaths.includes(saved.folder))) {
     return { folder: saved.folder };
