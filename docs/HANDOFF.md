@@ -10,7 +10,7 @@ The [agent notebook specification](plans/agent-notebook-product-spec.md) covers 
 
 ## Open acceptance and owner gates
 
-- Unlock the physical Mac to repeat connected **Add subpage** in installed build 1339. The previous installed run exposed a mismatch between the local editor projection and hosted revision. The fixed revision passed the native checkpoint and external-edit tests plus the live web flow. The Mac locked before the click on 1339. Use the retained disposable workspace and restore the owner app afterwards. [Exact test and receipt](verification/2026-11-29-page-nesting-and-introduction.md)
+- Connected **Add subpage** passed in installed build 1339. Independent live readback confirmed one child and the original page identity and body. A subsequent introduction was saved on Oracle while Mac sync paused. Track its local readback separately. [Nesting receipt](verification/2026-11-29-page-nesting-and-introduction.md)
 
 - Keep Claude Code, Claude API and Artifact tests paused until the owner resumes them. Public Mac release also requires explicit authorization. Windows is deferred.
 - Normal **Ask assistant → Connect Codex** in the installed Mac app needs browser authorization for its private Codex profile. The bundled helper passed a real read and guarded edit. Actual first-party chat-host rendering needs a supported client connected to TextText. The reference host and browser fallback have separate receipts. [Remaining setup and acceptance](plans/reboot-acceptance.md#owner-gates-and-next-checks)
