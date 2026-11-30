@@ -15,6 +15,7 @@ describe.skipIf(!enabled)("file-vault publication audit against local Postgres",
   let root: string;
   let previousRoot: string | undefined;
   const actorUserId = randomUUID(), workspaceId = randomUUID(), itemId = randomUUID();
+  const handle = `vault-publish-${randomUUID()}`;
   const targetId = `${workspaceId}:${itemId}`;
 
   beforeAll(async () => {
@@ -27,7 +28,7 @@ describe.skipIf(!enabled)("file-vault publication audit against local Postgres",
     previousRoot = process.env.TEXTTEXT_VAULT_ROOT;
     process.env.TEXTTEXT_VAULT_ROOT = root;
     await db.insert(schema.users).values({ id: actorUserId, name: "Publication owner" });
-    await db.insert(schema.blogs).values({ id: workspaceId, handle: `vault-publish-${randomUUID()}`,
+    await db.insert(schema.blogs).values({ id: workspaceId, handle,
       name: "Publication fixture", ownerId: actorUserId });
     const document = emptyDocumentSnapshot(); document.content.title = "Public title"; document.content.body = "Saved content";
     const bytes = buildTextpack("Publication fixture", { document,
@@ -56,10 +57,12 @@ describe.skipIf(!enabled)("file-vault publication audit against local Postgres",
     expect((await store.mutateVaultPublication(publish)).status).toBe("written");
     expect((await store.mutateVaultPublication(publish)).status).toBe("written");
     expect((await store.readPublicVaultItem({ workspaceId, itemId }))?.document.content.body).toBe("Saved content");
+    expect(await store.getFeedPostLocations(handle)).toMatchObject([{ publicPath: `/v/${workspaceId}/${itemId}`, post: { title: "Public title" } }]);
     const current = (await store.readVaultPublication({ root, workspaceId, itemId }))!;
     expect((await store.mutateVaultPublication({ ...publish, operationId: randomUUID(),
       baseRevision: current.revision, published: false })).status).toBe("written");
     expect(await store.readPublicVaultItem({ workspaceId, itemId })).toBeNull();
+    expect(await store.getFeedPostLocations(handle)).toEqual([]);
     const rows = await db.select({ actionName: schema.actionAudit.actionName,
       inputSummary: schema.actionAudit.inputSummary,
       outputSummary: schema.actionAudit.outputSummary }).from(schema.actionAudit)

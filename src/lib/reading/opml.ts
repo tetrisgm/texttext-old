@@ -43,18 +43,21 @@ export function parseOpml(text: string): OpmlEntry[] {
   const entries: OpmlEntry[] = [];
   const seen = new Set<string>();
   const walk = (outlines: unknown[], folder: string | null) => {
+    if (folder && folder.length > 1000) throw new Error("OPML folder path exceeds the workspace limit");
     for (const raw of outlines) {
+      if (!raw || typeof raw !== "object") continue;
       if (entries.length >= MAX_ENTRIES) return;
       const outline = raw as Record<string, unknown>;
       const xmlUrl = attribute(outline, "xmlUrl") ?? "";
       const title = attribute(outline, "title") ?? attribute(outline, "text");
       if (xmlUrl && /^https?:\/\//i.test(xmlUrl)) {
-        if (!seen.has(xmlUrl)) {
-          seen.add(xmlUrl);
+        const identity = JSON.stringify([folder, xmlUrl]);
+        if (!seen.has(identity)) {
+          seen.add(identity);
           entries.push({ xmlUrl, title, htmlUrl: attribute(outline, "htmlUrl"), folder });
         }
       } else if (Array.isArray(outline.outline)) {
-        walk(outline.outline, title);
+        walk(outline.outline, [folder, title].filter(Boolean).join("/") || null);
       }
     }
   };
@@ -70,25 +73,39 @@ export function buildOpml(input: {
   title: string;
   sources: Array<{ title: string; xmlUrl: string; htmlUrl: string | null; folder: string }>;
 }): string {
-  const byFolder = new Map<string, typeof input.sources>();
-  for (const source of input.sources) byFolder.set(source.folder, [...(byFolder.get(source.folder) ?? []), source]);
+  type Group = { sources: typeof input.sources; folders: Map<string, Group> };
+  const root: Group = { sources: [], folders: new Map() };
+  for (const source of input.sources) {
+    let parent = root;
+    for (const part of source.folder.split("/").filter(Boolean)) {
+      let group = parent.folders.get(part);
+      if (!group) {
+        group = { sources: [], folders: new Map() };
+        parent.folders.set(part, group);
+      }
+      parent = group;
+    }
+    parent.sources.push(source);
+  }
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<opml version="2.0">',
     `  <head><title>${escapeAttribute(input.title)}</title></head>`,
     "  <body>",
   ];
-  for (const [folder, sources] of byFolder) {
-    lines.push(`    <outline text="${escapeAttribute(folder)}" title="${escapeAttribute(folder)}">`);
-    for (const source of sources) {
-      lines.push(
-        `      <outline type="rss" text="${escapeAttribute(source.title)}" title="${escapeAttribute(source.title)}" xmlUrl="${escapeAttribute(source.xmlUrl)}"${
-          source.htmlUrl ? ` htmlUrl="${escapeAttribute(source.htmlUrl)}"` : ""
-        } />`,
-      );
+  function render(group: Group, indent: string) {
+    for (const source of group.sources) {
+      lines.push(`${indent}<outline type="rss" text="${escapeAttribute(source.title)}" title="${escapeAttribute(source.title)}" xmlUrl="${escapeAttribute(source.xmlUrl)}"${
+        source.htmlUrl ? ` htmlUrl="${escapeAttribute(source.htmlUrl)}"` : ""
+      } />`);
     }
-    lines.push("    </outline>");
+    for (const [name, child] of group.folders) {
+      lines.push(`${indent}<outline text="${escapeAttribute(name)}" title="${escapeAttribute(name)}">`);
+      render(child, indent + "  ");
+      lines.push(`${indent}</outline>`);
+    }
   }
+  render(root, "    ");
   lines.push("  </body>", "</opml>", "");
   return lines.join("\n");
 }

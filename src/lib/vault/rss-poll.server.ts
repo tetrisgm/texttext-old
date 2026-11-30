@@ -74,7 +74,7 @@ export async function ingestVaultFeed(source: Location & {
   return written;
 }
 
-type CachedPack = { revision: string; source: boolean; subscriptionId?: string; title?: string; kept?: boolean };
+type CachedPack = { revision: string; source: boolean; subscription?: NonNullable<ReturnType<typeof readFeedSubscription>>; subscriptionId?: string; title?: string; kept?: boolean };
 const metadata = new Map<string, CachedPack>();
 async function workspaceFeedFiles(location: Location, signal?: AbortSignal) {
   const inventory = await listVaultTextpacks(location);
@@ -90,7 +90,8 @@ async function workspaceFeedFiles(location: Location, signal?: AbortSignal) {
       value = { revision: item.revision, source: false };
       try {
         const file = packFile(pack);
-        value.source = Boolean(readFeedSubscription(file));
+        value.subscription = readFeedSubscription(file) ?? undefined;
+        value.source = Boolean(value.subscription);
         const document = readDocument(file);
         const fields = document.content.fields;
         if (fields[POLLED_FEED_ENTRY_FIELD] === "v1" && typeof fields.feedSubscriptionId === "string") {
@@ -105,6 +106,14 @@ async function workspaceFeedFiles(location: Location, signal?: AbortSignal) {
     if (value.source || value.subscriptionId) results.push({ ...value, itemId: item.itemId, relativePath: item.relativePath });
   }
   return results;
+}
+
+export async function listVaultOpmlSources(location: Location) {
+  const files = await workspaceFeedFiles(location);
+  return files.flatMap(({ subscription, relativePath }) => subscription ? [{
+    title: subscription.title, xmlUrl: subscription.feedURL, htmlUrl: subscription.siteUrl,
+    folder: relativePath.split("/").slice(0, -1).join("/"),
+  }] : []);
 }
 
 export async function listVaultFeedChildren(location: Location, subscriptionId: string, signal?: AbortSignal): Promise<Entry[]> {

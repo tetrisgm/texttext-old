@@ -1,7 +1,7 @@
 import { blogBaseUrl, locatedPostUrl, notFound } from "@/lib/agent-surface";
 import { postBodyPreview, stripMarkdown, type Post } from "@/lib/content";
 import { resolveCoverUrl } from "@/lib/cover";
-import { getBlog, getPublicPostLocations } from "@/lib/store";
+import { getBlog, getFeedPostLocations } from "@/lib/store";
 import type { PublicPostLocation } from "@/lib/store";
 import { postSubtitle } from "@/lib/markdown-subtitle";
 
@@ -16,7 +16,7 @@ export async function GET(_request: Request, { params }: Props) {
   const blog = await getBlog(handle);
   if (!blog) return notFound();
 
-  const locations = newestFirst(await getPublicPostLocations(handle));
+  const locations = newestFirst(await getFeedPostLocations(handle));
   const posts = locations.map((location) => location.post);
   const baseUrl = blogBaseUrl(blog);
   const feed = {
@@ -28,7 +28,8 @@ export async function GET(_request: Request, { params }: Props) {
     authors: [{ name: blog.author }],
     language: "en",
     items: posts.map((post, index) => {
-      const url = locatedPostUrl(baseUrl, locations[index]!);
+      const location = locations[index]!;
+      const url = location.publicPath ? new URL(location.publicPath, baseUrl).href : locatedPostUrl(baseUrl, location);
       const summary = postSubtitle(post) || plainTextSummary(postBodyPreview(post));
       const image = resolveCoverUrl(post, baseUrl);
 
@@ -47,6 +48,7 @@ export async function GET(_request: Request, { params }: Props) {
 
   return new Response(JSON.stringify(feed, null, 2), {
     headers: {
+      "Cache-Control": "no-store",
       "Content-Type": "application/feed+json; charset=utf-8",
     },
   });

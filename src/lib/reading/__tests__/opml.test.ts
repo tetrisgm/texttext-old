@@ -18,6 +18,12 @@ describe("OPML", () => {
     ]);
   });
 
+  it("preserves separate subscriptions to one publisher at root and in a nested folder", () => {
+    const source = { title: "Publisher", xmlUrl: "https://example.org/feed", htmlUrl: null };
+    const xml = buildOpml({ title: "Subscriptions", sources: [{ ...source, folder: "" }, { ...source, folder: "Work/News" }] });
+    expect(parseOpml(xml).map(entry => entry.folder)).toEqual([null, "Work/News"]);
+  });
+
   it("refuses declarations and non-OPML documents", () => {
     expect(() => parseOpml('<!DOCTYPE opml [<!ENTITY x "y">]><opml><body/></opml>')).toThrow(/declarations/);
     expect(() => parseOpml("<rss><channel/></rss>")).toThrow(/not an OPML/);

@@ -1035,9 +1035,35 @@ export async function getPosts(handle: string): Promise<Post[]> {
 }
 
 export type PublicPostLocation = {
+  publicPath?: string;
   folderPath: string;
   post: Post;
 };
+
+/** Audit records identify publication candidates. Only the current public file
+ * projection may supply feed content, even after a restore or an unpublish. */
+export async function getFeedPostLocations(handle: string): Promise<PublicPostLocation[]> {
+  if (!process.env.TEXTTEXT_VAULT_ROOT) return getPublicPostLocations(handle);
+  if (!db) throw new Error(NO_DATABASE);
+  const workspace = await getBlogEditRecord(handle);
+  if (!workspace) return [];
+  const prefix = workspace.id + ":";
+  const candidates = await db.selectDistinct({ target: actionAudit.targetId }).from(actionAudit).where(and(
+    eq(actionAudit.actionName, "vault.publish"), eq(actionAudit.targetType, "item"), like(actionAudit.targetId, prefix + "%"),
+  ));
+  const entries: PublicPostLocation[] = [];
+  for (const { target } of candidates) {
+    if (!target) continue;
+    const itemId = target.slice(prefix.length);
+    const page = await readPublicVaultItem({ workspaceId: workspace.id, itemId });
+    if (!page) continue;
+    const publicPath = `/v/${encodeURIComponent(workspace.id)}/${encodeURIComponent(itemId)}`;
+    entries.push({ folderPath: "", publicPath, post: { id: itemId, slug: itemId, type: "article", status: "published",
+      visibility: "public", title: page.preview.title, excerpt: page.preview.subtitle, body: "",
+      date: page.publication.publishedAt, cover: page.preview.imageUrl } });
+  }
+  return entries;
+}
 
 async function getPublicPostLocationsUncached(
   handle: string,
