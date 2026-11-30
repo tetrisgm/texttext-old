@@ -1091,6 +1091,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, [templateIntent, listing, canCreate]);
   const canManageFiles = capabilities.manageFiles;
   const canOpenRecovery = canManageFiles && (allowFolderPicker || Boolean(access?.isOwner));
+  const localRecovery = listing?.localOnly === true;
+  const recoveryLabel = localRecovery ? "Local recovery" : "Trash and recovery";
   const canManageHostedFolders = Boolean(sharingWorkspaceId && access?.isOwner && canManageFiles);
   const canReadFeeds = Boolean(capabilities.fullAccess && (webWorkspaceId || nativeWorkspaceId));
   const canSubscribeFeed = canCreate && canReadFeeds && capabilities.create(destinationFolder.trim());
@@ -1710,14 +1712,18 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   if (selected && canManageFiles) contextualActions.push(
     { id: "move-current", label: "Move to folder", description: "Choose the destination for the open item.", keywords: ["file", "folder"] },
     { id: "rename-current", label: "Rename or move this item", description: "Change the file path of the open item.", aliases: ["Move this item"], keywords: ["file", "folder", "path"] },
-    { id: "delete-current", label: "Delete this item", description: "Move the open item to Trash after confirmation.", aliases: ["Trash this item"], keywords: ["remove", "file"] },
+    { id: "delete-current", label: "Delete this item", description: localRecovery
+      ? "Remove the open file and keep a local recovery copy." : "Move the open item to Trash after confirmation.",
+      aliases: localRecovery ? [] : ["Trash this item"], keywords: ["remove", "file"] },
   );
   if (selected) commandActions.unshift(...contextualActions);
   else {
     commandActions.splice(1, 0, ...contextualActions);
   }
   if (selected || commandFolder) commandActions.push({ id: "go-home", label: "Go home", description: "Open the root of this workspace.", shortcut: "H", keywords: ["workspace", "home"] });
-  if (canOpenRecovery) commandActions.push({ id: "trash-recovery", label: "Trash and recovery", description: "Recover deleted items or inspect saved versions.", shortcut: "R", keywords: ["restore", "history", "deleted"] });
+  if (canOpenRecovery) commandActions.push({ id: "trash-recovery", label: recoveryLabel, description: localRecovery
+    ? "Inspect local versions and recover a retained copy as a separate file." : "Recover deleted items or inspect saved versions.",
+    shortcut: "R", keywords: ["restore", "history", "deleted"] });
   if (allowFolderPicker && listing?.root) commandActions.push({ id: "open-folder", label: "Open another folder", description: "Choose a different workspace folder on this device.", shortcut: "O", keywords: ["workspace", "switch"] });
   for (const folder of folders) commandActions.push({
     id: `go-to-folder:${folder}`, label: `Go to ${folder}`,
@@ -1936,7 +1942,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 {canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose folder design</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void operate(customizeCurrent); }}>Customize folder</button>}
                 {(allowFolderPicker || webAssistant) && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); beginFolderAgent(); }}>Add agent</button>}
-                {canOpenRecovery && <button disabled={busy} onClick={() => openRecovery()}>{listing?.localOnly ? "Local recovery" : "Trash and recovery"}</button>}
+                {canOpenRecovery && <button disabled={busy} onClick={() => openRecovery()}>{recoveryLabel}</button>}
                 {allowFolderPicker && <button disabled={busy} onClick={openWorkspaceFolder}>Open another folder…</button>}
               </>}
             </div>

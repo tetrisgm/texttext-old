@@ -161,6 +161,11 @@ try {
   await nativeGrid.getByRole("button", { name: "Open folder Archive" }).waitFor();
   await nativeGrid.getByRole("button", { name: "Original page Workspace Open →" }).waitFor();
   await nativeGrid.getByRole("button", { name: "Open folder Archive" }).click();
+  await native.getByRole("button", { name: /Search and actions/ }).click();
+  const nativeCommands = native.getByRole("dialog", { name: "Search and actions" });
+  await nativeCommands.getByRole("option", { name: "Local recovery", exact: true }).waitFor();
+  assert.equal(await nativeCommands.getByRole("option", { name: "Trash and recovery", exact: true }).count(), 0);
+  await native.keyboard.press("Escape");
   await native.getByText("More", { exact: true }).click();
   await native.getByRole("button", { name: "New folder", exact: true }).waitFor();
   assert.equal(await native.getByRole("button", { name: "Rename or move folder", exact: true }).count(), 0);
