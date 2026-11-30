@@ -17,3 +17,10 @@ The next Oracle web deployment, `texttext-oracle-20261130T033441Z-0355371a`, app
 - A controlled two-publisher fixture mixed subscriptions with a handwritten note and manual bookmark. The second publisher reused an entry key, failed one fetch, then delivered one new file on retry. Every previous ID, path and revision survived. The paired restore fixture also restored viewer-specific read state across 55 tables and 32 files. [Mixed-folder regression](../../src/lib/vault/rss-poll.db.test.ts) · [Restore fixture](../../scripts/verify-paired-vault-backup.ts)
 
 After the private reading migration, a second production pair, `texttext-20261130T035152Z-31b115f1.pair`, restored 55 tables, including 2 private reading rows. The restored vault contained 3,109 files and 15,667,979 bytes, with SHA-256 `57230e470d7617b4d8b8cc5a872206634f65fc395b815d7b77cae59a9752df2b`. The TextText service restarted, and the drill removed its scratch database and vault.
+
+## Final hosted verification
+
+Oracle release `texttext-oracle-20261130T040443Z-4cf667e2` applied 51 migrations and passed the authenticated create, edit, retry, delete and restore smoke tests. Signed private Mac build 0.211 (1333) was installed from the same commit. Its signature and three extensions verified.
+
+- The hosted page promotion trial preserved all 666 archive bytes, the original link and history. The folder rendered its introductory page once. Revoking parent access preserved a narrower child grant. [Promotion and grant checks](2026-11-29-page-promotion.md)
+- An author selected one of two NASA links and closed the editor immediately after save confirmation. The independently downloaded TextPack retained all 228 authored bytes and 9,492 bytes of separate source text. A second account could read the saved source with zero extraction requests. The older affected checkpoint also reopened with the same epoch, archive bytes and ETag. [Linked-page checks](2026-11-29-note-linked-page-capture.md)
