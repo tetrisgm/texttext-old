@@ -220,12 +220,14 @@ describe("/api/ai/tools stable assistant transport", () => {
   });
 });
 
-it("stages legacy assistant feed without directly fetching or executing", async()=>{
+it.each([
+ ["add_feed", {url:"https://example.com/feed",parent_path:"Feeds",idempotency_key:"key"}],
+ ["trash_folder_tree", {folder_id:"a",folder_path:"Research",base_manifest_revision:"a".repeat(64),idempotency_key:"key"}],
+])("stages %s without directly executing the change", async(name,args)=>{
  mocks.getCurrentUser.mockResolvedValue({sub:"owner-sub",userId:"owner-id"});mocks.getOwnedBlog.mockResolvedValue({handle:"current-workspace"});mocks.createProposal.mockResolvedValue({id:"feed-proposal",summary:"Review feed"});mocks.runWorkspaceToolForSession.mockClear();
- const args={url:"https://example.com/feed",parent_path:"Feeds",idempotency_key:"key"};
- const response=await POST(request({handle:"current-workspace",name:"add_feed",args}));
+ const response=await POST(request({handle:"current-workspace",name,args}));
  expect(response.status).toBe(200);expect((await response.json()).result).toMatchObject({approvalRequired:true,proposalId:"feed-proposal"});
- expect(mocks.createProposal).toHaveBeenLastCalledWith({actor:{sub:"owner-sub",userId:"owner-id",handle:"current-workspace",actorType:"ai"},tool:"add_feed",arguments:args});expect(mocks.runWorkspaceToolForSession).not.toHaveBeenCalled();
+ expect(mocks.createProposal).toHaveBeenLastCalledWith({actor:{sub:"owner-sub",userId:"owner-id",handle:"current-workspace",actorType:"ai"},tool:name,arguments:args});expect(mocks.runWorkspaceToolForSession).not.toHaveBeenCalled();
  mocks.createProposal.mockRejectedValueOnce(new Error("storage unavailable"));
- expect((await POST(request({handle:"current-workspace",name:"add_feed",args}))).status).toBe(409);expect(mocks.runWorkspaceToolForSession).not.toHaveBeenCalled();
+ expect((await POST(request({handle:"current-workspace",name,args}))).status).toBe(409);expect(mocks.runWorkspaceToolForSession).not.toHaveBeenCalled();
 });

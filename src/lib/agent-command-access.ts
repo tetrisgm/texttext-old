@@ -75,6 +75,7 @@ const LOCAL_WRITES: readonly WorkspaceToolName[] = [
   // where they live, never what they say, and every write is revision-guarded.
   "organize_items",
   "create_folder",
+  "promote_page",
   "rename_folder",
   "move_folder",
   "add_comment",
@@ -109,6 +110,8 @@ export const LOCAL_AGENT_DENIED: readonly WorkspaceToolName[] = [
   // Tree moves may inherit a wider destination audience. Use the durable
   // proposal endpoint, never the direct local command endpoint.
   "move_folder_tree",
+  "trash_folder_tree",
+  "restore_folder_tree",
   "restore_folder",
   "set_item_status",
   "set_access",

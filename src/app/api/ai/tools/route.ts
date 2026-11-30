@@ -143,7 +143,7 @@ export async function POST(request: Request) {
     ReturnType<typeof runWorkspaceToolForSession>
   >;
   try {
-    if (body.name === "add_feed") {
+    if (body.name === "add_feed" || body.name === "trash_folder_tree") {
       const proposal = await createWorkspaceWriteProposal({ actor: { sub: user.sub, userId: userId ?? null, handle: body.handle, actorType: "ai" }, tool: body.name, arguments: body.args });
       return Response.json({ result: { approvalRequired: true, proposalId: proposal.id, reviewUrl: new URL(`/proposals/${proposal.id}`, rootDomainUrl()).href, proposal, message: "Staged for owner review in TextText. Nothing has been changed. Open the review link to approve or dismiss this proposal." } }, { headers: JSON_HEADERS });
     }

@@ -51,6 +51,9 @@ const EXPECTED_NAMES = [
   "rename_folder",
   "move_folder",
   "move_folder_tree",
+  "trash_folder_tree",
+  "restore_folder_tree",
+  "promote_page",
   "delete_folder",
   "restore_folder",
   "set_access",
@@ -66,6 +69,7 @@ const EXPECTED_NAMES = [
 ] as const;
 
 const DESTRUCTIVE_TOOLS = new Set([
+  "trash_folder_tree",
   "rename_folder",
   "move_folder",
   "delete_folder",
@@ -85,6 +89,9 @@ const DESTRUCTIVE_TOOLS = new Set([
 ]);
 
 const IDEMPOTENT_WRITES = new Set([
+  "trash_folder_tree",
+  "restore_folder_tree",
+  "promote_page",
   "supersede_decision",
   "move_folder_tree",
   "hide_summary",
@@ -110,6 +117,8 @@ const IDEMPOTENT_WRITES = new Set([
 ]);
 
 const CONFIRMED_TOOLS = new Set([
+  "trash_folder_tree",
+  "restore_folder_tree",
   "move_folder_tree",
   "clear_reading_preferences",
   "empty_trash",

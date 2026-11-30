@@ -377,6 +377,13 @@ export function createWorkspaceAgentTools(
     if (WORKSPACE_TOOL_DEFINITIONS[name].confirmation === "none") return true;
     if (!confirmDestructive) return false;
 
+    if (name === "trash_folder_tree" || name === "restore_folder_tree") {
+      const path = String(input.folder_path);
+      return await confirmDestructive(name === "trash_folder_tree"
+        ? `Prepare a review to move "${path}" and its contents to Trash?`
+        : `Restore "${path}" and its contents to their original location? Existing access grants can resume.`);
+    }
+
     if (name === "move_folder_tree") {
       return await confirmDestructive(
         `Prepare a review to move "${String(input.source_path)}" to "${String(input.destination_path)}"? The review includes inherited access.`,
@@ -587,6 +594,12 @@ export function createWorkspaceAgentTools(
         await refreshPoolAfterMutation();
         return { ok: true, ...result };
       }
+
+      case "supersede_decision":
+      case "promote_page":
+      case "trash_folder_tree":
+      case "restore_folder_tree":
+        return runRemote(rawName, args as WorkspaceToolInput<typeof rawName>);
 
       case "move_folder_tree": {
         const input = args as WorkspaceToolInput<"move_folder_tree">;
