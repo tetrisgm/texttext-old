@@ -82,6 +82,19 @@ final class CanonicalFinderTests: XCTestCase {
         XCTAssertEqual(reads, 0)
     }
 
+    func testARestrictedCatalogCannotConfirmThatAnUnseenItemWasDeleted() async throws {
+        let fixture = CanonicalFinderFixture(id: itemId, data: Data([0, 1]))
+        let scope = "fixture"
+        let workspace = CanonicalFinderWorkspace(scope: scope, transport: fixture, verifyAccess: {})
+        let hiddenItem = TextTextItemIdentifier.file(handle: scope, id: "separately-shared-item")
+        do {
+            _ = try await workspace.delete(hiddenItem, baseRevision: nil, recursive: false, matchesMetadata: { _ in true })
+            XCTFail("A catalog without structural permission does not certify absence")
+        } catch let failure as LocalVaultSyncFailure {
+            guard case .httpStatus(403) = failure else { return XCTFail("Unexpected failure: \(failure)") }
+        }
+    }
+
     func testStructureRetainsFolderIdentityAndRejectsStaleOrNonrecursiveDeletion() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

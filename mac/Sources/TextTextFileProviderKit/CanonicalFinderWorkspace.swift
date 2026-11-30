@@ -281,8 +281,9 @@ public struct CanonicalFinderWorkspace: Sendable {
         default: throw LocalVaultSyncFailure.httpStatus(404)
         }
         let current = try await projection()
+        guard let manifestRevision = current.structureRevision else { throw LocalVaultSyncFailure.httpStatus(403) }
         guard let node = current.nodes[identifier] else { return .deleted }
-        guard let itemId = node.item.serverId, let baseRevision, let manifestRevision = current.structureRevision,
+        guard let itemId = node.item.serverId, let baseRevision,
               node.item.capabilities.contains(.deleting), matchesMetadata(node.item), node.item.contentHash == baseRevision
         else { return .rejected(node.item) }
         let path = node.path.joined(separator: "/")
