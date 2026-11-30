@@ -9,3 +9,9 @@ After quitting and launching a second process with the same fixture, the selecte
 Build 1327 exposed a remaining sidebar label defect. When I switched away from the root note, its sidebar row reverted to the generated `Untitled <id>` filename. After a fresh launch, all three unopened saved documents showed that fallback despite the saved titles in both copies of each TextPack. Selecting a row recovered its correct document and restored its title in the sidebar.
 
 Both fixture app processes exited. The ordinary owner app was restored, and the isolated HTTP and PostgreSQL processes stopped.
+
+## Build 1328 title retest
+
+Signed build 1328 from [f5621f4f](https://github.com/tetrisgm/TextText/commit/f5621f4f) opened a copy of the same four TextPacks at a fresh local workspace path. The app started in **All files** with no document selected. The root article showed its saved title in the sidebar. Expanding Research and Bookmarks through their disclosure controls showed all three saved note titles while **All files** remained open. No row showed an `Untitled <id>` fallback. Opening the Research note and then the Bookmarks note displayed their expected bodies and preserved all four sidebar titles after each selection.
+
+The fixture app exited, the ordinary owner app reopened, and the loopback services stopped.
