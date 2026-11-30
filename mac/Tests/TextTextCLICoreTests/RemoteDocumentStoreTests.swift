@@ -5,6 +5,16 @@ import TextTextWorkspaceCore
 @testable import TextTextCLICore
 
 final class RemoteDocumentStoreTests: XCTestCase {
+    func testFolderCommandDecodesWithoutPretendingToHaveDocumentBytes() throws {
+        let response = #"{"structuredContent":{"item":{"id":"folder_42","kind":"folder","path":"Ideas","title":"Ideas"},"items":[]},"content":[{"type":"text","text":"folder listing"}]}"#
+        let reply = try JSONDecoder().decode(TextTextAgentCommandReply.self, from: Data(response.utf8))
+        XCTAssertEqual(reply.structuredContent?.item?.id, "folder_42")
+        XCTAssertNil(reply.structuredContent?.item?.hash)
+        XCTAssertEqual(reply.message, "folder listing")
+        let invalid = response.replacingOccurrences(of: #""kind":"folder""#, with: #""kind":"note""#)
+        XCTAssertThrowsError(try JSONDecoder().decode(TextTextAgentCommandReply.self, from: Data(invalid.utf8)))
+    }
+
     func testCanonicalInventoryUsesPhysicalPathsBeyondLegacyHundredAndCanonicalFolderForCreate() async throws {
         let legacy = folder(id: "legacy", name: "Notes", path: "notes", mode: "notes")
         let api = FakeCLISyncAPI(workspace: workspace(folders: [legacy]), manifests: [:], contents: ["target": ("exact body", "hash")], commandPath: "Notes/New-created.textpack")

@@ -14,8 +14,21 @@ private final class TextTextArtifactNoRedirectDelegate: NSObject, URLSessionTask
 public struct TextTextAgentCommandItem: Decodable, Sendable {
     public let id: String?
     public let title: String
-    public let hash: String
+    public let hash: String?
     public let path: String?
+
+    private enum CodingKeys: String, CodingKey { case id, title, hash, path, kind }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        path = try values.decodeIfPresent(String.self, forKey: .path)
+        // A directory can be opened without having a document body or content hash.
+        hash = try values.decodeIfPresent(String.self, forKey: .kind) == "folder"
+            ? values.decodeIfPresent(String.self, forKey: .hash)
+            : values.decode(String.self, forKey: .hash)
+    }
 
     public init(id: String?, title: String, hash: String, path: String? = nil) {
         self.id = id
