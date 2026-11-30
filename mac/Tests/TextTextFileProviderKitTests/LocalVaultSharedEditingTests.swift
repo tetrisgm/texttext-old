@@ -755,6 +755,61 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(peer)), bytes)
         let outboundRenames = await transport.renames(); XCTAssertEqual(outboundRenames, [])
     }
+    func testMirrorFinishesPublishedCleanMoveIntentOnlyAtExactAcknowledgedDestination() async throws {
+        try prepareOwnedRenameFixture()
+        let original = try fixture(), transport = SharedTransport()
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport, accountId: "account-a")
+        _ = try await engine.sync()
+        _ = try await engine.sync()
+        let bytes = try Data(contentsOf: root.appendingPathComponent(path))
+        let checkpoint = try checkpoint(original, pending: false)
+        let store = LocalVaultSharedEditingStore(root: root, accountId: "account-a")
+        _ = try store.materialize(checkpoint: checkpoint, expectedHash: original.hash,
+            markdown: original.contents.markdown, documentJSON: XCTUnwrap(original.contents.documentJSON))
+        let destination = "Notes/Note/Folder page \(itemId).textpack"
+        XCTAssertThrowsError(try store.rebase(itemId: itemId, newPath: destination, interruptAfterMove: true))
+        let intentURL = sharedDirectory().appendingPathComponent("move-intent.json")
+        let intent = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: intentURL)) as? [String: Any])
+        // Reproduce the interruption after publishing the new checkpoint but
+        // before removing the move intent or adopting the path in mirror state.
+        let installed = try JSONSerialization.data(withJSONObject: XCTUnwrap(intent["checkpoint"]))
+        try installed.write(to: sharedDirectory().appendingPathComponent("checkpoint.json"), options: .atomic)
+        let destinationURL = root.appendingPathComponent(destination)
+        let projectedBytes = try Data(contentsOf: destinationURL)
+        await transport.set(itemId: itemId, path: "Notes/Another hosted path.textpack", data: bytes)
+        _ = try await engine.sync()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: intentURL.path))
+        XCTAssertEqual(try Data(contentsOf: destinationURL), projectedBytes)
+
+        await transport.set(itemId: itemId, path: destination, data: bytes)
+        let edit = try changes(original, body: "An outside edit after the move")
+        let changed = try LocalVaultDocumentStore(root: root).write(path: destination, expectedHash: try retainedCheckpoint().projectedHash,
+            markdown: edit.0, documentJSON: edit.1, templateJSON: original.contents.templateJSON, templateAuthoringSourceJSON: nil)
+        _ = try await engine.sync()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: intentURL.path))
+        XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: destination).hash, changed.hash)
+        try projectedBytes.write(to: destinationURL, options: .atomic)
+
+        let registry = ReplacementRecoveryRegistry(root: root)
+        let move = try XCTUnwrap(registry.entries().first { $0.kind == "move" })
+        try RetainedFileRemoval.withLease(at: registry.captureLease(operation: move.operation)) {
+            let remote = LocalVaultRemoteItem(itemId: itemId, relativePath: destination, revision: original.hash)
+            XCTAssertThrowsError(try store.finishAcknowledgedMove(itemId: itemId, source: path, remote: remote)) { error in
+                guard case LocalVaultSyncFailure.busy = error else { return XCTFail("Expected a retryable busy error: \(error)") }
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: intentURL.path))
+
+        let report = try await engine.sync()
+        XCTAssertTrue(report.errors.isEmpty, "\(report.errors)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: intentURL.path))
+        XCTAssertEqual(try retainedCheckpoint().path, destination)
+        XCTAssertEqual(try Data(contentsOf: destinationURL), projectedBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        let announced = await transport.renames()
+        XCTAssertTrue(announced.isEmpty)
+    }
     private func assertCleanNamingDebtReadinessRefusals(destination: String, current: LocalVaultDocumentStore.Document) throws {
         let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
         let stateBytes = try Data(contentsOf: stateURL)

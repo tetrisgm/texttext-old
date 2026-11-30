@@ -455,6 +455,40 @@ struct LocalVaultSharedEditingStore: Sendable {
         return value
     }
 
+    /// Finish the journal for a move that already installed the acknowledged
+    /// projection and its checkpoint. This path never moves or writes a pack.
+    func finishAcknowledgedMove(itemId: String, source: String, remote: LocalVaultRemoteItem) throws {
+        let file = LocalVaultDeviceState.directory(root: root).appendingPathComponent("shared-editing/\(itemId)/move-intent.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        let directory: URL
+        do { directory = try itemDirectory(itemId) }
+        catch RetainedFileReplacement.Failure.unresolved(let lease) where isCaptureLease(lease) { throw LocalVaultSyncFailure.busy }
+        guard let bytes = try read(file, limit: 5 * 1024 * 1024) else { return }
+        let intent = try decodeMoveIntent(bytes), target = intent.checkpoint
+        guard intent.sourcePath == source, !remote.isDeleted, remote.itemId == itemId,
+              target.itemId == itemId, target.path == remote.relativePath, target.acknowledgedRevision == remote.revision,
+              !target.pending, target.retiredReason == nil, intent.adoptsExternalChange != true,
+              try !RetainedFileMove.exactRelativeExists(root: root, path: source),
+              try read(directory.appendingPathComponent("intent.json"), limit: 9 * 1024 * 1024) == nil,
+              try read(directory.appendingPathComponent("binary-intent.json"), limit: 4096) == nil,
+              let installed = try read(directory.appendingPathComponent("checkpoint.json"), limit: 5 * 1024 * 1024) else { return }
+        let checkpoint = try JSONDecoder().decode(LocalVaultSharedCheckpoint.self, from: installed)
+        try validate(checkpoint); try requireAccount(checkpoint)
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        guard try encoder.encode(checkpoint) == encoder.encode(target) else { return }
+        let current = try LocalVaultDocumentStore(root: root).generationMetadata(path: target.path)
+        guard current.hash == target.projectedHash,
+              MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId == itemId,
+              try read(file, limit: 5 * 1024 * 1024) == bytes,
+              try read(directory.appendingPathComponent("checkpoint.json"), limit: 5 * 1024 * 1024) == installed else { return }
+        try FileManager.default.removeItem(at: file)
+        try RetainedFileReplacement.flushDirectory(directory)
+    }
+
+    private func isCaptureLease(_ url: URL) -> Bool {
+        url.deletingLastPathComponent() == LocalVaultDeviceState.directory(root: root).appendingPathComponent("replacement-capture-leases", isDirectory: true)
+    }
+
     /// A direct writer may replace text and an asset in the same TextPack.
     /// Do not publish its asset separately until the open editor has imported
     /// the text; otherwise a later checkpoint can mistake that file revision
@@ -648,7 +682,10 @@ struct LocalVaultSharedEditingStore: Sendable {
             guard try !RetainedFileMove.exactLeafExists(source), try RetainedFileMove.exactLeafExists(root.appendingPathComponent(target.path)) else { throw LocalVaultSyncFailure.changed }
         }
         try write(JSONEncoder().encode(target), to: directory.appendingPathComponent("checkpoint.json"))
-        try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: intent.checkpoint.itemId)
+        do { try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: intent.checkpoint.itemId) }
+        catch RetainedFileReplacement.Failure.unresolved(let lease) where isCaptureLease(lease) {
+            throw LocalVaultSyncFailure.busy
+        }
         try FileManager.default.removeItem(at: directory.appendingPathComponent("move-intent.json"))
         return target
     }

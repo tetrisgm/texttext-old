@@ -2504,6 +2504,7 @@ public actor LocalVaultSync {
             scope?.workspaceId == state.binding.workspaceId
         // A legacy transport supplies unknown facts, never an invented proof.
         // Retained v2 work stays protected even if its transport disappeared.
+        var acknowledgedMoveCandidates: [String: LocalVaultRemoteItem] = [:]
         if newAbsenceAuthority || !generationReadonlyIDs.isEmpty {
             let discoveryStore = LocalVaultDocumentStore(root: root)
             var discovered: [String: [String]] = [:]
@@ -2516,6 +2517,7 @@ public actor LocalVaultSync {
                 for remote in manifest where state.lifecycles?[remote.itemId] == nil && remote.lifecycle == nil && !remote.isDeleted {
                     let id = remote.itemId, paths = discovered[remote.itemId] ?? []
                     if paths.contains(where: { $0 != remote.relativePath || state.baselines[id]?.path != $0 }) {
+                        if paths == [remote.relativePath] { acknowledgedMoveCandidates[id] = remote }
                         generationReadonlyIDs.insert(id)
                     }
                 }
@@ -2527,7 +2529,15 @@ public actor LocalVaultSync {
         if !generationReadonlyIDs.isEmpty { _ = try generationStructuralInspection() }
         generationHeldIDs = catalogHeldIDs
         for id in generationReadonlyIDs where !catalogHeldIDs.contains(id) {
-            do { _ = try generationInspection(id) }
+            do {
+                if let remote = acknowledgedMoveCandidates[id], let source = state.baselines[id]?.path,
+                   state.outbox[id] == nil, state.binaryOutbox?[id] == nil, state.sharedRenames?[id] == nil,
+                   state.conflicts[id] == nil, state.folderCaseCommand == nil,
+                   try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: id) == nil {
+                    try sharedStore.finishAcknowledgedMove(itemId: id, source: source, remote: remote)
+                }
+                _ = try generationInspection(id)
+            }
             catch {
                 generationHeldIDs.insert(id)
                 try report.failed(error, message: "A file move is held while its retained editing work cannot be inspected safely.")
