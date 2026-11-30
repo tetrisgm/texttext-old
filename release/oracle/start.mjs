@@ -46,6 +46,7 @@ if (isEntrypoint(import.meta.url)) {
     const release = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
     process.chdir(release);
     installHttpShutdownLifecycle();
+    process.env.TEXTTEXT_ORACLE_FEED_POLL = "1";
     await import(pathToFileURL(resolve(release, "server.js")).href);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "TextText could not start.");

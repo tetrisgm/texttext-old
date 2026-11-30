@@ -287,7 +287,11 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual(request.timeoutInterval, 35)
     }
     func testFeedRequestsUseBoundWorkspaceAndWhitelistedBodies() throws {
+        let subscription = "6884a6c0-8824-4a39-bfd5-3982ff51e8d3", article = "7e324bad-5d66-8c82-8479-34d36a39a3f6"
         for (method, params, expected) in [
+            ("feedChildren", ["subscriptionId": subscription], ["action": "children", "subscriptionId": subscription]),
+            ("feedKeep", ["subscriptionId": subscription, "itemId": article], ["action": "keep", "subscriptionId": subscription, "itemId": article]),
+            ("feedDismiss", ["subscriptionId": subscription, "itemId": article], ["action": "dismiss", "subscriptionId": subscription, "itemId": article]),
             ("feedDiscover", ["address": "https://example.com"], ["action": "discover", "address": "https://example.com"]),
             ("feedRead", ["feedURL": "https://example.com/feed"], ["action": "read", "feedURL": "https://example.com/feed"]),
             ("feedEntry", ["feedURL": "https://example.com/feed", "externalKey": "entry-1"],
@@ -301,6 +305,9 @@ final class LocalVaultCollaborationTests: XCTestCase {
             XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String], expected)
         }
         for (method, params) in [
+            ("feedChildren", ["subscriptionId": subscription, "root": "/private"]),
+            ("feedDismiss", ["subscriptionId": subscription, "itemId": "../private"]),
+            ("feedKeep", ["subscriptionId": subscription]),
             ("feedDiscover", ["address": "https://example.com", "workspaceId": "forged"]),
             ("feedRead", ["feedURL": "https://example.com/feed", "token": "forged"]),
             ("feedEntry", ["feedURL": "https://example.com/feed", "externalKey": ""]),

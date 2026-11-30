@@ -247,21 +247,38 @@ final class LocalVaultCollaboration {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             return request
         }
-        if ["feedDiscover", "feedRead", "feedEntry"].contains(method) {
-            let key = method == "feedDiscover" ? "address" : "feedURL"
-            let expected: Set<String> = method == "feedEntry" ? ["feedURL", "externalKey"] : [key]
-            guard identifier(workspaceId), Set(params.keys) == expected,
-                  let address = params[key] as? String, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  address.utf8.count <= 4096 else {
-                throw LocalVaultCollaborationError(code: "400", message: "Choose a feed address up to 4096 characters.")
-            }
-            var body: [String: String] = ["action": method == "feedDiscover" ? "discover" : method == "feedRead" ? "read" : "entry", key: address]
-            if method == "feedEntry" {
-                guard let externalKey = params["externalKey"] as? String, !externalKey.isEmpty,
-                      externalKey.utf8.count <= 2048 else {
-                    throw LocalVaultCollaborationError(code: "400", message: "Choose a feed entry from the current list.")
+        if ["feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
+            var body: [String: String]
+            if ["feedChildren", "feedKeep", "feedDismiss"].contains(method) {
+                let readsChildren = method == "feedChildren"
+                let expected: Set<String> = readsChildren ? ["subscriptionId"] : ["subscriptionId", "itemId"]
+                guard identifier(workspaceId), Set(params.keys) == expected, let source = params["subscriptionId"] as? String,
+                      UUID(uuidString: source) != nil else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Choose a feed subscription.")
                 }
-                body["externalKey"] = externalKey
+                body = ["action": readsChildren ? "children" : method == "feedKeep" ? "keep" : "dismiss", "subscriptionId": source]
+                if !readsChildren {
+                    guard let item = params["itemId"] as? String, UUID(uuidString: item) != nil else {
+                        throw LocalVaultCollaborationError(code: "400", message: "Choose a saved feed article.")
+                    }
+                    body["itemId"] = item
+                }
+            } else {
+                let key = method == "feedDiscover" ? "address" : "feedURL"
+                let expected: Set<String> = method == "feedEntry" ? ["feedURL", "externalKey"] : [key]
+                guard identifier(workspaceId), Set(params.keys) == expected,
+                      let address = params[key] as? String, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      address.utf8.count <= 4096 else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Choose a feed address up to 4096 characters.")
+                }
+                body = ["action": method == "feedDiscover" ? "discover" : method == "feedRead" ? "read" : "entry", key: address]
+                if method == "feedEntry" {
+                    guard let externalKey = params["externalKey"] as? String, !externalKey.isEmpty,
+                          externalKey.utf8.count <= 2048 else {
+                        throw LocalVaultCollaborationError(code: "400", message: "Choose a feed entry from the current list.")
+                    }
+                    body["externalKey"] = externalKey
+                }
             }
             let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("feeds")
             var request = URLRequest(url: endpoint, timeoutInterval: 35)

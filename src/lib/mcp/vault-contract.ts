@@ -11,7 +11,7 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   update_item: ["id", "workspace_id", "subagent", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {
-  add_feed: "Follow one public feed as a private subscription TextPack in parent_path (use Feeds or a chosen folder). Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. Publisher metadata does not alter the saved title; name defaults to the URL hostname. Articles remain transient until kept; no background crawler or retention setting is created.",
+  add_feed: "Follow one public feed as a private subscription TextPack in parent_path. Pass an empty path for the workspace root. TextText checks the source in the background and saves new articles as ordinary private TextPacks beside the subscription. Keep marks those same files and Dismiss moves them to Trash. Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. The name defaults to the URL hostname.",
   remove_item_asset: "Detach one asset by its ID from document references and gallery. Requires current hash and stable idempotency key. Original archive bytes are retained for recovery; this is not permanent media deletion.",
   set_folder_template: "Activate a live folder layout with target: collection, or omit target to set the pinned template for future generic items. Read list_items with include_folder_view first for the current folder view hash, or pass null if there is no definition. Supply an exact template version, stable idempotency_key, and source_item_id/source_hash for a custom template. The collection contains the original records and preserves their IDs and ordering.",
   retire_document_template: "Retire a custom template identity from future creation and pickers using a file-backed library record. Requires source_item_id, source_hash and stable idempotency_key. Existing embedded documents stay unchanged. Explicitly deleting the retirement record restores availability; retrying this operation never recreates a deleted marker.",
@@ -43,7 +43,7 @@ export function vaultToolDefinitions() {
     if (allowed && inputSchema.properties) inputSchema.properties = Object.fromEntries(Object.entries(inputSchema.properties).filter(([key]) => allowed.includes(key)));
     if (allowed && inputSchema.required) inputSchema.required = inputSchema.required.filter(key => allowed.includes(key));
     if (name === "add_feed" && inputSchema.properties) {
-      inputSchema.properties.parent_path = { ...(inputSchema.properties.parent_path as object), description: "Destination folder for the private subscription TextPack, such as Feeds." };
+      inputSchema.properties.parent_path = { ...(inputSchema.properties.parent_path as object), description: "Workspace-relative destination folder for the private subscription TextPack and its incoming articles. Use an empty string for the workspace root." };
       inputSchema.properties.name = { ...(inputSchema.properties.name as object), description: "Subscription title; defaults to the URL hostname." };
     }
     if (name === "add_feed") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "idempotency_key"])];

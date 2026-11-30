@@ -89,9 +89,9 @@ export async function discoverVaultFeeds(address: string) {
     detail: candidates.length ? null : "No supported public feed was found at this address." };
 }
 
-async function loadFeed(feedURL: string): Promise<{ url: string; feed: NormalizedFeed }> {
+async function loadFeed(feedURL: string, signal?: AbortSignal): Promise<{ url: string; feed: NormalizedFeed }> {
   const url = validatedAddress(feedURL);
-  const fetched = await fetchFeedDocument(url);
+  const fetched = signal ? await fetchFeedDocument(url, { signal }) : await fetchFeedDocument(url);
   if (fetched.kind === "not_modified") throw new VaultFeedError("The feed did not return a new document. Retry the refresh.", 502);
   if (fetched.kind === "error") {
     const message = ({ blocked: "Choose a public feed address.", timeout: "The feed did not answer in time.",
@@ -150,4 +150,11 @@ export async function readVaultFeedEntry(feedURL: string, externalKey: string): 
   const result = { feedURL: url, feedTitle: feed.title.slice(0, 1000), fetchedAt: new Date().toISOString(), entry: safeEntry(found) };
   if (responseBytes(result) > MAX_RESPONSE_BYTES) throw new VaultFeedError("This entry is too large to keep from its feed.", 413);
   return result;
+}
+
+/** Share validation, robots handling, redirect policy and parsing with interactive reads. */
+export async function readVaultFeedForPoll(feedURL: string, signal?: AbortSignal) {
+  const { url, feed } = await loadFeed(feedURL, signal);
+  return { feedURL: url, feedTitle: feed.title.slice(0, 1000),
+    entries: feed.entries.slice(0, MAX_RETURNED_ENTRIES).map(safeEntry) };
 }

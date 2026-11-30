@@ -118,7 +118,7 @@ export async function readVaultHumanBoardMoveTimes(
   return times;
 }
 
-export function writeVaultTextpack(input: Omit<VaultWrite, "onReceipt" | "audit"> & {
+export function writeVaultTextpack(input: Omit<VaultWrite, "onReceipt" | "audit" | "feedSnapshot"> & {
   actorUserId: string;
   actorType: "human" | "external_agent";
 }) {
@@ -127,6 +127,30 @@ export function writeVaultTextpack(input: Omit<VaultWrite, "onReceipt" | "audit"
     audit: { actorUserId: input.actorUserId, actorType: input.actorType },
     ...folderMoveCoordinator(input.root),
   });
+}
+
+export function writeVaultFeedSnapshot(input: Omit<VaultWrite, "onReceipt" | "audit" | "feedSnapshot"> & {
+  actorUserId: string;
+  feedSnapshot: NonNullable<VaultWrite["feedSnapshot"]>;
+}) {
+  if (!db) throw new Error(NO_DATABASE);
+  return writeDirectoryTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: "external_agent" }, ...folderMoveCoordinator(input.root) });
+}
+
+/** Page the active canonical workspaces without opening any private files here. */
+export async function listVaultFeedPollWorkspaces(after?: string) {
+  if (!db) throw new Error(NO_DATABASE);
+  const rows = await db.select({ workspaceId: blogs.id, actorUserId: blogs.ownerId }).from(blogs)
+    .where(and(isNull(blogs.deletedAt), isNotNull(blogs.ownerId), after ? gt(blogs.id, after) : undefined))
+    .orderBy(blogs.id).limit(8);
+  return rows.flatMap(row => row.actorUserId ? [{ ...row, actorUserId: row.actorUserId }] : []);
+}
+
+export async function isVaultFeedPollOwner(workspaceId: string, actorUserId: string) {
+  if (!db) return false;
+  const [workspace] = await db.select({ id: blogs.id }).from(blogs)
+    .where(and(eq(blogs.id, workspaceId), eq(blogs.ownerId, actorUserId), isNull(blogs.deletedAt))).limit(1);
+  return Boolean(workspace);
 }
 
 export function writeVaultBinaryEntry(input: Omit<Parameters<typeof writeDirectoryBinaryEntry>[0], "onReceipt" | "audit"> & {
@@ -354,6 +378,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   inArray,
   ilike,
   isNotNull,
@@ -8527,6 +8552,16 @@ export { DecisionSupersessionError, readVaultDecisionHistory } from "./vault/ser
 export function supersedeVaultDecision(input: Omit<Parameters<typeof mutateDirectoryDocument>[0], "audit" | "mutation" | "onReceipt"> & {
   decisionReplacement: NonNullable<Parameters<typeof mutateDirectoryDocument>[0]["decisionReplacement"]>;
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
+}) {
+  if (!db) throw new Error(NO_DATABASE);
+  return mutateDirectoryDocument({ ...input, mutation: {}, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
+export function keepVaultFeedTextpack(input: Omit<VaultLocation, "onReceipt"> & {
+  itemId: string; operationId: string; expectedRevision: string;
+  feedKeep: NonNullable<Parameters<typeof mutateDirectoryDocument>[0]["feedKeep"]>;
+  actorUserId: string; actorType: "human" | "external_agent";
+  beforeCommit: () => Promise<void>; signal?: AbortSignal;
 }) {
   if (!db) throw new Error(NO_DATABASE);
   return mutateDirectoryDocument({ ...input, mutation: {}, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });

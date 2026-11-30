@@ -1,3 +1,4 @@
+import { KEPT_FEED_ENTRY_FIELD, POLLED_FEED_ENTRY_FIELD } from "@/lib/vault/rss";
 import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
@@ -47,7 +48,10 @@ export interface VaultLocation {
   onReceipt?: (receipt: VaultMutationReceipt) => Promise<void>;
   onFolderMove?: (intent: FolderMoveIntent, phase: "reserve" | "complete" | "abort") => Promise<void>;
 }
+/** The publisher snapshot is create-only, even when the previous item was trashed. */
+export class VaultFeedSnapshotSkipped extends Error {}
 export interface VaultWrite extends VaultLocation {
+  feedSnapshot?: { sourceId: string; sourcePath: string; sourceRevision: string };
   beforeCommit?: (relativePath: string) => Promise<void>;
   projectMemoryCreation?: boolean;
   folderDefaultCreation?: { titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean };
@@ -56,6 +60,7 @@ export interface VaultWrite extends VaultLocation {
   // folderDefault remains part of the historical retry fingerprint.
   templateCreation?: { id: string; version?: number; titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean; folderDefault: boolean };
   beforeTemplateRead?: (itemId: string, relativePath: string) => Promise<void>;
+  templateSnapshot?: { itemId: string; revision: string };
   signal?: AbortSignal;
   itemId: string;
   operationId: string;
@@ -776,15 +781,37 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
   if (input.audit && !input.onReceipt) throw new Error("Vault mutation requires its audit sink");
   segment(input.itemId); segment(input.operationId); packPath(input.relativePath);
   if (input.baseRevision !== null && !/^[a-f0-9]{64}$/.test(input.baseRevision)) throw new Error("Invalid base revision");
+  if (input.templateSnapshot) {
+    segment(input.templateSnapshot.itemId);
+    if (input.baseRevision !== null || input.templateSnapshot.itemId === input.itemId ||
+        !/^[a-f0-9]{64}$/.test(input.templateSnapshot.revision) || !input.beforeTemplateRead) {
+      throw new Error("Invalid template snapshot");
+    }
+  }
   validatePack(input.bytes, input.itemId);
   const revision = hash(input.bytes);
   const requestFingerprint = (relativePath: string) => hash(json([input.itemId, relativePath, input.baseRevision, revision,
-    ...(input.liveReconcile ? ["local-file"] : []), ...(input.audit ? [input.audit] : []), ...(input.templateCreation ? [input.templateCreation] : []), ...(input.folderDefaultCreation ? [input.folderDefaultCreation] : [])]));
+    ...(input.liveReconcile ? ["local-file"] : []), ...(input.audit ? [input.audit] : []), ...(input.templateCreation ? [input.templateCreation] : []), ...(input.folderDefaultCreation ? [input.folderDefaultCreation] : []),
+    ...(input.templateSnapshot ? [input.templateSnapshot] : [])]));
   const requestHash = requestFingerprint(input.relativePath);
   const layout = await setup(input);
   return locked(layout, async () => {
     if (!input.receiptOnly) await recover(layout);
     input.signal?.throwIfAborted();
+    if (input.feedSnapshot) {
+      if (input.baseRevision !== null || await maybeRead(path.join(layout.items, `${input.itemId}.json`))) {
+        throw new VaultFeedSnapshotSkipped();
+      }
+      const source = input.feedSnapshot;
+      const raw = await maybeRead(path.join(layout.items, `${segment(source.sourceId)}.json`));
+      const current = raw ? JSON.parse(raw.toString()) : null;
+      if (!current || current.deleted || current.relativePath !== source.sourcePath || current.revision !== source.sourceRevision) {
+        throw new VaultFeedSnapshotSkipped();
+      }
+      if (path.posix.dirname(input.relativePath) !== path.posix.dirname(current.relativePath)) {
+        throw new Error("Feed entries must be created beside their source");
+      }
+    }
     const receipt = await maybeRead(path.join(layout.receipts, `${input.operationId}.json`));
     if (receipt) {
       const saved = JSON.parse(receipt.toString()) as Receipt<VaultWriteResult>;
@@ -795,7 +822,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       }
       if (saved.templateSource) {
         const source = await collaborationItem(layout, saved.templateSource.itemId);
-        if (!source || !input.beforeTemplateRead) throw new Error("Template source is unavailable");
+        if (!source || !input.beforeTemplateRead ||
+            input.templateSnapshot && source.revision !== input.templateSnapshot.revision) throw new Error("Template source changed. Try again.");
         await input.beforeTemplateRead(saved.templateSource.itemId, source.relativePath);
       }
       await input.beforeCommit?.(saved.result.relativePath);
@@ -806,6 +834,11 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
     if (input.baseRevision === null) await requirePortableCreationParents(layout, input.relativePath);
     let templateSource: { itemId: string; revision: string; relativePath: string } | undefined;
+    if (input.templateSnapshot) {
+      const source = await collaborationItem(layout, input.templateSnapshot.itemId);
+      if (!source || source.revision !== input.templateSnapshot.revision) throw new Error("Template source changed. Try again.");
+      templateSource = { ...input.templateSnapshot, relativePath: source.relativePath };
+    }
     if (input.folderDefaultCreation && !input.templateCreation) {
       if (input.baseRevision !== null) throw new Error("Folder defaults are creation only");
       const folder = path.posix.dirname(input.relativePath).replace(/^\.$/, "");
@@ -1906,6 +1939,7 @@ export async function readVaultDecisionHistory(input: VaultLocation & { itemId: 
 export async function mutateVaultDocument(input: VaultLocation & {
   itemId: string; operationId: string; expectedRevision: string; mutation: DocumentMutation;
   audit: NonNullable<VaultWrite["audit"]>;
+  feedKeep?: { subscriptionId: string; keptAt: string };
   markdown?: string;
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
@@ -1927,7 +1961,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
   if (input.markdown !== undefined && (input.markdown.length > 1_000_000 || input.presentation || input.attachment || input.detachAssetId || input.decisionReplacement || Object.keys(input.mutation).length)) {
     throw new Error("Replace Markdown separately from other document changes.");
   }
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -1988,7 +2022,14 @@ export async function mutateVaultDocument(input: VaultLocation & {
       const vector = Y.encodeStateVector(doc);
       let workingBytes: Uint8Array = item.bytes;
       let authoredMarkdown: string | undefined;
-      if (input.markdown !== undefined) {
+      if (input.feedKeep) {
+        const pack = openPack(item.bytes, item.relativePath, item.revision, input.itemId);
+        const fields = readDocument(pack.file).content.fields;
+        if (fields[POLLED_FEED_ENTRY_FIELD] !== "v1" || fields.feedSubscriptionId !== input.feedKeep.subscriptionId) {
+          throw new Error("This article does not belong to the feed subscription.");
+        }
+        if (!fields.keptAt) applyDocumentMutation(doc, { fields: { [KEPT_FEED_ENTRY_FIELD]: "v1", keptAt: input.feedKeep.keptAt } });
+      } else if (input.markdown !== undefined) {
         const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
         const replacement = prepareVaultMarkdownReplacement(current, input.markdown);
         authoredMarkdown = replacement.markdown;

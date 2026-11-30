@@ -35,6 +35,15 @@ it("recovers a lost response without a second fetch, duplicate or snapshot chang
   await expect(addVaultFeed({ ...args, url: "https://example.com/changed" }, context())).rejects.toThrow("reused");
   expect(state.fetch).toHaveBeenCalledTimes(1);
 });
+it("places the subscription in the workspace root when the approved destination is empty", async () => {
+  const rootArgs = { ...args, parent_path: "" };
+  expect(validateWorkspaceWriteProposal("add_feed", rootArgs).arguments).toEqual(rootArgs);
+  const result = await addVaultFeed(rootArgs, context());
+  expect(result.relativePath).not.toContain("/");
+  expect(authorize).toHaveBeenCalledWith("", "Feed subscription.textpack", true);
+  expect(state.fetch).toHaveBeenCalledExactlyOnceWith(args.url);
+});
+
 it("retains the durable operation when audit acknowledgement fails", async () => {
   state.audit.mockRejectedValueOnce(new Error("audit acknowledgement lost"));
   await expect(addVaultFeed(args, context())).rejects.toThrow("audit acknowledgement lost");

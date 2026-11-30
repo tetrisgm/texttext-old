@@ -7,8 +7,9 @@ import { mutateVaultTool, type VaultMutationContext } from "./vault-mutations";
 export async function addVaultFeed(args: Record<string, unknown>, context: VaultMutationContext) {
   if (Object.keys(args).some(key => !["url", "parent_path", "name", "idempotency_key"].includes(key))) throw new Error("Unsupported file feed fields.");
   const url = publicFeedURL(String(args.url ?? ""));
-  const folder = validatePortableFolderPath(String(args.parent_path ?? ""));
-  if (!folder || folder.split("/").some(part => !part || part.startsWith(".")) || /[\\\x00-\x1f]/.test(folder)) throw new Error("Choose a valid feed folder.");
+  if (typeof args.parent_path !== "string") throw new Error("Choose a feed folder or pass an empty string for the workspace root.");
+  const folder = validatePortableFolderPath(args.parent_path);
+  const authorizationPath = folder ? `${folder}/Feed subscription.textpack` : "Feed subscription.textpack";
   if (typeof args.idempotency_key !== "string" || !args.idempotency_key.trim()) throw new Error("A stable idempotency_key is required.");
   if (args.name !== undefined && (typeof args.name !== "string" || !args.name.trim() || args.name.length > 120)) throw new Error("Choose a feed name up to 120 characters.");
   const title = typeof args.name === "string" ? args.name.trim() : new URL(url).hostname;
@@ -16,7 +17,7 @@ export async function addVaultFeed(args: Record<string, unknown>, context: Vault
   const creation = { title, body: "", kind: "bookmark", folder_path: folder,
     fields: { texttextFeedSubscription: "v1", feedUrl: url },
     idempotency_key: `feed:${args.idempotency_key}` };
-  await context.authorize("", `${folder}/Feed subscription.textpack`, true);
+  await context.authorize("", authorizationPath, true);
   try {
     const receipt = await mutateVaultTool("create_item", creation, { ...context, receiptOnly: true });
     return context.receiptOnly ? receipt : await mutateVaultTool("create_item", creation, context);
@@ -25,6 +26,6 @@ export async function addVaultFeed(args: Record<string, unknown>, context: Vault
   }
   // Existing SSRF-safe UI service; never called during proposal staging.
   await readVaultFeed(url);
-  await context.authorize("", `${folder}/Feed subscription.textpack`, true);
+  await context.authorize("", authorizationPath, true);
   return mutateVaultTool("create_item", creation, context);
 }

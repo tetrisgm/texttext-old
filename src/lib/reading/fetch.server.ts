@@ -84,6 +84,7 @@ export async function fetchFeedDocument(
     lastModified?: string | null;
     maxBytes?: number;
     timeoutMs?: number;
+    signal?: AbortSignal;
     accept?: string;
   } = {},
 ): Promise<FeedFetchOutcome> {
@@ -100,7 +101,7 @@ export async function fetchFeedDocument(
     if (options.lastModified) headers["if-modified-since"] = options.lastModified;
     let response: Response | null;
     try {
-      response = await fetchPublicResource(url, { headers, signal: controller.signal });
+      response = await fetchPublicResource(url, { headers, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal });
     } catch (error) {
       if (controller.signal.aborted) {
         return { kind: "error", reason: "timeout", status: null, detail: "The feed did not answer in time" };

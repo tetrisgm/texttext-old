@@ -8,12 +8,13 @@ import type { VaultFile } from "@/local-vault/bridge";
 
 export const FEED_SUBSCRIPTION_FIELD = "texttextFeedSubscription";
 export const KEPT_FEED_ENTRY_FIELD = "texttextFeedEntry";
+export const POLLED_FEED_ENTRY_FIELD = "texttextFeedPollEntry";
 export const READ_FEED_ENTRY_FIELD = "texttextFeedHistoryEntry";
 const MARKER_VERSION = "v1";
 const SECRET_QUERY = /^(token|key|api_?key|auth|secret|sig|signature|access_?token|pass(word)?|pw)$/i;
 
 /** A subscription is an ordinary TextPack. The endpoint stays in its validated
- * document; a feed response is transient until a person keeps an entry. */
+ * document; connected workspaces poll its public source. */
 export type FeedSubscription = {
   feedURL: string;
   title: string;
@@ -47,11 +48,11 @@ function template(id: "texttext.bookmark" | "texttext.article") {
   return found;
 }
 
-function packDocument(document: DocumentSnapshot, name: string, extraFiles?: Record<string, Uint8Array>): Uint8Array {
+function packDocument(document: DocumentSnapshot, name: string, extraFiles?: Record<string, Uint8Array>, itemId: string = crypto.randomUUID()): Uint8Array {
   const selected = template(document.presentation.template.id as "texttext.bookmark" | "texttext.article");
   const file: VaultFile = {
     path: `${name}.textpack`, hash: "",
-    markdown: `---\ntextTextId: ${JSON.stringify(crypto.randomUUID())}\n---\n\n`,
+    markdown: `---\ntextTextId: ${JSON.stringify(itemId)}\n---\n\n`,
     templateJSON: JSON.stringify(selected),
   };
   const pack = emptyPack();
@@ -116,14 +117,14 @@ export async function feedEntryHash(feedURL: string, externalKey: string): Promi
  * caller imports it through the normal create-only vault operation. A later
  * feed refresh cannot alter this snapshot. */
 async function createFeedEntryPack(input: {
-  feedURL: string; feedTitle: string; entry: NormalizedEntry; topic?: string; keptAt?: string; readAt?: string; viewedAt?: string; progress?: number;
-}, destination: "article" | "bookmark", kind: "kept" | "read" | "viewed"): Promise<{ title: string; bytes: Uint8Array }> {
+  feedURL: string; feedTitle: string; entry: NormalizedEntry; topic?: string; keptAt?: string; readAt?: string; viewedAt?: string; progress?: number; subscriptionId?: string; itemId?: string;
+}, destination: "article" | "bookmark", kind: "kept" | "read" | "viewed" | "polled"): Promise<{ title: string; bytes: Uint8Array }> {
   const feedURL = publicFeedURL(input.feedURL);
   const entry = input.entry;
   if (!entry || typeof entry.externalKey !== "string" || !entry.externalKey || entry.externalKey.length > 8 * 1024 * 1024 ||
       typeof entry.bodyMarkdown !== "string" || entry.bodyMarkdown.length > 2_000_000) throw new Error("This feed entry cannot be kept.");
-  const recordedAt = validDate((kind === "kept" ? input.keptAt : kind === "read" ? input.readAt : input.viewedAt) ?? new Date().toISOString());
-  if (!recordedAt) throw new Error("The saved date is invalid.");
+  const recordedAt = kind === "polled" ? null : validDate((kind === "kept" ? input.keptAt : kind === "read" ? input.readAt : input.viewedAt) ?? new Date().toISOString());
+  if (kind !== "polled" && !recordedAt) throw new Error("The saved date is invalid.");
   const sourceURL = optionalPublicURL(entry.permalink) ?? optionalPublicURL(entry.externalUrl);
   const title = String(entry.title || "").trim().slice(0, 1000) || sourceURL || "Untitled article";
   const feedTitle = input.feedTitle.trim().slice(0, 1000) || new URL(feedURL).hostname;
@@ -136,10 +137,11 @@ async function createFeedEntryPack(input: {
   const authors = (Array.isArray(entry.authors) ? entry.authors : []).filter((author): author is string => typeof author === "string").slice(0, 20).map(cleanAuthor).filter(Boolean);
   const publishedAt = validDate(entry.publishedAt), updatedAt = validDate(entry.updatedAt);
   document.content.fields = {
-    [kind === "kept" ? KEPT_FEED_ENTRY_FIELD : READ_FEED_ENTRY_FIELD]: MARKER_VERSION,
+    [kind === "polled" ? POLLED_FEED_ENTRY_FIELD : kind === "kept" ? KEPT_FEED_ENTRY_FIELD : READ_FEED_ENTRY_FIELD]: MARKER_VERSION,
+    ...(input.subscriptionId ? { feedSubscriptionId: input.subscriptionId } : {}),
     feedUrl: feedURL, feedTitle, feedEntryHash: entryHash,
     ...(topic ? { feedTopic: topic } : {}),
-    ...(kind === "read" ? { readAt: recordedAt } : kind === "viewed" ? { viewedAt: recordedAt, texttextFeedReadingProgress: input.progress! } : { keptAt: recordedAt }),
+    ...(kind === "read" ? { readAt: recordedAt! } : kind === "viewed" ? { viewedAt: recordedAt!, texttextFeedReadingProgress: input.progress! } : kind === "kept" ? { keptAt: recordedAt! } : {}),
     feedAvailability: ["full", "excerpt", "metadata"].includes(entry.availability) ? entry.availability : "metadata",
     ...(sourceURL ? { sourceUrl: sourceURL } : {}),
     ...(authors.length ? { authors } : {}),
@@ -155,7 +157,7 @@ async function createFeedEntryPack(input: {
       return url ? [{ url, mimeType: typeof attachment.mimeType === "string" ? attachment.mimeType.slice(0, 200) : null }] : [];
     }),
   };
-  return { title, bytes: packDocument(document, kind === "kept" ? "Kept feed article" : "Feed reading history", { "feed-entry.json": strToU8(JSON.stringify(sourceRecord)) }) };
+  return { title, bytes: packDocument(document, kind === "polled" ? "Feed article" : kind === "kept" ? "Kept feed article" : "Feed reading history", { "feed-entry.json": strToU8(JSON.stringify(sourceRecord)) }, input.itemId) };
 }
 
 export function createKeptFeedEntryPack(input: {
@@ -178,4 +180,10 @@ export function createViewedFeedEntryPack(input: {
 }) {
   if (!Number.isInteger(input.progress) || input.progress < 15 || input.progress > 89) throw new Error("Reading progress is invalid.");
   return createFeedEntryPack(input, "article", "viewed");
+}
+
+export function createPolledFeedEntryPack(input: {
+  feedURL: string; feedTitle: string; entry: NormalizedEntry; topic?: string; subscriptionId: string; itemId: string;
+}) {
+  return createFeedEntryPack(input, "article", "polled");
 }

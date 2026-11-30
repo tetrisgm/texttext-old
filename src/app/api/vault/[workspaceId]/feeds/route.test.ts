@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), discover: vi.fn(), read: vi.fn(), entry: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), discover: vi.fn(), read: vi.fn(), entry: vi.fn(), children: vi.fn(), change: vi.fn() }));
 vi.mock("@/app/api/vault/scoped-auth", () => ({ authorizeVaultWorkspaceOrScoped: mocks.auth }));
 vi.mock("@/lib/vault/rss-feed.server", () => ({
   discoverVaultFeeds: mocks.discover, readVaultFeed: mocks.read, readVaultFeedEntry: mocks.entry,
   VaultFeedError: class VaultFeedError extends Error { constructor(message: string, readonly status: number) { super(message); } },
+}));
+vi.mock("@/lib/vault/rss-poll.server", () => ({
+  listVaultFeedChildren: mocks.children, changeVaultFeedChild: mocks.change,
 }));
 import { POST } from "./route";
 
@@ -47,6 +50,25 @@ describe("workspace feed API", () => {
     expect(mocks.entry).toHaveBeenCalledWith("https://publisher.example/feed", "id:one");
     expect(mocks.auth).toHaveBeenCalledTimes(2);
     expect((await POST(request({ action: "entry", feedURL: "https://publisher.example/feed" }), context)).status).toBe(400);
+  });
+
+  it("lists persisted children and authorizes Keep or Dismiss under the commit callback", async () => {
+    const subscriptionId = "6884a6c0-8824-4a39-bfd5-3982ff51e8d3", itemId = "7e324bad-5d66-8c82-8479-34d36a39a3f6";
+    const read = { fullAccess: true, actorUserId: "reader", actorType: "human", root: "/vault" };
+    const edit = { ...read, canEditContent: true };
+    mocks.auth.mockResolvedValue(read);
+    mocks.children.mockResolvedValue([{ itemId }]);
+    const children = await POST(request({ action: "children", subscriptionId }), context);
+    expect(await children.json()).toEqual({ entries: [{ itemId }] });
+    expect(mocks.children).toHaveBeenCalledExactlyOnceWith({ workspaceId: "workspace-1", root: "/vault" }, subscriptionId, expect.any(AbortSignal));
+    expect((await POST(request({ action: "keep", subscriptionId, itemId }), context)).status).toBe(403);
+    expect(mocks.change).not.toHaveBeenCalled();
+    mocks.change.mockImplementation(async ({ beforeCommit }) => { await beforeCommit(); return "dismissed"; });
+    mocks.auth.mockResolvedValueOnce(edit).mockResolvedValueOnce(read);
+    expect((await POST(request({ action: "dismiss", subscriptionId, itemId }), context)).status).toBe(403);
+    mocks.auth.mockResolvedValue(edit);
+    expect((await POST(request({ action: "dismiss", subscriptionId, itemId }), context)).status).toBe(200);
+    expect(mocks.change).toHaveBeenLastCalledWith(expect.objectContaining({ subscriptionId, itemId, action: "dismiss" }));
   });
 
   it("bounds input and maps failures without returning internal details", async () => {

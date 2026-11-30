@@ -25,11 +25,8 @@
 .readerHeader h2 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; overflow-wrap: anywhere; }
 .readerHeader a { color: var(--tt-accent); overflow-wrap: anywhere; font-size: 13px; }
 .eyebrow { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; font-weight: 650; }
-.summary { margin: 22px 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .entries { list-style: none; padding: 0; margin: 0; }
-.entries li { padding: 26px 0; border-bottom: 1px solid var(--line); }
-.entryHeading h3 { margin: 0; font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
-.meta { color: var(--muted); font-size: 12px; margin: 8px 0; }
-.excerpt { max-width: 75ch; color: var(--ink); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.entries a { color: var(--tt-accent); font-size: 13px; }
+.entries li { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.entryHeading button.articleTitle { min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.articleActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 @media (max-width: 700px) { .reader { padding: 24px 18px 60px; } .readerHeader, .entryHeading { gap: 8px; } .formRow { flex-wrap: wrap; } .formRow button { width: 100%; } }

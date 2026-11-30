@@ -56,7 +56,11 @@ merge only that section, and retry.
 
 Use hosted MCP only when its tools are already connected and the local command
 is unavailable, such as TestFlight, a browser, or another machine. Do not turn a
-missing local app into a token setup flow. MCP also covers workspace commands unavailable through the local CLI: publishing, audience and sharing, comments, templates, live folder designs, and Trash.
+missing local app into a token setup flow. MCP also covers publishing, audience and sharing, comments, templates, live folder designs, feed subscriptions, and Trash.
+For a request to follow a public feed, use hosted `add_feed` with the chosen
+`parent_path` and a stable `idempotency_key`. Pass an empty path for the
+workspace root. The subscription and incoming articles are ordinary private
+TextPacks in that folder. List or open the articles through the usual file tools.
 The plugin does not add hosted MCP itself. Never imply that the local command
 can publish, share, comment, manage templates, or operate Trash.
 
