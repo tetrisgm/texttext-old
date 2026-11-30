@@ -6,6 +6,7 @@ import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import { planFolderMove } from "./folder-move-plan";
 import { FOLDER_ID_MARKER } from "./folder-identities";
+import { FOLDER_VIEW_FIELD } from "@/local-vault/folder-view";
 import {
   createVaultFolder, deleteVaultTextpack, ensureVaultFolders, listVaultTextpacks, moveVaultFinderFolder,
   moveVaultTextpack, readVaultTextpack, writeVaultTextpack, type VaultMutationReceipt,
@@ -87,4 +88,30 @@ test("Finder cannot create, move, or delete against a replaced parent identity",
   const saved = await readVaultTextpack({ ...context, itemId });
   expect(saved).not.toBeNull();
   expect(Buffer.from(saved!.bytes)).toEqual(Buffer.from(bytes));
+}));
+
+test("Finder organizes ordinary documents around folder names and protects marked metadata by role", () => fixture(async root => {
+  const context = { root, workspaceId: "workspace", onReceipt: async () => {} };
+  await ensureVaultFolders(context, ["Templates", "Recovered"]);
+  const manifest = await listVaultTextpacks(context);
+  const templates = manifest.folderIdentities.find(folder => folder.relativePath === "Templates")!.itemId;
+  const recovered = manifest.folderIdentities.find(folder => folder.relativePath === "Recovered")!.itemId;
+  const path = "Templates/Folder view.textpack", destination = "Recovered/Folder view.textpack";
+  const itemId = "ordinary-note";
+  const document = emptyDocumentSnapshot();
+  const archive = (id: string) => buildTextpack("Note", { document, markdown: `---\ntextTextId: ${id}\n---\n\nNote` });
+  const written = await writeVaultTextpack({ ...context, audit, itemId, operationId: "file-create",
+    relativePath: path, baseRevision: null, finderParentId: templates, bytes: archive(itemId) });
+  if (written.status !== "written") throw Error("Ordinary file creation failed");
+  const entry = { ...context, audit, itemId, baseRevision: written.revision };
+  await expect(moveVaultTextpack({ ...entry, operationId: "file-move", basePath: path,
+    relativePath: destination, finderParentId: recovered })).resolves.toMatchObject({ status: "moved", relativePath: destination });
+  await expect(deleteVaultTextpack({ ...entry, operationId: "file-delete", basePath: destination,
+    finderParentId: recovered })).resolves.toMatchObject({ status: "deleted" });
+
+  document.content.fields[FOLDER_VIEW_FIELD] = "v1";
+  const view = await writeVaultTextpack({ ...context, audit, itemId: "design", operationId: "design-create",
+    relativePath: "Recovered/Presentation.textpack", baseRevision: null, bytes: archive("design") });
+  await expect(deleteVaultTextpack({ ...entry, itemId: "design", operationId: "design-delete", basePath: view.relativePath,
+    baseRevision: view.revision!, finderParentId: recovered })).rejects.toThrow("workspace metadata");
 }));

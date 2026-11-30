@@ -47,7 +47,7 @@ function failure(error: unknown): Response {
   if (error instanceof VaultBusyError) return Response.json({ error: "Vault is busy. Retry this operation." }, {
     status: 503, headers: { ...noCache, "Retry-After": "1" },
   });
-  if (error instanceof Error && /reused|another item|move operation|Template source changed|Finder (destination|source|item identity)/.test(error.message)) {
+  if (error instanceof Error && /reused|another item|move operation|Template source changed|Finder (destination|source|item identity)|workspace metadata file/.test(error.message)) {
     return Response.json({ error: error.message }, { status: 409, headers: noCache });
   }
   if (error instanceof Error && /Invalid |TextPack|text.md|document.json|identifier/.test(error.message)) {

@@ -131,7 +131,7 @@ public struct CanonicalFinderWorkspace: Sendable {
             let identifier = folderIds[path]!
             let parent = folderIds[Array(path.dropLast())] ?? .rootContainer
             var capabilities: TextTextItemCapabilities = .readOnlyFolder
-            if catalog.structureRevision != nil, identities[path] != nil, !Self.reservedPath(path) {
+            if catalog.structureRevision != nil, identities[path] != nil {
                 capabilities.formUnion([.addingSubItems, .renaming, .reparenting, .deleting])
             }
             let item = TextTextItem(identifier: identifier, parentIdentifier: parent, filename: path[path.count - 1],
@@ -192,7 +192,6 @@ public struct CanonicalFinderWorkspace: Sendable {
         try Self.validateName(name, folder: true)
         let parent = try await projection().writableParent(identifier)
         let path = parent.path + [name]
-        guard !Self.reservedPath(path) else { throw LocalVaultSyncFailure.httpStatus(403) }
         let relativePath = path.joined(separator: "/")
         let operation = operationId(for: ["folder-create", requestId, identifier.rawValue, name])
         try checkAccess()
@@ -207,7 +206,6 @@ public struct CanonicalFinderWorkspace: Sendable {
         try Self.validateName(name, folder: false)
         let parent = try await projection().writableParent(identifier)
         let path = parent.path + [name]
-        guard !Self.reservedPath(path) else { throw LocalVaultSyncFailure.httpStatus(403) }
         let data = try Self.readPendingContents(at: contents)
         let copy = temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("textpack")
         try data.write(to: copy, options: .withoutOverwriting)
@@ -219,7 +217,8 @@ public struct CanonicalFinderWorkspace: Sendable {
             throw LocalVaultSyncFailure.httpStatus(422)
         }
         guard let id = MarkdownIdentityCodec.extract(from: pack.markdown)?.itemId,
-              (try? LocalVaultAccountIdentity.validate(id)) != nil, !Self.reservedDocument(name, itemId: id)
+              (try? LocalVaultAccountIdentity.validate(id)) != nil, !Self.isFolderIntroduction(name, itemId: id),
+              !LocalVaultDocumentStore.isWorkspaceMetadataDocument(pack.documentJSON)
         else { throw LocalVaultSyncFailure.httpStatus(422) }
         let hash = TextTextStableDigest.sha256Hex(data)
         let operation = operationId(for: ["file-create", requestId, identifier.rawValue, name, hash])
@@ -244,7 +243,7 @@ public struct CanonicalFinderWorkspace: Sendable {
         let filename = name ?? node.item.filename
         try Self.validateName(filename, folder: node.item.isFolder)
         let destination = parent.path + [filename]
-        guard !Self.reservedPath(destination), node.item.isFolder || !Self.reservedDocument(filename, itemId: itemId)
+        guard node.item.isFolder || !Self.isFolderIntroduction(filename, itemId: itemId)
         else { throw LocalVaultSyncFailure.httpStatus(403) }
         // A folder rename preserves its children. Finder may still carry the
         // earlier subtree version after one of its own child writes settled.
@@ -344,7 +343,7 @@ public struct CanonicalFinderWorkspace: Sendable {
         var capabilities: TextTextItemCapabilities = [.reading]
         if entry.canEditContent == true {
             capabilities.insert(.writing)
-            if canOrganize, !Self.reservedPath(path), !Self.reservedDocument(path[path.count - 1], itemId: entry.itemId) {
+            if canOrganize, !Self.isFolderIntroduction(path[path.count - 1], itemId: entry.itemId) {
                 capabilities.formUnion([.renaming, .reparenting, .deleting])
             }
         }
@@ -356,18 +355,14 @@ public struct CanonicalFinderWorkspace: Sendable {
             representation: .textpack)
     }
 
-    private static func reservedPath(_ path: [String]) -> Bool {
-        ["templates", "recovered"].contains(path.first?.lowercased() ?? "")
-    }
-
-    private static func reservedDocument(_ name: String, itemId: String) -> Bool {
-        name == "Folder page \(itemId).textpack" || name.caseInsensitiveCompare("Folder view.textpack") == .orderedSame
+    private static func isFolderIntroduction(_ name: String, itemId: String) -> Bool {
+        name == "Folder page \(itemId).textpack"
     }
 
     private static func components(_ path: String) throws -> [String] {
         let parts = path.components(separatedBy: "/")
         guard !parts.contains(where: {
-            $0.isEmpty || $0 == "." || $0 == ".." || $0.unicodeScalars.contains { $0.value < 32 || $0 == "\\" }
+            $0.isEmpty || $0.hasPrefix(".") || $0.unicodeScalars.contains { $0.value < 32 || $0 == "\\" }
         })
         else { throw LocalVaultSyncFailure.invalidResponse }
         return parts

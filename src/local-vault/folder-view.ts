@@ -16,6 +16,15 @@ export const FOLDER_VIEW_FIELD = "texttextFolderView";
 export type FolderView = { path: string; hash: string; document: DocumentSnapshot; template: TemplateDefinition };
 export type FolderViewMetadata = Pick<VaultFile, "path" | "hash" | "documentJSON" | "templateJSON">;
 
+export function isWorkspaceMetadataDocument(documentJSON?: string | null): boolean {
+  if (!documentJSON) return false;
+  try {
+    const fields = JSON.parse(documentJSON)?.content?.fields;
+    return !!fields && typeof fields === "object" &&
+      (Object.hasOwn(fields, FOLDER_VIEW_FIELD) || fields.texttextRecordType === "template-retirement");
+  } catch { return false; }
+}
+
 const MAX_PORTABLE_DESIGN_BYTES = 256 * 1024;
 
 export function parseFolderCollectionDesign(source: string): TemplateDefinition {

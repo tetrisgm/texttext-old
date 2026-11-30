@@ -13,6 +13,14 @@ private struct Promotion: Codable, Equatable {
 }
 
 extension LocalVaultDocumentStore {
+    static func isWorkspaceMetadataDocument(_ documentJSON: String?) -> Bool {
+        guard let documentJSON,
+              let document = try? JSONSerialization.jsonObject(with: Data(documentJSON.utf8)) as? [String: Any],
+              let content = document["content"] as? [String: Any],
+              let fields = content["fields"] as? [String: Any] else { return false }
+        return fields["texttextFolderView"] != nil || fields["texttextRecordType"] as? String == "template-retirement"
+    }
+
     private var promotionStaging: URL { root.appendingPathComponent(".texttext/page-promotion-staging", isDirectory: true) }
     private var promotionIntents: URL { LocalVaultDeviceState.directory(root: root).appendingPathComponent("page-promotion-intents", isDirectory: true) }
     private func intent(for key: String) -> URL { promotionIntents.appendingPathComponent(key + ".json") }
@@ -53,9 +61,7 @@ extension LocalVaultDocumentStore {
         guard !command.folder.isEmpty, (command.folder as NSString).deletingLastPathComponent == parent,
               command.itemId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$", options: .regularExpression) != nil,
               command.revision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              (command.source as NSString).lastPathComponent != command.filename,
-              !["templates", "recovered"].contains(command.source.split(separator: "/").first?.lowercased() ?? ""),
-              !["templates", "recovered"].contains(command.folder.split(separator: "/").first?.lowercased() ?? "") else {
+              (command.source as NSString).lastPathComponent != command.filename else {
             throw Failure.invalidPath
         }
     }
@@ -84,6 +90,7 @@ extension LocalVaultDocumentStore {
                     let bytes = try StableFileSnapshot.read(source)
                     let original = try parseDocument(path: command.source, bytes: bytes, preserveHistory: true)
                     guard original.hash == command.revision, MarkdownIdentityCodec.extract(from: original.contents.markdown)?.itemId == command.itemId else { throw Failure.changed }
+                    guard !Self.isWorkspaceMetadataDocument(original.contents.documentJSON) else { throw Failure.invalidPath }
                     try RetainedFileReplacement.checkedDirectory(staged)
                     record.stagedDirectoryIdentity = try promotionIdentity(staged)
                     guard record.stagedDirectoryIdentity != nil else { throw Failure.changed }

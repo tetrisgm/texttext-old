@@ -14,11 +14,11 @@ afterEach(async () => { while (roots.length) await rm(roots.pop()!, { recursive:
 
 const workspaceId = "promotion-workspace", itemId = "stable-page-id", basePath = "Research/Page.textpack";
 const destination = "Research/Field notes";
-function bytes(body: string) {
+function bytes(body: string, id = itemId) {
   const document = emptyDocumentSnapshot();
   document.content.title = "Field notes";
   document.content.body = body;
-  return buildTextpack("Field notes", { document, markdown: `---\ntextTextId: ${itemId}\n---\n\n${body}`,
+  return buildTextpack("Field notes", { document, markdown: `---\ntextTextId: ${id}\n---\n\n${body}`,
     files: { "assets/exact.bin": Uint8Array.of(0, 13, 27, 255) } });
 }
 
@@ -36,6 +36,19 @@ async function fixture() {
 }
 
 describe("durable page promotion", () => {
+  it.each(["Templates", "Recovered"])("promotes an ordinary page in %s", async folder => {
+    const f = await fixture();
+    const source = `${folder}/Normal note.textpack`;
+    const target = `${folder}/Normal note`;
+    const saved = await writeVaultTextpack({ ...f.item, itemId: "ordinary", relativePath: source, baseRevision: null,
+      operationId: "named-folder-page", bytes: bytes("Ordinary note", "ordinary") });
+    expect(saved.status).toBe("written");
+    expect(await promoteVaultPage({ ...f.item, basePath: source, folder: target, itemId: "ordinary",
+      baseRevision: saved.revision!, operationId: "promote-named-folder-page" })).toMatchObject({
+      status: "moved", itemId: "ordinary", relativePath: folderPagePath(target, "ordinary"), revision: saved.revision,
+    });
+  });
+
   it("recovers a lost acknowledgement, preserving the item, exact bytes, history and collaboration", async () => {
     const f = await fixture();
     const audited = new Set<string>();

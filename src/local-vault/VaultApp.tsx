@@ -69,7 +69,7 @@ import { applyStoryDetails, type StoryDetails } from "./story-details";
 import { encodePack, openPack, packIdentity } from "./pack";
 import { locateVaultItemOrResolve } from "./item-location";
 import { prepareSharedNote } from "./new-note-promotion";
-import { readFolderView, resolveFolderView, type FolderViewMetadata } from "./folder-view";
+import { isWorkspaceMetadataDocument, readFolderView, resolveFolderView, type FolderViewMetadata } from "./folder-view";
 import { VaultSearch, type VaultSearchAction } from "./VaultSearch";
 import { VaultShareDialog, type VaultShareScope } from "./VaultShareDialog";
 import { VaultPublishDialog } from "./VaultPublishDialog";
@@ -1098,7 +1098,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const selectedItemId = useMemo(() => selected ? selectedIdentity(selected) : null, [selected]);
   const selectedFolderPage = Boolean(selected && selectedItemId && isFolderPage({ path: selected.path, itemId: selectedItemId }));
   const canPromotePage = Boolean((canManageFiles && sharingWorkspaceId || allowFolderPicker && listing?.localOnly === true) && selected && selectedItemId &&
-    !selectedFolderPage && !/^(Templates|Recovered)(\/|$)/i.test(selected.path));
+    !selectedFolderPage && !isWorkspaceMetadataDocument(selected.documentJSON));
   const canAddSubpage = canPromotePage || Boolean(selected && selectedFolderPage && capabilities.create(folderForItem(selected.path)));
   const documentReferences = useMemo(() => createVaultDocumentReferences(selectedItemId ?? undefined, selected?.path), [selectedItemId, listing?.root, selected?.path]);
   const selectedFeed = useMemo(() => {
@@ -1364,7 +1364,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const currentFolder = destinationFolder.trim();
   const currentFolderId = browseListing?.folderIdentities?.find(folder => folder.relativePath === currentFolder)?.itemId;
   const canAddIntroduction = Boolean(!selected && canManageFiles && sharingWorkspaceId && currentFolderId &&
-    !/^(Templates|Recovered)(\/|$)/i.test(currentFolder) && !folderPageFor(browseListing?.items ?? [], currentFolder));
+    !folderPageFor(browseListing?.items ?? [], currentFolder));
   const [folderSurface, setFolderSurface] = useState<{ root: string; folder: string; surface: CollectionRenderSpec["surface"] }>();
   const onFolderSurface = useCallback((surface: CollectionRenderSpec["surface"]) => {
     if (browseListing?.root) setFolderSurface({ root: browseListing.root, folder: currentFolder, surface });

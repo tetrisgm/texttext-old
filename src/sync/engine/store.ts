@@ -19,7 +19,6 @@ import { isTemplateRetirementPath, parseTemplateRetirement, type TemplateRetirem
 import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
 import { matchesClaimedFolderMarker } from "./folder-identities";
-import { FOLDER_VIEW_FILENAME } from "@/local-vault/folder-view";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
 import * as Y from "yjs";
 import { applyDocumentMutation, applyDocumentSnapshot, type DocumentMutation } from "@/lib/collab/document";
@@ -720,9 +719,12 @@ async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delet
       return receipt.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
+    if (promotionFolder || input.finderParentId !== undefined) {
+      const source = await existingTargetPath(layout, input.basePath).catch(() => null);
+      const bytes = source ? await maybeRead(source) : null;
+      if (bytes) assertOrdinaryDocument(input.basePath, input.itemId, bytes);
+    }
     if (input.finderParentId !== undefined) {
-      assertFinderDocument(input.basePath, input.itemId);
-      assertFinderDocument(relativePath, input.itemId);
       await requireFinderParent(layout, relativePath, input.finderParentId);
       const metadata = await maybeRead(path.join(layout.items, `${input.itemId}.json`));
       const current = metadata ? JSON.parse(metadata.toString()) : null;
@@ -759,8 +761,7 @@ export function promoteVaultPage(input: VaultEntryMutation & { folder: string })
   const parent = (value: string) => value.split("/").slice(0, -1).join("/");
   validatePortableFolderPath(input.folder);
   if (!input.folder || parent(input.folder) !== parent(input.basePath) ||
-      isFolderPage({ path: input.basePath, itemId: input.itemId }) ||
-      /^(Templates|Recovered)(\/|$)/i.test(input.basePath) || /^(Templates|Recovered)(\/|$)/i.test(input.folder)) {
+      isFolderPage({ path: input.basePath, itemId: input.itemId })) {
     throw new Error("Choose a new sibling folder for this document.");
   }
   return mutateVaultEntry(input, "move", folderPagePath(input.folder, input.itemId), input.folder);
@@ -984,7 +985,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     }
     if (input.finderParentId !== undefined) {
       if (input.baseRevision !== null) throw new Error("Invalid Finder creation");
-      assertFinderDocument(input.relativePath, input.itemId);
+      assertOrdinaryDocument(input.relativePath, input.itemId, input.bytes);
       await requireFinderParent(layout, input.relativePath, input.finderParentId);
     }
     if (input.baseRevision === null && isFolderPage({ path: input.relativePath, itemId: input.itemId })) {
@@ -2872,20 +2873,23 @@ async function existingFolder(layout: Layout, relativePath: string): Promise<str
   return current;
 }
 
-const finderReservedPath = (relativePath: string) => /^(templates|recovered)(\/|$)/i.test(relativePath);
-
-function assertFinderDocument(relativePath: string, itemId: string) {
-  if (finderReservedPath(relativePath) || isFolderPage({ itemId, path: relativePath }) ||
-      path.posix.basename(relativePath).toLowerCase() === FOLDER_VIEW_FILENAME.toLowerCase()) {
-    throw new Error("Finder structural changes to this item are unavailable");
+function assertOrdinaryDocument(relativePath: string, itemId: string, bytes: Uint8Array) {
+  if (isFolderPage({ itemId, path: relativePath }) || extractFolderViewMetadata(bytes, relativePath, "") ||
+      isRetirementRecord(bytes, relativePath)) {
+    throw new Error("This workspace metadata file must stay with its workspace role.");
   }
+}
+
+function isRetirementRecord(bytes: Uint8Array, relativePath: string) {
+  if (bytes.length > 64 * 1024) return false;
+  try { packRetirement(bytes, relativePath); return true; } catch { return false; }
 }
 
 async function finderParentMatches(layout: Layout, relativePath: string, folderId: string | null | undefined) {
   if (folderId === undefined) return true;
   const parent = path.posix.dirname(relativePath);
   if (parent === ".") return folderId === null;
-  if (folderId === null || finderReservedPath(parent)) return false;
+  if (folderId === null) return false;
   const directory = await existingFolder(layout, parent).catch(() => null);
   return directory !== null && await matchesClaimedFolderMarker({ ...layout, directory, id: folderId, read: maybeRead });
 }
@@ -3011,7 +3015,7 @@ export async function createVaultFolder(input: VaultLocation & { operationId: st
   segment(input.operationId); packPath(`${input.relativePath}/placeholder.textpack`);
   if (input.relativePath.split("/").some(part => part.toLowerCase().endsWith(".textpack") || /[?*"<>|]/.test(part) || /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error("Invalid folder path");
   if (input.project && input.relativePath.includes("/")) throw new Error("Expected a workspace-root project folder.");
-  if (input.finderParentId !== undefined && (input.project || finderReservedPath(input.relativePath))) throw new Error("Invalid Finder folder creation");
+  if (input.finderParentId !== undefined && input.project) throw new Error("Invalid Finder folder creation");
   const requestHash = hash(json(input.project
     ? ["create_project_folder", input.relativePath, input.audit.actorUserId]
     : ["create_folder", input.relativePath, input.audit, ...(input.finderParentId === undefined ? [] : [{ finderParentId: input.finderParentId }])]));
@@ -3524,6 +3528,7 @@ async function changeFolderTrash(input: FolderTrashActor & (VaultFolderTrashRequ
       for (const item of items) {
         const bytes = await maybeRead(path.join(layout.workspace, packPath(item.relativePath)));
         if (!bytes || hash(bytes) !== item.revision) throw new VaultFolderTrashConflict("Folder contents changed. Refresh the workspace first.");
+        if (isRetirementRecord(bytes, item.relativePath)) throw new VaultFolderTrashConflict("A template retirement record must remain in the workspace.");
       }
       record = { folderId, relativePath, trashId: operationId, deletedAt: new Date().toISOString(), itemCount: items.length,
         treeIdentity: tree.entries[0].identity, treeHash: tree.hash, parentIdentity, items };
@@ -3649,7 +3654,7 @@ export async function moveVaultFinderFolder(input: VaultLocation & VaultFinderFo
   segment(folderId);
   validatePortableFolderPath(source);
   validatePortableFolderPath(destination);
-  if (!source || !destination || source === destination || finderReservedPath(source) || finderReservedPath(destination)) {
+  if (!source || !destination || source === destination) {
     throw new Error("This folder cannot be moved in Finder");
   }
   const caseOnly = path.posix.dirname(source) === path.posix.dirname(destination) &&

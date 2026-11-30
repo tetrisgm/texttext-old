@@ -7,17 +7,16 @@ import { buildTextpack } from "@/lib/github/textpack";
 import { folderPagePath } from "@/local-vault/folder-page";
 import { deleteVaultTextpack, listVaultTextpacks, readVaultTextpack, restoreVaultTextpack, writeVaultTextpack } from "./store";
 
-it("adds a single retryable introduction to a folder while preserving its separate folder ID", async () => {
+it.each(["Notes", "Templates", "Recovered"])("adds a single retryable introduction to %s while preserving the folder ID", async folder => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-folder-intro-"));
   const location = { root, workspaceId: "workspace" };
   try {
-    const folder = "Notes";
     await fs.mkdir(path.join(root, location.workspaceId, folder), { recursive: true });
     const before = await listVaultTextpacks(location);
     const folderId = before.folderIdentities[0].itemId;
     const create = (itemId: string, folderIntroductionId = folderId) => {
       const document = emptyDocumentSnapshot();
-      document.content.title = "Notes";
+      document.content.title = folder;
       const bytes = buildTextpack("Note", { document, markdown: `---\ntextTextId: ${itemId}\n---\n\n` });
       return { ...location, itemId, bytes, folderIntroductionId, operationId: `create-${itemId}`,
         relativePath: folderPagePath(folder, itemId), baseRevision: null };

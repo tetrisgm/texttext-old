@@ -3,6 +3,25 @@ import TextTextWorkspaceCore
 @testable import TextTextFileProviderKit
 
 final class LocalVaultPagePromotionTests: XCTestCase {
+    func testOrdinaryNotesPromoteUnderTemplatesAndRecovered() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalVaultDocumentStore(root: root)
+        let snapshot = try BuiltinTextPackDocument.create(title: "Note", body: "Portable note", kind: "note")
+        let bundle = try TextTextTextBundlePackage.materialize(canonicalMarkdown: "Portable note",
+            documentJSON: snapshot.documentJSON, templateJSON: snapshot.templateJSON, assets: [], sourceURL: nil, in: root)
+        let pack = try TextTextTextBundlePackage.zipToTextPack(packageURL: bundle.url, in: root)
+        for folder in ["Templates", "Recovered"] {
+            let note = try store.importFile(from: pack, newPath: "\(folder)/Normal note.textpack")
+            let id = try XCTUnwrap(MarkdownIdentityCodec.extract(from: note.contents.markdown)?.itemId)
+            let target = "\(folder)/Normal note"
+            let promoted = try store.promoteUnboundPage(path: note.path, itemId: id, expectedHash: note.hash, folder: target)
+            XCTAssertEqual(promoted.path, "\(target)/Folder page \(id).textpack")
+            XCTAssertEqual(promoted.hash, note.hash)
+        }
+    }
+
     func testInterruptedPromotionPublishesOnlyAfterACompleteFolderIsAvailable() throws {
         enum Interrupt: Error { case processExited }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("InterruptedPagePromotion-" + UUID().uuidString)
