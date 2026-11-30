@@ -41,6 +41,7 @@ import {
   listVaultTextpacks as listDirectoryTextpacks,
   waitVaultTextpacks as waitDirectoryTextpacks,
   moveVaultTextpack as moveDirectoryTextpack,
+  promoteVaultPage as promoteDirectoryPage,
   deleteVaultTextpack as deleteDirectoryTextpack,
   restoreVaultTextpack as restoreDirectoryTextpack,
   listVaultTrash as listDirectoryTrash,
@@ -356,6 +357,11 @@ type AuditedVaultEntry = Omit<VaultEntryMutation, "onReceipt" | "audit"> & {
 export function moveVaultTextpack(input: AuditedVaultEntry & { relativePath: string }) {
   if (!db) throw new Error(NO_DATABASE);
   return moveDirectoryTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+}
+
+export function promoteVaultPage(input: AuditedVaultEntry & { folder: string }) {
+  if (!db) throw new Error(NO_DATABASE);
+  return promoteDirectoryPage({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
 }
 
 export function deleteVaultTextpack(input: AuditedVaultEntry) {

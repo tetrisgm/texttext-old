@@ -213,6 +213,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "promotePage") {
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/page-promotion`, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
+      });
+      if (!response.ok) throw await failure(response);
+      manifest = null;
+      return response.json();
+    }
     if (method === "createFolder") {
       const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/folders`, {
         method: "POST", credentials: "same-origin", cache: "no-store", signal,

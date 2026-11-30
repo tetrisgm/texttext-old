@@ -69,7 +69,7 @@ export async function snapshotVault(source, maxBytes, destination) {
           if ((await lstat(intentPath)).size > 16 * 1024 ** 2) throw new Error("Pending operation intent exceeds the backup limit.");
           intent = JSON.parse(await readFile(intentPath, { flag: constants.O_RDONLY | constants.O_NOFOLLOW }));
         } catch (error) { if (error.code !== "ENOENT") throw error; }
-        if (intent?.kind === "move_folder") throw new Error("Resolve pending folder moves before pairing the vault.");
+        if (intent?.kind === "move_folder" || intent?.promotionFolder) throw new Error("Resolve pending folder moves and page promotions before pairing the vault.");
       }
       if (target) await mkdir(target, { mode: 0o700 });
       digest.update(JSON.stringify(["directory", relative]) + "\n");

@@ -1,5 +1,6 @@
 import type { VaultItem } from "./bridge";
-export type VaultFolder = { name: string; path: string; folders: VaultFolder[]; items: VaultItem[] };
+import { folderPageFor } from "./folder-page";
+export type VaultFolder = { name: string; path: string; folders: VaultFolder[]; items: VaultItem[]; page?: VaultItem };
 export function folderTree(items: readonly VaultItem[], folders: readonly string[] = []): VaultFolder {
   const root: VaultFolder = { name: "", path: "", folders: [], items: [] };
   for (const item of [...folders.map((path) => ({ path: `${path}/`, title: undefined })), ...items]) {
@@ -14,6 +15,11 @@ export function folderTree(items: readonly VaultItem[], folders: readonly string
     if (!item.path.endsWith("/")) parent.items.push(item);
   }
   const sort = (folder: VaultFolder) => {
+    const page = folderPageFor(folder.items, folder.path);
+    if (page) {
+      folder.page = page;
+      folder.items = folder.items.filter(item => item !== page);
+    }
     folder.folders.sort((a, b) => a.name.localeCompare(b.name));
     folder.items.sort((a, b) => (a.title || a.path).localeCompare(b.title || b.path));
     folder.folders.forEach(sort);

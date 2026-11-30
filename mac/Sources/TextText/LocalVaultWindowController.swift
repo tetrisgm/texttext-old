@@ -739,7 +739,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        if (method == "createFolder" && connection?.status["connected"] as? Bool == true) || ["folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
+        if (["createFolder", "promotePage"].contains(method) && connection?.status["connected"] as? Bool == true) || [ "folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
 #if TEXTTEXT_STRESS_ACTOR
             // Read/push are the hosted collaboration transport. Checkpoint/open
             // are local durability operations and must remain available offline.
@@ -766,7 +766,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self] result in
                 switch result {
                 case .success(let value):
-                    if method == "createFolder" { self?.connection?.schedule() }
+                    if method == "createFolder" || method == "promotePage" { self?.connection?.schedule() }
                     self?.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
                 case .failure(let error):
                     let code = Self.collaborationErrorCode(error, method: method)
@@ -926,6 +926,19 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     }
                     try requireRecoveryScope()
                     return ["titles": titles]
+                case "promotePage":
+                    try requireRecoveryScope()
+                    guard try LocalVaultSync.binding(root: root) == nil else {
+                        throw VaultBridgeError("Reconnect this workspace before turning a page into a folder.")
+                    }
+                    guard Set(params.keys) == ["itemId", "operationId", "basePath", "baseRevision", "folder"],
+                          let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil else {
+                        throw VaultBridgeError("Choose a valid new sibling folder.")
+                    }
+                    let itemId = try Self.string(params, "itemId")
+                    let moved = try store.promoteUnboundPage(path: Self.string(params, "basePath"), itemId: itemId,
+                        expectedHash: Self.string(params, "baseRevision"), folder: Self.string(params, "folder"))
+                    return ["status": "moved", "itemId": itemId, "relativePath": moved.path, "revision": moved.hash]
                 case "createFolder":
                     try requireRecoveryScope()
                     guard try LocalVaultSync.binding(root: root) == nil else {
@@ -1209,12 +1222,23 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return nil
     }
     private static func list(root: URL) throws -> [String: Any] {
-        let items = try LocalVaultDocumentStore(root: root).metadataListing().map { entry in
+        let store = LocalVaultDocumentStore(root: root)
+        let items = try store.metadataListing().map { entry in
             var row = ["path": entry.path]
             row["metadataRevision"] = entry.metadataRevision
+            let filename = entry.path.split(separator: "/").last.map(String.init) ?? ""
+            if entry.path.contains("/"), filename.hasPrefix("Folder page "),
+               let file = try? store.readMetadata(path: entry.path),
+               let identity = MarkdownIdentityCodec.extract(from: file.contents.markdown),
+               filename == "Folder page \(identity.itemId).textpack" {
+                row["itemId"] = identity.itemId
+            }
             return row
         }
-        return ["root": root.path, "folders": try LocalVaultStarter.listFolders(root: root), "items": items]
+        var listing: [String: Any] = ["root": root.path, "folders": try LocalVaultStarter.listFolders(root: root), "items": items]
+        do { listing["localOnly"] = try LocalVaultSync.binding(root: root) == nil }
+        catch { listing["localOnly"] = false }
+        return listing
     }
     private static func withCapabilities(_ listing: [String: Any], _ capability: LocalVaultSyncCapabilities?) -> [String: Any] {
         var value = listing

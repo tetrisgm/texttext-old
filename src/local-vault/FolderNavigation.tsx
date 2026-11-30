@@ -107,7 +107,7 @@ export function FolderNavigation({ tree, listing, visible, selectedFolder, selec
     return <ul className="vault-tree-list" style={{ "--vault-tree-indent": `${Math.min(depth, 8) * 12}px` } as CSSProperties}>
       {parent.folders.map(folder => {
         const label = folder.name;
-        const current = !selectedPath && selectedFolder === folder.path;
+        const current = selectedPath ? selectedPath === folder.page?.path : selectedFolder === folder.path;
         const expandable = folder.folders.length > 0 || folder.items.length > 0;
         const expanded = expandable && navigation.expanded.has(folder.path);
         return <li className="vault-tree-branch" key={folder.path}>

@@ -214,6 +214,24 @@ final class LocalVaultCollaboration {
             request.httpBody = try JSONSerialization.data(withJSONObject: params)
             return request
         }
+        if method == "promotePage" {
+            let keys: Set<String> = ["itemId", "operationId", "basePath", "baseRevision", "folder"]
+            guard identifier(workspaceId), Set(params.keys) == keys,
+                  let itemId = params["itemId"] as? String, identifier(itemId),
+                  let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil,
+                  let baseRevision = params["baseRevision"] as? String, baseRevision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                  let source = params["basePath"] as? String, let folder = params["folder"] as? String,
+                  !source.isEmpty, !folder.isEmpty, source.utf8.count <= 4096, folder.utf8.count <= 4096 else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose a valid new sibling folder.")
+            }
+            var request = URLRequest(url: origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("page-promotion"), timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: params)
+            return request
+        }
         if method == "folderMoveReview" {
             guard identifier(workspaceId), Set(params.keys).isSubset(of: ["source", "destination", "stagingKey"]),
                   params["stagingKey"] == nil || (params["stagingKey"] as? String)?.range(of: "^[A-Za-z0-9_-]{16,128}$", options: .regularExpression) != nil,

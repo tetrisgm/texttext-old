@@ -1,6 +1,7 @@
 import { KEPT_FEED_ENTRY_FIELD, POLLED_FEED_ENTRY_FIELD } from "@/lib/vault/rss";
 import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
+import { folderPagePath, isFolderPage } from "@/local-vault/folder-page";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
@@ -88,6 +89,7 @@ export interface VaultEntryMutation extends VaultLocation {
 }
 interface EntryIntent {
   kind: "move" | "delete"; workspaceId: string; itemId: string; operationId: string;
+  promotionFolder?: string;
   basePath: string; baseRevision: string; relativePath: string; requestHash: string;
   audit?: VaultWrite["audit"];
 }
@@ -495,6 +497,38 @@ async function createExclusive(target: string, bytes: Uint8Array): Promise<boole
   } finally { await fs.rm(temp, { force: true }); }
 }
 
+/** Reserve a new directory without replacing an independently created one.
+ * The private claim binds replay to the same directory object. */
+async function claimPromotionFolder(layout: Layout, folder: string, pendingDir: string): Promise<boolean> {
+  const slash = folder.lastIndexOf("/");
+  const parent = await existingFolder(layout, slash < 0 ? "" : folder.slice(0, slash));
+  const leaf = folder.slice(slash + 1);
+  const target = path.join(parent, leaf);
+  const claimPath = path.join(pendingDir, "promotion-claim");
+  const key = async () => {
+    try {
+      const current = await fs.lstat(target, { bigint: true });
+      return current.isDirectory() ? [current.dev, current.ino, current.birthtimeNs].join(":") : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const saved = await maybeRead(claimPath);
+  if (saved) return await key() === saved.toString();
+  if ((await fs.readdir(parent)).some(name => name.normalize("NFC").toLowerCase() === leaf.normalize("NFC").toLowerCase())) return false;
+  try { await fs.mkdir(target); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  const claimed = await key();
+  if (!claimed) return false;
+  await syncDirectory(parent);
+  await atomicWrite(claimPath, claimed);
+  return await key() === claimed;
+}
+
 async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: string): Promise<VaultEntryResult> {
   const receiptPath = path.join(layout.receipts, `${segment(intent.operationId)}.json`);
   const oldReceipt = await maybeRead(receiptPath);
@@ -528,8 +562,14 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
     result = conflict();
   } else if (intent.kind === "move" && intent.relativePath === intent.basePath) {
     result = { status: "moved", itemId: intent.itemId, relativePath: intent.relativePath, revision: intent.baseRevision };
+  } else if (intent.promotionFolder && !await claimPromotionFolder(layout, intent.promotionFolder, pendingDir)) {
+    if (removed && !current) {
+      await createExclusive(source, removed);
+      current = await maybeRead(source);
+    }
+    result = conflict();
   } else {
-    const destination = intent.kind === "move" ? await targetPath(layout, intent.relativePath) : null;
+    const destination = intent.kind === "move" ? await (intent.promotionFolder ? existingTargetPath : targetPath)(layout, intent.relativePath) : null;
     const destinationBytes = destination ? await maybeRead(destination) : null;
     let destinationAliasesSource = false;
     if (!removed && destinationBytes && destination &&
@@ -590,13 +630,14 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
   return result;
 }
 
-async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delete", relativePath: string): Promise<VaultEntryResult> {
+async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delete", relativePath: string, promotionFolder?: string): Promise<VaultEntryResult> {
   segment(input.itemId); segment(input.operationId); packPath(input.basePath); packPath(relativePath);
   if (!/^[a-f0-9]{64}$/.test(input.baseRevision)) throw new Error("Invalid base revision");
   if (input.audit && !input.onReceipt) throw new Error("Vault mutation requires its audit sink");
-  const requestHash = hash(json([kind, input.itemId, input.basePath, relativePath, input.baseRevision, input.audit ?? null]));
+  const requestHash = hash(json([kind, input.itemId, input.basePath, relativePath, input.baseRevision, input.audit ?? null, ...(promotionFolder ? [promotionFolder] : [])]));
   const layout = await setup(input);
   return locked(layout, async () => {
+    if (promotionFolder) await input.beforeCommit?.(input.basePath);
     if (!input.receiptOnly) await recover(layout);
     input.signal?.throwIfAborted();
     const saved = await maybeRead(path.join(layout.receipts, `${input.operationId}.json`));
@@ -624,12 +665,24 @@ async function mutateVaultEntry(input: VaultEntryMutation, kind: "move" | "delet
     const pendingDir = await directory(layout.pending, input.operationId);
     const intent: EntryIntent = { kind, workspaceId: input.workspaceId, itemId: input.itemId,
       operationId: input.operationId, basePath: input.basePath, baseRevision: input.baseRevision,
-      relativePath, requestHash, ...(input.audit ? { audit: input.audit } : {}),
+      relativePath, requestHash, ...(input.audit ? { audit: input.audit } : {}), ...(promotionFolder ? { promotionFolder } : {}),
     };
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
     return applyEntry(layout, intent, pendingDir);
   });
+}
+
+/** Convert a page into the landing document of a new sibling folder. */
+export function promoteVaultPage(input: VaultEntryMutation & { folder: string }) {
+  const parent = (value: string) => value.split("/").slice(0, -1).join("/");
+  validatePortableFolderPath(input.folder);
+  if (!input.folder || parent(input.folder) !== parent(input.basePath) ||
+      isFolderPage({ path: input.basePath, itemId: input.itemId }) ||
+      /^(Templates|Recovered)(\/|$)/i.test(input.basePath) || /^(Templates|Recovered)(\/|$)/i.test(input.folder)) {
+    throw new Error("Choose a new sibling folder for this document.");
+  }
+  return mutateVaultEntry(input, "move", folderPagePath(input.folder, input.itemId), input.folder);
 }
 
 export function moveVaultTextpack(input: VaultEntryMutation & { relativePath: string }) {

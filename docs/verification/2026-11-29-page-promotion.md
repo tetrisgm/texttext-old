@@ -1,0 +1,7 @@
+# Page-to-folder promotion · 2026-11-29
+
+**File → Turn into folder** creates a new sibling folder and makes the selected page its landing document. The original TextPack moves byte for byte and the workspace/item ID stays the same. The folder opens to its children and an **Open folder page** action. The landing document has no duplicate row in the sidebar. File-level links and grants still refer to the original ID, and ancestor folder grants still cover it because the new folder has the same parent.
+
+A focused vault fixture lost the first acknowledgement, retried, and reopened one page with the same exact archive, history and collaboration epoch. A stale base revision or occupied portable folder name preserved the source. HTTP tests checked stable retry identity and denial after loss of workspace edit rights. Chromium exercised the actual menu, showed the same command on retry, and reopened the original body from the single folder entry. Swift verified the bound request contract and an unbound folder's guarded same-ID move and retry. A previously bound Mac workspace requires reconnection for promotion.
+
+The destination directory is created exclusively and the source is moved through existing retained-file recovery. An interruption before the destination claim becomes durable can leave an empty directory. The source remains in place and the app refuses to adopt an unproven directory. No product deployment or installed Finder trial was involved in these checks.

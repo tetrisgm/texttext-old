@@ -448,7 +448,29 @@ public struct LocalVaultDocumentStore: Sendable {
         return result
     }
 
+    public func promoteUnboundPage(path: String, itemId: String, expectedHash: String, folder: String) throws -> Document {
+        let lease = try LocalVaultDocumentLease.workspace(root: root)
+        defer { withExtendedLifetime(lease) {} }
+        guard try LocalVaultSync.binding(root: root) == nil else {
+            throw Failure.changed
+        }
+        let parent = (path as NSString).deletingLastPathComponent
+        guard !folder.isEmpty, (folder as NSString).deletingLastPathComponent == parent,
+              itemId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$", options: .regularExpression) != nil,
+              (path as NSString).lastPathComponent != "Folder page \(itemId).textpack",
+              !["templates", "recovered"].contains(path.split(separator: "/").first?.lowercased() ?? ""),
+              !["templates", "recovered"].contains(folder.split(separator: "/").first?.lowercased() ?? "") else {
+            throw Failure.invalidPath
+        }
+        return try rename(path: path, expectedHash: expectedHash,
+            newPath: folder + "/Folder page " + itemId + ".textpack", promotion: (folder, itemId))
+    }
+
     public func rename(path: String, expectedHash: String, newPath: String) throws -> Document {
+        try rename(path: path, expectedHash: expectedHash, newPath: newPath, promotion: nil)
+    }
+
+    private func rename(path: String, expectedHash: String, newPath: String, promotion: (folder: String, itemId: String)?) throws -> Document {
         var source = try url(for: path), destination = try url(for: newPath)
         let leafCaseRequest = path != newPath && (path as NSString).deletingLastPathComponent == (newPath as NSString).deletingLastPathComponent &&
             (path as NSString).lastPathComponent.lowercased() == (newPath as NSString).lastPathComponent.lowercased()
@@ -485,8 +507,13 @@ public struct LocalVaultDocumentStore: Sendable {
             outcome = Result {
                 let current = try readUncoordinated(path: path, url: from)
                 guard current.hash == expectedHash else { throw Failure.changed }
-                try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                 guard let itemId = MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId else { throw Failure.invalidPath }
+                if let promotion {
+                    guard itemId == promotion.itemId else { throw Failure.changed }
+                    try createFolder(promotion.folder)
+                } else {
+                    try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                }
                 let state = LocalVaultDeviceState.directory(root: root)
                 if FileManager.default.fileExists(atPath: state.appendingPathComponent(LocalVaultAccountRootOwnership.fileName).path) {
                     try RetainedReplacementProfile.prepare(root: root)

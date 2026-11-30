@@ -224,6 +224,20 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "createFolder", params: params.merging(["workspaceId": "other"]) { old, _ in old }))
     }
 
+    func testPagePromotionUsesBoundEndpointAndRequiresAnObservedRevision() throws {
+        var input: [String: String] = ["itemId": "item", "operationId": "8eddad67-a465-42df-84c7-d2685bb5f789",
+            "basePath": "Library/Page.textpack", "baseRevision": String(repeating: "f", count: 64), "folder": "Library/Page"]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "promotePage", params: input)
+        XCTAssertEqual(request.url?.absoluteString, "https://texttext.app/api/vault/workspace/page-promotion")
+        XCTAssertEqual(request.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: String])
+        XCTAssertEqual(body, input)
+        input["baseRevision"] = "stale-unversioned"
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
+            method: "promotePage", params: input))
+    }
+
     func testFolderReviewUsesBoundEndpointAndCannotSupplyApproval() throws {
         let params: [String: Any] = ["source": "Notes", "destination": "Archive/Notes"]
         let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace", token: "fixture",
