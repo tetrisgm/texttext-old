@@ -119,7 +119,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const currentUser = await getUserIdBySub(sub as string);
     const currentWorkspace = await getBlogEditRecord(blog!.handle);
     if (!currentUser || currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return false;
-    return currentWorkspace.ownerId === currentUser || Boolean(roleForVaultFolder(await activeVaultGrants({ ...location, userId: currentUser }), folder));
+    return Boolean(await workspaceRole(currentWorkspace)) || Boolean(roleForVaultFolder(await activeVaultGrants({ ...location, userId: currentUser }), folder));
   }
   if (!member && !grants.length) return error("Workspace not found.");
   const actorType = auth?.extra?.actorType === "human" ? "human" as const : "external_agent" as const;
@@ -411,9 +411,14 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       ...(workflow && { workflow_status: workflow }),
       body: document.content.body, document, decisionTemplate: isDecisionTemplate(document.presentation.template.id, opened.file.templateJSON ? template ?? undefined : undefined), markdown: opened.file.markdown };
   }
-  if (name === "read_item") {
-    if (typeof args.id !== "string") return error("Item not found.");
-    const identity = await readVaultTextpackIdentity({ ...location, itemId: args.id });
+  // A promoted page retains its document ID and the complete document read
+  // contract. Bare folder IDs use the same nesting and grant checks as browsing.
+  const documentIdentity = name === "read_item" && typeof args.id === "string" && validVaultItemId(args.id)
+    ? await readVaultTextpackIdentity({ ...location, itemId: args.id }) : null;
+  const readingFolder = name === "read_item" && !documentIdentity && typeof args.id === "string" && args.id.startsWith("folder_");
+  if (readingFolder && (itemScope || args.agent_target)) return error("Item not found.");
+  if (name === "read_item" && !readingFolder) {
+    const identity = documentIdentity;
     if (!identity || !allowed(identity)) return error("Item not found.");
     const item = await read(identity);
     if (!item) return error("Item not found.");
@@ -449,7 +454,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const folderIdentities = manifest.folderIdentities ?? [];
   const idsByPath = new Map(folderIdentities.map(entry => [entry.relativePath, entry.itemId]));
   let folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
-  const folderSelectionId = name === "list_items" ? args.folder_id : undefined;
+  const folderSelectionId = readingFolder ? args.id : name === "list_items" ? args.folder_id : undefined;
   if (folderSelectionId !== undefined) {
     if (folder !== null || typeof folderSelectionId !== "string" || !validVaultItemId(folderSelectionId)) {
       return error("Provide a folder ID or a folder path.");
@@ -460,11 +465,12 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   }
   const recursive = args.recursive === true;
   const includeView = args.include_folder_view === true;
-  const includeFolders = args.include_folders === true;
+  const includeFolders = readingFolder || args.include_folders === true;
   if (name === "list_items" && includeView && recursive) return error("Read a folder view without recursive listing.");
   const matchesParent = (path: string) => folder === null || parentPath(path) === folder ||
     recursive && (folder === "" || path.startsWith(`${folder}/`));
   const folders = [];
+  let landingPage: string | null = null;
   const folderPageIds = new Set<string>();
   async function folderAccess() {
     const currentUser = await getUserIdBySub(sub as string);
@@ -475,7 +481,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return { currentMember, currentGrants, canBrowse: (path: string) => withinFolder(path) &&
       Boolean(currentMember || roleForVaultFolder(currentGrants, path)) };
   }
-  if (name === "list_folders" || name === "list_items" && includeFolders) {
+  if (name === "list_folders" || includeFolders) {
     if (folder !== null && !validFolderAgentPath(folder)) return error("Use a workspace-relative folder path.");
     const pages = new Map<string, typeof visible[number] | null>();
     for (const entry of visible) {
@@ -501,7 +507,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       const id = folderId ?? authorizedPage?.itemId ?? null;
       const parent = parentPath(path);
       if (authorizedPage) folderPageIds.add(authorizedPage.itemId);
-      if (name === "list_items" && path === folder) continue;
+      if (name !== "list_folders" && path === folder) {
+        landingPage = authorizedPage?.itemId ?? null;
+        continue;
+      }
       const title = path.split("/").at(-1)!;
       folders.push({ id, kind: "folder", path, name: title, title, parent_path: canBrowse(parent) ? parent : null,
         page_id: authorizedPage?.itemId ?? null, hash: authorizedPage?.revision ?? null,
@@ -600,7 +609,15 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const visibleFolders = access ? folders.filter(entry => access.canBrowse(entry.path))
     .map(entry => ({ ...entry, parent_path: browsableParent(entry.path) })) : folders;
   const visibleItems = access && !access.currentMember ? items.filter(item => roleForVaultItem(access.currentGrants, item.id, item.path)) : items;
-  return json({ items: [...visibleItems.map(item => {
+  if (folderSelectionId && folder !== null) {
+    const latest = await listVaultTextpacks(location);
+    if (!latest.folderIdentities?.some(entry => entry.relativePath === folder && entry.itemId === folderSelectionId) || !await canReadFolder(folder)) return error("Folder not found.");
+  }
+  const container = readingFolder && folder !== null && typeof folderSelectionId === "string" ? {
+    id: folderSelectionId, kind: "folder", path: folder, title: folder.split("/").at(-1),
+    parent_path: browsableParent(folder), page_id: landingPage, url: workspaceLink(location.workspaceId, { folder, folderId: folderSelectionId }),
+  } : null;
+  return json({ ...(container && { item: container }), items: [...visibleItems.map(item => {
     const time = moveTimes.get(item.id);
     return { ...item, ...(time && { last_human_board_move_at: time }), ...(access && { parent_path: browsableParent(item.path) }) };
   }), ...visibleFolders.slice(0, Math.max(0, limit - visibleItems.length))], truncated: scanned > 500 || items.length >= limit || visibleItems.length + visibleFolders.length > limit,

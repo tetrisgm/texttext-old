@@ -95,7 +95,7 @@ describe("canonical file MCP read adapter", () => {
   });
 
   it("keeps a bare directory's opaque ID across a same-volume rename", async () => {
-    const { listVaultTextpacks } = await import("@/sync/engine/store");
+    const { listVaultTextpacks, readVaultTextpackIdentity } = await import("@/sync/engine/store");
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-inventory-"));
     const workspaceId = "99607127-b93b-4cec-be08-e7511645a582";
     mock.owner.mockResolvedValue({ id: workspaceId, ownerId: "owner" });
@@ -104,19 +104,28 @@ describe("canonical file MCP read adapter", () => {
     try {
       await fs.mkdir(path.join(root, workspaceId, "Notes"), { recursive: true });
       mock.list.mockImplementation(listVaultTextpacks);
+      mock.identity.mockImplementation(readVaultTextpackIdentity);
       const first = result(await executeVaultReadTool("list_folders", {}, auth)).folders[0];
       expect(first.id).toMatch(/^folder_[a-f0-9]{64}$/);
       expect(first.page_id).toBeNull();
+      expect(result(await executeVaultReadTool("read_item", { id: first.id }, auth))).toMatchObject({
+        item: { id: first.id, kind: "folder", path: "Notes", page_id: null }, items: [],
+      });
+      await fs.mkdir(path.join(root, workspaceId, "Notes", "Child"));
+      expect(result(await executeVaultReadTool("read_item", { id: first.id }, auth))).toMatchObject({
+        item: { id: first.id, path: "Notes" }, items: [{ kind: "folder", path: "Notes/Child" }],
+      });
       expect(new URL(first.url).searchParams.get("folder")).toBe(first.id);
       await fs.rename(path.join(root, workspaceId, "Notes"), path.join(root, workspaceId, "Renamed"));
       expect(result(await executeVaultReadTool("list_folders", {}, auth)).folders)
-        .toMatchObject([{ id: first.id, path: "Renamed", url: first.url }]);
+        .toEqual(expect.arrayContaining([expect.objectContaining({ id: first.id, path: "Renamed", url: first.url })]));
       expect(result(await executeVaultReadTool("list_items", { folder_id: first.id, include_folder_view: true }, auth)))
         .toMatchObject({ items: [], folder_view: { path: "Renamed", url: first.url } });
       expect((await executeVaultReadTool("list_items", { folder_id: first.id, folder_path: "Renamed" }, auth)).isError).toBe(true);
       mock.user.mockResolvedValue("guest");
       mock.grants.mockResolvedValue([{ folder: "Other", role: "viewer" }]);
       expect((await executeVaultReadTool("list_items", { folder_id: first.id }, auth)).isError).toBe(true);
+      expect((await executeVaultReadTool("read_item", { id: first.id }, auth)).isError).toBe(true);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
