@@ -235,7 +235,7 @@ public struct CanonicalFinderWorkspace: Sendable {
                      baseRevision: String?, matchesMetadata: (TextTextItem) -> Bool) async throws -> TextTextItem {
         let current = try await projection()
         let node = try current.locate(identifier)
-        guard let itemId = node.item.serverId, let baseRevision, let manifestRevision = current.structureRevision,
+        guard let itemId = node.item.serverId, let manifestRevision = current.structureRevision,
               node.item.capabilities.contains(name == nil ? .reparenting : .renaming),
               parentId == nil || node.item.capabilities.contains(.reparenting)
         else { throw LocalVaultSyncFailure.httpStatus(403) }
@@ -246,11 +246,14 @@ public struct CanonicalFinderWorkspace: Sendable {
         let destination = parent.path + [filename]
         guard !Self.reservedPath(destination), node.item.isFolder || !Self.reservedDocument(filename, itemId: itemId)
         else { throw LocalVaultSyncFailure.httpStatus(403) }
-        if node.path == destination {
-            guard node.item.isFolder || node.item.contentHash == baseRevision else { throw LocalVaultSyncFailure.conflict }
-            return node.item
-        }
-        guard matchesMetadata(node.item), node.item.contentHash == baseRevision else { throw LocalVaultSyncFailure.conflict }
+        // A folder rename preserves its children. Finder may still carry the
+        // earlier subtree version after one of its own child writes settled.
+        // Fence the folder's identity and metadata here, then CAS the freshly
+        // observed complete tree during server publication.
+        guard node.item.isFolder || (baseRevision != nil && node.item.contentHash == baseRevision)
+        else { throw LocalVaultSyncFailure.conflict }
+        if node.path == destination { return node.item }
+        guard matchesMetadata(node.item) else { throw LocalVaultSyncFailure.conflict }
         let from = node.path.joined(separator: "/")
         let to = destination.joined(separator: "/")
         let operation = UUID().uuidString.lowercased()
@@ -259,6 +262,7 @@ public struct CanonicalFinderWorkspace: Sendable {
             try await transport.mutateFinderFolder(.init(relativePath: from, folderId: itemId, operationId: operation,
                 baseManifestRevision: manifestRevision, destination: to, requireEmpty: nil))
         } else {
+            guard let baseRevision else { throw LocalVaultSyncFailure.conflict }
             let revision = try await transport.moveFinderFile(itemId: itemId, from: from, to: to,
                 parentId: parent.id, baseRevision: baseRevision, operationId: "finder-" + operation)
             guard revision == baseRevision else { throw LocalVaultSyncFailure.invalidResponse }
@@ -283,8 +287,10 @@ public struct CanonicalFinderWorkspace: Sendable {
         let current = try await projection()
         guard let manifestRevision = current.structureRevision else { throw LocalVaultSyncFailure.httpStatus(403) }
         guard let node = current.nodes[identifier] else { return .deleted }
-        guard let itemId = node.item.serverId, let baseRevision,
-              node.item.capabilities.contains(.deleting), matchesMetadata(node.item), node.item.contentHash == baseRevision
+        let requireEmpty = node.item.isFolder && (!recursive ||
+            !current.nodes.values.contains(where: { $0.item.parentIdentifier == identifier }))
+        guard let itemId = node.item.serverId, node.item.capabilities.contains(.deleting), matchesMetadata(node.item),
+              requireEmpty || (baseRevision != nil && node.item.contentHash == baseRevision)
         else { return .rejected(node.item) }
         let path = node.path.joined(separator: "/")
         let operation = UUID().uuidString.lowercased()
@@ -292,13 +298,14 @@ public struct CanonicalFinderWorkspace: Sendable {
         do {
             if node.item.isFolder {
                 try await transport.mutateFinderFolder(.init(relativePath: path, folderId: itemId, operationId: operation,
-                    baseManifestRevision: manifestRevision, destination: nil, requireEmpty: recursive ? nil : true))
+                    baseManifestRevision: manifestRevision, destination: nil, requireEmpty: requireEmpty ? true : nil))
             } else {
+                guard let baseRevision else { return .rejected(node.item) }
                 let parent = try current.writableParent(node.item.parentIdentifier)
                 try await transport.deleteFinderFile(itemId: itemId, path: path, parentId: parent.id,
                     baseRevision: baseRevision, operationId: "finder-" + operation)
             }
-        } catch LocalVaultSyncFailure.httpStatus(422) where node.item.isFolder && !recursive {
+        } catch LocalVaultSyncFailure.httpStatus(422) where requireEmpty {
             return .directoryNotEmpty
         } catch LocalVaultSyncFailure.conflict {
             let latest = try await projection().nodes[identifier]

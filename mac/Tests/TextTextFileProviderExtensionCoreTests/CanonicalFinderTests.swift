@@ -123,7 +123,7 @@ final class CanonicalFinderTests: XCTestCase {
 
         let freshFolder = try await item(folder.itemIdentifier, from: provider)
         let renamedFolder = FinderTemplate(id: folder.itemIdentifier.rawValue, name: "Renamed", isFolder: true, parent: .rootContainer)
-        let renamed = try await modify(renamedFolder, version: freshFolder.itemVersion!, fields: .filename, provider: provider)
+        let renamed = try await modify(renamedFolder, version: folder.itemVersion!, fields: .filename, provider: provider)
         XCTAssertEqual(renamed.itemIdentifier, folder.itemIdentifier)
         let afterRename = try await item(file.itemIdentifier, from: provider)
         XCTAssertEqual(afterRename.parentItemIdentifier, renamed.itemIdentifier)
