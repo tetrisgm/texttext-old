@@ -553,7 +553,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
   list_folders: defineTool("list_folders", {
     title: "List folders",
     description:
-      "List every folder you can see with its id, path, mode, and item count.",
+      "List every accessible folder with its ID, path, link and visible parent relationship.",
     inputSchema: emptyInput(),
   }),
   list_items: defineTool("list_items", {
@@ -563,6 +563,8 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     inputSchema: z
       .object({
         folder_path: z.union([folderPath, z.literal("")]).optional(),
+        recursive: z.boolean().optional().describe("Include descendants of folder_path. Omit folder_path to list the whole accessible workspace."),
+        include_folders: z.boolean().optional().describe("Include folder items alongside documents."),
         include_folder_view: z.boolean().optional().describe("Include the folder design and each card's workflow status. Requires folder_path."),
         limit: z
           .number()

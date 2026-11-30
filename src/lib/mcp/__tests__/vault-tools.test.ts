@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { createFolderViewPack, exportFolderDesign, parsePortableFolderDesign } from "@/local-vault/folder-view";
 import { openPack } from "@/local-vault/pack";
+import { folderPagePath } from "@/local-vault/folder-page";
 import boardDesign from "../../../../presets/folder-designs/media-production-task-board.folder-design.json";
 const mock = vi.hoisted(() => ({ list: vi.fn(), folderViews: vi.fn(), read: vi.fn(), identity: vi.fn(), grants: vi.fn(), user: vi.fn(), owner: vi.fn(), preview: vi.fn(), search: vi.fn(), comments: vi.fn(), commentWrite: vi.fn(), move: vi.fn(), remove: vi.fn(), trash: vi.fn(), restore: vi.fn(), template: vi.fn(), mutate: vi.fn(), recent: vi.fn(), decision: vi.fn(), decisionWrite: vi.fn(), memoryPrivate: vi.fn() }));
 const moveTimes = vi.hoisted(() => vi.fn());
@@ -34,6 +38,56 @@ beforeEach(() => {
   });
 });
 describe("canonical file MCP read adapter", () => {
+  it("keeps promoted page identity and returns each recursive folder once", async () => {
+    const page = folderPagePath("Notes/Research", secret);
+    mock.list.mockResolvedValue({ folders: ["Notes", "Notes/Research", "Notes/Research/Drafts"], items: [
+      { itemId: id, relativePath: "Notes/Research/Drafts/Note.textpack", revision: "hash" },
+      { itemId: secret, relativePath: page, revision: "hash" },
+    ] });
+    mock.identity.mockImplementation(async ({ itemId }) => ({ itemId,
+      relativePath: itemId === secret ? page : "Notes/Research/Drafts/Note.textpack", revision: "hash" }));
+    const direct = result(await executeVaultReadTool("list_items", { folder_path: "Notes", include_folders: true }, auth));
+    expect(direct.items).toMatchObject([{ id: secret, kind: "folder", path: "Notes/Research", parent_path: "Notes", page_id: secret, hash: "hash" }]);
+    const { callTool } = await import("../registry");
+    const recursive = result(await callTool("list_items", { folder_path: "Notes", include_folders: true, recursive: true }, { authInfo: auth }));
+    expect(recursive.items).toMatchObject([
+      { id, kind: "document", parent_path: "Notes/Research/Drafts" },
+      { id: secret, kind: "folder", path: "Notes/Research" },
+      { kind: "folder", path: "Notes/Research/Drafts", parent_path: "Notes/Research" },
+    ]);
+    const scoped = { ...auth, extra: { ...auth.extra, folderAgentPath: "Notes/Research" } };
+    const granted = result(await executeVaultReadTool("list_folders", {}, scoped));
+    expect(granted.folders).toMatchObject([
+      { id: secret, path: "Notes/Research", parent_path: null },
+      { path: "Notes/Research/Drafts", parent_path: "Notes/Research" },
+    ]);
+    mock.user.mockResolvedValue("guest");
+    mock.grants.mockResolvedValue([{ id: secret }]);
+    expect(result(await executeVaultReadTool("list_folders", {}, auth)).folders).toEqual([]);
+    expect(result(await executeVaultReadTool("list_items", { include_folders: true }, auth)).items)
+      .toMatchObject([{ id: secret, kind: "document", path: page }]);
+  });
+
+  it("keeps a bare directory's opaque ID across a same-volume rename", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-inventory-"));
+    const workspaceId = "99607127-b93b-4cec-be08-e7511645a582";
+    mock.owner.mockResolvedValue({ id: workspaceId, ownerId: "owner" });
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    try {
+      await fs.mkdir(path.join(root, workspaceId, "Notes"), { recursive: true });
+      mock.list.mockResolvedValue({ folders: ["Notes"], items: [] });
+      const first = result(await executeVaultReadTool("list_folders", {}, auth)).folders[0];
+      expect(first.id).toMatch(/^folder_[a-f0-9]{64}$/);
+      expect(first.page_id).toBeNull();
+      await fs.rename(path.join(root, workspaceId, "Notes"), path.join(root, workspaceId, "Renamed"));
+      mock.list.mockResolvedValue({ folders: ["Renamed"], items: [] });
+      expect(result(await executeVaultReadTool("list_folders", {}, auth)).folders)
+        .toMatchObject([{ id: first.id, path: "Renamed" }]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("returns the authorized live board and exact saved workflow value independently of publication", async () => {
     const workspaceId = "99607127-b93b-4cec-be08-e7511645a582";
     const template = validateTemplateDefinition(boardDesign);

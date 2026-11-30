@@ -1,5 +1,5 @@
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
-import { validVaultItemId } from "@/lib/vault/folder-identity";
+import { validVaultItemId, vaultFolderSignature } from "@/lib/vault/folder-identity";
 import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "@/lib/ai/folder-agent-boundary";
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
@@ -12,6 +12,7 @@ import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { readDocument, readTemplate } from "@/local-vault/model";
 import { folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolderDesign, resolveFolderView } from "@/local-vault/folder-view";
+import { isFolderPage } from "@/local-vault/folder-page";
 import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
@@ -23,10 +24,11 @@ import type { TemplateDefinition } from "@/lib/presentation/schema";
 
 import { VAULT_TOOL_NAMES } from "./vault-contract";
 import { isReadOnlyScope } from "./scope-access";
+const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
   const template = document.presentation.template.id;
   const kind = template === "texttext.article" ? "article" : template === "texttext.bookmark" ? "bookmark" : template === "texttext.gallery" ? "media_post" : template === "texttext.talk" ? "talk" : "note";
-  return { id, path, slug: id, hash, title, kind, status: published ? "published" : "draft", folder_path: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "" };
+  return { id, path, slug: id, hash, title, kind, status: published ? "published" : "draft", folder_path: parentPath(path) };
 }
 const reads = ["get_workspace", "list_folders", "list_items", "read_item", "search", "list_comments", "list_trash", "list_document_templates"] as const;
 const json = (value: Record<string, unknown>): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value });
@@ -414,15 +416,54 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   }
   const manifest = await listVaultTextpacks(location);
   const visible = manifest.items.filter(allowed);
-  if (name === "list_folders") {
+  const folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
+  const recursive = args.recursive === true;
+  const includeView = args.include_folder_view === true;
+  const includeFolders = args.include_folders === true;
+  if (name === "list_items" && includeView && recursive) return error("Read a folder view without recursive listing.");
+  const matchesParent = (path: string) => folder === null || parentPath(path) === folder ||
+    recursive && (folder === "" || path.startsWith(`${folder}/`));
+  const folders = [];
+  const folderPageIds = new Set<string>();
+  if (name === "list_folders" || name === "list_items" && includeFolders) {
+    if (folder !== null && !validFolderAgentPath(folder)) return error("Use a workspace-relative folder path.");
+    const pages = new Map<string, typeof visible[number] | null>();
+    for (const entry of visible) {
+      if (!isFolderPage({ path: entry.relativePath, itemId: entry.itemId })) continue;
+      const path = parentPath(entry.relativePath);
+      pages.set(path, pages.has(path) ? null : entry);
+    }
+    const candidates = manifest.folders.filter(path => withinFolder(path) && (member || roleForVaultFolder(grants, path)) &&
+      (name === "list_folders" || path === folder || matchesParent(path)));
+    const entries = [];
+    for (const path of candidates) {
+      const signature = await vaultFolderSignature(root, location.workspaceId, path);
+      const page = pages.get(path);
+      const current = page && await readVaultTextpackIdentity({ ...location, itemId: page.itemId });
+      entries.push({ path, signature, page: current && current.relativePath === page?.relativePath ? current : null });
+    }
     const currentUser = await getUserIdBySub(sub);
     const currentWorkspace = await getBlogEditRecord(blog.handle);
     if (currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return error("Workspace access changed.");
-    const currentGrants = currentWorkspace.ownerId === userId ? [] : await activeVaultGrants({ ...location, userId });
-    return json({ folders: manifest.folders.filter((folder) => withinFolder(folder) && (currentWorkspace.ownerId === userId || Boolean(roleForVaultFolder(currentGrants, folder)))).map((path) => ({ path, name: path.split("/").at(-1) })) });
+    const currentMember = await workspaceRole(currentWorkspace);
+    const currentGrants = currentMember ? [] : await activeVaultGrants({ ...location, userId });
+    const allowedFolders = new Set(manifest.folders.filter(path => withinFolder(path) &&
+      (currentMember || roleForVaultFolder(currentGrants, path))));
+    for (const { path, signature, page } of entries) {
+      if (!allowedFolders.has(path)) continue;
+      const authorizedPage = page && (currentMember || roleForVaultItem(currentGrants, page.itemId, page.relativePath)) ? page : null;
+      const id = authorizedPage?.itemId ?? (signature && `folder_${createHash("sha256").update(`${location.workspaceId}:${signature}`).digest("hex")}`);
+      const parent = parentPath(path);
+      if (authorizedPage) folderPageIds.add(authorizedPage.itemId);
+      if (name === "list_items" && path === folder) continue;
+      const title = path.split("/").at(-1)!;
+      folders.push({ id, kind: "folder", path, name: title, title, parent_path: allowedFolders.has(parent) ? parent : null,
+        page_id: authorizedPage?.itemId ?? null, hash: authorizedPage?.revision ?? null,
+        url: workspaceLink(location.workspaceId, { folder: path }) });
+    }
+    if (name === "list_folders") return json({ folders });
   }
   const limit = Math.min(name === "search" ? 50 : 100, Math.max(1, typeof args.limit === "number" ? args.limit : name === "search" ? 25 : 50));
-  const folder = typeof args.folder_path === "string" ? args.folder_path.replace(/\/$/, "") : null;
   const terms = typeof args.query === "string" ? args.query.toLocaleLowerCase().split(/\s+/).filter(Boolean) : [];
   if (name === "search" && !terms.length) return error("Enter a search query.");
   const items = [];
@@ -448,7 +489,6 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return json({ query: args.query, results: items, items, truncated: previewSkipped || found.truncated || found.items.length > limit });
   }
   let design: ReturnType<typeof resolveFolderView> = null;
-  const includeView = args.include_folder_view === true;
   if (includeView) {
     if (folder === null || !validFolderAgentPath(folder)) return error("Provide an exact folder_path to read its view.");
     if (!await canReadFolder(folder) || !manifest.folders.includes(folder) && folder !== "") return error("Folder not found.");
@@ -461,9 +501,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   const boardItems: { id: string; field: string; value: string; path: string }[] = [];
   let scanned = 0;
   for (const entry of visible) {
-    const slash = entry.relativePath.lastIndexOf("/");
-    const parent = slash < 0 ? "" : entry.relativePath.slice(0, slash);
-    if (folder !== null && parent !== folder || entry.relativePath === design?.path) continue;
+    if (!matchesParent(entry.relativePath) || entry.relativePath === design?.path || folderPageIds.has(entry.itemId)) continue;
     if (++scanned > 500) break;
     if (!await allowedNow(entry)) continue;
     const preview = await readVaultPreview({ ...location, itemId: entry.itemId, metadataOnly: true });
@@ -490,6 +528,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (workflow?.value) boardItems.push({ id: entry.itemId, field: workflow.field, value: workflow.value, path: current.relativePath });
     items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt,
       url: workspaceLink(location.workspaceId, { item: entry.itemId }),
+      ...(includeFolders && { kind: "document", parent_path: parentPath(current.relativePath) }),
       ...(includeView && { status: preview.publishedAt ? "published" : "draft", template_id: reference.id, template_version: reference.version,
         ...(workflow && { workflow_status: workflow }), ...(stage && { workflow_stage: stage }) }) });
     if (items.length >= limit) break;
@@ -499,10 +538,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (moveTimes.has(id) && !await allowedNow({ itemId: id, relativePath: path })) return error("Item access changed.");
   }
   if (includeView && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
-  return json({ items: items.map(item => {
+  return json({ items: [...items.map(item => {
     const time = moveTimes.get(item.id);
     return time ? { ...item, last_human_board_move_at: time } : item;
-  }), truncated: scanned > 500 || items.length >= limit,
+  }), ...folders.slice(0, Math.max(0, limit - items.length))], truncated: scanned > 500 || items.length >= limit || items.length + folders.length > limit,
     ...(includeView && folder !== null && { folder_view: {
       path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder }),
       layout: collection?.layout ?? "standard",
