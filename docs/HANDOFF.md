@@ -1,6 +1,6 @@
 # TextText handoff
 
-Start with the [reboot plan](plans/texttext-reboot.md), [acceptance ledger](plans/reboot-acceptance.md) and [file workspace audit](plans/file-workspace-product-audit.md). The disposable project board is in **Saved project notebook → TextText reboot remaining work**. Use an existing card for a verified milestone. The owner’s changelog lives in **My workspace → Notes**. [Owner changelog](https://texttext.app/vault/d792b082-9b7c-4b1b-a145-ab39eb77272a?item=f73442e3-0eae-41a9-8c90-2fa9c4b433b7)
+Start with the [reboot plan](plans/texttext-reboot.md), [acceptance ledger](plans/reboot-acceptance.md) and [file workspace audit](plans/file-workspace-product-audit.md). The disposable project board is in **Saved project notebook → TextText reboot remaining work**. Use an existing card for a verified milestone. The regular Mac profile opens **My workspace → Notes**, which holds the [project changelog](https://texttext.app/vault/d792b082-9b7c-4b1b-a145-ab39eb77272a?item=f73442e3-0eae-41a9-8c90-2fa9c4b433b7). Use the retained test identities for acceptance. The operator does not need a personal TextText account.
 
 ## Current product
 
