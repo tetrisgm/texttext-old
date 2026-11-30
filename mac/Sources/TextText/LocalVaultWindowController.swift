@@ -401,6 +401,28 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func editHistory(_ direction: String) {
         emit(direction == "redo" ? "texttext:document-redo" : "texttext:document-undo", value: [:])
     }
+    func importExternalNote(_ item: ExternalNoteImport) {
+        guard let root else {
+            chooseFolder { [weak self] result in
+                if case .success = result { self?.importExternalNote(item) }
+            }
+            return
+        }
+        io.async { [weak self] in
+            do {
+                let store = DocumentStore(root: root)
+                let file = try LocalVaultEditOriginJournal(root: root).recordingNativeSave {
+                    let url = try store.createWithRetryKey(title: item.title, body: item.body,
+                        folder: "", kind: "note", key: item.idempotencyKey)
+                    return try LocalVaultDocumentStore(root: root).read(path: store.relativePath(of: url))
+                }
+                DispatchQueue.main.async {
+                    self?.emit("texttext:vault-changed", value: [:])
+                    _ = self?.openFile(root.appendingPathComponent(file.path))
+                }
+            } catch { DispatchQueue.main.async { NSAlert(error: error).runModal() } }
+        }
+    }
     func captureURL(_ url: URL) {
         guard let root else { chooseFolder { [weak self] result in if case .success = result { self?.captureURL(url) } }; return }
         io.async { [weak self] in

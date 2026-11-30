@@ -446,85 +446,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             showMainWindow()
             return
         }
-        openFileQueue.async { [weak self] in self?.createSyncedNote(item) }
-    }
-
-    private func createSyncedNote(_ item: ExternalNoteImport) {
-        guard let credentials = store.loadCredentials() else {
-            DispatchQueue.main.async { [weak self] in
-                self?.pendingExternalImports.append(item)
-                self?.showMainWindow()
-            }
+        showMainWindow()
+        guard let localVaultWindow else {
+            appendActivity("The file editor is unavailable. Open the original file again after restoring the app.")
             return
         }
-        let client = ServerClient(
-            origin: resolveServerOrigin(credentials: credentials),
-            token: credentials.token)
-        let workspace: Workspace
-        if let cached = store.cachedWorkspace() {
-            workspace = cached
-        } else {
-            switch client.workspace() {
-            case .failure(let error):
-                DispatchQueue.main.async { [weak self] in
-                    self?.appendActivity("Could not open note: \(error.description)")
-                    self?.showMainWindow()
-                }
-                return
-            case .success(let result):
-                workspace = result.0
-                store.cacheWorkspace(result.1)
-            }
-        }
-        guard let notesFolder = workspace.folders.first(where: { $0.mode == "notes" }) else {
-            DispatchQueue.main.async { [weak self] in
-                self?.appendActivity("Could not open note: this workspace has no Notes folder")
-                self?.showMainWindow()
-            }
-            return
-        }
-        switch client.postFile(
-            body: item.markdown,
-            folderId: notesFolder.id,
-            representation: item.representation,
-            idempotencyKey: item.idempotencyKey
-        ) {
-        case .failure(let error):
-            DispatchQueue.main.async { [weak self] in
-                self?.appendActivity("Could not import note: \(error.description)")
-                self?.showMainWindow()
-            }
-        case .success(.conflict):
-            DispatchQueue.main.async { [weak self] in
-                self?.appendActivity("Could not import note because it changed on the server")
-                self?.showMainWindow()
-            }
-        case .success(.rejected(let message)):
-            DispatchQueue.main.async { [weak self] in
-                self?.appendActivity("Could not import note: \(message)")
-                self?.showMainWindow()
-            }
-        case .success(.saved(let saved)):
-            guard let itemId = saved.id else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.appendActivity("Could not import note: the server returned no item id")
-                    self?.showMainWindow()
-                }
-                return
-            }
-            let target = TextTextItemOpenTarget(
-                handle: workspace.blog.handle,
-                itemId: itemId,
-                slug: saved.slug,
-                kind: "note"
-            )
-            DispatchQueue.main.async { [weak self] in
-                // The note now lives on the server; re-materialize the mount
-                // (a signed-in workspace is always File-Provider-backed).
-                self?.signalFileProviderChange(serverReachable: true)
-                self?.openInMainWindow(target)
-            }
-        }
+        localVaultWindow.importExternalNote(item)
     }
 
     private func openInMainWindow(
