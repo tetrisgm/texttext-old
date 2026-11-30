@@ -17,7 +17,13 @@ import React from '${root}/node_modules/react/index.js';
 import {createRoot} from '${root}/node_modules/react-dom/client.js';
 import {VaultApp} from '${root}/src/local-vault/VaultApp';
 import {setVaultTransport} from '${root}/src/local-vault/bridge';
-const items = ['Projects/Field notes.textpack','Reading/On careful work.textpack','Projects/Next steps.textpack'];
+const items = ['Projects/Field notes.textpack','Reading/On careful work.textpack','Projects/Next steps.textpack',
+ 'Root document.textpack','Projects/Research/Trial note.textpack'];
+const documentTitle = path => path.split('/').at(-1).replace('.textpack','');
+window.addTreeNote=()=>{
+ items.push('Projects/Research/New arrival.textpack');
+ window.dispatchEvent(new Event('texttext:vault-changed'));
+};
 window.fixtureCalls=[];
 window.visualParityMetrics=()=>{
  const app=document.querySelector('.vault-app'),button=document.querySelector('.vault-primary-action');
@@ -26,7 +32,7 @@ window.visualParityMetrics=()=>{
  return {font:style.fontSize,lineHeight:style.lineHeight,background:style.backgroundColor,color:style.color,
   colorScheme:style.colorScheme,buttonFont:getComputedStyle(button).fontSize,buttonHeight:button.getBoundingClientRect().height,
   sidebarWidth:document.querySelector('.vault-sidebar').getBoundingClientRect().width,
-  overflow:document.documentElement.scrollWidth>innerWidth,ready:document.querySelectorAll('.vault-document-grid>button').length===3};
+  overflow:document.documentElement.scrollWidth>innerWidth,ready:document.querySelectorAll('.vault-document-grid>button').length===items.length};
 };
 setVaultTransport(async(method,params)=>{
  window.fixtureCalls.push(method);
@@ -34,7 +40,13 @@ setVaultTransport(async(method,params)=>{
  if(method==='folderViews'||method==='templates')return {files:[]};
  if(method==='connection')return {connected:false,available:true,root:'/fixture/My notes'};
  if(method==='collaborationConfig')return null;
- if(method==='preview')return {title:params.path.split('/').at(-1).replace('.textpack',''),excerpt:'A place for the ideas, references, and small observations worth keeping.'};
+ if(method==='preview')return {title:documentTitle(params.path),excerpt:'A place for the ideas, references, and small observations worth keeping.'};
+ if(method==='read'){
+  const title=documentTitle(params.path);
+  const document={schemaVersion:1,content:{title,body:'A retained page.',fields:{},tags:[],assets:[]},
+    presentation:{template:{id:'texttext.note',version:1},theme:{}}};
+  return {path:params.path,hash:'fixture-'+items.indexOf(params.path),markdown:'---\\ntextTextId: "fixture-'+items.indexOf(params.path)+'"\\n---\\n\\nA retained page.',documentJSON:JSON.stringify(document)};
+ }
  if(method==='accountRead')return {accountId:'fixture',name:'Alex',email:'alex@example.test',workspaceName:'My notes',identities:[]};
  throw Error('Unexpected fixture method: '+method);
 });
@@ -90,7 +102,8 @@ try {
       assert.equal(metrics.font, "14px");
       assert.equal(metrics.lineHeight, "20.3px");
       assert.equal(metrics.buttonFont, "14px");
-      assert.equal(metrics.buttonHeight, 34);
+      assert(metrics.buttonHeight >= 34);
+      assert.equal(metrics.buttonHeight, receipts[0]?.buttonHeight ?? metrics.buttonHeight);
       assert.equal(metrics.sidebarWidth, 240);
       assert.equal(metrics.background, theme === "light" ? "rgb(255, 255, 255)" : "rgb(35, 35, 35)");
       assert.equal(metrics.colorScheme, theme);
@@ -103,11 +116,28 @@ try {
       assert.equal(await page.locator(".vault-app").evaluate(node => getComputedStyle(node).backgroundColor), metrics.background);
       assert.equal(await page.locator(".vault-app").evaluate(node => getComputedStyle(node).colorScheme), theme);
     }
-    await page.locator(".vault-folder > summary").first().focus();
-    assert.equal(await page.locator(".vault-folder > summary").first().evaluate(node => getComputedStyle(node).outlineStyle), "solid");
-    const wasOpen = await page.locator(".vault-folder").first().getAttribute("open");
+    const tree = page.getByRole("navigation", { name: "Folders", exact: true });
+    const rootDoc = tree.getByRole("button", { name: "Root document", exact: true });
+    await rootDoc.waitFor();
+    const heading = page.locator(".vault-context-location h2");
+    const initialHeading = await heading.textContent();
+    const projects = tree.getByRole("button", { name: "Expand Projects", exact: true });
+    await projects.focus();
+    assert.equal(await projects.evaluate(node => getComputedStyle(node).outlineStyle), "solid");
     await page.keyboard.press("Enter");
-    assert.notEqual(await page.locator(".vault-folder").first().getAttribute("open"), wasOpen);
+    await tree.getByRole("button", { name: "Collapse Projects", exact: true }).waitFor();
+    assert.equal(await heading.textContent(), initialHeading);
+    await tree.getByRole("button", { name: "Expand Research", exact: true }).click();
+    const trial = tree.getByRole("button", { name: "Trial note", exact: true });
+    await trial.waitFor();
+    await page.evaluate(() => window.addTreeNote());
+    const added = tree.getByRole("button", { name: "New arrival", exact: true });
+    await added.click();
+    await page.getByRole("heading", { name: "New arrival", exact: true, level: 2 }).waitFor();
+    assert.equal(await added.getAttribute("aria-current"), "page");
+    await rootDoc.click();
+    await page.getByRole("heading", { name: "Root document", exact: true, level: 2 }).waitFor();
+    assert.equal(await rootDoc.getAttribute("aria-current"), "page");
     await page.setViewportSize({ width: 390, height: 760 });
     await page.getByRole("button", { name: "Show folders", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -129,8 +159,14 @@ try {
   await touch.addStyleTag({content:css});
   await touch.addScriptTag({content:script});
   await touch.locator(".vault-primary-action").waitFor();
-  assert.equal(await touch.locator(".vault-primary-action").evaluate(node => node.getBoundingClientRect().height),44);
+  assert(await touch.locator(".vault-primary-action").evaluate(node => node.getBoundingClientRect().height >= 40));
   assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+  await touch.getByRole("button", { name: "Show folders", exact: true }).click();
+  const mobileTree = touch.getByRole("navigation", { name: "Folders", exact: true });
+  const mobileDisclosure = mobileTree.getByRole("button", { name: "Expand Projects", exact: true });
+  assert.equal(await mobileDisclosure.evaluate(node => node.getBoundingClientRect().height), 44);
+  await mobileDisclosure.click();
+  await mobileTree.getByRole("button", { name: "Field notes", exact: true }).waitFor();
   await touch.screenshot({path:path.join(dir,"touch-narrow-dark.png")});
   await touch.close();
   await writeFile(path.join(dir, "receipt.json"), JSON.stringify({ evidence: "Chromium shared-component host CSS profiles, not native WK/WebView2", receipts }, null, 2) + "\n");

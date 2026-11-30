@@ -856,18 +856,36 @@
     --vault-accent-ink:#14263a;
   }
 }
-/* Browser defaults differ for summary markers and select controls. Keep the
-   familiar disclosure while giving it the same geometry in all three shells. */
-.vault-app .vault-folder > summary { list-style:none; display:flex; align-items:baseline; gap:6px; }
+/* Give the folder name and its disclosure separate hit targets. */
+.vault-app .vault-sidebar .vault-tree-list { list-style:none; margin:0; padding:0; --vault-tree-row-height:34px; --vault-tree-toggle-width:27px; }
+.vault-app .vault-tree-branch { position:relative; }
+.vault-app .vault-sidebar .vault-folder > summary,
+.vault-app .vault-sidebar .vault-tree-document {
+  display:flex; align-items:center; gap:8px; min-height:var(--vault-tree-row-height);
+  border-radius:5px; margin:1px 0; cursor:pointer;
+}
+.vault-app .vault-sidebar .vault-folder > summary {
+  list-style:none; padding:0 6px 0 calc(var(--vault-tree-indent) + var(--vault-tree-toggle-width));
+}
 .vault-app .vault-folder > summary::-webkit-details-marker { display:none; }
-.vault-app .vault-folder > summary::before { content:"▸"; flex:none; width:10px; color:var(--muted); }
-.vault-app .vault-folder[open] > summary::before { content:"▾"; }
+.vault-app .vault-sidebar .vault-folder > summary:is(:hover,:focus-visible) { background:var(--selection); }
+.vault-app .vault-sidebar .vault-tree-disclosure {
+  position:absolute; inset-block-start:0; inset-inline-start:var(--vault-tree-indent);
+  display:grid; place-items:center; width:var(--vault-tree-toggle-width); height:var(--vault-tree-row-height);
+  margin:0; padding:0; color:var(--muted); z-index:1;
+}
+.vault-app .vault-sidebar .vault-tree-document { padding:0 6px 0 calc(var(--vault-tree-indent) + var(--vault-tree-toggle-width)); font-size:13px; }
+.vault-app .vault-sidebar .vault-tree-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.vault-app .vault-tree-folder-icon,.vault-app .vault-tree-page-icon { flex:none; width:13px; height:11px; border:1px solid currentColor; border-radius:2px; color:var(--muted); }
+.vault-app .vault-tree-folder-icon { position:relative; }
+.vault-app .vault-tree-folder-icon::before { content:""; position:absolute; left:-1px; top:-4px; width:6px; height:3px; border:1px solid currentColor; border-bottom:0; border-radius:2px 2px 0 0; }
+.vault-app .vault-tree-page-icon { width:10px; height:13px; margin-inline:1.5px; }
 .vault-app .vault-context-actions > button,
 .vault-app .vault-context-menu > summary { min-height:34px; padding:7px 10px; line-height:20px; }
 @media (pointer:coarse) {
   .vault-app .vault-context-actions > button,
-  .vault-app .vault-context-menu > summary,
-  .vault-app .vault-folder > summary { min-height:44px; }
+  .vault-app .vault-context-menu > summary { min-height:44px; }
+  .vault-app .vault-sidebar .vault-tree-list { --vault-tree-row-height:44px; --vault-tree-toggle-width:44px; }
 }
 
 /* Keep the invite action on the accent surface while hovered. */
