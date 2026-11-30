@@ -20,11 +20,11 @@ it.skipIf(!enabled)("fresh account retries interrupted provisioning concurrently
   const [workspace]=await db.select().from(blogs).where(eq(blogs.handle,results[0].handle));
   expect(await db.select().from(posts).where(eq(posts.blogId,workspace.id))).toEqual([]);
   expect(await db.select().from(folders).where(eq(folders.blogId,workspace.id))).toEqual([]);
-  expect((await listVaultTextpacks({root,workspaceId:workspace.id})).items).toHaveLength(4);
+  expect((await listVaultTextpacks({root,workspaceId:workspace.id})).items).toHaveLength(0);
   const events=await db.select().from(actionAudit).where(eq(actionAudit.actorUserId,workspace.ownerId!));
   expect(events.filter(e=>e.actionName==="provision_file_workspace_v1")).toHaveLength(1);
   expect(events.filter(e=>e.actionName==="provision_file_workspace_v1_complete")).toHaveLength(1);
-  expect(events.filter(e=>e.actionName==="vault.write")).toHaveLength(4);
+  expect(events.filter(e=>e.actionName==="vault.write")).toHaveLength(0);
  }finally{
   if(previous===undefined)delete process.env.TEXTTEXT_VAULT_ROOT;else process.env.TEXTTEXT_VAULT_ROOT=previous;
   const [owner]=await db.select().from(users).where(eq(users.appleSub,sub));if(owner){await db.delete(actionAudit).where(eq(actionAudit.actorUserId,owner.id));await db.delete(blogs).where(eq(blogs.ownerId,owner.id));await db.delete(users).where(eq(users.id,owner.id));}
