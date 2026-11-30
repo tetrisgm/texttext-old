@@ -11,7 +11,7 @@ import { openPack } from "@/local-vault/pack";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { readDocument, readTemplate } from "@/local-vault/model";
-import { folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolderDesign, resolveFolderView } from "@/local-vault/folder-view";
+import { FOLDER_VIEW_FIELD, FOLDER_VIEW_FILENAME, folderCollectionTemplate, isPortableFolderDesign, matchesPortableFolderDesign, readFolderView, resolveFolderView } from "@/local-vault/folder-view";
 import { isFolderPage } from "@/local-vault/folder-page";
 import { sharedFileHref, sharedFolderHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
@@ -425,6 +425,15 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     recursive && (folder === "" || path.startsWith(`${folder}/`));
   const folders = [];
   const folderPageIds = new Set<string>();
+  async function folderAccess() {
+    const currentUser = await getUserIdBySub(sub as string);
+    const currentWorkspace = await getBlogEditRecord(blog!.handle);
+    if (!currentUser || currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return null;
+    const currentMember = await workspaceRole(currentWorkspace);
+    const currentGrants = currentMember ? [] : await activeVaultGrants({ ...location, userId: currentUser });
+    return { currentMember, currentGrants, canBrowse: (path: string) => withinFolder(path) &&
+      Boolean(currentMember || roleForVaultFolder(currentGrants, path)) };
+  }
   if (name === "list_folders" || name === "list_items" && includeFolders) {
     if (folder !== null && !validFolderAgentPath(folder)) return error("Use a workspace-relative folder path.");
     const pages = new Map<string, typeof visible[number] | null>();
@@ -442,22 +451,18 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       const current = page && await readVaultTextpackIdentity({ ...location, itemId: page.itemId });
       entries.push({ path, signature, page: current && current.relativePath === page?.relativePath ? current : null });
     }
-    const currentUser = await getUserIdBySub(sub);
-    const currentWorkspace = await getBlogEditRecord(blog.handle);
-    if (currentUser !== userId || currentWorkspace?.id !== location.workspaceId) return error("Workspace access changed.");
-    const currentMember = await workspaceRole(currentWorkspace);
-    const currentGrants = currentMember ? [] : await activeVaultGrants({ ...location, userId });
-    const allowedFolders = new Set(manifest.folders.filter(path => withinFolder(path) &&
-      (currentMember || roleForVaultFolder(currentGrants, path))));
+    const access = await folderAccess();
+    if (!access) return error("Workspace access changed.");
+    const { currentMember, currentGrants, canBrowse } = access;
     for (const { path, signature, page } of entries) {
-      if (!allowedFolders.has(path)) continue;
+      if (!canBrowse(path)) continue;
       const authorizedPage = page && (currentMember || roleForVaultItem(currentGrants, page.itemId, page.relativePath)) ? page : null;
       const id = authorizedPage?.itemId ?? (signature && `folder_${createHash("sha256").update(`${location.workspaceId}:${signature}`).digest("hex")}`);
       const parent = parentPath(path);
       if (authorizedPage) folderPageIds.add(authorizedPage.itemId);
       if (name === "list_items" && path === folder) continue;
       const title = path.split("/").at(-1)!;
-      folders.push({ id, kind: "folder", path, name: title, title, parent_path: allowedFolders.has(parent) ? parent : null,
+      folders.push({ id, kind: "folder", path, name: title, title, parent_path: canBrowse(parent) ? parent : null,
         page_id: authorizedPage?.itemId ?? null, hash: authorizedPage?.revision ?? null,
         url: workspaceLink(location.workspaceId, { folder: path }) });
     }
@@ -508,6 +513,15 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     const current = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
     if (!preview || !current || current.relativePath !== entry.relativePath || current.revision !== entry.revision || !await allowedNow(current)) continue;
     const reference = preview.document.presentation.template;
+    if (includeFolders && entry.relativePath.split("/").at(-1) === FOLDER_VIEW_FILENAME &&
+      preview.document.content.fields[FOLDER_VIEW_FIELD] === "v1") {
+      try {
+        const pinned = await readVaultTemplate({ ...location, itemId: entry.itemId });
+        if (!await allowedNow(current)) continue;
+        if (pinned?.path === current.relativePath && pinned.hash === current.revision &&
+          readFolderView({ ...pinned, documentJSON: JSON.stringify(preview.document) })) continue;
+      } catch { /* Keep an ordinary or malformed file visible. */ }
+    }
     let workflow: ReturnType<typeof workflowStatus>;
     if (group && layout && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)) {
       if (reference.id === layout.id && reference.version === layout.version) {
@@ -528,7 +542,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (workflow?.value) boardItems.push({ id: entry.itemId, field: workflow.field, value: workflow.value, path: current.relativePath });
     items.push({ id: entry.itemId, path: current.relativePath, hash: current.revision, title: preview.title, excerpt: preview.excerpt,
       url: workspaceLink(location.workspaceId, { item: entry.itemId }),
-      ...(includeFolders && { kind: "document", parent_path: parentPath(current.relativePath) }),
+      ...(includeFolders && { kind: "document" }),
       ...(includeView && { status: preview.publishedAt ? "published" : "draft", template_id: reference.id, template_version: reference.version,
         ...(workflow && { workflow_status: workflow }), ...(stage && { workflow_stage: stage }) }) });
     if (items.length >= limit) break;
@@ -538,10 +552,16 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     if (moveTimes.has(id) && !await allowedNow({ itemId: id, relativePath: path })) return error("Item access changed.");
   }
   if (includeView && folder !== null && !await canReadFolder(folder)) return error("Folder not found.");
-  return json({ items: [...items.map(item => {
+  const access = includeFolders ? await folderAccess() : null;
+  if (includeFolders && !access) return error("Workspace access changed.");
+  const browsableParent = (path: string) => access?.canBrowse(parentPath(path)) ? parentPath(path) : null;
+  const visibleFolders = access ? folders.filter(entry => access.canBrowse(entry.path))
+    .map(entry => ({ ...entry, parent_path: browsableParent(entry.path) })) : folders;
+  const visibleItems = access && !access.currentMember ? items.filter(item => roleForVaultItem(access.currentGrants, item.id, item.path)) : items;
+  return json({ items: [...visibleItems.map(item => {
     const time = moveTimes.get(item.id);
-    return time ? { ...item, last_human_board_move_at: time } : item;
-  }), ...folders.slice(0, Math.max(0, limit - items.length))], truncated: scanned > 500 || items.length >= limit || items.length + folders.length > limit,
+    return { ...item, ...(time && { last_human_board_move_at: time }), ...(access && { parent_path: browsableParent(item.path) }) };
+  }), ...visibleFolders.slice(0, Math.max(0, limit - visibleItems.length))], truncated: scanned > 500 || items.length >= limit || visibleItems.length + visibleFolders.length > limit,
     ...(includeView && folder !== null && { folder_view: {
       path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder }),
       layout: collection?.layout ?? "standard",

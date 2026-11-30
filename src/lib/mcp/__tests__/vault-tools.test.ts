@@ -65,7 +65,31 @@ describe("canonical file MCP read adapter", () => {
     mock.grants.mockResolvedValue([{ id: secret }]);
     expect(result(await executeVaultReadTool("list_folders", {}, auth)).folders).toEqual([]);
     expect(result(await executeVaultReadTool("list_items", { include_folders: true }, auth)).items)
-      .toMatchObject([{ id: secret, kind: "document", path: page }]);
+      .toMatchObject([{ id: secret, kind: "document", path: page, parent_path: null }]);
+  });
+
+  it("hides only validated folder designs from recursive unified inventory", async () => {
+    const template = validateTemplateDefinition(boardDesign);
+    const pack = createFolderViewPack("Notes/Research", template);
+    const marker = openPack(pack.bytes, pack.path, "design-hash").file;
+    const { previewTextpack } = await import("@/lib/vault/pack-preview.server");
+    const designPreview = await previewTextpack(pack.bytes, true);
+    const ordinaryPath = "Notes/Folder view.textpack";
+    const entries = [{ itemId: id, relativePath: pack.path, revision: "design-hash" },
+      { itemId: secret, relativePath: ordinaryPath, revision: "ordinary-hash" }];
+    mock.list.mockResolvedValue({ folders: ["Notes", "Notes/Research"], items: entries });
+    mock.identity.mockImplementation(async ({ itemId }) => entries.find(entry => entry.itemId === itemId));
+    mock.preview.mockImplementation(async ({ itemId }) => itemId === id ?
+      { ...designPreview, sourceBytes: pack.bytes.byteLength } :
+      { sourceBytes: 100, title: "Folder view", document: emptyDocumentSnapshot() });
+    mock.template.mockResolvedValue({ path: pack.path, hash: "design-hash", templateJSON: marker.templateJSON });
+    const listing = result(await executeVaultReadTool("list_items", { folder_path: "", include_folders: true, recursive: true }, auth));
+    expect(listing.items).toMatchObject([
+      { id: secret, path: ordinaryPath, kind: "document", parent_path: "Notes" },
+      { path: "Notes", kind: "folder", parent_path: "" },
+      { path: "Notes/Research", kind: "folder", parent_path: "Notes" },
+    ]);
+    expect(mock.template).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ itemId: id }));
   });
 
   it("keeps a bare directory's opaque ID across a same-volume rename", async () => {
@@ -321,6 +345,8 @@ describe("canonical file MCP read adapter", () => {
     mock.list.mockResolvedValue({ items: [{ itemId: id, relativePath: "Note.textpack", revision: "hash" }], problems: [], folders: ["Notes", "Private"] });
     mock.identity.mockResolvedValue({ itemId: id, relativePath: "Note.textpack", revision: "hash" });
     expect(result(await executeVaultReadTool("list_items", { folder_path: "" }, auth)).items).toHaveLength(1);
+    expect(result(await executeVaultReadTool("list_items", { folder_path: "", include_folders: true }, auth)).items)
+      .toMatchObject([{ id, parent_path: "" }, { path: "Notes", parent_path: "" }, { path: "Private", parent_path: "" }]);
   });
   it("fails closed with missing storage, revoked access or unsupported mutation", async () => {
     expect((await executeVaultReadTool("delete_item", {}, { ...auth, scopes: ["sync"] })).isError).toBe(true);
