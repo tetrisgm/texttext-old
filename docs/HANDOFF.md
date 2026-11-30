@@ -11,7 +11,7 @@ The [agent notebook specification](plans/agent-notebook-product-spec.md) covers 
 ## Open acceptance and owner gates
 
 - Keep Claude Code, Claude API and Artifact tests paused until the owner resumes them. Public Mac release also requires explicit authorization. Windows is deferred.
-- Normal **Ask assistant → Connect Codex** in the installed Mac app needs browser authorization for its private Codex profile. The bundled helper passed a real read and guarded edit. Actual first-party chat-host rendering needs a supported client connected to TextText. The reference host and browser fallback have separate receipts. [Remaining setup and acceptance](plans/reboot-acceptance.md#owner-gates-and-next-checks)
+- Installed **Ask assistant → Connect Codex** passed on private Mac 1340 with the remembered browser account. A native assistant edit passed independent hosted readback. [Receipt](verification/2026-11-30-native-codex-connect.md). Actual first-party chat-host rendering still needs a supported client connected to TextText.
 - Oracle is dedicated to TextText. Use the project deploy scripts. The daily dump covers SQL. For a restorable copy of the documents and their authorization and recovery state, take the documented paired backup. [Operations guide](../release/oracle/README.md#paired-database-and-vault-backup)
 
 ## Preserve
