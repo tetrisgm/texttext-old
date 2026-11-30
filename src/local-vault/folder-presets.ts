@@ -16,6 +16,24 @@ const libraryDesigns = [
   { id: "reference", name: "Reference index", source: "texttext.note", layout: "index", columns: 1 },
 ].map((preset) => {
   const base = BUILTIN_TEMPLATES.find((template) => template.id === preset.source)!;
+  if (preset.id === "feed-reader") {
+    return validateTemplateDefinition({
+      ...base, id: "texttext.folder-feed-reader", name: preset.name,
+      description: "Read the documents in this folder by publication date.",
+      fields: [...base.fields,
+        { id: "feedTitle", label: "Source", type: "text" },
+        { id: "publishedAt", label: "Published", type: "date" }],
+      collection: { ...base.collection, layout: "list", columns: 1, filters: [], views: [],
+        sort: [{ field: "content.fields.publishedAt", direction: "desc" }],
+        item: { type: "stack", gap: "xs", children: [
+          { type: "facts", variant: "strip", entries: [
+            { bind: "content.fields.feedTitle" }, { bind: "content.fields.publishedAt", format: "date" }] },
+          { type: "text", bind: "content.title", role: "heading", fallback: "Untitled" },
+          { type: "text", bind: "content.subtitle", role: "subtitle", showWhen: "content.subtitle" },
+        ] },
+      },
+    });
+  }
   return validateTemplateDefinition({ ...base, id: `texttext.folder-${preset.id}`, name: preset.name,
     description: `A ${preset.name.toLowerCase()} over the files in this folder.`,
     collection: { ...base.collection, layout: preset.layout, columns: preset.columns, surface: preset.surface, sort: [], filters: [], views: [], defaultView: undefined },
