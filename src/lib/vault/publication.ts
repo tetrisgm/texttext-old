@@ -117,7 +117,7 @@ function itemBindings(template: TemplateDefinition): Set<string> {
   return result;
 }
 
-function referencedAssets(document: DocumentSnapshot): Set<string> {
+export function referencedAssets(document: DocumentSnapshot): Set<string> {
   const paths = new Set<string>();
   const add = (value: string) => { if (safeAssetPath(value)) paths.add(value); };
   for (const asset of document.content.assets) { add(asset.src); if (asset.poster) add(asset.poster); }

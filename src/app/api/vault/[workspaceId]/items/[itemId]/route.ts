@@ -34,7 +34,7 @@ function failure(error: unknown): Response {
   if (error instanceof VaultBusyError) return Response.json({ error: "Vault is busy. Retry this operation." }, {
     status: 503, headers: { ...noCache, "Retry-After": "1" },
   });
-  if (error instanceof Error && /reused|another item|move operation/.test(error.message)) {
+  if (error instanceof Error && /reused|another item|move operation|Template source changed/.test(error.message)) {
     return Response.json({ error: error.message }, { status: 409, headers: noCache });
   }
   if (error instanceof Error && /Invalid |TextPack|text.md|document.json|identifier/.test(error.message)) {
@@ -115,6 +115,11 @@ export async function PUT(request: Request, context: Context) {
   const { workspaceId, itemId } = await context.params;
   const authorized = await authorizeVaultItemAtPath(request, workspaceId, itemId, relativePath, "edit");
   if (authorized instanceof Response) return authorized;
+  const templateHeader = request.headers.get("X-TextText-Template-Source");
+  const templateSnapshot = templateHeader?.match(/^([A-Za-z0-9][A-Za-z0-9_-]{0,127}):([a-f0-9]{64})$/);
+  if (templateHeader !== null && (!templateSnapshot || match)) {
+    return Response.json({ error: "A template source requires a new item and its source revision." }, { status: 400, headers: noCache });
+  }
   const editOrigin = request.headers.get("X-TextText-Edit-Origin");
   if (editOrigin !== null && editOrigin !== "native-editor" && editOrigin !== "local-file") {
     return Response.json({ error: "Invalid edit origin" }, { status: 400, headers: noCache });
@@ -146,6 +151,14 @@ export async function PUT(request: Request, context: Context) {
       liveReconcile: editOrigin === "local-file",
       ...commitGuard(request, context, current.actorUserId, false, editOrigin !== null), operationId, relativePath,
       baseRevision: match ? match.slice(1, -1) : null,
+      ...(templateSnapshot ? {
+        templateSnapshot: { itemId: templateSnapshot[1], revision: templateSnapshot[2] },
+        beforeTemplateRead: async (sourceId: string, sourcePath: string) => {
+          const access = await authorizeVaultItemAtPath(request, workspaceId, sourceId, sourcePath, "read");
+          if (access instanceof Response) throw access;
+          if (access.actorUserId !== current.actorUserId) throw Response.json({ error: "Session changed" }, { status: 403, headers: noCache });
+        },
+      } : {}),
       bytes: Buffer.concat(chunks, size),
     });
     return Response.json(result, { status: result.status === "conflict" ? 409 : 200, headers: noCache });

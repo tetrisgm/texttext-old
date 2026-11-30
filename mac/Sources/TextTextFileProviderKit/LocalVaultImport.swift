@@ -5,7 +5,8 @@ import TextTextWorkspaceCore
 extension LocalVaultDocumentStore {
     /// Import is a copy with a fresh identity, including when the same source
     /// is imported twice. Never overwrite a workspace file or mutate the source.
-    public func importFile(from source: URL, newPath: String, newItemId: UUID = UUID()) throws -> Document {
+    public func importFile(from source: URL, newPath: String, newItemId: UUID = UUID(),
+                           templateSource: (path: String, revision: String)? = nil) throws -> Document {
         let destination = try url(for: newPath)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
@@ -58,8 +59,12 @@ extension LocalVaultDocumentStore {
         let ready = temporary.appendingPathComponent("Imported.textpack")
         let prepared = try parseDocument(path: newPath, bytes: StableFileSnapshot.read(ready), preserveHistory: true)
         var installed: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: destination, options: [], error: &coordinationError) { target in
+        func install(at target: URL, checking template: URL? = nil) {
             installed = Result {
+                if let template, let templateSource {
+                    let current = try StableFileSnapshot.read(template)
+                    guard TextTextStableDigest.sha256Hex(current) == templateSource.revision else { throw Failure.changed }
+                }
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 // Stage on the destination volume, then publish with a create-only
                 // rename. Readers cannot observe a partially copied archive.
@@ -70,6 +75,17 @@ extension LocalVaultDocumentStore {
                 try handle.synchronize(); try handle.close()
                 try FileManager.default.moveItem(at: sibling, to: target)
                 try writeObservationForTesting?("imported")
+            }
+        }
+        if let templateSource {
+            let template = try url(for: templateSource.path)
+            NSFileCoordinator().coordinate(readingItemAt: template, options: [], writingItemAt: destination, options: [],
+                                           error: &coordinationError) { coordinatedTemplate, target in
+                install(at: target, checking: coordinatedTemplate)
+            }
+        } else {
+            NSFileCoordinator().coordinate(writingItemAt: destination, options: [], error: &coordinationError) { target in
+                install(at: target)
             }
         }
         if let coordinationError { throw coordinationError }

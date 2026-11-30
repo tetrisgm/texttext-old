@@ -1043,7 +1043,24 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let stem = DocumentCreation.filename(for: try Self.string(params, "title"))
                     let folder = try Self.string(params, "folder")
                     let prefix = folder.isEmpty ? "" : folder + "/"
-                    let identity = UUID()
+                    let identity: UUID
+                    let templateSource: (path: String, revision: String)?
+                    if let raw = params["templateImport"] {
+                        guard let request = raw as? [String: Any], let itemId = request["itemId"] as? String,
+                              let id = UUID(uuidString: itemId), let templatePath = request["sourcePath"] as? String,
+                              let revision = request["sourceRevision"] as? String,
+                              revision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                              params["exactPath"] == nil else { throw VaultBridgeError("Choose the saved template again.") }
+                        identity = id
+                        templateSource = (templatePath, revision)
+                        if let priorPath = try store.path(forItemId: itemId) {
+                            guard try store.readMetadata(path: templatePath).hash == revision else { throw VaultBridgeError("The template changed. Choose it again.") }
+                            return try Self.payload(store.read(path: priorPath))
+                        }
+                    } else {
+                        identity = UUID()
+                        templateSource = nil
+                    }
                     let path = prefix + stem + (params["exactPath"] == nil ? " " + identity.uuidString.lowercased() : "") + ".textpack"
                     if let exact = params["exactPath"] as? String, exact != path { throw VaultBridgeError("The folder view destination does not match its folder.") }
                     guard !FileManager.default.fileExists(atPath: try store.url(for: path).path) else { throw VaultBridgeError("A file already occupies the creation path.") }
@@ -1054,7 +1071,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let source = temporary.appendingPathComponent(stem + ".textpack")
                     try data.write(to: source, options: .withoutOverwriting)
                     return try Self.payload(LocalVaultEditOriginJournal(root: root).recordingNativeSave {
-                        try store.importFile(from: source, newPath: path, newItemId: identity)
+                        try store.importFile(from: source, newPath: path, newItemId: identity, templateSource: templateSource)
                     })
                 case "rename":
                     return try Self.payload(store.rename(path: Self.string(params, "path"),

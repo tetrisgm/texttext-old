@@ -22,7 +22,7 @@ import { listingCapabilities, type CreatedVaultItem } from "./listing-capabiliti
 import { workspaceIdFromWebRoot } from "./web-workspace-root";
 import { DocumentRenderer } from "@/components/document/DocumentRenderer";
 import { retryBootstrap, isTransientBootstrapError } from "./bootstrap-retry";
-import { templateStarterDocument } from "./template-starter";
+import { customTemplateStarterPack } from "./template-starter";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -65,7 +65,7 @@ import { CollaborativeVaultEditor, type VaultCollaborationConfig, type VaultEdit
 import { flushDocumentSessions } from "./document-session";
 import { fileCollaborationJournalKey, hasPendingFileCollaborationJournal } from "@/sync/engine/client";
 import { applyStoryDetails, type StoryDetails } from "./story-details";
-import { packIdentity } from "./pack";
+import { encodePack, openPack, packIdentity } from "./pack";
 import { locateVaultItemOrResolve } from "./item-location";
 import { prepareSharedNote } from "./new-note-promotion";
 import { readFolderView, resolveFolderView, type FolderViewMetadata } from "./folder-view";
@@ -927,7 +927,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [templateQuery, setTemplateQuery] = useState("");
   const consumedTemplateIntent = useRef<{ query: string } | null>(null);
   const [captureMode, setCaptureMode] = useState<"bookmark" | "mixed" | null>(null);
-  const [pendingCreationLook, setPendingCreationLook] = useState<{ kind: "bookmark" | "gallery"; template: TemplateDefinition; sourceJSON?: string | null } | null>(null);
+  const [pendingCreationLook, setPendingCreationLook] = useState<{ kind: "bookmark" | "gallery"; template: TemplateDefinition; source: VaultFile } | null>(null);
   const [preferredBookmarkPath, setPreferredBookmarkPath] = useState("");
   const [importedGalleryPath, setImportedGalleryPath] = useState<string | null>(null);
   const [imageCaptureOpen, setImageCaptureOpen] = useState(false);
@@ -1242,6 +1242,22 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     setSelected(created);
     refresh();
   });
+  const templateImportRetry = useRef<{ key: string; itemId: string; bytes: Uint8Array; title: string } | null>(null);
+  const importFromTemplate = async (folder: string, source: VaultFile, key: string, prepare: () => { title: string; bytes: Uint8Array }) => {
+    const sourceItemId = packIdentity(source.markdown);
+    if (!sourceItemId || !/^[a-f0-9]{64}$/.test(source.hash)) throw new Error("Choose the saved template again.");
+    const requestKey = JSON.stringify([listing?.root, folder, sourceItemId, source.hash, key]);
+    let pending = templateImportRetry.current;
+    if (pending?.key !== requestKey) {
+      const prepared = prepare();
+      pending = { key: requestKey, itemId: crypto.randomUUID(), bytes: prepared.bytes, title: prepared.title };
+      templateImportRetry.current = pending;
+    }
+    const created = await vaultRequest<VaultFile>("importPack", { title: pending.title, folder, data: encodeBase64(pending.bytes),
+      templateImport: { itemId: pending.itemId, sourceItemId, sourceRevision: source.hash, sourcePath: source.path } });
+    if (templateImportRetry.current === pending) templateImportRetry.current = null;
+    return created;
+  };
   const importImages = async (files: File[]) => {
     if (!files.length || importing.current || busy || !listing?.root || !canCreate) return;
     if (files.length > 20) { setError("Choose up to 20 images at a time."); return; }
@@ -1256,12 +1272,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setImportStatus(`Importing image ${completed + 1} of ${files.length}…`);
             if (file.size > MAX_IMAGE_BYTES) throw new Error(`${file.name}: choose an image no larger than 20 MiB.`);
             const pack = await prepareImagePack(new Uint8Array(await file.arrayBuffer()), file.name);
-            imported = await vaultRequest<VaultFile>("importPack", { title: pack.title, data: encodeBase64(pack.bytes), folder });
+            const look = pendingCreationLook?.kind === "gallery" ? pendingCreationLook : undefined;
+            imported = look ? await importFromTemplate(folder, look.source, JSON.stringify([file.name, file.size, file.lastModified]), () => {
+              const source = openPack(pack.bytes, "Image.textpack", "");
+              const document = readDocument(source.file);
+              document.presentation.template = { id: look.template.id, version: look.template.version };
+              return { title: pack.title, bytes: encodePack(source, writePayload(source.file, document,
+                { template: look.template, sourceJSON: look.source.templateAuthoringSourceJSON })) };
+            }) : await vaultRequest<VaultFile>("importPack", { title: pack.title, data: encodeBase64(pack.bytes), folder });
             completed++;
-            if (pendingCreationLook?.kind === "gallery") {
-              const document = readDocument(imported);
-              imported = await vaultRequest<VaultFile>("write", writePayload(imported, { ...document, presentation: { ...document.presentation, template: { id: pendingCreationLook.template.id, version: pendingCreationLook.template.version } } }, { template: pendingCreationLook.template, sourceJSON: pendingCreationLook.sourceJSON }));
-            }
           }
           closeRemoved();
           setImageCaptureOpen(false);
@@ -1937,11 +1956,17 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       {captureMode && <CaptureDialog bookmarkOnly={captureMode === "bookmark"} onClose={() => { setCaptureMode(null); setPendingCreationLook(null); }} onSave={async (input) => {
         if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
         const folder = destinationFolder.trim();
-        let created = await vaultRequest<VaultFile>("create", { ...input, folder });
-        if (input.sourceURL && pendingCreationLook?.kind === "bookmark") {
-          const document = readDocument(created);
-          created = await vaultRequest<VaultFile>("write", writePayload(created, { ...document, presentation: { ...document.presentation, template: { id: pendingCreationLook.template.id, version: pendingCreationLook.template.version } } }, { template: pendingCreationLook.template, sourceJSON: pendingCreationLook.sourceJSON }));
-        }
+        const look = pendingCreationLook?.kind === "bookmark" ? pendingCreationLook : undefined;
+        const created = input.sourceURL && look
+          ? await importFromTemplate(folder, look.source, JSON.stringify(input), () => {
+            const document = emptyDocumentSnapshot({ id: look.template.id, version: look.template.version });
+            document.content.title = input.title;
+            document.content.body = input.body;
+            document.content.fields = { sourceUrl: input.sourceURL!, captureStatus: "pending" };
+            return { title: input.title, bytes: newItemPack(document,
+              { template: look.template, sourceJSON: look.source.templateAuthoringSourceJSON }) };
+          })
+          : await vaultRequest<VaultFile>("create", { ...input, folder });
         if (input.sourceURL && listing?.root) queueArticleEnrichment(listing.root, created.path);
         rememberCreated(created, listing?.root);
         if (input.sourceURL) setPreferredBookmarkPath(created.path);
@@ -1963,18 +1988,16 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         if (template.id === "texttext.bookmark") { setCaptureMode("bookmark"); return; }
         if (template.id === "texttext.gallery") { setImageCaptureOpen(true); return; }
         void createForFolder(currentFolder, undefined, template);
-      }} onCreateFromFile={(path) => void operate(async () => {
+      }} onCreateFromFile={(path, revision) => void operate(async () => {
         const source = await vaultRequest<VaultFile>("read", { path });
+        if (source.hash !== revision) throw new Error("The template changed. Reopen the template picker and choose it again.");
         const sourceDocument = readDocument(source);
         const selectedTemplate = source.templateJSON ? validateTemplateDefinition(JSON.parse(source.templateJSON)) : readTemplate(source, sourceDocument);
         const experience = templateExperience(selectedTemplate);
-        if (experience === "bookmark") { setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setTemplatePicker(false); setCaptureMode("bookmark"); return; }
-        if (experience === "gallery") { setPendingCreationLook({ kind: "gallery", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setTemplatePicker(false); setImageCaptureOpen(true); return; }
+        if (experience === "bookmark") { setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, source }); setTemplatePicker(false); setCaptureMode("bookmark"); return; }
+        if (experience === "gallery") { setPendingCreationLook({ kind: "gallery", template: selectedTemplate, source }); setTemplatePicker(false); setImageCaptureOpen(true); return; }
         const folder = destinationFolder.trim();
-        const cloned = await vaultRequest<VaultFile>("create", { title: "Untitled", folder, sourcePath: path, sourceHash: source.hash });
-        const example = readDocument(cloned);
-        const starter = templateStarterDocument(example, selectedTemplate);
-        const created = await vaultRequest<VaultFile>("write", writePayload(cloned, starter, { template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }));
+        const created = await importFromTemplate(folder, source, "starter", () => customTemplateStarterPack(source, selectedTemplate));
         setNewNoteFocus({ file: created, root: listing?.root ?? "", itemId: packIdentity(created.markdown), origin: focusedControl(), focusPending: true, focusTitle: experience === "article" || experience === "note", awaitSharedMode: allowFolderPicker });
         rememberCreated(created, listing?.root);
         setSelected(created); setDestinationFolder(folder); setTemplatePicker(false); refresh();

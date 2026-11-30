@@ -21,6 +21,24 @@ final class LocalVaultImportTests: XCTestCase {
             XCTAssertEqual(try store.read(path: path).hash, imported.hash)
         }
     }
+    func testTemplateImportRequiresThePinnedSourceRevision() throws {
+        try fixture { root, store in
+            let input = root.appendingPathComponent("Starter.md")
+            try Data("Prepared starter text".utf8).write(to: input)
+            let sourcePath = "Library/Template.textpack"
+            let source = try store.importFile(from: input, newPath: sourcePath)
+            let path = "Research/New item.textpack"
+            let invalidRevision = String(repeating: "0", count: 64)
+            XCTAssertThrowsError(try store.importFile(from: input, newPath: path,
+                                                      templateSource: (sourcePath, invalidRevision)))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: try store.url(for: path).path))
+            let item = try store.importFile(from: input, newPath: path,
+                                            templateSource: (sourcePath, source.hash))
+            XCTAssertTrue(item.contents.markdown.contains("Prepared starter text"))
+            XCTAssertEqual(try store.read(path: sourcePath).hash, source.hash)
+        }
+    }
+
     func fixture(_ run: (URL, LocalVaultDocumentStore) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -61,3 +61,31 @@ test('template creation refuses an invalid requested parent without mutating the
  await expect(writeVaultTextpack({...input(root,'invalid-template','Feeds /New.textpack'),templateCreation:{id:'texttext.gallery',folderDefault:true,titleDefault:false,bodyDefault:false,fieldsDefault:false},beforeTemplateRead:async()=>{}})).rejects.toThrow(/portable folder/);
  expect(await treeBytes(root)).toEqual(before);
 });
+
+test("a prepared template creation pins its revision and rechecks source and destination grants on retry", async () => {
+  const root = await fixture();
+  const source = input(root, "template-example", "Library/Example.textpack");
+  const savedSource = await writeVaultTextpack(source);
+  const newItem = input(root, "from-template", "Research/Starter.textpack");
+  let sourceAllowed = true;
+  let checkedPath = "";
+  const creation = { ...newItem, templateSnapshot: { itemId: source.itemId, revision: savedSource.revision! },
+    beforeTemplateRead: async (id: string, relativePath: string) => {
+      expect(id).toBe(source.itemId);
+      if (!sourceAllowed) throw Error("Permission revoked");
+      checkedPath = relativePath;
+    } };
+  await expect(writeVaultTextpack({ ...creation,
+    templateSnapshot: { ...creation.templateSnapshot, revision: "0".repeat(64) } })).rejects.toThrow("Template source changed");
+  expect(await readVaultTextpack(newItem)).toBeNull();
+  const first = await writeVaultTextpack(creation);
+  expect(first.relativePath).toBe(newItem.relativePath);
+  expect(checkedPath).toBe(source.relativePath);
+  expect(await writeVaultTextpack(creation)).toEqual(first);
+  sourceAllowed = false;
+  await expect(writeVaultTextpack(creation)).rejects.toThrow("Permission revoked");
+  sourceAllowed = true;
+  await expect(writeVaultTextpack({ ...creation,
+    beforeCommit: async () => { throw Error("Destination revoked"); } })).rejects.toThrow("Destination revoked");
+  expect(Buffer.from((await readVaultTextpack(newItem))!.bytes)).toEqual(Buffer.from(newItem.bytes));
+});

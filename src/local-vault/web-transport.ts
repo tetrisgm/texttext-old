@@ -169,14 +169,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (abortPrefetch) signal?.removeEventListener("abort", abortPrefetch);
     }
   };
-  const commit = async (itemId: string, path: string, bytes: Uint8Array, baseRevision: string | null): Promise<VaultFile> => {
+  const commit = async (itemId: string, path: string, bytes: Uint8Array, baseRevision: string | null, templateImport?: { sourceItemId: string; sourceRevision: string }): Promise<VaultFile> => {
     const revision = await digest(bytes);
     const operationKey = `${itemId}:${baseRevision ?? "new"}:${revision}`;
-    const operationId = operations.get(operationKey) ?? crypto.randomUUID();
+    const operationId = templateImport ? itemId : operations.get(operationKey) ?? crypto.randomUUID();
     operations.set(operationKey, operationId);
     const response = await request(`${base}/${encodeURIComponent(itemId)}`, {
       method: "PUT", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/zip", "X-TextText-Path": encodeURIComponent(path), "X-TextText-Operation-Id": operationId,
+        ...(templateImport ? { "X-TextText-Template-Source": `${templateImport.sourceItemId}:${templateImport.sourceRevision}` } : {}),
         ...(baseRevision ? { "If-Match": `"${baseRevision}"` } : { "If-None-Match": "*" }) },
       body: new Uint8Array(bytes),
     });
@@ -587,7 +588,12 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       return commit(original.itemId, path, encodePack(original, changes, addedAssets(params.addedAssets)), hash);
     }
     if (method === "create" || method === "importPack") {
-      const id = crypto.randomUUID(), title = String(params.title ?? "Untitled");
+      const templateImport = params.templateImport as { itemId: string; sourceItemId: string; sourceRevision: string } | undefined;
+      if (params.templateImport !== undefined && (method !== "importPack" || !templateImport ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(templateImport.itemId) ||
+          !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(templateImport.sourceItemId) ||
+          !/^[a-f0-9]{64}$/.test(templateImport.sourceRevision))) throw new Error("Choose the saved template again.");
+      const id = templateImport?.itemId ?? crypto.randomUUID(), title = String(params.title ?? "Untitled");
       const folder = typeof params.folder === "string" ? params.folder : "";
       if (folder && folder.split("/").some((part) => !part || part.startsWith(".") || /[\\:\x00-\x1f]/.test(part))) throw new Error("Invalid folder path.");
       await listing();
@@ -597,7 +603,8 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       const path = `${folder ? folder + "/" : ""}${stem}${params.exactPath === undefined ? ` ${id}` : ""}.textpack`;
       if (params.exactPath !== undefined && params.exactPath !== path) throw new Error("The folder view destination does not match its folder.");
       if (params.exactPath !== undefined && manifest!.items.some((item) => item.relativePath.toLowerCase() === path.toLowerCase())) throw new Error("A file already occupies the folder view path.");
-      if (manifest!.items.some((item) => item.relativePath.toLowerCase() === path.toLowerCase())) throw new Error("A file already occupies the creation path.");
+      if (manifest!.items.some((item) => item.relativePath.toLowerCase() === path.toLowerCase() &&
+          (!templateImport || item.itemId !== id))) throw new Error("A file already occupies the creation path.");
       let pack: Pick<OpenPack, "entries" | "prefix">, file: VaultFile;
       if (method === "importPack") {
         const data = params.data;
@@ -646,7 +653,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
         manifest = null;
         return saved;
       }
-      return commit(id, path, data, null);
+      return commit(id, path, data, null, templateImport);
     }
     throw new Error(`Unsupported workspace operation: ${method}`);
   };

@@ -10,7 +10,7 @@ import { vaultRequest, type VaultListing } from "./bridge";
 import { latestTemplateVersions } from "./template-versions";
 
 type TemplatePreviewContent = { title?: string; subtitle?: string; body?: string; sourceUrl?: string; tag?: string };
-export type VaultLook = { template: TemplateDefinition; sourceJSON?: string | null; path?: string; preview?: TemplatePreviewContent };
+export type VaultLook = { template: TemplateDefinition; sourceJSON?: string | null; path?: string; revision?: string; preview?: TemplatePreviewContent };
 type TemplateMetadata = { path: string; hash: string; templateJSON?: string | null; templateAuthoringSourceJSON?: string | null; preview?: TemplatePreviewContent };
 const MAX_TEMPLATE_FILES = 100;
 
@@ -50,7 +50,7 @@ export function useVaultTemplates(refreshKey?: string, enabled = true) {
         try {
           const metadata = await vaultRequest<TemplateMetadata>("template", { path: item.path });
           if (!metadata.templateJSON) { skipped++; continue; }
-          found.push({ template: validateTemplateDefinition(JSON.parse(metadata.templateJSON)), sourceJSON: metadata.templateAuthoringSourceJSON, path: item.path, preview: metadata.preview });
+          found.push({ template: validateTemplateDefinition(JSON.parse(metadata.templateJSON)), sourceJSON: metadata.templateAuthoringSourceJSON, path: item.path, revision: metadata.hash, preview: metadata.preview });
         } catch { skipped++; }
       }
       if (!active) return;
@@ -110,7 +110,7 @@ export function WorkspaceTypeLibrary({ onApply, onClose, currentTemplate, onCrea
   onApply: (template: TemplateDefinition, sourceJSON?: string | null) => void;
   onClose: () => void;
   currentTemplate?: TemplateDefinition;
-  onCreateFromFile?: (path: string) => void;
+  onCreateFromFile?: (path: string, revision: string | undefined) => void;
   onCreateFromBuiltIn?: (template: TemplateDefinition) => void;
   onCreateFeed?: () => void;
   initialQuery?: string;
@@ -129,14 +129,14 @@ export function WorkspaceTypeLibrary({ onApply, onClose, currentTemplate, onCrea
   const showFeed = Boolean(onCreateFromFile && onCreateFeed && (!query.trim() || /feed|news|source|publisher|rss|atom/i.test(query)));
   const feedCard = showFeed && <button className="vault-template-card" type="button" aria-label="Follow a feed" onClick={onCreateFeed}>
     <span className="vault-template-preview" data-template="feed" aria-hidden="true"><span className="preview-feed"><span>For You　 Headlines</span><strong>Stories from your sources</strong><small>◉ Publisher　·　Latest story</small><small>◉ Another source　·　More to read</small></span></span>
-    <span className="vault-template-name">Feeds</span><span className="vault-template-description">Follow a site and read its latest stories in Feeds.</span>
+    <span className="vault-template-name">Feeds</span><span className="vault-template-description">Follow a site and keep its stories in this folder.</span>
     <span className="vault-template-action">Add source <span aria-hidden="true">↗</span></span>
   </button>;
   const current = !onCreateFromFile && currentTemplate &&
     !looks.some((look) => look.template.id === currentTemplate.id && look.template.version === currentTemplate.version) &&
     !BUILTIN_TEMPLATES.some((template) => template.id === currentTemplate.id) ? [{ template: currentTemplate }].filter(matches) : [];
   const choose = (look: VaultLook) => {
-    if (onCreateFromFile && look.path) onCreateFromFile(look.path);
+    if (onCreateFromFile && look.path) onCreateFromFile(look.path, look.revision);
     else if (onCreateFromFile && onCreateFromBuiltIn) onCreateFromBuiltIn(look.template);
     else onApply(look.template, look.sourceJSON ?? null);
   };

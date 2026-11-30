@@ -481,6 +481,33 @@ describe("web file vault transport", () => {
     expect(f.files.size).toBe(1);
   });
 
+  it("retries a prepared template creation with the same item, operation, source revision and bytes", async () => {
+    const seed = fixture();
+    const itemId = "77777777-7777-4777-8777-777777777777";
+    const seen: { url: string; headers: Headers; bytes: Uint8Array }[] = [];
+    const transport = createWebVaultTransport("workspace", "Workspace", async (url, init) => {
+      if (init?.method !== "PUT") return Response.json({ items: [], revision: "list" });
+      const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());
+      seen.push({ url: String(url), headers: new Headers(init.headers), bytes });
+      if (seen.length === 1) throw Error("Response lost after server commit");
+      return Response.json({ status: "written", revision: digest(bytes), itemId });
+    });
+    const params = { title: "Starter", folder: "Research", data: Buffer.from(seed.initial).toString("base64"),
+      templateImport: { itemId, sourceItemId: seed.id, sourceRevision: digest(seed.initial) } };
+    await expect(transport.request("importPack", params)).rejects.toThrow("Response lost");
+    const created = await transport.request("importPack", params) as VaultFile;
+    expect(created.path).toBe(`Research/Starter ${itemId}.textpack`);
+    expect(seen).toHaveLength(2);
+    expect(seen[0].bytes).toEqual(seen[1].bytes);
+    for (const attempt of seen) {
+      expect(attempt.url.endsWith(itemId)).toBe(true);
+      expect(attempt.headers.get("X-TextText-Operation-Id")).toBe(itemId);
+      expect(attempt.headers.get("X-TextText-Template-Source")).toBe(`${seed.id}:${digest(seed.initial)}`);
+      expect(attempt.headers.get("If-None-Match")).toBe("*");
+    }
+    transport.destroy();
+  });
+
   it("imports complete packs with fresh identities and preserves existing files and opaque assets", async () => {
     const test = fixture();
     const data = Buffer.from(test.initial).toString("base64");

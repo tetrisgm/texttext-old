@@ -58,6 +58,21 @@ describe("workspace vault API", () => {
     expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal), beforeCommit: expect.any(Function) }));
   });
 
+  it("guards a prepared template creation against a revoked source grant", async () => {
+    const pin = { ...headers, "X-TextText-Template-Source": `template-item:${"a".repeat(64)}` };
+    mocks.auth.mockResolvedValueOnce({ actorUserId: "editor" }).mockResolvedValueOnce(new Response(null, { status: 403 }));
+    mocks.write.mockImplementationOnce(async (input) => {
+      await input.beforeTemplateRead("template-item", "Library/Template.textpack");
+      throw Error("Unexpected commit");
+    });
+    expect((await PUT(new Request("https://texttext.test", { method: "PUT", headers: pin, body: "pack" }), context())).status).toBe(403);
+    expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ templateSnapshot: { itemId: "template-item", revision: "a".repeat(64) } }));
+    expect(mocks.auth.mock.calls[1].slice(2)).toEqual(["template-item", "Library/Template.textpack", "read"]);
+    const bad = new Request("https://texttext.test", { method: "PUT",
+      headers: { ...pin, "If-Match": `"${"1".repeat(64)}"`, "If-None-Match": "" }, body: "pack" });
+    expect((await PUT(bad, context())).status).toBe(400);
+  });
+
   it("rejects a changed actor inside move/delete commit guards and maps cancellation", async () => {
     const guarded = { "X-TextText-Operation-Id": "operation-2", "If-Match": `"${"a".repeat(64)}"`, "X-TextText-Base-Path": "Note.textpack" };
     for (const [method, handler, store] of [["PATCH", PATCH, mocks.move], ["DELETE", DELETE, mocks.remove]] as const) {
