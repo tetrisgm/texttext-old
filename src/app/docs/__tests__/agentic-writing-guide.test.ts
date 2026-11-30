@@ -207,7 +207,7 @@ describe("the agentic writing guide", () => {
   it("explains applying existing looks without changing content or identity", () => {
     const compact = itemTypesSource.replace(/\s+/g, " ");
     expect(compact).toContain("without moving the document or replacing its identity");
-    expect(compact).toContain("documents keep their content, assets, and links");
+    expect(compact).toContain("The document keeps its content, assets, and links");
     expect(compact).toContain("A document keeps the version it was given");
     expect(compact).toContain("The document remains editable in TextText");
   });
