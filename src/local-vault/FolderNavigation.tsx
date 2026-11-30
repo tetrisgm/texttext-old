@@ -1,5 +1,6 @@
-import { useContext, useState, type CSSProperties } from "react";
-import type { VaultItem } from "./bridge";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { vaultRequest, type VaultItem, type VaultListing } from "./bridge";
+import { previewLabels } from "./preview-labels";
 import { workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import type { VaultFolder } from "./folders";
 
@@ -20,8 +21,10 @@ function itemLabel(item: VaultItem) {
   return item.title?.trim() || name || "Untitled";
 }
 
-export function FolderNavigation({ tree, selectedFolder, selectedPath, selectedTitle, busy, onFolder, onItem }: {
+export function FolderNavigation({ tree, listing, visible, selectedFolder, selectedPath, selectedTitle, busy, onFolder, onItem }: {
   tree: VaultFolder;
+  listing?: VaultListing | null;
+  visible: boolean;
   selectedFolder: string;
   selectedPath?: string;
   selectedTitle?: string;
@@ -35,6 +38,63 @@ export function FolderNavigation({ tree, selectedFolder, selectedPath, selectedT
   if (navigation.selection !== selection) {
     setNavigation({ selection, expanded: revealFolder(navigation.expanded, selectedFolder) });
   }
+
+  const titles = useRef(new Map<string, { revision?: string; title: string }>());
+  const [displayTitles, setDisplayTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const visibleItems = useMemo(() => {
+    const items: VaultItem[] = [];
+    const scan = (folder: VaultFolder) => {
+      folder.folders.filter(child => navigation.expanded.has(child.path)).forEach(scan);
+      items.push(...folder.items);
+    };
+    scan(tree);
+    return items;
+  }, [tree, navigation.expanded]);
+  const titleRequest = JSON.stringify(visible ? visibleItems.filter(item => !item.title).map(item => [item.path, item.metadataRevision]) : []);
+  useEffect(() => {
+    if (!selectedPath || !selectedTitle) return;
+    // Keep the label we already displayed while a save or refresh replaces the
+    // inventory version. The next metadata result still wins for this path.
+    if (titles.current.get(selectedPath)?.title !== selectedTitle) {
+      titles.current.set(selectedPath, { title: selectedTitle });
+      setDisplayTitles(previous => new Map(previous).set(selectedPath, selectedTitle));
+    }
+  }, [selectedPath, selectedTitle]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const existing = listing ? previewLabels(listing) : {};
+    const requests = (JSON.parse(titleRequest) as [string, string | null][]).filter(([path, revision]) =>
+      !titles.current.has(path) || titles.current.get(path)?.revision !== (revision ?? undefined));
+    const reused = new Map<string, string>();
+    const pending = requests.filter(([path, revision]) => {
+      if (!existing[path]?.title || titles.current.has(path)) return true;
+      const { title } = existing[path];
+      titles.current.set(path, { title, revision: revision ?? undefined });
+      reused.set(path, title);
+      return false;
+    });
+    if (reused.size) setDisplayTitles(previous => new Map([...previous, ...reused]));
+    void (async () => {
+      for (let offset = 0; offset < pending.length && !controller.signal.aborted; offset += 24) {
+        const batch = pending.slice(offset, offset + 24);
+        const before = new Map(batch.map(([path]) => [path, titles.current.get(path)]));
+        let result: { titles?: { path: string; title: string }[] };
+        try { result = await vaultRequest("sidebarTitles", { paths: batch.map(([path]) => path) }, controller.signal); }
+        catch { return; }
+        if (controller.signal.aborted) return;
+        const fetched = new Map(Array.isArray(result?.titles) ? result.titles.map(entry => [entry.path, entry.title]) : []);
+        const updated = new Map<string, string>();
+        for (const [path, revision] of batch) {
+          if (before.get(path) !== titles.current.get(path) && titles.current.get(path)?.title) continue;
+          const title = fetched.get(path) ?? "";
+          titles.current.set(path, { title, revision: revision ?? undefined });
+          updated.set(path, title);
+        }
+        if (updated.size) setDisplayTitles(previous => new Map([...previous, ...updated]));
+      }
+    })();
+    return () => controller.abort();
+  }, [listing, titleRequest]);
 
   function setExpanded(path: string, open: boolean) {
     setNavigation(current => {
@@ -75,7 +135,7 @@ export function FolderNavigation({ tree, selectedFolder, selectedPath, selectedT
       })}
       {parent.items.map(item => {
         const current = selectedPath === item.path;
-        const label = current && selectedTitle ? selectedTitle : itemLabel(item);
+        const label = current && selectedTitle ? selectedTitle : itemLabel({ ...item, title: item.title || displayTitles.get(item.path) });
         return <li key={item.path}>
           <button type="button" className={`vault-tree-document${current ? " selected" : ""}`}
             title={label} aria-current={current ? "page" : undefined} disabled={busy}

@@ -184,13 +184,20 @@ public struct LocalVaultDocumentStore: Sendable {
         return removed
     }
 
-    public func list() throws -> [String] { try list(requireComplete: false) }
-    func generationPaths() throws -> [String] { try list(requireComplete: true) }
+    public struct ListingEntry {
+        public let path: String
+        public let metadataRevision: String?
+    }
+
+    public func list() throws -> [String] { try listingEntries(requireComplete: false, includeRevision: false).map(\.path) }
+    public func metadataListing() throws -> [ListingEntry] { try listingEntries(requireComplete: false, includeRevision: true) }
+    func generationPaths() throws -> [String] { try listingEntries(requireComplete: true, includeRevision: false).map(\.path) }
     static func validateGenerationInventoryCount(_ count: Int) throws {
         guard count <= 20_000 else { throw Failure.tooLarge }
     }
-    private func list(requireComplete: Bool) throws -> [String] {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
+    private func listingEntries(requireComplete: Bool, includeRevision: Bool) throws -> [ListingEntry] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey] +
+            (includeRevision ? [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey] : [])
         var enumerationError: Error?
         guard let enumerator = FileManager.default.enumerator(at: root,
             includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, error in
@@ -198,19 +205,22 @@ public struct LocalVaultDocumentStore: Sendable {
                 return !requireComplete
             })
         else { throw CocoaError(.fileReadNoSuchFile) }
-        var result: [String] = []
+        var result: [ListingEntry] = []
         for case let file as URL in enumerator {
             let values = try file.resourceValues(forKeys: Set(keys))
             if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
             guard values.isRegularFile == true, file.pathExtension.lowercased() == "textpack" else { continue }
             let canonical = file.standardizedFileURL.resolvingSymlinksInPath().path
             guard canonical.hasPrefix(root.path + "/") else { continue }
-            result.append(String(canonical.dropFirst(root.path.count + 1)))
+            let revision = values.contentModificationDate.map {
+                "\($0.timeIntervalSinceReferenceDate):\(values.fileSize ?? 0):\(String(describing: values.fileResourceIdentifier))"
+            }
+            result.append(ListingEntry(path: String(canonical.dropFirst(root.path.count + 1)), metadataRevision: revision))
             if requireComplete { try Self.validateGenerationInventoryCount(result.count) }
             else if result.count >= 20_000 { break }
         }
         if let enumerationError { throw enumerationError }
-        return result.sorted()
+        return result.sorted { $0.path < $1.path }
     }
 
     /// Resolve a stable TextPack identity only when a link is opened. The

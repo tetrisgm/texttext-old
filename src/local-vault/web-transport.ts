@@ -101,7 +101,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       // A late timed-out response must never replace a newer manifest.
       if (next) manifest = next;
       if (!manifest) throw new Error("The workspace listing was empty.");
-      return { root: accountId ? `vault:${JSON.stringify([accountId, workspaceId])}` : `vault:${workspaceId}`, name, fullAccess: manifest.fullAccess, canCreateContent: manifest.canCreateContent, writableFolders: manifest.writableFolders, folders: manifest.folders ?? [], items: manifest.items.map((item) => ({ path: item.relativePath, itemId: item.itemId, canEditContent: item.canEditContent })) };
+      return { root: accountId ? `vault:${JSON.stringify([accountId, workspaceId])}` : `vault:${workspaceId}`, name, fullAccess: manifest.fullAccess, canCreateContent: manifest.canCreateContent, writableFolders: manifest.writableFolders, folders: manifest.folders ?? [], items: manifest.items.map((item) => ({ path: item.relativePath, itemId: item.itemId, metadataRevision: item.revision, canEditContent: item.canEditContent })) };
     })().finally(() => { listingRequest = null; });
     return listingRequest;
   };
@@ -198,6 +198,21 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
   };
   const transport: VaultTransport = async (method, params, signal) => {
     if (destroyed) throw new Error("This workspace has closed.");
+    if (method === "sidebarTitles") {
+      const paths = params.paths;
+      if (!Array.isArray(paths) || paths.length > 24 || !paths.every(path => typeof path === "string")) throw new Error("Invalid sidebar title request.");
+      if (!manifest) await listing();
+      const requested = new Set(paths);
+      const items = manifest?.items.filter(item => requested.has(item.relativePath))
+        .map(item => ({ id: item.itemId, path: item.relativePath })) ?? [];
+      if (!items.length) return { titles: [] };
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/sidebar-titles`, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "createFolder") {
       const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/folders`, {
         method: "POST", credentials: "same-origin", cache: "no-store", signal,

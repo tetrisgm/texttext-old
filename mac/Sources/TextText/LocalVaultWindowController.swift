@@ -890,6 +890,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 let store = LocalVaultDocumentStore(root: root)
                 switch method {
                 case "list": return try Self.list(root: root)
+                case "sidebarTitles":
+                    try requireRecoveryScope()
+                    guard Set(params.keys) == ["paths"], let paths = params["paths"] as? [String],
+                          paths.count <= 24, Set(paths).count == paths.count,
+                          paths.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 1024 }) else {
+                        throw VaultBridgeError("Invalid sidebar title request.")
+                    }
+                    let titles = paths.compactMap { path -> [String: String]? in
+                        guard let file = try? store.readMetadata(path: path),
+                              let title = (try? Self.preview(file, metadataOnly: true))?["title"] as? String else { return nil }
+                        return ["path": path, "title": title]
+                    }
+                    try requireRecoveryScope()
+                    return ["titles": titles]
                 case "createFolder":
                     try requireRecoveryScope()
                     guard try LocalVaultSync.binding(root: root) == nil else {
@@ -1174,7 +1188,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return nil
     }
     private static func list(root: URL) throws -> [String: Any] {
-        ["root": root.path, "folders": try LocalVaultStarter.listFolders(root: root), "items": try LocalVaultDocumentStore(root: root).list().map { ["path": $0] }]
+        let items = try LocalVaultDocumentStore(root: root).metadataListing().map { entry in
+            var row = ["path": entry.path]
+            row["metadataRevision"] = entry.metadataRevision
+            return row
+        }
+        return ["root": root.path, "folders": try LocalVaultStarter.listFolders(root: root), "items": items]
     }
     private static func withCapabilities(_ listing: [String: Any], _ capability: LocalVaultSyncCapabilities?) -> [String: Any] {
         var value = listing

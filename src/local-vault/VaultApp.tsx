@@ -1698,7 +1698,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <p className="vault-root" title={listing.root}>{listing.name || listing.root.split("/").filter(Boolean).at(-1)}</p>
         <button type="button" className="vault-workspace-home" disabled={busy} onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true)}>Workspace home</button>
         <button ref={searchButton} className="vault-search-trigger" disabled={busy} onClick={openSearch}><span>Search and actions</span><kbd>{shortcut("⌘K")}</kbd></button>
-        <nav aria-label="Folders"><FolderNavigation key={listing.root} tree={tree} busy={busy}
+        <nav aria-label="Folders"><FolderNavigation key={listing.root} tree={tree} listing={browseListing} visible={sidebarOpen} busy={busy}
           selectedFolder={selected ? folderForItem(selected.path) : destinationFolder.trim()} selectedPath={selected?.path}
           selectedTitle={selected ? contextTitle : undefined}
           onFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}

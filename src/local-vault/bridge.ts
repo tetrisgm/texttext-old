@@ -1,5 +1,5 @@
 import { readCheckpointFailureKind, type CheckpointFailureKind } from "../sync/engine/checkpoint-diagnostic";
-export type VaultItem = { path: string; title?: string; itemId?: string; canEditContent?: boolean };
+export type VaultItem = { path: string; title?: string; metadataRevision?: string; itemId?: string; canEditContent?: boolean };
 export type VaultListing = { root: string; name?: string; folders?: string[]; items: VaultItem[]; fullAccess?: boolean; canCreateContent?: boolean; writableFolders?: string[] };
 export type VaultFile = {
   path: string; hash: string; markdown: string;
