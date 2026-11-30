@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { recordAction } from "@/lib/audit";
 import { getBlogEditAccess } from "@/lib/blog-edit-auth";
 import type { Post } from "@/lib/content";
@@ -73,6 +74,8 @@ export async function POST(request: Request) {
 
   const access = await getBlogEditAccess(input.handle);
   if (!access.canEdit) return jsonError("Workspace not found", 404);
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
 
   let removed = 0;
   let title: string | undefined;

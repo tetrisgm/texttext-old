@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { isMediaStorageConfigured } from "@/lib/media-storage";
 import { getCurrentUser } from "@/lib/session";
 import { resolveFolderAccess, isUuid } from "@/lib/permissions";
@@ -37,6 +38,8 @@ export async function POST(request: Request) {
   }
   const user = await getCurrentUser();
   if (!user) return error(401, "Sign in to add images.");
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
 
   const { MAX_VISUAL_ASSET_BYTES, prepareVisualAsset, visualAssetFilename } = await import("@/lib/visual-assets");
   const contentLength = Number(request.headers.get("content-length"));

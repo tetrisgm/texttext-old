@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   emptyTrash: vi.fn(),
@@ -42,7 +42,9 @@ function request(body: unknown) {
   });
 }
 
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
+  vi.stubEnv("TEXTTEXT_VAULT_ROOT", "");
   vi.clearAllMocks();
   mocks.getBlogEditAccess.mockResolvedValue({
     canEdit: true,
@@ -53,6 +55,13 @@ beforeEach(() => {
 });
 
 describe("workspace Trash API", () => {
+  it("preserves the SQL archive on file workspace deployments", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", "/var/lib/texttext/vault");
+    expect((await POST(request({ operation: "empty", handle: "space" }))).status).toBe(410);
+    expect(mocks.emptyTrash).not.toHaveBeenCalled();
+    expect(mocks.recordAction).not.toHaveBeenCalled();
+  });
+
   it("empties Trash through a stable route and audits the mutation", async () => {
     mocks.emptyTrash.mockResolvedValue(46);
 
