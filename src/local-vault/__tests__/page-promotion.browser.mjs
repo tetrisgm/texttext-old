@@ -28,10 +28,12 @@ try {
     let file = openPack(newItemPack(documentSnapshot, { template }), "Original.textpack", "d".repeat(64)).file;
     file.markdown = replacePackIdentity(file.markdown, "item-page");
     window.submissions = [];
+    const linked = new URL(window.location.href).searchParams.has('item');
     setVaultTransport(async (method, params) => {
-      if (method === "list") return { root: "/fixture", name: "Fixture", localOnly: true, items: [
+      if (method === "list") return { root: linked ? "vault:fixture" : "/fixture", name: "Fixture", localOnly: !linked, fullAccess: true, canCreateContent: true, items: [
         { path:file.path, itemId:"item-page", title:"Original page", metadataRevision:file.hash }
       ], folders: file.path.includes("/") ? ["Research"] : [] };
+      if (method === "workspaceAccess") return {isOwner:true,fullAccess:true,canEditContent:true,canComment:true,canManageShares:true,grants:[]};
       if (method === "connection") return { available:false, connected:false };
       if (method === "folderViews") return { files:[] };
       if (method === "preview") return { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash };
@@ -45,14 +47,14 @@ try {
       }
       throw Error(method);
     });
-    createRoot(document.getElementById("root")).render(<VaultApp allowFolderPicker />);
+    createRoot(document.getElementById("root")).render(<VaultApp allowFolderPicker={!linked} />);
   `);
   await buildLocalVault({ entry, output: directory });
   browser = await chromium.launch();
   const page = await browser.newPage();
-  await page.goto("file://" + path.join(directory, "index.html"));
+  await page.goto("file://" + path.join(directory, "index.html") + "?item=item-page");
   const tree = page.getByRole("navigation", { name: "Folders" });
-  await tree.getByRole("button", { name: "Original page", exact: true }).click();
+  await page.getByText("Durable introduction", { exact: true }).waitFor();
   await page.locator('summary[aria-label="File actions"]').click();
   await page.getByRole("button", { name: "Turn into folder" }).click();
   const form = page.getByRole("form", { name: "Turn into folder" });

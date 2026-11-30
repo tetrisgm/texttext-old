@@ -1200,20 +1200,33 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
-  const openedLink = useRef("");
+  const openedLink = useRef<{ key: string; path: string; opened: boolean } | null>(null);
   useEffect(() => {
     if (!webWorkspaceId || !listing) return;
     const target = sharedVaultLinkTarget(window.location.search, window.location.hash, listing.items, folders);
-    if (!target) { openedLink.current = ""; return; }
-    const key = `${target.type}:${target.path}`;
-    if (openedLink.current === key) return;
-    openedLink.current = key;
+    if (!target) { openedLink.current = null; return; }
+    const itemId = target.type === "file" ? new URLSearchParams(window.location.search).get("item") : null;
+    const key = JSON.stringify([listing.root, target.type, itemId ?? target.path]);
+    const previous = openedLink.current;
+    // Refreshing an already-followed ID link must not take focus back after
+    // promotion or ordinary navigation. An initial read can still follow a move.
+    if (previous?.key === key && (previous.opened || previous.path === target.path)) return;
+    const attempt = { key, path: target.path, opened: false };
+    openedLink.current = attempt;
     if (target.type === "file") {
-      void readForOpen(target.path, true)
-        .then(value => { if (openedLink.current === key) { setSelected(value); setDestinationFolder(folderForItem(target.path)); } })
-        .catch(reason => { if (openedLink.current === key) setError(reason instanceof Error ? reason.message : "The shared file could not be opened."); });
+      void readForOpen(target.path, true).then(value => {
+        if (openedLink.current !== attempt) return;
+        attempt.opened = true;
+        setSelected(value); setDestinationFolder(folderForItem(target.path));
+      }).catch(reason => {
+        if (openedLink.current === attempt) setError(reason instanceof Error ? reason.message : "The shared file could not be opened.");
+      });
     } else {
-      void Promise.resolve().then(() => { if (openedLink.current === key) { setSelected(null); setCommentsOpen(false); setDestinationFolder(target.path); } });
+      void Promise.resolve().then(() => {
+        if (openedLink.current !== attempt) return;
+        attempt.opened = true;
+        setSelected(null); setCommentsOpen(false); setDestinationFolder(target.path);
+      });
     }
   }, [webWorkspaceId, listing, folders, hashRevision, setSelected]);
   const closeRemoved = useCallback((removedPath?: string) => {
