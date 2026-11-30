@@ -322,6 +322,14 @@ describe.skipIf(!enabled)("reading search against Postgres", () => {
       await mutateVaultTool("create_item", { title: "Feed story", kind: "article", folder_path: "Research",
         fields: { texttextFeedPollEntry: "v1", sourceUrl: "https://feed.example/story" } },
         { root, workspaceId: blogId, actorUserId: userId, actorType: "human", authorize: async () => {} });
+      const writer = vi.spyOn(store, "writeVaultTextpack").mockResolvedValueOnce({
+        status: "conflict", itemId: "occupied", relativePath: "Research/Occupied.textpack",
+        revision: null, conflictPath: ".texttext/conflicts/import.textpack",
+      });
+      try {
+        const collision = await migration.importBookmarksHtml({ ...options, html: '<DL><DT><A HREF="https://new.example/c">Occupied</A></DL>' });
+        expect(collision).toMatchObject({ added: 0, skipped: 0, failed: 1 });
+      } finally { writer.mockRestore(); }
       const exported = await migration.exportBookmarksHtml({ handle, folderPath: "Research" });
       expect(exported).not.toContain("feed.example");
       const { parseBookmarksHtml } = await import("../bookmarks-html");

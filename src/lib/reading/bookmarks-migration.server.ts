@@ -69,8 +69,9 @@ export async function importBookmarksHtml(input: {
       document.content.body = bookmark.description ?? "";
       document.content.fields = { sourceUrl: url.href, ...(bookmark.addedAt ? { bookmarkAddedAt: bookmark.addedAt.toISOString() } : {}) };
       const payload = writePayload({ path: relativePath, hash: "", markdown: "---\ntextTextId: " + itemId + "\n---\n", assets: [] }, document);
-      await writeVaultTextpack({ ...where, actorUserId, actorType: "human", itemId, operationId: seed, relativePath,
+      const result = await writeVaultTextpack({ ...where, actorUserId, actorType: "human", itemId, operationId: seed, relativePath,
         baseRevision: null, bytes: buildTextpack("Document", { document: JSON.parse(payload.documentJSON), markdown: payload.markdown, sourceUrl: url.href, template }) });
+      if (result.status !== "written") { report.failed++; continue; }
       urls.add(canonical);
       ids.add(itemId);
       let current = parent;
