@@ -25,8 +25,9 @@ async function savedBookmarks(where: Awaited<ReturnType<typeof location>>, items
     if (!item || (scope && !item.relativePath.startsWith(scope + "/"))) continue;
     const file = openPack(item.bytes, item.relativePath, item.revision, item.itemId).file;
     const { content } = readDocument(file);
-    const { sourceUrl, bookmarkAddedAt, texttextFeedSubscription, texttextFeedEntry } = content.fields;
-    if (typeof sourceUrl !== "string" || texttextFeedSubscription || texttextFeedEntry) continue;
+    const { sourceUrl, bookmarkAddedAt } = content.fields;
+    if (typeof sourceUrl !== "string" || content.fields.texttextFeedSubscription ||
+        content.fields.texttextFeedEntry || content.fields.texttextFeedPollEntry || content.fields.texttextFeedHistoryEntry) continue;
     const relative = scope ? path.relative(scope, item.relativePath) : item.relativePath;
     const folder = path.dirname(relative);
     const date = typeof bookmarkAddedAt === "string" ? new Date(bookmarkAddedAt) : null;

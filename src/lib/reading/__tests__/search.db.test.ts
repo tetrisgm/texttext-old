@@ -318,7 +318,12 @@ describe.skipIf(!enabled)("reading search against Postgres", () => {
       expect(manifest.items.map(item => path.dirname(item.relativePath)).sort()).toEqual(["Research", "Research/Tools"]);
       const shadow = await db!.select({ id: schema.posts.id }).from(schema.posts).where(and(eq(schema.posts.blogId, blogId), eq(schema.posts.title, "Tool A")));
       expect(shadow).toHaveLength(0);
+      const { mutateVaultTool } = await import("@/lib/mcp/vault-mutations");
+      await mutateVaultTool("create_item", { title: "Feed story", kind: "article", folder_path: "Research",
+        fields: { texttextFeedPollEntry: "v1", sourceUrl: "https://feed.example/story" } },
+        { root, workspaceId: blogId, actorUserId: userId, actorType: "human", authorize: async () => {} });
       const exported = await migration.exportBookmarksHtml({ handle, folderPath: "Research" });
+      expect(exported).not.toContain("feed.example");
       const { parseBookmarksHtml } = await import("../bookmarks-html");
       expect(parseBookmarksHtml(exported)).toEqual(expect.arrayContaining([
         { title: "Tool A", folder: "Tools", addedAt: new Date(1700000000000), url: "https://tools.example/a", tags: ["cli"], description: "The first tool." },
