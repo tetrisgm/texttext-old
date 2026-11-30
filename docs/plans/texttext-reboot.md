@@ -6,6 +6,8 @@ TextText is a notes app where people and agents share project memory. Connect a 
 
 The first release follows one decision through a conversation, a note, a live edit, and a board. TextText owns the project records. Agents exercise judgment about what deserves recording. A proposal stays a proposal until adopted. A handoff is a view over those records. Local Markdown stays directly editable and TextPack can carry assets and presentation.
 
+The workspace is a recursive tree. Every visible content item is a document or a folder. Opening a folder presents its immediate children, which may themselves be folders. Its saved template controls presentation. A board card, feed story, bookmark and wiki entry each use an ordinary document in that tree. The [recursive workspace audit](file-workspace-product-audit.md#recursive-workspace-follow-up) tracks differences across clients and the remaining folder operations.
+
 ## Build order and acceptance
 
 | Order | Deliverable | Evidence required to move on |

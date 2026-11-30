@@ -1,4 +1,4 @@
-> Scope reset, October 23: [Finish TextText](docs/plans/finish-texttext.md) governs future work. This reference describes existing implementation or earlier design, including capabilities scheduled for removal. It does not impose expansion work or verification gates.
+> The [reboot plan](docs/plans/texttext-reboot.md) defines the current product. The [recursive workspace audit](docs/plans/file-workspace-product-audit.md#recursive-workspace-follow-up) records where older implementations still differ.
 
 # TextText: architecture
 
