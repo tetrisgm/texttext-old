@@ -184,7 +184,7 @@ struct FolderCaseRename {
             }
         }
     }
-    private func openParent(_ sourcePath: String) throws -> Int32 {
+    func openParent(_ sourcePath: String) throws -> Int32 {
         var descriptor = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw Failure.invalid }
         do {

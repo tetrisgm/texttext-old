@@ -1363,7 +1363,22 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   });
   const currentFolder = destinationFolder.trim();
   const currentFolderId = browseListing?.folderIdentities?.find(folder => folder.relativePath === currentFolder)?.itemId;
-  const canAddIntroduction = Boolean(!selected && canManageFiles && sharingWorkspaceId && currentFolderId &&
+  const localIntroductionRoot = listing?.localOnly && browseListing?.folders?.includes(currentFolder) ? listing.root : null;
+  const [localIntroductionFolder, setLocalIntroductionFolder] = useState<{ root: string; path: string; id: string } | null>(null);
+  useEffect(() => {
+    if (!localIntroductionRoot) return;
+    let active = true;
+    void vaultRequest<{ folderId: string }>("localFolderIntroductionIdentity", { relativePath: currentFolder }).then(({ folderId }) => {
+      if (active) setLocalIntroductionFolder({ root: localIntroductionRoot, path: currentFolder, id: folderId });
+    }).catch(() => {
+      if (active) setLocalIntroductionFolder(null);
+    });
+    return () => { active = false; };
+  }, [localIntroductionRoot, currentFolder]);
+  const localIntroductionId = localIntroductionRoot && localIntroductionFolder?.root === localIntroductionRoot &&
+    localIntroductionFolder.path === currentFolder ? localIntroductionFolder.id : null;
+  const introductionFolderId = sharingWorkspaceId ? currentFolderId : localIntroductionId;
+  const canAddIntroduction = Boolean(!selected && canManageFiles && introductionFolderId &&
     !folderPageFor(browseListing?.items ?? [], currentFolder));
   const [folderSurface, setFolderSurface] = useState<{ root: string; folder: string; surface: CollectionRenderSpec["surface"] }>();
   const onFolderSurface = useCallback((surface: CollectionRenderSpec["surface"]) => {
@@ -1454,14 +1469,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     }, true);
   };
   const openFolderIntroduction = () => {
-    if (!canAddIntroduction || !currentFolderId || !listing?.root) return;
+    if (!canAddIntroduction || !introductionFolderId || !listing?.root) return;
     closeMoreActions();
     const { root } = listing;
-    const previous = introductionOperation.current;
-    const command = previous?.root === root && previous.relativePath === currentFolder && previous.folderId === currentFolderId
-      ? previous : { root, relativePath: currentFolder, folderId: currentFolderId, operationId: crypto.randomUUID() };
-    introductionOperation.current = command;
     void operate(async () => {
+      const previous = introductionOperation.current;
+      const command = previous?.root === root && previous.relativePath === currentFolder && previous.folderId === introductionFolderId
+        ? previous : { root, relativePath: currentFolder, folderId: introductionFolderId, operationId: crypto.randomUUID() };
+      introductionOperation.current = command;
       const { relativePath, folderId, operationId } = command;
       const receipt = await vaultRequest<{ status: string; itemId: string; relativePath: string }>("createFolderIntroduction", { relativePath, folderId, operationId });
       if (receipt.status !== "written" || receipt.relativePath !== folderPagePath(relativePath, receipt.itemId)) throw new Error("The folder introduction could not be confirmed.");

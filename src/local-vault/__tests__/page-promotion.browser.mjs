@@ -59,6 +59,7 @@ try {
       };
       if (method === "connection") return { available:false, connected:false };
       if (method === "recoveryList") return { entries:[], truncated:false };
+      if (method === "localFolderIntroductionIdentity" && !linked && params.relativePath === "Archive") return { folderId:"local-archive-id" };
       if (method === "folderViews") return { files:params.folder === "Research/Planning" ? [planningDesign] : [] };
       if (method === "preview") return params.path === file.path ? { title:"Original page", document:documentSnapshot, path:file.path, hash:file.hash }
         : params.path === introduction?.path ? { title:"Empty", document:JSON.parse(introduction.documentJSON), path:introduction.path, hash:introduction.hash }
@@ -88,12 +89,12 @@ try {
         window.introductionCreations.push(params);
         if (!introduction) {
           const created = emptyDocumentSnapshot({ id:template.id, version:template.version });
-          created.content.title = "Empty";
+          created.content.title = params.relativePath.split("/").at(-1);
           const itemId = params.operationId;
           const path = params.relativePath + "/Folder page " + itemId + ".textpack";
           const opened = openPack(newItemPack(created, { template }), path, "a".repeat(64)).file;
           introduction = { ...opened, markdown:replacePackIdentity(opened.markdown, itemId), itemId };
-          throw Error("Introduction reply lost.");
+          if (linked) throw Error("Introduction reply lost.");
         }
         return { status:"written", itemId:introduction.itemId, relativePath:introduction.path };
       }
@@ -168,6 +169,14 @@ try {
   const localRecovery = native.getByRole("dialog", { name: "Local recovery" });
   await localRecovery.getByText("Recover a retained version as a separate file.").waitFor();
   assert.equal(await localRecovery.getByText("Trash is unavailable", { exact: false }).count(), 0);
+  await localRecovery.getByRole("button", { name: "Close recovery", exact: true }).click();
+  await native.getByLabel("More actions").click();
+  await native.getByRole("button", { name: "Add folder introduction", exact: true }).click();
+  await native.getByLabel("Document body").waitFor();
+  const localCommands = await native.evaluate(() => window.introductionCreations);
+  assert.equal(localCommands.length, 1);
+  assert.equal(localCommands[0].folderId, "local-archive-id");
+  assert.equal(localCommands[0].relativePath, "Archive");
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await narrow.goto("file://" + path.join(directory, "index.html") + "?shared#folder=Research");
@@ -223,7 +232,7 @@ try {
   const introductionCommands = await introduce.evaluate(() => window.introductionCreations);
   assert.deepEqual(introductionCommands[0], introductionCommands[1]);
   assert.equal(introductionCommands[0].folderId, "folder-stable-empty");
-  console.log("Page nesting replays promotion and starts creation inside that folder. A bare folder can add, edit and display one introduction without changing its link.");
+  console.log("Page nesting replays promotion and starts creation inside that folder. A bare local or hosted folder can add one introduction.");
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

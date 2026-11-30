@@ -3,6 +3,7 @@ import WebKit
 import XCTest
 import TextTextCLICore
 import TextTextFileProviderKit
+import TextTextWorkspaceCore
 @testable import TextTextApp
 
 final class LocalVaultWindowTests: XCTestCase {
@@ -37,6 +38,30 @@ final class LocalVaultWindowTests: XCTestCase {
         XCTAssertEqual(unreadable["localOnly"] as? Bool, false)
         XCTAssertEqual(unreadable["canCreateContent"] as? Bool, false)
         XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+    }
+
+    func testUnboundFolderIntroductionFencesReplacementAndReplaysOnlyItsOwnArchive() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("texttext-unbound-intro-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LocalVaultDocumentStore(root: root)
+        try store.createFolder("Notes")
+        let oldId = try store.localFolderIntroductionIdentity("Notes")
+        try FileManager.default.moveItem(at: root.appendingPathComponent("Notes"), to: root.appendingPathComponent("Previous"))
+        try store.createFolder("Notes")
+        let currentId = try store.localFolderIntroductionIdentity("Notes")
+        let operation = UUID()
+        let itemId = operation.uuidString.lowercased()
+        XCTAssertNotEqual(currentId, oldId)
+        XCTAssertThrowsError(try store.createUnboundFolderIntroduction(folder: "Notes", folderId: oldId, operation: operation))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Notes").path), [])
+        let first = try store.createUnboundFolderIntroduction(folder: "Notes", folderId: currentId, operation: operation)
+        XCTAssertEqual(first.path, "Notes/Folder page \(itemId).textpack")
+        XCTAssertEqual(MarkdownIdentityCodec.extract(from: first.contents.markdown)?.itemId, itemId)
+        XCTAssertEqual(try store.createUnboundFolderIntroduction(folder: "Notes", folderId: currentId, operation: operation).hash, first.hash)
+        XCTAssertThrowsError(try store.createUnboundFolderIntroduction(folder: "Notes", folderId: currentId, operation: UUID()))
+        try store.delete(path: first.path, expectedHash: first.hash)
+        XCTAssertThrowsError(try store.createUnboundFolderIntroduction(folder: "Notes", folderId: currentId, operation: operation))
     }
 
     @MainActor

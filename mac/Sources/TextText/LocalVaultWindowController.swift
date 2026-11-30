@@ -980,6 +980,21 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let path = try Self.string(params, "relativePath")
                     try store.createFolder(path)
                     return ["status": "folder_created", "relativePath": path, "operationId": operationId]
+                case "localFolderIntroductionIdentity":
+                    try requireRecoveryScope()
+                    guard Set(params.keys) == ["relativePath"], try Self.isUnboundWorkspace(root) else {
+                        throw VaultBridgeError("Connect this workspace to add a hosted introduction.")
+                    }
+                    return ["folderId": try store.localFolderIntroductionIdentity(Self.string(params, "relativePath"))]
+                case "createFolderIntroduction":
+                    try requireRecoveryScope()
+                    guard Set(params.keys) == ["relativePath", "folderId", "operationId"], try Self.isUnboundWorkspace(root),
+                          let operation = (params["operationId"] as? String).flatMap(UUID.init(uuidString:)) else {
+                        throw VaultBridgeError("Reopen the folder before adding its introduction.")
+                    }
+                    let created = try store.createUnboundFolderIntroduction(folder: Self.string(params, "relativePath"),
+                        folderId: Self.string(params, "folderId"), operation: operation)
+                    return ["status": "written", "itemId": operation.uuidString.lowercased(), "relativePath": created.path, "revision": created.hash]
                 case "keptFeedEntries":
                     let entries = try store.keptFeedEntries()
                     return ["hashes": entries.compactMap { $0["hash"] }.sorted(), "entries": entries]
