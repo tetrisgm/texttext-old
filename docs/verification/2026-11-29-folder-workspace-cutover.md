@@ -35,3 +35,11 @@ The default view uses one ordered, paginated set of immediate children. The spec
 Oracle release `texttext-oracle-20261130T045242Z-a276b25f` passed the authenticated deployment smoke test. The hosted browser reopened the same disposable note and read back all 2,677 archive bytes (SHA-256 `d16e7278683f4d2e3118690c9f04255ac08468192bc76a239caf0e59bc714a10`). The installed CLI independently listed all five folders in the owner’s workspace as immediate root items and opened one folder with two documents. The browser fixture’s empty directory remains under its disposable parent because folder Trash is pending.
 
 An independent hosted agent listed exactly one folder and one document at the chosen level. Recursive listing returned two folders and one document. The empty leaf returned zero items. Each immediate child referenced the expected parent. The validated design was excluded, IDs were unique, and all three inventories were complete. The disposable note went to recoverable Trash. Both temporary credentials were revoked, the final agent call returned HTTP 401, and the browser sessions closed.
+
+## Durable folder operations and file-based feeds
+
+Oracle release `texttext-oracle-20261130T063342Z-986ffe56` passed the authenticated create, edit, retry, Trash and restore deployment smoke. The same revision installed as signed private Mac build 0.211 (1335). Code signature verification passed. The installer reported advisory runtime attestation and workflow warnings.
+
+In the disposable workspace, anonymous requests to RSS, Atom and JSON feeds each omitted a private file, included its canonical public link after explicit publication, and omitted it after unpublish. All nine assertions passed. The fixture was moved to Trash.
+
+A local paired backup and scratch restore exercised a trashed folder, its descendants and folder grants. A grant revoked while the folder was in Trash stayed revoked on restore. The core implementation is in `02a283cf` and the restore drill is in `24ee9fa3`.
