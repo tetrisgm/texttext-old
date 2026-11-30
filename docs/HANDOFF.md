@@ -1,6 +1,6 @@
 # TextText handoff
 
-Start with the [reboot plan](plans/texttext-reboot.md), [acceptance ledger](plans/reboot-acceptance.md) and [file workspace audit](plans/file-workspace-product-audit.md). The disposable project board is in **Saved project notebook → TextText reboot remaining work**. Use an existing card for a verified milestone. The regular Mac profile opens **My workspace → Notes**, which holds the [project changelog](https://texttext.app/vault/d792b082-9b7c-4b1b-a145-ab39eb77272a?item=f73442e3-0eae-41a9-8c90-2fa9c4b433b7). Use the retained test identities for acceptance. The operator does not need a personal TextText account.
+Start with the [reboot plan](plans/texttext-reboot.md), [acceptance ledger](plans/reboot-acceptance.md) and [file workspace audit](plans/file-workspace-product-audit.md). The disposable project board is in **Saved project notebook → TextText reboot remaining work**. Use an existing card for a verified milestone. The regular Mac profile opens **My workspace**, which holds the [project changelog](https://texttext.app/vault/d792b082-9b7c-4b1b-a145-ab39eb77272a?item=f73442e3-0eae-41a9-8c90-2fa9c4b433b7). Use the retained test identities for acceptance. The operator does not need a personal TextText account.
 
 ## Current product
 
@@ -17,3 +17,7 @@ The [agent notebook specification](plans/agent-notebook-product-spec.md) covers 
 ## Preserve
 
 The owner’s Mac package pin has SHA-256 `eea669ec76b68673014c10c95b90e721c14d67c99de5756f5c8071c968306edb`. Leave owner changes, untracked probes and caches, the demo Finder domain, pending writes and recovery copies intact. The old Oracle host and October release checklist are historical.
+
+## Workspace cleanup
+
+November 30: moved the five seeded folders and their 666 demo/test documents to recoverable hosted Trash. Moved the existing changelog to the root with its identity preserved. Hosted inventory verified zero folders and one document. The Mac showed stale folder rows before restart; verify its refreshed mirror separately.
