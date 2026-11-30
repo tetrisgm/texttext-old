@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { listReadingItems, readingFolderSummary, resolveReadingFolderIds, type ReadingScope } from "@/lib/reading/list.server";
 import { recordAction } from "@/lib/audit";
 import { setKeep, setReadState, setReadStateForScope } from "@/lib/reading/retention.server";
@@ -98,12 +99,16 @@ export async function POST(request: Request) {
     if (action === "extract") {
       const owner = await requireOwner(handle);
       if (!owner.ok) return owner.response;
+      const retired = historicalContentWriteResponse();
+      if (retired) return retired;
       const result = await extractFullContent({ handle, postId: ids[0], actor: { userId: owner.ownerId, actorType: "human" } });
       return json(result);
     }
     if (action === "keep" || action === "unkeep") {
       const owner = await requireOwner(handle);
       if (!owner.ok) return owner.response;
+      const retired = historicalContentWriteResponse();
+      if (retired) return retired;
       const result = await setKeep({
         handle,
         postIds: ids,

@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { enqueueDueFeedPolls, runPollFeedJob } from "@/lib/reading/ingest.server";
 import { enqueueReadingJob, readingJobCounts, runReadingJobs } from "@/lib/reading/jobs.server";
 import { enqueueIndexItem, runIndexItemJob } from "@/lib/reading/embeddings.server";
@@ -27,6 +28,8 @@ export async function POST(request: Request) {
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   const limit = typeof body.limit === "number" ? Math.max(1, Math.min(10, Math.trunc(body.limit))) : 3;
   // A workspace part way through its starter set is carried the rest of the
   // way here rather than by the browser looping over a route.

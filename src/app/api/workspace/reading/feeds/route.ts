@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import {
   addFeedConnection,
   listFeedConnections,
@@ -42,6 +43,8 @@ export async function POST(request: Request) {
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   const url = typeof body.url === "string" ? body.url.trim() : "";
   const parentFolderPath = typeof body.parentFolderPath === "string" ? body.parentFolderPath.trim() : "";
   if (!url) return jsonError("Enter a feed address", 400);

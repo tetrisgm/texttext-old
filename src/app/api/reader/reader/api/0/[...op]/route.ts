@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import {
   editSubscription,
   editTag,
@@ -42,6 +43,10 @@ async function handle(request: Request, context: { params: Promise<{ op: string[
   const params = await readParams(request);
   const identity = await readerIdentity(request, params.get("Auth"));
   if (!identity) return new Response("Unauthorized", { status: 401, headers: { "www-authenticate": "GoogleLogin" } });
+  if (path === "subscription/edit" || path === "subscription/quickadd") {
+    const retired = historicalContentWriteResponse();
+    if (retired) return retired;
+  }
   const origin = requestPublicOrigin(request);
   switch (path) {
     case "token":

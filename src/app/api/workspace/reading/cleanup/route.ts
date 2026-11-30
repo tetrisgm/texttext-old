@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { previewCleanup, runCleanup } from "@/lib/reading/retention.server";
 import { handleFrom, json, jsonError, readJson, requireOwner } from "../_shared";
 
@@ -15,6 +16,8 @@ export async function POST(request: Request) {
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   try {
     if (body.mode === "run") {
       const report = await runCleanup({ handle, actor: { userId: owner.ownerId, actorType: "human" } });

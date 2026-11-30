@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import {
   entries,
   feed,
@@ -38,6 +39,10 @@ async function handle(request: Request, context: { params: Promise<{ op: string[
   const url = new URL(request.url);
   const identity = await feedbinIdentity(request);
   if (!identity) return new Response("Unauthorized", { status: 401, headers: { "www-authenticate": 'Basic realm="TextText"' } });
+  if (path.startsWith("subscriptions") && request.method !== "GET" && request.method !== "HEAD") {
+    const retired = historicalContentWriteResponse();
+    if (retired) return retired;
+  }
   const body = await readBody(request);
   const method = request.method;
   const feedEntries = path.match(/^feeds\/(\d+)\/entries$/);

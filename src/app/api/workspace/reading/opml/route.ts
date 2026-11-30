@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { addFeedConnection, FeedConnectionError, feedEndpointsForOwner } from "@/lib/reading/connections.server";
 import { buildOpml, parseOpml } from "@/lib/reading/opml";
 import { handleFrom, json, jsonError, readJson, requireOwner } from "../_shared";
@@ -44,6 +45,8 @@ export async function POST(request: Request) {
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   const parentFolderPath = typeof body.parentFolderPath === "string" && body.parentFolderPath ? body.parentFolderPath : "bookmarks";
   if (typeof body.opml !== "string" || body.opml.length > 2_000_000) return jsonError("Missing OPML", 400);
   let entries;

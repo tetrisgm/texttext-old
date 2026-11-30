@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { applyStarterFeeds } from "@/lib/reading/starter.server";
 import { STARTER_FEEDS } from "@/lib/reading/starter-feeds";
 import { feedErrorResponse, handleFrom, json, jsonError, readJson, requireOwner } from "../_shared";
@@ -20,6 +21,8 @@ export async function POST(request: Request) {
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   try {
     const outcome = await applyStarterFeeds({
       handle,

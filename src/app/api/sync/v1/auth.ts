@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import { hasItemAgentScope } from "@/lib/item-agent-access";
 // Bearer auth -> workspace resolution for every sync API route. The token's
 // user's OWNED blog is the workspace; resolving it here means no post or
@@ -44,5 +45,9 @@ export async function resolveSyncWorkspace(
     throw error;
   }
   if (!blog) return syncError(404, "No blog exists for this token's user");
+  if (!["GET", "HEAD"].includes(request.method) && /\/sync\/v1\/(files|folders|captures)(?:\/|$)/.test(new URL(request.url).pathname)) {
+    const retired = historicalContentWriteResponse();
+    if (retired) return retired;
+  }
   return { ...identity, blog };
 }

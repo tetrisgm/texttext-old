@@ -1,3 +1,4 @@
+import { historicalContentWriteResponse } from "@/lib/vault/historical-writes";
 import {
   adoptMovedFeed,
   detachFeedConnection,
@@ -23,6 +24,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!handle) return jsonError("Missing workspace handle", 400);
   const owner = await requireOwner(handle);
   if (!owner.ok) return owner.response;
+  const retired = historicalContentWriteResponse();
+  if (retired) return retired;
   const actor = { userId: owner.ownerId, actorType: "human" as const };
   try {
     switch (body.action) {
