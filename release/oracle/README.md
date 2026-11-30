@@ -74,6 +74,10 @@ origin:
 sudo bash provision-runtime.sh https://reboot.texttext.app
 ```
 
+Page promotion uses Ubuntu's system `/usr/bin/python3` to call the kernel's
+exclusive directory rename. The destination and vault staging area must be on
+the same filesystem.
+
 It prepares the loopback database, an empty TextText database, a separate
 scratch-restore role, fresh auth and database secrets, and a private backup
 directory. It starts PostgreSQL and leaves application startup and the backup

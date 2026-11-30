@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import { folderPagePath } from "@/local-vault/folder-page";
+import { renameDirectoryExclusively } from "@/sync/engine/exclusive-directory-rename";
 import { folderTree } from "@/local-vault/folders";
 import { listVaultTextpacks, promoteVaultPage, readVaultCollaboration, readVaultTextpack, writeVaultTextpack } from "./server-store";
 
@@ -79,4 +80,19 @@ it("represents the folder landing page once and retains unrelated files with sim
   const folder = folderTree([page, plain, misleading]).folders[0];
   expect(folder.page).toBe(page);
   expect(folder.items).toEqual([misleading, plain]);
+});
+
+it("exclusive publication leaves a raced empty user directory untouched", async () => {
+  const requested = await mkdtemp(path.join(tmpdir(), "texttext-promotion-collision-"));
+  roots.push(requested);
+  const root = await realpath(requested);
+  const stage = path.join(root, "staged");
+  const target = path.join(root, "folder");
+  await Promise.all([mkdir(stage), mkdir(target)]);
+  await writeFile(path.join(stage, "page.textpack"), "Exact bytes");
+  const occupant = (await lstat(target)).ino;
+  expect(await renameDirectoryExclusively(stage, target)).toBe(false);
+  expect((await lstat(target)).ino).toBe(occupant);
+  expect(await readdir(target)).toEqual([]);
+  expect(await readFile(path.join(stage, "page.textpack"), "utf8")).toBe("Exact bytes");
 });

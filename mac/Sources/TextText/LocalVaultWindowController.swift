@@ -1240,6 +1240,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     private static func list(root: URL) throws -> [String: Any] {
         let store = LocalVaultDocumentStore(root: root)
+        try store.resumeUnboundPagePromotions()
         let items = try store.metadataListing().map { entry in
             var row = ["path": entry.path]
             row["metadataRevision"] = entry.metadataRevision

@@ -69,6 +69,8 @@ try {
   assert.equal(commands[0].baseRevision, "d".repeat(64));
   assert.equal(await tree.getByRole("button", { name: "Original page", exact: true }).count(), 0);
   await tree.locator("summary").filter({ hasText: "Research" }).waitFor();
+  await page.getByRole("region", { name: "Folder page" }).getByText("Durable introduction", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Durable introduction", { exact: true }).count(), 1);
   await page.getByRole("button", { name: "Open folder page" }).click();
   await page.getByText("Durable introduction", { exact: true }).waitFor();
   assert.equal(await tree.locator('summary[aria-current="page"]').innerText(), "Research");

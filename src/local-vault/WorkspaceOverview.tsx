@@ -9,6 +9,7 @@ import type { NoteColor } from "@/lib/note-colors";
 import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { folderForItem } from "./folders";
 import { folderPageFor } from "./folder-page";
+import { FolderPageIntroduction } from "./FolderPageIntroduction";
 export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sharedView = false, canReadFolderDesign = false, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onOpenFolder, folders, onSurface }: {
   listing: VaultListing; folder: string; busy: boolean; canCreate?: boolean; sharedView?: boolean; canReadFolderDesign?: boolean;
   designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
@@ -34,7 +35,7 @@ export function WorkspaceOverview({ listing, folder, busy, canCreate = true, sha
   const childrenListing = useMemo(() => page ? { ...listing, items: listing.items.filter(item => item.path !== page.path) } : listing,
     [listing, page]);
   return <div className="vault-overview">
-    {page && <button type="button" disabled={busy} onClick={() => onOpen(page.path)}>Open folder page</button>}
+    {page && <FolderPageIntroduction key={JSON.stringify([listing.root, page.path, page.metadataRevision])} page={page} busy={busy} onOpen={onOpen} />}
     {onOpenFolder && children.length > 0 && <section aria-label="Child folders">
       <ul className="vault-child-folders">{children.map(path => <li key={path}>
         <button type="button" disabled={busy} onClick={() => onOpenFolder(path)}>

@@ -2,6 +2,7 @@ import { KEPT_FEED_ENTRY_FIELD, POLLED_FEED_ENTRY_FIELD } from "@/lib/vault/rss"
 import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import { folderPagePath, isFolderPage } from "@/local-vault/folder-page";
+import { renameDirectoryExclusively } from "./exclusive-directory-rename";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
@@ -497,36 +498,46 @@ async function createExclusive(target: string, bytes: Uint8Array): Promise<boole
   } finally { await fs.rm(temp, { force: true }); }
 }
 
-/** Reserve a new directory without replacing an independently created one.
- * The private claim binds replay to the same directory object. */
-async function claimPromotionFolder(layout: Layout, folder: string, pendingDir: string): Promise<boolean> {
+/** A private staged directory and its durable identity prove that a destination
+ * found during recovery was published by this operation. */
+async function preparePromotion(layout: Layout, folder: string, pendingDir: string) {
   const slash = folder.lastIndexOf("/");
   const parent = await existingFolder(layout, slash < 0 ? "" : folder.slice(0, slash));
   const leaf = folder.slice(slash + 1);
   const target = path.join(parent, leaf);
+  const stage = path.join(pendingDir, "promotion");
   const claimPath = path.join(pendingDir, "promotion-claim");
-  const key = async () => {
+  const identity = async (directory: string) => {
     try {
-      const current = await fs.lstat(target, { bigint: true });
-      return current.isDirectory() ? [current.dev, current.ino, current.birthtimeNs].join(":") : null;
+      const info = await fs.lstat(directory, { bigint: true });
+      return info.isDirectory() ? [info.dev, info.ino, info.birthtimeNs].join(":") : null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
     }
   };
-  const saved = await maybeRead(claimPath);
-  if (saved) return await key() === saved.toString();
-  if ((await fs.readdir(parent)).some(name => name.normalize("NFC").toLowerCase() === leaf.normalize("NFC").toLowerCase())) return false;
-  try { await fs.mkdir(target); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  }
-  const claimed = await key();
-  if (!claimed) return false;
-  await syncDirectory(parent);
-  await atomicWrite(claimPath, claimed);
-  return await key() === claimed;
+  const saved = (await maybeRead(claimPath))?.toString();
+  if (saved && await identity(target) === saved) return { directory: target, publish: async () => true };
+  if ((await fs.readdir(parent)).some(name => name.normalize("NFC").toLowerCase() === leaf.normalize("NFC").toLowerCase())) return null;
+  await directory(pendingDir, "promotion");
+  const staged = await identity(stage);
+  if (!staged || saved && staged !== saved) throw new Error("Staged folder identity changed.");
+  if (!saved) await atomicWrite(claimPath, staged);
+  return {
+    directory: stage,
+    publish: async () => {
+      // A timeout after the kernel committed the move is an ambiguous reply.
+      // The only acceptable destination is still the staged directory itself.
+      try {
+        if (!await renameDirectoryExclusively(stage, target)) return false;
+      } catch {
+        if (await identity(target) !== staged) return false;
+      }
+      await syncDirectory(parent);
+      await syncDirectory(pendingDir);
+      return true;
+    },
+  };
 }
 
 async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: string): Promise<VaultEntryResult> {
@@ -562,60 +573,68 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
     result = conflict();
   } else if (intent.kind === "move" && intent.relativePath === intent.basePath) {
     result = { status: "moved", itemId: intent.itemId, relativePath: intent.relativePath, revision: intent.baseRevision };
-  } else if (intent.promotionFolder && !await claimPromotionFolder(layout, intent.promotionFolder, pendingDir)) {
-    if (removed && !current) {
-      await createExclusive(source, removed);
-      current = await maybeRead(source);
-    }
-    result = conflict();
   } else {
-    const destination = intent.kind === "move" ? await (intent.promotionFolder ? existingTargetPath : targetPath)(layout, intent.relativePath) : null;
-    const destinationBytes = destination ? await maybeRead(destination) : null;
-    let destinationAliasesSource = false;
-    if (!removed && destinationBytes && destination &&
-        intent.relativePath.normalize("NFC").toLowerCase() === intent.basePath.normalize("NFC").toLowerCase()) {
-      try {
-        const [sourceInfo, destinationInfo] = await Promise.all([fs.lstat(source), fs.lstat(destination)]);
-        destinationAliasesSource = sourceInfo.isFile() && destinationInfo.isFile() &&
-          sourceInfo.dev === destinationInfo.dev && sourceInfo.ino === destinationInfo.ino;
-      } catch (error) {
-        // A disappearing path cannot establish that an occupied target aliases
-        // the source. Keep the source and report the collision conservatively.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
-    if (!removed && destinationBytes && !destinationAliasesSource) {
-      result = conflict();
-    } else {
-      if (!removed) {
-        // Move to retained storage first. A concurrent external replacement is
-        // captured here and checked before any deletion is committed.
-        await fs.rename(source, removedPath);
-        await syncDirectory(path.dirname(source));
-        await syncDirectory(layout.removed);
-        removed = await maybeRead(removedPath);
-      }
-      current = await maybeRead(source);
-      if (!removed || hash(removed) !== intent.baseRevision || current) {
-        if (removed && !current) {
-          await createExclusive(source, removed);
-          current = await maybeRead(source);
-        }
-        result = conflict();
-      } else if (destination && !(await createExclusive(destination, removed)) &&
-          hash((await maybeRead(destination)) ?? new Uint8Array()) !== intent.baseRevision) {
+    const promotion = intent.promotionFolder ? await preparePromotion(layout, intent.promotionFolder, pendingDir) : undefined;
+    if (promotion === null) {
+      if (removed && !current) {
         await createExclusive(source, removed);
         current = await maybeRead(source);
+      }
+      result = conflict();
+    } else {
+      const destination = promotion ? path.join(promotion.directory, path.basename(intent.relativePath))
+        : intent.kind === "move" ? await targetPath(layout, intent.relativePath) : null;
+      const destinationBytes = destination ? await maybeRead(destination) : null;
+      let destinationAliasesSource = false;
+      if (!removed && destinationBytes && destination &&
+          intent.relativePath.normalize("NFC").toLowerCase() === intent.basePath.normalize("NFC").toLowerCase()) {
+        try {
+          const [sourceInfo, destinationInfo] = await Promise.all([fs.lstat(source), fs.lstat(destination)]);
+          destinationAliasesSource = sourceInfo.isFile() && destinationInfo.isFile() &&
+            sourceInfo.dev === destinationInfo.dev && sourceInfo.ino === destinationInfo.ino;
+        } catch (error) {
+          // A disappearing path cannot establish that an occupied target aliases
+          // the source. Keep the source and report the collision conservatively.
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      if (!removed && destinationBytes && !destinationAliasesSource) {
         result = conflict();
       } else {
-        const history = await directory(layout.history, intent.itemId);
-        await atomicWrite(path.join(history, `${intent.baseRevision}.textpack`), removed);
-        await atomicWrite(metadataPath, json({ itemId: intent.itemId, relativePath: intent.relativePath,
-          revision: intent.baseRevision, ...(intent.kind === "delete" ? { deleted: true } : {}),
-        }));
-        result = { status: intent.kind === "delete" ? "deleted" : "moved",
-          itemId: intent.itemId, relativePath: intent.relativePath, revision: intent.baseRevision,
-        };
+        if (!removed) {
+          // Move to retained storage first. A concurrent external replacement is
+          // captured here and checked before any deletion is committed.
+          await fs.rename(source, removedPath);
+          await syncDirectory(path.dirname(source));
+          await syncDirectory(layout.removed);
+          removed = await maybeRead(removedPath);
+        }
+        current = await maybeRead(source);
+        if (!removed || hash(removed) !== intent.baseRevision || current) {
+          if (removed && !current) {
+            await createExclusive(source, removed);
+            current = await maybeRead(source);
+          }
+          result = conflict();
+        } else if (destination && !(await createExclusive(destination, removed)) &&
+            hash((await maybeRead(destination)) ?? new Uint8Array()) !== intent.baseRevision) {
+          await createExclusive(source, removed);
+          current = await maybeRead(source);
+          result = conflict();
+        } else if (promotion && !await promotion.publish()) {
+          await createExclusive(source, removed);
+          current = await maybeRead(source);
+          result = conflict();
+        } else {
+          const history = await directory(layout.history, intent.itemId);
+          await atomicWrite(path.join(history, `${intent.baseRevision}.textpack`), removed);
+          await atomicWrite(metadataPath, json({ itemId: intent.itemId, relativePath: intent.relativePath,
+            revision: intent.baseRevision, ...(intent.kind === "delete" ? { deleted: true } : {}),
+          }));
+          result = { status: intent.kind === "delete" ? "deleted" : "moved",
+            itemId: intent.itemId, relativePath: intent.relativePath, revision: intent.baseRevision,
+          };
+        }
       }
     }
   }

@@ -70,6 +70,12 @@ public struct LocalVaultDocumentStore: Sendable {
     }
 
     public func createFolder(_ path: String) throws {
+        let target = try folderCreationTarget(path)
+        guard try folderNameAvailable(target) else { throw Failure.changed }
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    }
+
+    func folderCreationTarget(_ path: String) throws -> URL {
         try validateFolderCatalog([path])
         try FolderCaseRename(root: root).assertReadable()
         let parts = path.split(separator: "/").map(String.init)
@@ -85,13 +91,16 @@ public struct LocalVaultDocumentStore: Sendable {
         if !parentPath.isEmpty, try !RetainedFileMove.exactRelativeExists(root: root, path: parentPath) {
             throw Failure.invalidPath
         }
+        return target
+    }
+
+    func folderNameAvailable(_ target: URL) throws -> Bool {
         let name = target.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
-        guard !siblings.contains(where: {
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
+        return !siblings.contains {
             let sibling = $0.precomposedStringWithCanonicalMapping.lowercased()
             return sibling == name || sibling == ".\(name).icloud"
-        }) else { throw Failure.changed }
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        }
     }
 
     /// Materialize visible directories. Catalog reconciliation separately removes only empty managed directories.
@@ -448,29 +457,7 @@ public struct LocalVaultDocumentStore: Sendable {
         return result
     }
 
-    public func promoteUnboundPage(path: String, itemId: String, expectedHash: String, folder: String) throws -> Document {
-        let lease = try LocalVaultDocumentLease.workspace(root: root)
-        defer { withExtendedLifetime(lease) {} }
-        guard try LocalVaultSync.binding(root: root) == nil else {
-            throw Failure.changed
-        }
-        let parent = (path as NSString).deletingLastPathComponent
-        guard !folder.isEmpty, (folder as NSString).deletingLastPathComponent == parent,
-              itemId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$", options: .regularExpression) != nil,
-              (path as NSString).lastPathComponent != "Folder page \(itemId).textpack",
-              !["templates", "recovered"].contains(path.split(separator: "/").first?.lowercased() ?? ""),
-              !["templates", "recovered"].contains(folder.split(separator: "/").first?.lowercased() ?? "") else {
-            throw Failure.invalidPath
-        }
-        return try rename(path: path, expectedHash: expectedHash,
-            newPath: folder + "/Folder page " + itemId + ".textpack", promotion: (folder, itemId))
-    }
-
     public func rename(path: String, expectedHash: String, newPath: String) throws -> Document {
-        try rename(path: path, expectedHash: expectedHash, newPath: newPath, promotion: nil)
-    }
-
-    private func rename(path: String, expectedHash: String, newPath: String, promotion: (folder: String, itemId: String)?) throws -> Document {
         var source = try url(for: path), destination = try url(for: newPath)
         let leafCaseRequest = path != newPath && (path as NSString).deletingLastPathComponent == (newPath as NSString).deletingLastPathComponent &&
             (path as NSString).lastPathComponent.lowercased() == (newPath as NSString).lastPathComponent.lowercased()
@@ -508,12 +495,7 @@ public struct LocalVaultDocumentStore: Sendable {
                 let current = try readUncoordinated(path: path, url: from)
                 guard current.hash == expectedHash else { throw Failure.changed }
                 guard let itemId = MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId else { throw Failure.invalidPath }
-                if let promotion {
-                    guard itemId == promotion.itemId else { throw Failure.changed }
-                    try createFolder(promotion.folder)
-                } else {
-                    try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                }
+                try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                 let state = LocalVaultDeviceState.directory(root: root)
                 if FileManager.default.fileExists(atPath: state.appendingPathComponent(LocalVaultAccountRootOwnership.fileName).path) {
                     try RetainedReplacementProfile.prepare(root: root)

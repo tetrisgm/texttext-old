@@ -3,6 +3,49 @@ import TextTextWorkspaceCore
 @testable import TextTextFileProviderKit
 
 final class LocalVaultPagePromotionTests: XCTestCase {
+    func testInterruptedPromotionPublishesOnlyAfterACompleteFolderIsAvailable() throws {
+        enum Interrupt: Error { case processExited }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("InterruptedPagePromotion-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let base = root.appendingPathComponent("Device")
+        try LocalVaultDeviceState.withConfiguredBase(base) {
+            let vault = root.appendingPathComponent("Vault")
+            try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+            let snapshot = try BuiltinTextPackDocument.create(title: "Page", body: "Preserve exact bytes", kind: "note")
+            let bundle = try TextTextTextBundlePackage.materialize(canonicalMarkdown: "Preserve exact bytes",
+                documentJSON: snapshot.documentJSON, templateJSON: snapshot.templateJSON, assets: [], sourceURL: nil, in: root)
+            let pack = try TextTextTextBundlePackage.zipToTextPack(packageURL: bundle.url, in: root)
+            for (stage, occupied) in [("pagePromotionPrepared", false), ("pagePromotionRetained", false), ("pagePromotionRetained", true)] {
+                var interrupted = LocalVaultDocumentStore(root: vault)
+                let proof = UUID().uuidString
+                let original = try interrupted.importFile(from: pack, newPath: proof + ".textpack")
+                let id = try XCTUnwrap(MarkdownIdentityCodec.extract(from: original.contents.markdown)?.itemId)
+                let source = try interrupted.url(for: original.path)
+                let folder = vault.appendingPathComponent(proof)
+                let exact = try Data(contentsOf: source)
+                interrupted.writeObservationForTesting = { if $0 == stage { throw Interrupt.processExited } }
+                XCTAssertThrowsError(try interrupted.promoteUnboundPage(path: original.path, itemId: id, expectedHash: original.hash, folder: proof)) {
+                    XCTAssertTrue($0 is Interrupt)
+                }
+                XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+                if occupied { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+                let relaunched = LocalVaultDocumentStore(root: vault)
+                try relaunched.resumeUnboundPagePromotions()
+                if occupied {
+                    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+                    XCTAssertEqual(try Data(contentsOf: source), exact)
+                } else {
+                    let destination = proof + "/Folder page " + id + ".textpack"
+                    XCTAssertEqual(try Data(contentsOf: relaunched.url(for: destination)), exact)
+                    XCTAssertEqual(try relaunched.path(forItemId: id), destination)
+                    XCTAssertEqual(try relaunched.readRevision(path: destination, hash: original.hash).hash, original.hash)
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+                }
+            }
+        }
+    }
+
     func testUnboundPromotionPreservesIdentityAndExactArchiveThroughRetry() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PagePromotion-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
