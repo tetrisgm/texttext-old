@@ -54,3 +54,5 @@ Keep authentication, permissions, collaboration, recoverable writes, scheduling 
 - Move a card through the board, reopen it as a document and read it in a fresh agent session. All three expose the same saved field. Change a document's look and verify that its visibility and sharing grants stay the same.
 - Promote a standalone page into a parent through the normal UI. Reopen its old link and inspect the resulting folder in Finder. Verify a single logical parent, preserved grants/history and no partial conversion on retry.
 - Export and restore a scratch workspace containing an annotated story, a rich document with an asset, a reusable view, a revoked grant and a moved or trashed item. Verify files, hashes, permissions and retry behavior. Only then retire the superseded content storage paths.
+
+[Cutover and acceptance results](../verification/2026-11-29-folder-workspace-cutover.md) record the installed Mac, live web, file ingestion and recovery milestones.
