@@ -30,13 +30,20 @@ function Fixture(){
   const [document,setDocument]=useState(original);
   function update(transform){ latest.current=transform(latest.current);setDocument(latest.current);window.saved=latest.current; }
   return <><textarea aria-label="Note body" value={document.content.body} onChange={event=>update(current=>({...current,content:{...current.content,body:event.target.value}}))} />
-    <ArticleCapture allowLinkedPage document={document} readCurrent={()=>latest.current} update={update} beforeCapture={async()=>true} /></>;
+    <ArticleCapture allowLinkedPage document={document} readCurrent={()=>latest.current} update={update} beforeCapture={async()=>true} saveCapture={()=>window.saveCapture(latest.current)} /></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `);
   await buildLocalVault({ entry, output: fixture });
   browser = await chromium.launch();
   const page = await browser.newPage();
+  let authoritative, acknowledge;
+  let writes = 0;
+  await page.exposeFunction("saveCapture", document => {
+    writes++;
+    if (writes === 1) return null; // The local/canonical writer could not confirm this attempt.
+    return new Promise(resolve => { acknowledge = () => { authoritative = document; resolve(document); }; });
+  });
   await page.route('https://linked-page.test/', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.goto('https://linked-page.test/');
   await page.addScriptTag({ content: await readFile(path.join(fixture, "app.js"), "utf8") });
@@ -53,14 +60,28 @@ createRoot(document.getElementById('root')).render(<Fixture />);
   const updated = "An edit in flight. [Second link](https://two.example/page)";
   await page.getByRole("textbox", { name: "Note body" }).fill(updated);
   await page.evaluate(() => window.respond());
-  await page.getByText("Source captured separately. Your writing is unchanged.").waitFor();
+  const success = page.getByText("Source captured separately. Your writing is unchanged.");
+  await page.getByText("The page was captured, but its save could not be confirmed.", { exact: false }).waitFor();
+  assert.equal(await success.count(), 0);
+  assert.equal(authoritative, undefined);
+  await page.getByRole("button", { name: "Retry saving page" }).click();
+  await page.getByRole("button", { name: "Saving article…" }).waitFor();
+  assert.equal(await success.count(), 0);
+  assert.equal(authoritative, undefined);
+  assert.equal(writes, 2);
+  acknowledge();
+  await success.waitFor();
   await page.getByText("Captured source", { exact: true }).click();
   await page.getByText("Captured page body", { exact: true }).waitFor();
   const result = await page.evaluate(() => ({ requests: window.requests, saved: window.saved }));
   assert.deepEqual(result.requests, ["https://two.example/page"]);
   assert.equal(result.saved.content.body, updated);
   assert.equal(result.saved.content.fields.sourceUrl, "https://two.example/page");
-  console.log("PASS linked page choice, guarded extraction, and preservation of a concurrent note edit.");
+  await page.close();
+  assert.equal(authoritative.content.body, updated);
+  assert.equal(authoritative.content.fields.capturedSourceBody, "Captured page body");
+  assert.equal(authoritative.content.fields.sourceUrl, "https://two.example/page");
+  console.log("PASS linked page choice, failed save retry without refetch, and durable readback after immediate close.");
 } finally {
   await browser?.close();
   await rm(fixture, { recursive: true, force: true });

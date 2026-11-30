@@ -30,6 +30,9 @@ const starterSource=emptyDocumentSnapshot({id:custom.id,version:custom.version})
 starterSource.content.title='Template example';starterSource.content.body='Private sample writing';
 const customFile=openPack(newItemPack(starterSource,{template:custom}),'Templates/Research look.textpack','a'.repeat(64)).file;
 files.set(customFile.path,customFile);
+const linkedDocument=emptyDocumentSnapshot({id:template.id,version:template.version});
+linkedDocument.content.title='Save acknowledgement fixture';linkedDocument.content.body='Keep these words and [save this page](https://capture.example.test/page).';
+const linkedFile=openPack(newItemPack(linkedDocument,{template}),'Archive/Save acknowledgement.textpack','linked').file;files.set(linkedFile.path,linkedFile);
 const parentFile=openPack(newItemPack(parentDocument,{template}), 'Notes/Parent.textpack', 'parent').file;parentFile.markdown=replacePackIdentity(parentFile.markdown,'parent1193');files.set(parentFile.path,parentFile);
 const savedRootDocument=emptyDocumentSnapshot({id:template.id,version:template.version});savedRootDocument.content.title='Saved root title at cold launch';
 const savedRoot=openPack(newItemPack(savedRootDocument,{template}),'Untitled root filename.textpack','cold-hash').file; savedRoot.markdown=replacePackIdentity(savedRoot.markdown,'coldfixture'); files.set(savedRoot.path,savedRoot);
@@ -40,7 +43,8 @@ setVaultTransport(async(method,params)=>{window.calls.push({method,params});if(m
  const file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),path,'b'.repeat(64)).file;
  file.markdown=replacePackIdentity(file.markdown,params.templateImport.itemId);files.set(path,file);
  throw Error('Response lost after server commit');
-}if(method==='importPack'){const file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),params.exactPath||location(params.folder,params.title),String(++version)).file;files.set(file.path,file);return file;}if(method==='create'){const doc=emptyDocumentSnapshot();doc.content.title=params.title;const file={path:location(params.folder,params.title||'Untitled'),hash:String(++version),markdown:'---\\ntextTextId: '+crypto.randomUUID()+'\\n---\\n',documentJSON:JSON.stringify(doc)};files.set(file.path,file);return file;}if(method==='createFolder'){const parent=params.relativePath.split('/').slice(0,-1).join('/');if(parent&&!createdFolders.includes(parent))throw Error('Missing parent');createdFolders.push(params.relativePath);return {status:'folder_created',relativePath:params.relativePath};}if(method==='rename'){const f=files.get(params.path);if(!f||f.hash!==params.hash||files.has(params.newPath))throw Error('Guard rejected move');const next={...f,path:params.newPath};files.delete(f.path);files.set(next.path,next);return next;}if(method==='write'){const file={...files.get(params.path),...params,hash:String(++version)};files.set(file.path,file);return file;}if(method==='read'){const f=files.get(params.path);if(!f)throw Error('Missing file');return f;}if(method==='template'){const file=files.get(params.path);return{path:file.path,hash:file.hash,templateJSON:file.templateJSON}}if(method==='preview'){const file=files.get(params.path);return{path:file.path,title:JSON.parse(file.documentJSON).content.title,excerpt:JSON.parse(file.documentJSON).content.body,document:JSON.parse(file.documentJSON)}}throw Error(method);});
+}if(method==='importPack'){const file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),params.exactPath||location(params.folder,params.title),String(++version)).file;files.set(file.path,file);return file;}if(method==='create'){const doc=emptyDocumentSnapshot();doc.content.title=params.title;const file={path:location(params.folder,params.title||'Untitled'),hash:String(++version),markdown:'---\\ntextTextId: '+crypto.randomUUID()+'\\n---\\n',documentJSON:JSON.stringify(doc)};files.set(file.path,file);return file;}if(method==='createFolder'){const parent=params.relativePath.split('/').slice(0,-1).join('/');if(parent&&!createdFolders.includes(parent))throw Error('Missing parent');createdFolders.push(params.relativePath);return {status:'folder_created',relativePath:params.relativePath};}if(method==='rename'){const f=files.get(params.path);if(!f||f.hash!==params.hash||files.has(params.newPath))throw Error('Guard rejected move');const next={...f,path:params.newPath};files.delete(f.path);files.set(next.path,next);return next;}if(method==='extractArticle')return{sourceURL:params.sourceURL,markdown:'Independent captured page.',capturedAt:'2026-11-29T12:00:00Z'};
+if(method==='write'){if(JSON.parse(params.documentJSON)?.content.fields.capturedSourceBody)await window.acknowledgeCapturedWrite(params.documentJSON);const file={...files.get(params.path),...params,hash:String(++version)};files.set(file.path,file);return file;}if(method==='read'){const f=files.get(params.path);if(!f)throw Error('Missing file');return f;}if(method==='template'){const file=files.get(params.path);return{path:file.path,hash:file.hash,templateJSON:file.templateJSON}}if(method==='preview'){const file=files.get(params.path);return{path:file.path,title:JSON.parse(file.documentJSON).content.title,excerpt:JSON.parse(file.documentJSON).content.body,document:JSON.parse(file.documentJSON)}}throw Error(method);});
 const app=createRoot(document.getElementById('root'));window.render=()=>app.render(<VaultApp allowFolderPicker={false} templateIntent={window.intent}/>);window.render();
 `);
  await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});
@@ -187,6 +191,23 @@ const app=createRoot(document.getElementById('root'));window.render=()=>app.rend
  assert.equal(JSON.parse(trace.created[0].documentJSON).content.body,'## Evidence');
  assert.ok(!trace.created[0].markdown.includes('Private sample writing'));
  console.log('PASS custom template picker retries one guarded filing with exact starter bytes and no clone or rewrite.');
+ let pendingSave, durableCapture;
+ await page.exposeFunction('acknowledgeCapturedWrite', json => new Promise(resolve => {
+  pendingSave = () => { durableCapture = JSON.parse(json); resolve(); };
+ }));
+ await page.evaluate(()=>window.texttextOpenFile('Archive/Save acknowledgement.textpack'));
+ await page.getByRole('button',{name:'Save linked page',exact:true}).click();
+ await page.waitForFunction(()=>window.calls.some(c=>c.method==='write'&&c.params.path==='Archive/Save acknowledgement.textpack'));
+ const success=page.getByText('Source captured separately. Your writing is unchanged.');
+ assert.equal(await success.count(),0);
+ assert.equal(durableCapture,undefined);
+ assert.ok(pendingSave);
+ pendingSave();
+ await success.waitFor();
+ await page.close();
+ assert.equal(durableCapture.content.body,'Keep these words and [save this page](https://capture.example.test/page).');
+ assert.equal(durableCapture.content.fields.capturedSourceBody,'Independent captured page.');
+ console.log('PASS local editor waits for a durable file write before reporting capture success.');
  assert.deepEqual(errors,[]);
  console.log('PASS ordinary folder names and root membership, saved views and scoped search after a move, and mixed files in a bookmark collection.');
  console.log('PASS batched titles at cold launch and after leaving an edited note.');

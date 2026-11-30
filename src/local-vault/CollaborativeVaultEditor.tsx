@@ -234,6 +234,18 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
     } catch { /* The journal is durable; a temporarily unavailable file replica must not lose edits. */ }
     onChanged(); return true;
   }, [config.localFiles, waitingForExternalSync, onChanged]);
+  const saveCapture = useCallback(async () => {
+    const shared = clientRef.current;
+    if (!shared) return null;
+    const durable = config.localFiles
+      ? (await shared.flushLocalResult()).outcome === "durable"
+      : await shared.flush();
+    if (!durable || clientRef.current !== shared) return null;
+    const saved = await vaultRequest<VaultFile>("read", { path: shared.relativePath ?? file.current.path });
+    if (clientRef.current !== shared || packIdentity(saved.markdown) !== config.itemId) return null;
+    onChanged();
+    return readDocument(saved);
+  }, [config.itemId, config.localFiles, onChanged]);
   const publishFlush = useCallback(async () => {
     const shared = clientRef.current;
     if (!shared?.hasBaseline || !navigator.onLine || shared.status !== "ready") return false;
@@ -533,7 +545,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
         }}>Edit selection with assistant</button>
         {passageNotice && <span role="status">{passageNotice}</span>}
       </div>}
-      {editable && !inactiveHandoff && <ArticleCapture allowLinkedPage={experience === "note"} document={snapshot} readCurrent={() => latestSnapshot.current} update={updateArticle} beforeCapture={flush} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />}
+      {editable && !inactiveHandoff && <ArticleCapture allowLinkedPage={experience === "note"} document={snapshot} readCurrent={() => latestSnapshot.current} update={updateArticle} beforeCapture={flush} saveCapture={saveCapture} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />}
       {usesArticleReader(snapshot) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => setReading(true)}>Read</button>{editable && <button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button>}</div>}
       {!editable || reading ? (usesArticleReader(snapshot) ? <ArticleReader document={display} template={template} update={editable ? updateArticle : undefined} /> : experience === "note" ? <VaultNoteDisplay document={display} sourceBody={snapshot.content.body} template={template} itemId={config.itemId} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onEdit={editable ? () => setReading(false) : undefined} onToggleTask={editable ? (index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } }) : undefined} /> : experience === "article" ? <VaultStoryDisplay document={display} template={template} onEdit={editable ? () => setReading(false) : undefined} /> : <DocumentRenderer document={display} template={template} />) :
         <HostedVaultEditor surfaceResetKey={generation > 0 ? `${config.itemId}:${generation}` : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} key={`${config.itemId}:${generation}`} transport="local" localDocument={bound?.doc ?? client.doc} localPresence={awareness ? { awareness, peers: presencePeers } : undefined} agentReplayReady={ready && (status === "ready" || status === "saving") && !inactiveHandoff} registerLocalRebind={registerRebind} resolveDocumentAssets={resolveAssets}

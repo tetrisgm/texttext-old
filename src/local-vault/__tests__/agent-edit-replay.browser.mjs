@@ -7,11 +7,22 @@ const root = process.cwd();
 const mocks = {
   "collaboration-client": `
     import * as Y from "yjs";
-    import { applyDocumentSnapshot } from "@/lib/collab/document";
+    import { applyDocumentSnapshot, documentSnapshotFromYDoc } from "@/lib/collab/document";
     export class FileCollaborationClient {
-      doc = new Y.Doc(); hasBaseline = true; canEdit = true; status = "ready";
+      doc = new Y.Doc(); hasBaseline = true; canEdit = true; status = "ready"; hasPendingChanges = false;
       constructor(options) { this.options = options; window.fixtureClient = this; }
       async start() { applyDocumentSnapshot(this.doc, window.snapshot); this.options.onStatus("ready"); }
+      mutate(change) {
+        change(this.doc); this.hasPendingChanges = true;
+        this.options.onChange(documentSnapshotFromYDoc(this.doc));
+      }
+      async flush() {
+        if (this.hasPendingChanges && window.persistCapture) {
+          await window.persistCapture(documentSnapshotFromYDoc(this.doc));
+          this.hasPendingChanges = false;
+        }
+        return true;
+      }
       setActive() {} async flushLocal() { return true; } destroy() { this.doc.destroy(); }
     }`,
   "presence-client": `export class FilePresenceClient {
@@ -37,7 +48,18 @@ snapshot.content.title = "Live replay fixture";
 snapshot.content.body = "Before. Original passage. After.";
 window.snapshot = snapshot;
 const file = writePayload({ path: "Notes/Replay.textpack", hash: "fixture", markdown: "---\\ntextTextId: " + itemId + "\\n---\\n" }, snapshot);
-setVaultTransport(async () => null);
+setVaultTransport(async (method, params) => {
+  if (method === "extractArticle") return { sourceURL: params.sourceURL, markdown: "Hosted captured page.", capturedAt: "2026-11-29T12:00:00Z" };
+  if (method === "read" && window.readCapturedReplica) {
+    const durable = await window.readCapturedReplica();
+    return durable ? writePayload(file, durable) : file;
+  }
+  return null;
+});
+window.replaceCaptureBody = body => window.fixtureClient.mutate(doc => {
+  const target = documentText(doc, "body");
+  doc.transact(() => { target.delete(0, target.length); target.insert(0, body); });
+});
 window.commit = ({start, removed, replacement, omitBase = false, receiptFirst = false, pointer = false}) => {
   const live = window.fixtureClient.doc;
   const server = new Y.Doc();
@@ -215,4 +237,39 @@ try {
     assert.equal(await fixture.replay.count(), 0);
     await fixture.page.close();
   }
+  const capture = await open("reduce");
+  let acknowledge, confirmRead, authoritative;
+  await capture.page.exposeFunction("persistCapture", async document => {
+    if (document.content.fields.capturedSourceBody) {
+      await new Promise(resolve => { acknowledge = resolve; });
+    }
+    authoritative = document;
+  });
+  await capture.page.exposeFunction("readCapturedReplica", async () => {
+    if (authoritative?.content.fields.capturedSourceBody) {
+      await new Promise(resolve => { confirmRead = resolve; });
+    }
+    return authoritative;
+  });
+  const body = "Authored prose with [the linked page](https://capture.example.test/hosted).";
+  await capture.page.evaluate(value => window.replaceCaptureBody(value), body);
+  await capture.page.getByRole("button", { name: "Save linked page" }).click();
+  await capture.page.getByRole("button", { name: "Saving article…" }).waitFor();
+  const started = Date.now();
+  while (!acknowledge && Date.now() - started < 5000) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(acknowledge);
+  const success = capture.page.getByText("Source captured separately. Your writing is unchanged.");
+  assert.equal(await success.count(), 0);
+  assert.equal(authoritative.content.fields.capturedSourceBody, undefined);
+  acknowledge();
+  const requested = Date.now();
+  while (!confirmRead && Date.now() - requested < 5000) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(confirmRead);
+  assert.equal(await success.count(), 0);
+  confirmRead();
+  await success.waitFor();
+  await capture.page.close();
+  assert.equal(authoritative.content.body, body);
+  assert.equal(authoritative.content.fields.capturedSourceBody, "Hosted captured page.");
+  console.log("PASS hosted editor requires remote save and file readback before reporting capture success.");
 } finally { await browser.close(); }
