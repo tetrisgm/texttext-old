@@ -12,19 +12,20 @@ struct LocalShareInboxFiler {
     private struct Destination: Codable {
         let root: String
         let title: String
+        let folder: String? // Absent on records queued before root filing.
     }
 
     func file(_ record: InboxRecord, root: URL) throws -> URL {
         let item = record.item
         if item.kind == .append { return try append(record, root: root) }
-        let folder: String
+        let legacyFolder: String
         let kind: String
         var assets: [TextTextTextBundlePackage.MaterializedAsset] = []
         var body = item.text ?? ""
         switch item.kind {
-        case .note: folder = "Notes"; kind = "note"
-        case .bookmark: folder = "Bookmarks"; kind = "bookmark"
-        case .draft: folder = "Blog"; kind = "article"
+        case .note: legacyFolder = "Notes"; kind = "note"
+        case .bookmark: legacyFolder = "Bookmarks"; kind = "bookmark"
+        case .draft: legacyFolder = "Blog"; kind = "article"
         case .file:
             guard let payload = record.payloadURL, let filename = item.payloadFilename,
                   TextTextTextBundlePackage.isSafeAssetFilename(filename),
@@ -56,7 +57,7 @@ struct LocalShareInboxFiler {
             }
             let type = UTType(filenameExtension: payload.pathExtension)
             let visual = type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true
-            folder = visual ? "Gallery" : "Notes"; kind = visual ? "gallery" : "note"
+            legacyFolder = visual ? "Gallery" : "Notes"; kind = visual ? "gallery" : "note"
             let ext = type?.preferredFilenameExtension ?? "bin"
             let storedName = "shared-" + TextTextStableDigest.sha256Hex(data) + "." + ext
             assets = [.init(filename: storedName, data: data, remoteURL: "assets/\(storedName)",
@@ -80,7 +81,6 @@ struct LocalShareInboxFiler {
         }
         let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
         let files = LocalVaultDocumentStore(root: canonicalRoot)
-        try files.ensureFolders([folder])
         let marker = record.directoryURL.appendingPathComponent("local-destination.json")
         let destination: Destination
         if FileManager.default.fileExists(atPath: marker.path) {
@@ -96,13 +96,14 @@ struct LocalShareInboxFiler {
                 : (source.flatMap { URL(string: $0)?.host } ?? "Untitled")
             let stem = supplied.isEmpty ? fallback : supplied
             var title = stem, suffix = 2
-            while FileManager.default.fileExists(atPath: canonicalRoot.appendingPathComponent(folder)
-                .appendingPathComponent(DocumentCreation.filename(for: title) + ".textpack").path) {
+            while FileManager.default.fileExists(atPath: canonicalRoot.appendingPathComponent(DocumentCreation.filename(for: title) + ".textpack").path) {
                 title = "\(stem) \(suffix)"; suffix += 1
             }
-            destination = Destination(root: canonicalRoot.path, title: title)
+            destination = Destination(root: canonicalRoot.path, title: title, folder: "")
             try JSONEncoder().encode(destination).write(to: marker, options: [.atomic])
         }
+        let folder = destination.folder ?? legacyFolder
+        if !folder.isEmpty { try files.ensureFolders([folder]) }
         return try LocalVaultEditOriginJournal(root: canonicalRoot).recordingNativeSave {
             let created = try DocumentStore(root: canonicalRoot).createWithRetryKey(
                 title: destination.title, body: body, folder: folder, kind: kind,
@@ -121,7 +122,7 @@ struct LocalShareInboxFiler {
             throw TextTextCLIError.documentNotFound(target)
         }
         let marker = record.directoryURL.appendingPathComponent("append-destination.json")
-        let destination = Destination(root: canonicalRoot.path, title: target)
+        let destination = Destination(root: canonicalRoot.path, title: target, folder: nil)
         if FileManager.default.fileExists(atPath: marker.path) {
             let stored = try JSONDecoder().decode(Destination.self, from: Data(contentsOf: marker))
             guard stored.root == destination.root, stored.title == destination.title else {
