@@ -5,20 +5,8 @@ const studioSource = readFileSync(
   new URL("../ItemTypeStudio.tsx", import.meta.url),
   "utf8",
 );
-const shellSource = [
-  "../../PostWorkspaceShell.tsx",
-  "../WorkspaceSidebarChrome.tsx",
-  "../WorkspaceRootPages.tsx",
-  "../WorkspaceSpecialPages.tsx",
-  "../WorkspaceItemViews.tsx",
-  // The editor moved into its own module so it can be loaded on demand;
-  // these contracts follow it.
-  "../WorkspaceItemEditor.tsx",
-  "../../../lib/workspace/local-view.ts",
-  "../../../lib/workspace/draft-sessions.ts",
-]
-  .map((p) => readFileSync(new URL(p, import.meta.url), "utf8"))
-  .join("\n");
+const canonicalOverview = readFileSync(new URL("../../../local-vault/WorkspaceOverview.tsx", import.meta.url), "utf8");
+const folderPresentation = readFileSync(new URL("../../../local-vault/FolderPresentation.tsx", import.meta.url), "utf8");
 const studioStyles = readFileSync(
   new URL("../ItemTypeStudio.module.css", import.meta.url),
   "utf8",
@@ -52,13 +40,7 @@ describe("item type studio experience", () => {
     );
   });
 
-  it("loads a bounded canonical folder sample on demand", () => {
-    expect(shellSource).toContain("loadItemTypeStudioPreviewDocuments");
-    expect(shellSource).toContain("loadStudioFolderSample(candidates");
-    expect(shellSource).toContain("ensurePostDocument(currentPool.blogId, post.id)");
-    expect(shellSource).toContain(
-      "loadPreviewDocuments={loadItemTypeStudioPreviewDocuments}",
-    );
+  it("requests the optional folder sample only when that preview is selected", () => {
     expect(studioSource).toContain('previewContentMode !== "folder"');
     expect(studioSource).toContain('const previewFolderPath = folderPath || initialFolderPath || ""');
     expect(studioSource).toContain("loadPreviewDocuments(previewFolderPath, initialTargetPostId)");
@@ -71,4 +53,15 @@ describe("item type studio experience", () => {
     expect(phoneRules).toContain("grid-template-rows: auto auto;");
     expect(phoneRules).toContain("overflow: visible;");
   });
+});
+
+it("previews a canonical folder design on its current children before saving the design file", () => {
+  expect(canonicalOverview).toContain("folders?.filter(path => folderForItem(path) === folder)");
+  expect(canonicalOverview).toMatch(/<FolderPresentation[\s\S]*?listing=\{childrenListing\}[\s\S]*?childFolders=\{children\}/);
+  expect(folderPresentation).toContain("editable ? draft ?? savedTemplate : savedTemplate");
+  expect(folderPresentation).toMatch(/<VaultDocumentGrid[\s\S]*?folderTemplate=\{displayTemplate\}/);
+  expect(folderPresentation).toContain('onMoveBoardCard={draft ? undefined : onMoveBoardCard}');
+  expect(folderPresentation).toContain('onClick={() => setDraft(null)}>Cancel preview');
+  expect(folderPresentation).toContain("resolveFolderView(fresh.files, folder)");
+  expect(folderPresentation).toContain("current?.hash !== base?.hash");
 });

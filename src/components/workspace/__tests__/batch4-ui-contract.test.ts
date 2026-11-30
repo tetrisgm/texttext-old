@@ -24,6 +24,7 @@ const rendererSource = readFileSync(
   new URL("../../document/DocumentRenderer.tsx", import.meta.url),
   "utf8",
 );
+const rootPageSource = readFileSync(new URL("../WorkspaceRootPages.tsx", import.meta.url), "utf8");
 const shellSource = [
   "../../PostWorkspaceShell.tsx",
   "../WorkspaceSidebarChrome.tsx",
@@ -60,14 +61,16 @@ const spatialCardSource = readFileSync(
 );
 
 describe("batch 4 workspace UI contract", () => {
-  it("gives an empty workspace a dismissible path into capture, item types, AI, and the welcome guide", () => {
-    expect(shellSource).toContain('aria-label="Start here"');
-    expect(shellSource).toContain("Write a note");
-    expect(shellSource).toContain("Create a template");
-    expect(shellSource).toContain("Try the assistant");
-    expect(shellSource).toContain("Connect an AI");
-    expect(shellSource).toContain("See what it can do");
-    expect(shellSource).toContain("texttext:start-here:");
+  it("offers a dismissible writing starter and the welcome guide to new workspace owners", () => {
+    expect(rootPageSource).toContain('canManageItems && showStartHere && !hasPersonalItems');
+    const startHere = rootPageSource.match(/<section className="workspace-start-here"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(startHere).toContain('aria-label="Start here"');
+    expect(startHere).toContain("onClick={openFirstNote}");
+    expect(startHere).toContain("Write a note");
+    expect(startHere).toContain("Create a notes folder");
+    expect(startHere).toContain("onOpenPost(welcomePost.id)");
+    expect(startHere).toContain('aria-label="Dismiss Start here" onClick={dismissStartHere}');
+    expect(rootPageSource).toContain("texttext:start-here:");
   });
 
   it("keeps reader prose selectable instead of starting marquee selection", () => {

@@ -188,6 +188,7 @@ How a folder of these documents renders.
 | `sort` | Ordering |
 | `filters` | Which items appear |
 | `views`, `defaultView` | Saved views over the same collection |
+| `personalReading` | Optional boolean. Show each signed-in reader their own Mark read and Mark unread controls in an ordinary list. The controls are hidden in previews and on specialized surfaces. |
 | `item` | The render node tree for one entry in the collection |
 
 Two layouts have a hard requirement: `board` needs a `groupBy` naming a

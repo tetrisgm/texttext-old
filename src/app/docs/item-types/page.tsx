@@ -21,14 +21,29 @@ export default function ItemTypesDocsPage() {
         <section className="connect-section">
           <h2 className="connect-section-title">Use an existing look</h2>
           <p>
-            Open a document and choose Look to preview presentations already
-            available in the workspace. Apply the one that fits. Existing
-            documents keep their content, assets, and links.
+            Open a document and choose Look in the editor. The library shows
+            previews of the available presentations. Choose Apply look to use
+            one. The document keeps its content, assets, and links. To start a
+            separate document with a saved look, use New from template.
           </p>
           <p>
-            A folder can also have a look for the documents it contains. A
-            document keeps the version it was given, so later library changes
-            do not silently rewrite it.
+            A document keeps the version it was given, so later library
+            changes do not silently rewrite it.
+          </p>
+        </section>
+
+        <section className="connect-section">
+          <h2 className="connect-section-title">Preview a folder design</h2>
+          <p>
+            Open a folder and use Choose folder design to preview its current
+            children in a different layout. Use Keep folder design to save the
+            layout, or Cancel preview to return to the saved view. Default for
+            new items sets the starting look for documents created later.
+          </p>
+          <p>
+            Export design saves the layout as a JSON file. Import design lets
+            you preview that file in another folder before keeping it. Review
+            the design’s labels, choices, and help text before sharing it.
           </p>
         </section>
 
