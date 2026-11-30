@@ -18,7 +18,7 @@ export TEXTTEXT_PAIR_PROOF="$fixture"
 mkdir -p "$fixture/scratch-release/release/oracle" "$fixture/vault" "$fixture/backups"
 chmod 700 "$fixture/backups"
 ln -s "$PWD/node_modules" "$fixture/scratch-release/node_modules"
-for name in start backup entrypoint shutdown-diagnostics paired-vault; do
+for name in start backup entrypoint shutdown-diagnostics paired-vault folder-tree; do
   cp "release/oracle/$name.mjs" "$fixture/scratch-release/release/oracle/"
 done
 migration_dir="$fixture/scratch-release/release/oracle/migrations"

@@ -23,6 +23,7 @@ const design = { ...note, id: "custom.backup-proof", version: 3, name: "Backup f
 const marker = "Preserve Unicode 🦊 and this image.";
 const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jV9sAAAAASUVORK5CYII=", "base64");
 const itemId = "fixture-rich", sourceId = "fixture-design", viewId = "fixture-view", pendingId = "fixture-pending";
+const archivedItemId = "fixture-archived", archiveParent = "Archive parent", archiveFolder = `${archiveParent}/Retained folder`;
 const pendingOperation = "interrupted-publish";
 const destination = "Shared/Recovered.textpack";
 const baseline = "Original immutable history";
@@ -49,7 +50,7 @@ async function main() {
   const statePath = path.join(fixture, "expected.json");
   if (restorePhase) {
     const saved = JSON.parse(await readFile(statePath, "utf8"));
-    const { workspaceId, actorUserId, viewerId, revisions, activeFolderGrant, liveItemGrant, epoch } = saved;
+    const { workspaceId, actorUserId, viewerId, revisions, activeFolderGrant, liveItemGrant, archivedFolderGrant, archivedFolders, epoch } = saved;
     const root = process.argv[3];
     assert.match(path.basename(path.dirname(root)), /^texttext-pair-restore-/);
     const location = { root, workspaceId, actorUserId, actorType };
@@ -74,6 +75,29 @@ async function main() {
     assert(template?.templateJSON && JSON.parse(template.templateJSON).version === 3);
     assert.equal((await store.listVaultFolderViews({ ...location, folder: "Shared" })).files.length, 1);
 
+    // A live manifest may rebuild the copied folder identity registry before a
+    // person opens Trash. Both separate archive records must still restore.
+    const closed = await store.listVaultTextpacks(location);
+    assert(!closed.folders.includes(archiveParent));
+    assert.equal(await store.readVaultTextpack({ ...location, itemId: archivedItemId }), null);
+    assert.equal((await store.listVaultFolderTrash(location)).folders.length, 2);
+    for (const entry of archivedFolders) {
+      const restored = await store.restoreVaultFolder({ ...location, ...entry, operationId: randomUUID() });
+      assert.equal(restored.status, "folder_restored");
+      assert.equal(restored.folderId, entry.folderId);
+    }
+    const restoredFolders = await store.listVaultTextpacks(location);
+    assert.deepEqual(restoredFolders.folderIdentities.filter(folder => folder.relativePath.startsWith(archiveParent)),
+      archivedFolders.flatMap((entry: { identities: { relativePath: string; itemId: string }[] }) => entry.identities).sort((a: { relativePath: string }, b: { relativePath: string }) => a.relativePath.localeCompare(b.relativePath)));
+    const restoredArchive = await store.readVaultTextpack({ ...location, itemId: archivedItemId });
+    assert(restoredArchive?.relativePath === `${archiveFolder}/Archived.textpack`);
+    const carriedImage = Object.entries(unzipSync(restoredArchive.bytes)).find(([name]) => name.endsWith("/assets/figure.png"));
+    assert.deepEqual(Buffer.from(carriedImage![1]), image);
+    const restoredGrants = await activeVaultGrants({ ...location, userId: viewerId });
+    assert.deepEqual(restoredGrants.map(row => row.id).sort(), [activeFolderGrant, liveItemGrant, archivedFolderGrant].sort());
+    assert.equal(roleForVaultItem(restoredGrants, "unrelated", `${archiveFolder}/No grant here.textpack`), null);
+    assert.equal(roleForVaultItem(restoredGrants, "unrelated", `${archiveFolder}/Empty/Allowed.textpack`), "editor");
+
     const replay = { ...location, itemId: pendingId, operationId: pendingOperation,
       relativePath: "Pending.textpack", baseRevision: null, bytes: pendingBytes };
     const once = await store.writeVaultTextpack(replay);
@@ -83,7 +107,7 @@ async function main() {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].inputSummary, "operation " + pendingOperation);
     await assert.rejects(lstat(path.join(root, workspaceId, ".texttext", "pending", pendingOperation)), { code: "ENOENT" });
-    console.log("Restored exact rich TextPack and image, template v3 and folder design, valid ACLs, invalid ACLs, history, collaboration epoch, and one replay audit.");
+    console.log("Restored exact rich TextPack and image, template v3 and folder design, live and archived grants, nested folder Trash and identities, history, collaboration epoch, and one replay audit.");
     return;
   }
 
@@ -94,7 +118,7 @@ async function main() {
   const request = { ...location, itemId, relativePath: "Original.textpack", baseRevision: null, operationId: randomUUID(), bytes: makePack(itemId, baseline) };
   const first = await store.writeVaultTextpack(request);
   assert.equal(first.status, "written");
-  for (const relativePath of ["Shared", "Stale", "Revoked"]) {
+  for (const relativePath of ["Shared", "Stale", "Revoked", archiveParent, archiveFolder, `${archiveFolder}/Empty`]) {
     await store.createVaultFolder({ ...location, operationId: randomUUID(), relativePath, beforeCommit: async () => {} });
   }
   const moved = await store.moveVaultTextpack({ ...location, itemId, operationId: randomUUID(), basePath: request.relativePath, baseRevision: first.revision!, relativePath: destination });
@@ -121,6 +145,19 @@ async function main() {
   await mkdir(stale);
   const revoked = await share("folder", "Revoked");
   assert(await changeVaultGrant({ ...location, scope: revoked.scope, grantId: revoked.id, revoke: true }));
+  await store.writeVaultTextpack({ ...request, itemId: archivedItemId, relativePath: `${archiveFolder}/Archived.textpack`,
+    operationId: randomUUID(), bytes: makePack(archivedItemId, marker, design, "rich") });
+  const archivedFolderGrant = await share("folder", `${archiveFolder}/Empty`);
+  const revokedArchiveGrant = await share("folder", archiveFolder);
+  const archivedFolders = [];
+  for (const relativePath of [archiveFolder, archiveParent]) {
+    const current = await store.listVaultTextpacks(location);
+    const identities = current.folderIdentities.filter(folder => folder.relativePath === relativePath || folder.relativePath.startsWith(`${relativePath}/`));
+    const folderId = identities.find(folder => folder.relativePath === relativePath)!.itemId;
+    const { trashId } = await store.trashVaultFolder({ ...location, relativePath, folderId, operationId: randomUUID(), baseManifestRevision: current.revision });
+    archivedFolders.unshift({ relativePath, folderId, trashId, identities });
+  }
+  assert(await changeVaultGrant({ ...location, scope: revokedArchiveGrant.scope, grantId: revokedArchiveGrant.id, revoke: true }));
   await assert.rejects(writeDirectoryPack({ ...location, itemId: pendingId, operationId: pendingOperation,
     relativePath: "Pending.textpack", baseRevision: null, bytes: pendingBytes,
     audit: { actorUserId: owner.id, actorType }, onReceipt: async () => { throw new Error("Lost reply at audit boundary"); },
@@ -128,7 +165,8 @@ async function main() {
   const pending = path.join(root, workspace.id, ".texttext", "pending", pendingOperation);
   assert((await lstat(pending)).isDirectory());
   await writeFile(statePath, JSON.stringify({ workspaceId: workspace.id, actorUserId: owner.id, viewerId: viewer.id,
-    revisions: { original: first.revision, current: restored.revision }, activeFolderGrant: activeFolderGrant.id, liveItemGrant: liveItemGrant.id, epoch }), { mode: 0o600 });
+    revisions: { original: first.revision, current: restored.revision }, activeFolderGrant: activeFolderGrant.id, liveItemGrant: liveItemGrant.id,
+    archivedFolderGrant: archivedFolderGrant.id, archivedFolders, epoch }), { mode: 0o600 });
 
   const directory = path.join(fixture, "backups");
   const older = path.join(directory, "texttext-20261128T000000Z-12345678.dump");
@@ -156,7 +194,7 @@ async function main() {
     },
   });
   assert(proof);
-  assert.equal(proof.grantsRebound, 1);
+  assert.equal(proof.grantsRebound, 2);
   assert.equal(proof.scratchDatabaseRemoved, true);
   assert.equal(proof.scratchVaultRemoved, true);
   assert.equal(await readFile(older, "utf8"), "Older backup control");

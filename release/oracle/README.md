@@ -228,8 +228,9 @@ The daily database dump does not contain the file workspace. Take a paired
 backup during an authorized quiet window. Stop the TextText application and
 any independent service or timer that can write its database or file vault.
 Do not start direct vault import, maintenance, or database writers until the
-command returns. Leave PostgreSQL running. Resolve any pending subtree move
-first because those operations are bound to the original directory identities.
+command returns. Leave PostgreSQL running. Resolve pending subtree moves, Trash
+operations, and page promotions first because they are bound to the original
+directory identities.
 
 Run the packaged backup as the owner of the private backup directory. The
 Oracle service manager loads the existing protected database configuration.
@@ -268,12 +269,13 @@ manual pairs. Like the daily archive, a pair stays on the source VM.
 
 The paired scratch drill validates the selected pair, copies the vault into a
 new private directory, and restores the dump into a new database. Folder
-grants store the original directory identity. The drill rebinds only grants
-that matched their source folder at backup time, leaving stale and revoked
-grants ineffective. A successful drill removes the scratch directory and
-database. The Mac proof additionally uses the product read and replay paths to
-check a rich item, a reusable design, an asset, history, and an interrupted
-receipt:
+grants store the original directory identity. The drill rebinds grants that
+matched their live or retained folder at backup time. Retained grants stay
+suspended until the folder is restored from Trash. Stale and revoked grants
+stay ineffective. A successful drill removes the scratch directory and
+database. The Mac proof exercises the product paths for nested folder Trash,
+folder and item identity, a rich item, a reusable design, an asset, history,
+and an interrupted receipt:
 
 ```sh
 bash release/oracle/verify-paired-backup.sh

@@ -1,9 +1,10 @@
 import { constants, createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { folderDirectoryIdentity, snapshotFolderTree } from "./folder-tree.mjs";
 
 export const pairedBackupPattern = /^texttext-\d{8}T\d{6}Z-[a-f0-9]{8}\.pair$/;
 
@@ -69,7 +70,9 @@ export async function snapshotVault(source, maxBytes, destination) {
           if ((await lstat(intentPath)).size > 16 * 1024 ** 2) throw new Error("Pending operation intent exceeds the backup limit.");
           intent = JSON.parse(await readFile(intentPath, { flag: constants.O_RDONLY | constants.O_NOFOLLOW }));
         } catch (error) { if (error.code !== "ENOENT") throw error; }
-        if (intent?.kind === "move_folder" || intent?.promotionFolder) throw new Error("Resolve pending folder moves and page promotions before pairing the vault.");
+        if (["move_folder", "trash_folder_tree", "restore_folder_tree"].includes(intent?.kind) || intent?.promotionFolder) {
+          throw new Error("Resolve pending folder moves, Trash operations and page promotions before pairing the vault.");
+        }
       }
       if (target) await mkdir(target, { mode: 0o700 });
       digest.update(JSON.stringify(["directory", relative]) + "\n");
@@ -94,26 +97,93 @@ export async function snapshotVault(source, maxBytes, destination) {
 
 const workspacePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const signaturePattern = /^[a-f0-9]{64}$/;
+const operationPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const maxGrantBytes = 16 * 1024 ** 2;
 
-// Same directory-object fence used by src/lib/vault/folder-identity.ts.
-async function folderSignature(root, workspaceId, folder) {
-  if (!workspacePattern.test(workspaceId) || typeof folder !== "string" || folder.length > 1000) throw new Error("Invalid folder grant path.");
-  let current = root;
-  for (const part of [workspaceId, ...folder.split("/")]) {
-    if (!part || part.startsWith(".") || /[\\\x00-\x1f:]/.test(part)) throw new Error("Invalid folder grant path.");
+function folderPathParts(folder) {
+  if (typeof folder !== "string" || folder.length > 1000) throw new Error("Invalid folder grant path.");
+  if (!folder) return [];
+  const parts = folder.split("/");
+  if (parts.some(part => !part || part.startsWith(".") || /[\\\x00-\x1f:]/.test(part))) throw new Error("Invalid folder grant path.");
+  return parts;
+}
+
+async function directoryIdentity(root, parts) {
+  let current = root, identity = null;
+  for (const part of parts) {
     current = join(current, part);
     try {
       const info = await lstat(current, { bigint: true });
       if (!info.isDirectory()) return null;
-      if (current === join(root, workspaceId, folder)) {
-        return createHash("sha256").update(`${info.dev}:${info.ino}:${info.birthtimeNs}`).digest("hex");
-      }
+      identity = folderDirectoryIdentity(info);
     } catch (error) {
       if (error.code === "ENOENT") return null;
       throw error;
     }
   }
+  return identity;
+}
+
+const identitySignature = identity => identity && createHash("sha256").update(identity).digest("hex");
+const archiveParts = (workspaceId, trashId) => [workspaceId, ".texttext", "folder-trash", trashId];
+const entryParts = (workspaceId, folder, trashId) => {
+  if (!workspacePattern.test(workspaceId) || trashId !== undefined && !operationPattern.test(trashId)) throw new Error("Invalid folder grant location.");
+  const parts = folderPathParts(folder);
+  return trashId === undefined ? [workspaceId, ...parts] : [...archiveParts(workspaceId, trashId), "tree", ...parts];
+};
+
+async function readArchiveRecord(location) {
+  try {
+    const info = await lstat(location);
+    if (!info.isFile() || info.size > 64 * 1024 ** 2) throw new Error("Invalid folder Trash record.");
+    return JSON.parse(await readFile(location, { flag: constants.O_RDONLY | constants.O_NOFOLLOW }));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function archivedFolders(root) {
+  const result = [];
+  const roots = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && workspacePattern.test(entry.name));
+  let scanned = 0;
+  for (const { name: workspaceId } of roots) {
+    const archives = [workspaceId, ".texttext", "folder-trash"];
+    if (!await directoryIdentity(root, archives)) continue;
+    const registry = await readArchiveRecord(join(root, workspaceId, ".texttext", "folder-identities.json"));
+    const claimsByIdentity = new Map(Object.entries(registry?.folders ?? {}).map(([id, claim]) => [claim.directory, { id, relativePath: claim.relativePath }]));
+    for (const entry of await readdir(join(root, ...archives), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (++scanned > 25_000 || !operationPattern.test(entry.name)) throw new Error("Invalid folder Trash inventory.");
+      const trashId = entry.name;
+      const parts = archiveParts(workspaceId, trashId);
+      const record = await readArchiveRecord(join(root, ...parts, "record.json"));
+      if (!record) continue;
+      if (record.trashId !== trashId || !folderPathParts(record.relativePath).length) throw new Error("Invalid folder Trash record.");
+      const tree = await snapshotFolderTree(join(root, ...parts, "tree"));
+      if (tree.hash !== record.treeHash || tree.entries[0]?.identity !== record.treeIdentity) throw new Error("A retained folder changed before backup.");
+      const directories = new Map(tree.entries.filter(row => row.type === "directory").map(row => [row.path, row.identity]));
+      const claims = [];
+      for (const [relative, identity] of directories) {
+        const signature = identitySignature(identity);
+        const claim = claimsByIdentity.get(signature);
+        if (claim?.relativePath === [record.relativePath, relative].filter(Boolean).join("/")) claims.push({ id: claim.id, path: relative, signature });
+      }
+      result.push({ workspaceId, trashId, record, directories, claims });
+    }
+  }
+  return result;
+}
+
+function findArchivedFolder(archives, workspaceId, scopePath, matches) {
+  for (const archive of archives) {
+    if (archive.workspaceId !== workspaceId) continue;
+    const { relativePath } = archive.record;
+    if (scopePath !== relativePath && !scopePath.startsWith(`${relativePath}/`)) continue;
+    const relative = scopePath.slice(relativePath.length + 1);
+    if (matches(archive.directories.get(relative))) return { trashId: archive.trashId, path: relative };
+  }
+  return null;
 }
 
 export async function captureFolderGrants(client, root) {
@@ -122,20 +192,90 @@ export async function captureFolderGrants(client, root) {
   const { rows } = await client.query(`SELECT id, workspace_id, scope_key, folder_signature FROM vault_grants
     WHERE scope_type = 'folder' AND revoked_at IS NULL ORDER BY id LIMIT 25001`);
   if (rows.length > 25_000) throw new Error("Folder grant inventory exceeds its entry budget.");
-  const active = [];
+  const archives = await archivedFolders(root);
+  const grants = [];
   for (const grant of rows) {
-    if (await folderSignature(root, grant.workspace_id, grant.scope_key) === grant.folder_signature) active.push(grant);
+    const live = await directoryIdentity(root, entryParts(grant.workspace_id, grant.scope_key));
+    if (identitySignature(live) === grant.folder_signature) grants.push(grant);
+    else {
+      const archived = findArchivedFolder(archives, grant.workspace_id, grant.scope_key,
+        identity => identitySignature(identity) === grant.folder_signature);
+      if (archived) grants.push({ ...grant, archived });
+    }
   }
-  return active;
+  if (!archives.length) return grants;
+  const folderTrash = [];
+  for (const { workspaceId, trashId, record, claims } of archives) {
+    const parentPath = folderPathParts(record.relativePath).slice(0, -1).join("/");
+    const live = await directoryIdentity(root, entryParts(workspaceId, parentPath));
+    // If the original parent disappeared before backup, preserve the conflict.
+    const parent = live === record.parentIdentity ? { path: parentPath } :
+      findArchivedFolder(archives, workspaceId, parentPath, identity => identity === record.parentIdentity);
+    folderTrash.push({ workspaceId, trashId, parent, claims });
+  }
+  return { version: 2, grants, folderTrash };
 }
 
-export async function restoreFolderGrants(client, root, grants) {
+async function replaceRecoveryRecord(location, record) {
+  const temp = join(dirname(location), `.restore-${randomUUID()}`);
+  const handle = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await handle.writeFile(JSON.stringify(record));
+      await handle.sync();
+    } finally { await handle.close(); }
+    await rename(temp, location);
+    await sync(dirname(location));
+  } finally { await rm(temp, { force: true }); }
+}
+
+async function rebindFolderTrash(root, archives) {
+  if (!Array.isArray(archives) || archives.length > 25_000) throw new Error("Invalid folder Trash inventory.");
+  const registries = new Map();
+  for (const { workspaceId, trashId, parent, claims } of archives) {
+    const treePath = entryParts(workspaceId, "", trashId);
+    if (!trashId || !await directoryIdentity(root, treePath)) throw new Error("Backed up folder Trash is unavailable.");
+    const recordPath = join(root, ...treePath.slice(0, -1), "record.json");
+    const record = await readArchiveRecord(recordPath);
+    if (!record || record.trashId !== trashId || !folderPathParts(record.relativePath).length) throw new Error("Invalid folder Trash record.");
+    const tree = await snapshotFolderTree(join(root, ...treePath));
+    const parentIdentity = parent ? await directoryIdentity(root, entryParts(workspaceId, parent.path, parent.trashId)) : record.parentIdentity;
+    if (!parentIdentity) throw new Error("Backed up folder Trash parent is unavailable.");
+    await replaceRecoveryRecord(recordPath, { ...record, treeHash: tree.hash, treeIdentity: tree.entries[0].identity, parentIdentity });
+    if (!Array.isArray(claims) || claims.length > 100_000) throw new Error("Invalid archived folder claims.");
+    if (!claims.length) continue;
+    const registryPath = join(root, workspaceId, ".texttext", "folder-identities.json");
+    if (!registries.has(registryPath)) registries.set(registryPath, await readArchiveRecord(registryPath));
+    const registry = registries.get(registryPath);
+    if (registry?.version !== 1 || !registry.folders) throw new Error("Backed up folder registry is unavailable.");
+    const directories = new Map(tree.entries.filter(row => row.type === "directory").map(row => [row.path, row.identity]));
+    for (const { id, path, signature } of claims) {
+      if (typeof id !== "string" || !operationPattern.test(id) || !signaturePattern.test(signature)) throw new Error("Invalid archived folder claim.");
+      const claim = Object.hasOwn(registry.folders, id) && registry.folders[id];
+      const rebound = identitySignature(directories.get(path));
+      if (!rebound || claim?.directory !== signature || claim.relativePath !== [record.relativePath, path].filter(Boolean).join("/")) {
+        throw new Error("Backed up archived folder identity differs from the registered folder.");
+      }
+      claim.directory = rebound;
+    }
+  }
+  for (const [location, registry] of registries) await replaceRecoveryRecord(location, registry);
+}
+
+export async function restoreFolderGrants(client, root, inventory) {
+  const { grants, folderTrash } = Array.isArray(inventory) ? { grants: inventory, folderTrash: [] } :
+    inventory?.version === 2 ? inventory : {};
   if (!Array.isArray(grants) || grants.length > 25_000) throw new Error("Invalid paired folder grant inventory.");
+  await rebindFolderTrash(root, folderTrash);
   await client.query("BEGIN");
   try {
     for (const grant of grants) {
       if (!workspacePattern.test(grant.id) || !signaturePattern.test(grant.folder_signature)) throw new Error("Invalid paired folder grant.");
-      const signature = await folderSignature(root, grant.workspace_id, grant.scope_key);
+      const location = grant.archived;
+      if (location && !location.trashId) throw new Error("Invalid paired archived folder grant.");
+      const signature = identitySignature(await directoryIdentity(root, location
+        ? entryParts(grant.workspace_id, location.path, location.trashId)
+        : entryParts(grant.workspace_id, grant.scope_key)));
       if (!signature) throw new Error("Backed up shared folder was not restored.");
       const result = await client.query(`UPDATE vault_grants SET folder_signature = $1
         WHERE id = $2 AND workspace_id = $3 AND scope_type = 'folder' AND scope_key = $4
