@@ -1,7 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { vaultRequest, type VaultItem, type VaultListing } from "./bridge";
 import { previewLabels } from "./preview-labels";
-import { workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import type { VaultFolder } from "./folders";
 
 function revealFolder(expanded: ReadonlySet<string>, path: string) {
@@ -32,7 +31,6 @@ export function FolderNavigation({ tree, listing, visible, selectedFolder, selec
   onFolder: (path: string) => void;
   onItem: (path: string) => void;
 }) {
-  const labels = useContext(WorkspaceFolderLabels);
   const selection = selectedPath ? `item:${selectedPath}` : `folder:${selectedFolder}`;
   const [navigation, setNavigation] = useState(() => ({ selection, expanded: revealFolder(new Set(), selectedFolder) }));
   if (navigation.selection !== selection) {
@@ -108,7 +106,7 @@ export function FolderNavigation({ tree, listing, visible, selectedFolder, selec
   function entries(parent: VaultFolder, depth = 0) {
     return <ul className="vault-tree-list" style={{ "--vault-tree-indent": `${Math.min(depth, 8) * 12}px` } as CSSProperties}>
       {parent.folders.map(folder => {
-        const label = workspaceFolderLabel(folder.path, labels).split("/").at(-1) || folder.name;
+        const label = folder.name;
         const current = !selectedPath && selectedFolder === folder.path;
         const expandable = folder.folders.length > 0 || folder.items.length > 0;
         const expanded = expandable && navigation.expanded.has(folder.path);

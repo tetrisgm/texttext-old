@@ -6,10 +6,10 @@ import { collectionDocument, collectionMembers, noteCardDocument, queryFolderMem
 const spec = getBuiltinTemplate("texttext.note", 1)!.collection;
 const preview = (title: string, score: number) => ({ title, excerpt: "excerpt", document: { ...emptyDocumentSnapshot(), content: { ...emptyDocumentSnapshot().content, title, fields: { score } } } });
 describe("folder collection projections", () => {
-  it("limits a folder template to immediate children but preserves recursive All items", () => {
+  it("lists only direct children at the root and inside folders", () => {
     const items = ["Root.textpack", "Folder view.textpack", "Deep/Child.textpack", "Templates/Note.textpack"].map((path) => ({ path }));
-    expect(collectionMembers(items, "", true, "Folder view.textpack").map((item) => item.path)).toEqual(["Root.textpack"]);
-    expect(collectionMembers(items, "", false)).toHaveLength(3);
+    expect(collectionMembers(items, "", "Folder view.textpack").map((item) => item.path)).toEqual(["Root.textpack"]);
+    expect(collectionMembers(items, "Deep").map(item => item.path)).toEqual(["Deep/Child.textpack"]);
   });
   it("orders members naturally by relative path before the caller paginates", () => {
     const items = Array.from({ length: 30 }, (_, index) => {
@@ -17,7 +17,7 @@ describe("folder collection projections", () => {
       const name = number === 1 ? "Gallery 001" : number === 2 ? "gallery 2" : `Gallery ${number}`;
       return { path: `${name}.textpack` };
     });
-    const firstPage = collectionMembers(items, "", false).slice(0, 24).map((item) => item.path);
+    const firstPage = collectionMembers(items, "").slice(0, 24).map((item) => item.path);
     expect(firstPage[0]).toBe("Gallery 001.textpack");
     expect(firstPage[1]).toBe("gallery 2.textpack");
     expect(firstPage.at(-1)).toBe("Gallery 24.textpack");

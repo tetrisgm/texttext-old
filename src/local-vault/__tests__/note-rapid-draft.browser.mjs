@@ -11,11 +11,14 @@ await symlink(path.join(root, "node_modules"), path.join(dir, "node_modules"));
 await writeFile(path.join(dir, "entry.tsx"), `
 import React from '${root}/node_modules/react/index.js';import{createRoot}from'${root}/node_modules/react-dom/client.js';
 import{VaultApp}from'${root}/src/local-vault/VaultApp';import{setVaultTransport}from'${root}/src/local-vault/bridge';
-import{openPack}from'${root}/src/local-vault/pack';import{readDocument}from'${root}/src/local-vault/model';
+import{openPack}from'${root}/src/local-vault/pack';import{FOLDER_PRESETS}from'${root}/src/local-vault/folder-presets';import{createFolderViewPack}from'${root}/src/local-vault/folder-view';
+const noteDesign=createFolderViewPack('Notes',FOLDER_PRESETS.find(template=>template.collection.surface==='notes'));
+const folderView=openPack(noteDesign.bytes,noteDesign.path,'design').file;import{readDocument}from'${root}/src/local-vault/model';
 const files=new Map();window.saved=()=>[...files.values()].map(readDocument);
 setVaultTransport(async(method,params)=>{
  if(method==='list')return{root:'/fixture/Workspace',name:'My notes',folders:['Notes'],items:[...files.values()].map(file=>({path:file.path,canEditContent:true})),fullAccess:true,canCreateContent:true};
- if(method==='folderViews'||method==='templates')return{files:[]};
+ if(method==='folderViews')return{files:params.folder==='Notes'?[folderView]:[]};
+ if(method==='templates')return{files:[]};
  if(method==='connection')return{connected:false,available:true};
  if(method==='accountRead')return{email:'alex@example.test',name:'Alex',identities:[],workspaceName:'My notes'};
  if(method==='read')return files.get(params.path);
@@ -34,7 +37,7 @@ try {
   await page.goto("https://note-draft.test/");
   await page.addStyleTag({ content: await readFile(path.join(dir, "app.css"), "utf8") });
   await page.addScriptTag({ content: await readFile(path.join(dir, "app.js"), "utf8") });
-  await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
   await page.getByText("Notes", { exact: true }).first().click();
   await page.getByRole("button", { name: "Start typing to create a new card" }).waitFor();
   // Real keyboard input crosses the production shortcut-to-textarea boundary.

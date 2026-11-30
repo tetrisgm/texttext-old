@@ -801,6 +801,7 @@ export type CollectionViewSpec = z.infer<typeof collectionViewSchema>;
 
 export const collectionRenderSchema = z
   .object({
+    surface: z.enum(["notes", "bookmarks", "gallery", "publication"]).optional(),
     layout: z.enum([
       "list",
       "cards",
@@ -1223,6 +1224,11 @@ export function validateTemplateDefinition(value: unknown): TemplateDefinition {
         !["number", "date"].includes(declared.type)) {
       throw new Error(`filter op ${filter.op} requires a number or date field, not ${declared.type} (${id})`);
     }
+  }
+  const surfaceLayouts = { notes: "cards", bookmarks: "list", gallery: "cards", publication: "list" } as const;
+  const { surface, layout, views } = template.collection;
+  if (surface && (layout !== surfaceLayouts[surface] || views.length > 0)) {
+    throw new Error("A specialty folder view requires its supported layout and cannot define alternate views.");
   }
   if (template.collection.groupBy) {
     const id = template.collection.groupBy.slice(FIELD_PREFIX.length);

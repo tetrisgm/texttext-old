@@ -1,3 +1,4 @@
+import { folderForItem } from "./folders";
 import { isLocalHandoffCapability } from "./local-handoff-capability";
 import { extractFolderViewMetadata, FolderViewMetadataCache } from "./folder-view-metadata";
 import { VaultError, type VaultFile, type VaultListing, type VaultTransport } from "./bridge";
@@ -264,7 +265,7 @@ export async function createWindowsVaultTransport(view: NativeView) {
       const matches = []; let skippedCount = 0;
       for (const item of query ? (await list()).items : []) {
         if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
-        if (typeof params.folder === "string" && params.folder && !item.relativePath.startsWith(params.folder.replace(/\/+$/, "") + "/")) continue;
+        if (typeof params.folder === "string" && folderForItem(item.relativePath) !== params.folder) continue;
         try {
           let cached = searchCache.get(item.itemId);
           if (!cached || cached.revision !== item.revision) {

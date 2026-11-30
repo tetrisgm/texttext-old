@@ -43,7 +43,7 @@ try {
   await page.goto("https://note-paste.test/");
   await page.addStyleTag({ content: await readFile(path.join(dir, "app.css"), "utf8") });
   await page.addScriptTag({ content: await readFile(path.join(dir, "app.js"), "utf8") });
-  await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: "Notes/Thought.textpack" } })));
   await page.getByRole("button", { name: "Edit card", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true });

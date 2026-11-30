@@ -6,9 +6,9 @@ import { folderForItem } from "./folders";
 
 export type FolderPreview = { title: string; excerpt: string; publishedAt?: string; cardBody?: string; sourceURL?: string; document?: DocumentSnapshot; templateJSON?: string; metadataTruncated?: boolean; incompleteFields?: string[]; image?: { data: string; contentType: string }; images?: { data: string; contentType: string }[] };
 
-export function collectionMembers(items: VaultItem[], folder: string, templated: boolean, excludedPath?: string): VaultItem[] {
+export function collectionMembers(items: VaultItem[], folder: string, excludedPath?: string): VaultItem[] {
   return items
-    .filter((item) => item.path !== excludedPath && (folder || templated ? folderForItem(item.path) === folder : !item.path.startsWith("Templates/")))
+    .filter((item) => item.path !== excludedPath && folderForItem(item.path) === folder)
     .sort((left, right) => left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: "base" }));
 }
 

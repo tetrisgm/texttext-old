@@ -2,7 +2,7 @@ import { isPortableFolderDesign } from "./folder-view";
 import type { DecisionActions } from "./DecisionHistory";
 import { previewLabels, rememberPreviewLabel } from "./preview-labels";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { DocumentCollectionRenderer } from "@/components/document/DocumentRenderer";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
@@ -11,9 +11,7 @@ import { NOTE_COLORS, noteColor, type NoteColor } from "@/lib/note-colors";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { vaultRequest, type VaultListing } from "./bridge";
 import { folderForItem } from "./folders";
-import { workspaceFolderLabel, WorkspaceFolderLabels } from "./workspace-folder-labels";
 import { collectionDocument, collectionMembers, noteCardDocument, queryFolderMembers, type FolderPreview } from "./folder-collection";
-import { VaultFeedHeadlines } from "./VaultFeedHeadlines";
 import { VaultBookmarkLibrary } from "./VaultBookmarkLibrary";
 import { VaultGalleryLightbox, type GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { IMAGE_ACCEPT, MAX_IMAGE_BYTES } from "./image-import";
@@ -80,11 +78,10 @@ function GalleryTile({ source, title, disabled, onOpen, onMeasured, width, heigh
     }} /> : <span>{title}</span>}
   </button>;
 }
-export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, canUsePersonalBookmarks = true, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions }: {
+export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions }: {
   listing: VaultListing; folder: string; busy: boolean; onOpen: (path: string) => void;
   onEditNote?: (path: string) => void;
-  onRevealBookmark?: (path: string) => void;
-  onCreateNote?: (pastedText?: string) => void; canUsePersonalBookmarks?: boolean;
+  onCreateNote?: (pastedText?: string) => void;
   onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string, parents?: string[]) => void;
   onQuickSaveBookmark?: (address: string) => Promise<void>;
   onAskBookmarkAgent?: (path: string, question: string) => void;
@@ -100,18 +97,17 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const [galleryWidth, setGalleryWidth] = useState(0);
   const [galleryRatios, setGalleryRatios] = useState<Record<string, number>>({});
   useEffect(() => {
-    if (folderTemplate || folder !== "Gallery" || !galleryGrid.current) return;
+    if (folderTemplate?.collection.surface !== "gallery" || !galleryGrid.current) return;
     const observer = new ResizeObserver(entries => setGalleryWidth(entries[0]?.contentRect.width ?? 0));
     observer.observe(galleryGrid.current);
     return () => observer.disconnect();
-  }, [folder, folderTemplate]);
+  }, [folderTemplate]);
   const [gallerySearchOpen, setGallerySearchOpen] = useState(false);
-  const folderLabels = useContext(WorkspaceFolderLabels);
   const [previewState, setPreviewState] = useState(() => ({ listing, values: previewLabels(listing) }));
   const previews = previewState.listing === listing ? previewState.values : previewLabels(listing);
   const [query, setQuery] = useState<{ key: string; listing?: VaultListing; previews: Record<string, FolderPreview>; done: boolean; error?: string }>({ key: "", previews: {}, done: false });
   const template = useMemo(() => folderTemplate ? { ...folderTemplate, collection: selectCollectionView(folderTemplate.collection, view || folderTemplate.collection.defaultView || "") } : undefined, [folderTemplate, view]);
-  const members = useMemo(() => collectionMembers(listing.items, folder, Boolean(template), excludedPath), [listing, folder, template, excludedPath]);
+  const members = useMemo(() => collectionMembers(listing.items, folder, excludedPath), [listing, folder, excludedPath]);
   const unsupportedDates = Boolean(template?.collection.sort.some((entry) => ["createdAt", "updatedAt", "publishedAt"].includes(entry.field)));
   const needsQuery = Boolean(template && !unsupportedDates && (template.collection.sort.length || template.collection.filters.length));
   const queryKey = JSON.stringify([listing.root, folder, members.map((item) => item.path), template?.collection.sort, template?.collection.filters]);
@@ -154,9 +150,8 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
     catch (error) { queryMessage = error instanceof Error ? error.message : "Folder details are unavailable."; }
   }
   const fallbackTitle = (item: VaultListing["items"][number]) => item.title || item.path.split("/").at(-1)?.replace(/\.textpack$/i, "") || "Untitled";
-  const galleryFolder = !template && folder === "Gallery";
-  const blogFolder = !template && folder === "Blog";
-  const feedsFolder = !template && folder === "Feeds";
+  const galleryFolder = template?.collection.surface === "gallery";
+  const blogFolder = template?.collection.surface === "publication";
   const [gallerySearch, setGallerySearch] = useState("");
   const [galleryTag, setGalleryTag] = useState("");
   const collectionSearchKey = (galleryFolder || blogFolder) ? JSON.stringify([listing.root, items.map(item => item.path)]) : "";
@@ -202,7 +197,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const [storySearch, setStorySearch] = useState("");
   const [storyStatus, setStoryStatus] = useState<"all" | "drafts" | "published">("all");
   const storyQuery = storySearch.trim().toLocaleLowerCase();
-  const notesFolder = !template && folder === "Notes";
+  const notesFolder = template?.collection.surface === "notes";
   const [cardDraft, setCardDraft] = useState<{ title: string; body: string; tags: string[]; color: NoteColor } | null>(null);
   const cardDraftRef = useRef<{ title: string; body: string; tags: string[]; color: NoteColor } | null>(null);
   const [draftIcon, setDraftIcon] = useState("");
@@ -456,12 +451,12 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
     if (!notesFolder || !noteQuery || !noteIndexReady) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void vaultRequest<{ items: { path: string }[]; truncated?: boolean; skippedCount?: number }>("search", { query: noteQuery, folder: "Notes" }, controller.signal)
+      void vaultRequest<{ items: { path: string }[]; truncated?: boolean; skippedCount?: number }>("search", { query: noteQuery, folder }, controller.signal)
         .then(result => { if (!controller.signal.aborted) setNoteContentSearch({ query: noteQuery, listing, paths: new Set(result.items.map(item => item.path)), truncated: Boolean(result.truncated || result.skippedCount), error: "" }); })
         .catch(reason => { if (!controller.signal.aborted) setNoteContentSearch({ query: noteQuery, listing, paths: new Set(), truncated: false, error: reason instanceof Error ? reason.message : "Card search could not finish." }); });
     }, 400);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [notesFolder, noteQuery, noteIndexReady, listing]);
+  }, [notesFolder, noteQuery, noteIndexReady, listing, folder]);
   const indexedNoteTitle = (item: VaultListing["items"][number]) => noteIndex.previews[item.path]?.title?.trim() || fallbackTitle(item);
   const searchMatchedItems = noteIndexReady && notesFolder ? items.filter(item => {
     const preview = noteIndex.previews[item.path];
@@ -477,37 +472,12 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const displayedItems = blogFolder && collectionSearchReady && storyStatus !== "all"
     ? searchMatchedItems.filter(item => storyStatus === "published" ? Boolean(collectionSearchIndex.previews[item.path]?.publishedAt) : !collectionSearchIndex.previews[item.path]?.publishedAt)
     : searchMatchedItems;
-  const feedIndexKey = feedsFolder ? JSON.stringify([listing.root, items.map(item => item.path)]) : "";
-  const [feedIndex, setFeedIndex] = useState<{ key: string; previews: Record<string, FolderPreview>; done: boolean; error: string }>({ key: "", previews: {}, done: false, error: "" });
-  useEffect(() => {
-    if (!feedIndexKey || busy) return;
-    let active = true;
-    void Promise.resolve().then(async () => {
-      const metadata: Record<string, FolderPreview> = {};
-      let totalBytes = 0;
-      if (items.length > 2048) { setFeedIndex({ key: feedIndexKey, previews: {}, done: true, error: "Feeds supports up to 2,048 subscriptions in one folder." }); return; }
-      for (const item of items) {
-        if (!active) return;
-        try {
-          const preview = await requestPreview(item.path, () => active, true);
-          if (!preview?.document) continue;
-          const compact: FolderPreview = { title: preview.title, excerpt: "", document: { ...preview.document,
-            content: { ...preview.document.content, body: "", assets: [] } } };
-          totalBytes += new TextEncoder().encode(JSON.stringify(compact)).byteLength;
-          if (totalBytes > 8 * 1024 * 1024) { setFeedIndex({ key: feedIndexKey, previews: {}, done: true, error: "Feed subscription details exceed the 8 MiB folder limit." }); return; }
-          metadata[item.path] = compact;
-        } catch { /* A damaged subscription stays visible in Sources without blocking the others. */ }
-      }
-      if (active) setFeedIndex({ key: feedIndexKey, previews: metadata, done: true, error: "" });
-    });
-    return () => { active = false; };
-  }, [busy, feedIndexKey, items]);
   const lastPage = Math.max(0, Math.ceil(displayedItems.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, lastPage);
   const visible = displayedItems.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const visibleKey = JSON.stringify([listing, visible.map((item) => item.path)]);
   useEffect(() => {
-    if (busy || feedsFolder) return;
+    if (busy) return;
     let active = true;
     void Promise.resolve().then(async () => {
       if (!active) return;
@@ -552,8 +522,8 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   const supported = ["cards", "list", "index", "board"].includes(requestedLayout);
   const layout = supported ? requestedLayout : "list";
   const photoFolder = galleryFolder;
-  const bookmarkFolder = !template && folder === "Bookmarks";
-  const referenceFolder = photoFolder || bookmarkFolder || notesFolder || blogFolder || feedsFolder;
+  const bookmarkFolder = template?.collection.surface === "bookmarks";
+  const referenceFolder = photoFolder || bookmarkFolder || notesFolder || blogFolder;
   const layoutPreferenceKey = `texttext:document-layout:v1:${listing.root}`;
   const readLayoutPreference = (): "list" | "cards" => {
     try { return localStorage.getItem(layoutPreferenceKey) === "list" ? "list" : "cards"; }
@@ -608,20 +578,19 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
   }
   finishRow(true);
   const filePages = lastPage > 0 && !bookmarkFolder ? <nav className="vault-file-pages" aria-label="File pages"><button disabled={busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>Page {currentPage + 1} of {lastPage + 1}</span><button disabled={busy || currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</button></nav> : null;
-  return <section aria-label="Documents" className={referenceFolder ? `vault-${folder.toLowerCase()}-folder` : undefined} onPaste={event => {
+  return <section aria-label="Documents" className={referenceFolder ? `vault-${blogFolder ? "blog" : template?.collection.surface}-folder` : undefined} onPaste={event => {
     if (!notesFolder || !onCreateNote || busy || previewOnly) return;
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], [role="textbox"]')) return;
     const text = event.clipboardData.getData("text/plain");
     if (!text.trim()) return;
     event.preventDefault();
     onCreateNote(text);
-  }}>{!referenceFolder && <h3>{folder ? "Files" : "Explore your documents"}</h3>}
+  }}>{!referenceFolder && <h3>Files</h3>}
     {template && !referenceFolder && template.collection.views.length > 0 && <label>Folder view <select aria-label="Folder view" value={view || template.collection.defaultView || ""} onChange={(event) => { setView(event.target.value); setPage(0); }}><option value="">Default</option>{template.collection.views.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>}
     {!supported && <p role="status">The {requestedLayout} layout is not available here yet. Showing a readable list.</p>}
     {queryMessage && <p role="status">{queryMessage}</p>}
-    {feedsFolder && feedIndex.key === feedIndexKey && feedIndex.error && <p role="alert">{feedIndex.error}</p>}
     {!referenceFolder && !template && <div className="vault-document-view-options" role="group" aria-label="Document view">{(["list", "cards"] as const).map(view => <button key={view} type="button" aria-pressed={genericLayout === view} onClick={() => chooseLayout(view)}>{view === "list" ? "List" : "Cards"}</button>)}</div>}
-    {template && layout === "board" ? <VaultTaskBoard items={visible} previews={previews} template={template} busy={busy || previewOnly} onOpen={onOpen} onMove={previewOnly ? undefined : onMoveBoardCard} decisionActions={previewOnly ? undefined : decisionActions} /> : photoFolder ? <><div className="vault-gallery-tools">{galleryTags.length > 0 && <select aria-label="Filter image tags" value={galleryTag} onChange={event => { setGalleryTag(event.target.value); setPage(0); }}><option value="">All images</option>{galleryTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}</select>}{gallerySearchOpen ? <label className="vault-gallery-search"><span className="ac-sr-only">Find images</span><input autoFocus type="search" aria-label="Find images" value={gallerySearch} onChange={event => { setGallerySearch(event.target.value); setPage(0); }} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setGallerySearch(""); setGallerySearchOpen(false); setPage(0); } }} disabled={!collectionSearchReady} placeholder={collectionSearchReady ? "Find images" : "Reading image details…"} /></label> : <button type="button" className="vault-gallery-search-button" aria-label="Search images" title="Search images" onClick={() => setGallerySearchOpen(true)}><svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4.5 4.5"/></svg></button>}{gallerySearchOpen && <button type="button" className="vault-gallery-search-close" aria-label="Close image search" onClick={() => { setGallerySearch(""); setGallerySearchOpen(false); setPage(0); }}>Done</button>}</div>{collectionSearchIndex.key === collectionSearchKey && collectionSearchIndex.error && <p role="status">{collectionSearchIndex.error}</p>}{collectionSearchReady && (galleryQuery || galleryTag) && !displayedItems.length && <p role="status">No images match.</p>}<div className="vault-photo-grid" ref={galleryGrid}>{galleryRows.map((row, rowIndex) => <div className="vault-photo-row" key={`${rowIndex}:${row.tiles[0].key}`}>{row.tiles.map((tile, index) => <PreviewImage key={tile.key} preview={tile.preview ? { ...tile.preview, image: tile.image } : undefined}>{source => <GalleryTile source={source} title={tile.title} disabled={busy || previewOnly} width={row.widths[index]} height={row.height} onMeasured={ratio => setGalleryRatios(current => (current[tile.key] ?? tile.ratio) === ratio ? current : { ...current, [tile.key]: ratio })} onOpen={() => setGalleryState({ entries: galleryEntries, selection: galleryEntries.findIndex(entry => entry.path === tile.item.path && entry.index === tile.index) })} />}</PreviewImage>)}</div>)}</div></> : bookmarkFolder ? <VaultBookmarkLibrary items={items} previews={previews} busy={busy} previewOnly={previewOnly} onOpen={onOpen} onQuickSave={onQuickSaveBookmark} onAskAgent={onAskBookmarkAgent} preferredPath={preferredBookmarkPath} /> : notesFolder ? <>
+    {template && layout === "board" ? <VaultTaskBoard items={visible} previews={previews} template={template} busy={busy || previewOnly} onOpen={onOpen} onMove={previewOnly ? undefined : onMoveBoardCard} decisionActions={previewOnly ? undefined : decisionActions} /> : photoFolder ? <><div className="vault-gallery-tools">{galleryTags.length > 0 && <select aria-label="Filter image tags" value={galleryTag} onChange={event => { setGalleryTag(event.target.value); setPage(0); }}><option value="">All images</option>{galleryTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}</select>}{gallerySearchOpen ? <label className="vault-gallery-search"><span className="ac-sr-only">Find images</span><input autoFocus type="search" aria-label="Find images" value={gallerySearch} onChange={event => { setGallerySearch(event.target.value); setPage(0); }} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setGallerySearch(""); setGallerySearchOpen(false); setPage(0); } }} disabled={!collectionSearchReady} placeholder={collectionSearchReady ? "Find images" : "Reading image details…"} /></label> : <button type="button" className="vault-gallery-search-button" aria-label="Search images" title="Search images" onClick={() => setGallerySearchOpen(true)}><svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4.5 4.5"/></svg></button>}{gallerySearchOpen && <button type="button" className="vault-gallery-search-close" aria-label="Close image search" onClick={() => { setGallerySearch(""); setGallerySearchOpen(false); setPage(0); }}>Done</button>}</div>{collectionSearchIndex.key === collectionSearchKey && collectionSearchIndex.error && <p role="status">{collectionSearchIndex.error}</p>}{collectionSearchReady && (galleryQuery || galleryTag) && !displayedItems.length && <p role="status">No images match.</p>}<div className="vault-photo-grid" ref={galleryGrid}>{galleryRows.map((row, rowIndex) => <div className="vault-photo-row" key={`${rowIndex}:${row.tiles[0].key}`}>{row.tiles.map((tile, index) => <PreviewImage key={tile.key} preview={tile.preview ? { ...tile.preview, image: tile.image } : undefined}>{source => <GalleryTile source={source} title={tile.title} disabled={busy || previewOnly} width={row.widths[index]} height={row.height} onMeasured={ratio => setGalleryRatios(current => (current[tile.key] ?? tile.ratio) === ratio ? current : { ...current, [tile.key]: ratio })} onOpen={() => tile.image ? setGalleryState({ entries: galleryEntries, selection: galleryEntries.findIndex(entry => entry.path === tile.item.path && entry.index === tile.index) }) : onOpen(tile.item.path)} />}</PreviewImage>)}</div>)}</div></> : bookmarkFolder ? <VaultBookmarkLibrary folder={folder} items={items} previews={previews} busy={busy} previewOnly={previewOnly} onOpen={onOpen} onQuickSave={onQuickSaveBookmark} onAskAgent={onAskBookmarkAgent} preferredPath={preferredBookmarkPath} /> : notesFolder ? <>
       {onCreateCard && !previewOnly && <button className="vault-note-start" aria-label="Start typing to create a new card" disabled={busy} onClick={() => showCardDraft()}>Start typing or paste anything to create a new card…</button>}
       <div className="vault-note-tools"><label><span className="ac-sr-only">Find cards</span><input type="search" aria-label="Find cards" value={noteSearch} onChange={event => { setNoteSearch(event.target.value); setPage(0); }} disabled={!noteIndexReady} placeholder={noteIndexReady ? "Find cards" : "Reading cards…"} /></label><label><span className="ac-sr-only">Sort cards</span><select aria-label="Sort cards" value={noteSort} onChange={event => { setNoteSort(event.target.value as "folder" | "title"); setPage(0); }} disabled={!noteIndexReady}><option value="folder">Folder order</option><option value="title">Title A–Z</option></select></label>{availableNoteColors.some(color => color !== "default") && <label><span className="ac-sr-only">Filter cards by color</span><select aria-label="Filter cards by color" value={noteColorFilter} onChange={event => { setNoteColorFilter(event.target.value as NoteColor | "all"); setPage(0); }}><option value="all">All colors</option>{availableNoteColors.map(color => <option key={color} value={color}>{color === "default" ? "Default" : color[0].toUpperCase() + color.slice(1)}</option>)}</select></label>}</div>
       {noteIndex.key === noteIndexKey && noteIndex.listing === listing && noteIndex.error && <p role="status" className="vault-note-index-status">{noteIndex.error}</p>}
@@ -680,7 +649,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
         </span>
         {source && /* eslint-disable-next-line @next/next/no-img-element */ <img src={source} alt="" loading="lazy" />}
       </button>}</PreviewImage>;
-    })}</div></> : feedsFolder ? <VaultFeedHeadlines sources={items.flatMap(item => { const preview = feedIndex.previews[item.path]; return preview ? [{ ...preview, path: item.path }] : []; })} ready={feedIndex.key === feedIndexKey && feedIndex.done && !feedIndex.error} canAdd={!busy && !previewOnly && canUsePersonalBookmarks} canReadLater={canUsePersonalBookmarks && !previewOnly} canOpenBookmark={!busy && !previewOnly && canUsePersonalBookmarks} onOpenBookmark={onRevealBookmark ?? onOpen} onOpenHistory={onOpen} sourceList={<><div className="vault-feed-sources">{visible.map(item => { const preview = feedIndex.previews[item.path]; return <button key={item.path} disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallbackTitle(item)}`}><span className="vault-feed-source-icon" aria-hidden="true">◉</span><span><strong>{preview?.title || fallbackTitle(item)}</strong><small>{preview?.document?.content.fields.texttextFeedMuted === true ? "Hidden from feed · " : ""}{typeof preview?.document?.content.fields.feedUrl === "string" ? preview.document.content.fields.feedUrl : "Open latest stories"}</small></span><span aria-hidden="true">›</span></button>; })}</div>{filePages}</>} /> : template && layout === "index" ? <div className="vault-folder-table-wrapper"><table className="vault-folder-table"><thead><tr><th>Title</th><th>Source</th><th>Tags</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{visible.map((item) => {
+    })}</div></> : template && layout === "index" ? <div className="vault-folder-table-wrapper"><table className="vault-folder-table"><thead><tr><th>Title</th><th>Source</th><th>Tags</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{visible.map((item) => {
       const preview = previews[item.path];
       return <tr key={item.path}><td>{preview?.title || fallbackTitle(item)}</td><td>{preview?.sourceURL || ""}</td><td>{preview?.document?.content.tags.join(", ") || ""}</td><td><button disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallbackTitle(item)}`}>Open</button></td></tr>;
     })}</tbody></table></div> : <div className={template ? "vault-folder-collection" : genericLayout === "list" ? "vault-document-list" : "vault-document-grid"} data-layout={template ? layout : genericLayout} style={template ? { "--vault-folder-columns": template.collection.columns, "--vault-folder-gap": template.collection.gap === "none" ? "0" : ({ xs: "0.25rem", sm: "0.5rem", md: "1rem", lg: "1.5rem", xl: "2rem" } as Record<string, string>)[template.collection.gap] || "1rem" } as CSSProperties : undefined}>{visible.map((item) => {
@@ -688,7 +657,7 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
       const fallback = fallbackTitle(item);
       const savedTitle = preview ? preview.title.trim() || "Untitled" : item.title?.trim();
       const itemFolder = folderForItem(item.path);
-      const folderLabel = workspaceFolderLabel(itemFolder, folderLabels) || "Workspace";
+      const folderLabel = itemFolder || "Workspace";
       return <PreviewImage key={item.path} preview={preview}>{(source) => template ? <div className="vault-folder-item">
         <DocumentCollectionRenderer document={collectionDocument(preview, fallback, source)} template={template} documentId={`folder-${item.path}`} />
         <button disabled={busy || previewOnly} onClick={() => onOpen(item.path)} aria-label={`Open ${preview?.title || fallback}`}>Open</button>
@@ -702,8 +671,8 @@ export function VaultDocumentGrid({ listing, folder, busy, onOpen, onEditNote, o
         {preview?.sourceURL && <small className="vault-file-source">{preview.sourceURL}</small>}<span>Open →</span>
       </button>}</PreviewImage>;
     })}</div>}
-    {!items.length && !feedsFolder && <p>{members.length ? "No files match this view." : emptyMessage ?? "No files here yet. Choose a template to get started."}</p>}
+    {!items.length && <p>{members.length ? "No files match this view." : emptyMessage ?? "No files here yet. Choose a template to get started."}</p>}
     {galleryState && <VaultGalleryLightbox entries={galleryState.entries} initialSelection={galleryState.selection} onClose={() => setGalleryState(null)} onEdit={path => { setGalleryState(null); onOpen(path); }} commentsAccess={galleryCommentsAccess} onAskAgent={onAskGalleryAgent} />}
-    {!feedsFolder && filePages}
+    {filePages}
   </section>;
 }

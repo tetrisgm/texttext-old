@@ -6,7 +6,7 @@ vi.mock("@/lib/store", () => ({ listVaultTextpacks: mocks.list, searchVaultTextp
 import { GET } from "./route";
 
 const context = { params: Promise.resolve({ workspaceId: "workspace-1" }) };
-const request = (query = "deep", folder = "Bookmarks") => new Request(`https://texttext.test/api/vault/workspace-1/search?q=${query}&folder=${folder}`);
+const request = (query = "deep", folder = "Bookmarks") => new Request(`https://texttext.test/api/vault/workspace-1/search?q=${query}&folder=${encodeURIComponent(folder)}`);
 const identity = { root: "/vault", workspaceId: "workspace-1", fullAccess: false, grants: [{ id: "grant" }] };
 const items = [
   { itemId: "shared", relativePath: "Bookmarks/Shared.textpack" },
@@ -28,6 +28,18 @@ describe("vault content search", () => {
     expect(mocks.search.mock.calls[0][1]).toEqual([items[0]]);
     expect((await response.json()).items).toHaveLength(1);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+  it("scans only direct members of an ordinary folder or the root", async () => {
+    const research = { itemId: "research", relativePath: "My Research/Here.textpack" };
+    const descendant = { itemId: "nested", relativePath: "My Research/Child/There.textpack" };
+    const root = { itemId: "root", relativePath: "Root.textpack" };
+    mocks.list.mockResolvedValue({ items: [...items, research, descendant, root] });
+    mocks.auth.mockResolvedValue({ ...identity, fullAccess: true });
+    expect((await GET(request("deep", "My Research"), context)).status).toBe(200);
+    expect(mocks.search.mock.calls[0][1]).toEqual([research]);
+    expect((await GET(request("deep", ""), context)).status).toBe(200);
+    expect(mocks.search.mock.calls[1][1]).toEqual([root]);
+    expect((await GET(request("deep", "../Private"), context)).status).toBe(400);
   });
   it("rechecks grants before returning matches", async () => {
     mocks.visible.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValue(false);

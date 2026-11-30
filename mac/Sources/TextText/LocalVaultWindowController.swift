@@ -739,7 +739,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        if (method == "createFolder" && connection?.status["connected"] as? Bool == true) || ["folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry"].contains(method) {
+        if (method == "createFolder" && connection?.status["connected"] as? Bool == true) || ["folderMoveReview", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss"].contains(method) {
 #if TEXTTEXT_STRESS_ACTOR
             // Read/push are the hosted collaboration transport. Checkpoint/open
             // are local durability operations and must remain available offline.
@@ -946,8 +946,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 case "folderViews": return ["files": try store.folderViews(folder: Self.string(params, "folder"))]
                 case "search":
                     let folder = params["folder"] as? String
-                    let prefix = ["Bookmarks", "Notes"].contains(folder ?? "") ? folder.map { "\($0)/" } : nil
-                    let page = try DocumentStore(root: root).searchPage(Self.string(params, "query"), textpacksOnly: true, folderPrefix: prefix)
+                    let page = try DocumentStore(root: root).searchPage(Self.string(params, "query"), textpacksOnly: true, parentFolder: folder)
                     return ["items": page.items.map { ["path": $0.id, "title": $0.title, "snippet": $0.snippet] },
                         "truncated": page.truncated, "skippedCount": page.skippedCount]
                 case "read": return try Self.payload(store.read(path: Self.string(params, "path")))

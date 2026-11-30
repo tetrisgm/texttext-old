@@ -8,7 +8,7 @@ import { boardItemDefault, createFolderViewPack, resolveFolderView, folderCollec
 import { FOLDER_PRESETS } from "./folder-presets";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
-import type { TemplateDefinition } from "@/lib/presentation/schema";
+import type { CollectionRenderSpec, TemplateDefinition } from "@/lib/presentation/schema";
 import { VaultDocumentGrid } from "./VaultDocumentGrid";
 import type { NoteColor } from "@/lib/note-colors";
 import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
@@ -18,13 +18,14 @@ import { writePayload } from "./model";
 import { useVaultTemplates } from "./LocalTemplateLibrary";
 import { latestTemplateVersions } from "./template-versions";
 
-export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, canUsePersonalBookmarks, onOpen, onEditNote, onRevealBookmark, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision }: {
-  listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onRevealBookmark?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
+export function FolderPresentation({ listing, folder, busy, editable = true, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onSurface }: {
+  listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
+  onSurface?: (surface: CollectionRenderSpec["surface"]) => void;
   onCreateDecision?: (template: TemplateDefinition) => void;
   runFolderDefaultSave?: (save: () => Promise<void>) => Promise<void>;
-  designOpen?: boolean; canUsePersonalBookmarks?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
+  designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
   const [view, setView] = useState<FolderView | null>(null);
   const [draft, setDraft] = useState<TemplateDefinition | null>(null);
@@ -97,7 +98,9 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
   let defaultError = "";
   try { currentDefault = readFolderItemDefault(view); }
   catch (cause) { defaultError = cause instanceof Error ? cause.message : "This folder's default could not be read."; }
-  const collectionDefault = boardItemDefault(folderCollectionTemplate(view));
+  const savedTemplate = folderCollectionTemplate(view);
+  useEffect(() => { onSurface?.(savedTemplate?.collection.surface); }, [onSurface, savedTemplate]);
+  const collectionDefault = boardItemDefault(savedTemplate);
   const collectionDefaultKey = collectionDefault ? `${collectionDefault.id}@${collectionDefault.version}` : "";
   const newDecision = collectionDefault && isDecisionTemplate(collectionDefault.id, collectionDefault) ? collectionDefault : null;
   const currentDefaultKey = currentDefault ? `${currentDefault.template.id}@${currentDefault.template.version}` : "";
@@ -182,7 +185,7 @@ export function FolderPresentation({ listing, folder, busy, editable = true, des
     {(error || defaultError) && <p role="alert">{error || defaultError} Your files remain available below.</p>}
     {!draft && editable && newDecision && onCreateDecision && <button className="vault-new-decision"
       type="button" disabled={busy || saving || loading} onClick={() => onCreateDecision(newDecision)}>New decision</button>}
-    <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onRevealBookmark={onRevealBookmark} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} canUsePersonalBookmarks={canUsePersonalBookmarks} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
-      emptyMessage={editable ? ({ Bookmarks: "Save a web address to start your reading library.", Gallery: "Add images to start your visual library.", Feeds: "Add a source to see its latest stories here.", Blog: "Write a story to start your publication.", Notes: "Create a note to start your card library." } as Record<string, string>)[folder] || "No files here yet. Choose a template to get started." : "No files in this folder."} />
+    <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={listing} folder={folder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={editable ? draft ?? folderCollectionTemplate(view) : folderCollectionTemplate(view)} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
+      emptyMessage={editable ? "This folder has no documents yet." : "No shared files in this folder."} />
   </section>;
 }

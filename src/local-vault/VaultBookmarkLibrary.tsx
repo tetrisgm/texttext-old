@@ -36,8 +36,8 @@ function savedDay(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) }).format(date);
 }
 
-export function VaultBookmarkLibrary({ items, previews, busy, previewOnly, onOpen, onQuickSave, onAskAgent, preferredPath }: {
-  items: VaultItem[]; previews: Record<string, FolderPreview>; busy: boolean; previewOnly: boolean; onOpen: (path: string) => void; onQuickSave?: (address: string) => Promise<void>; onAskAgent?: (path: string, question: string) => void; preferredPath?: string;
+export function VaultBookmarkLibrary({ folder, items, previews, busy, previewOnly, onOpen, onQuickSave, onAskAgent, preferredPath }: {
+  folder: string; items: VaultItem[]; previews: Record<string, FolderPreview>; busy: boolean; previewOnly: boolean; onOpen: (path: string) => void; onQuickSave?: (address: string) => Promise<void>; onAskAgent?: (path: string, question: string) => void; preferredPath?: string;
 }) {
   const [selected, setSelected] = useState(preferredPath || "");
   const [compactReaderOpen, setCompactReaderOpen] = useState(Boolean(preferredPath));
@@ -116,12 +116,12 @@ export function VaultBookmarkLibrary({ items, previews, busy, previewOnly, onOpe
     if (!searchQuery) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void vaultRequest<{ items: { path: string }[]; truncated?: boolean; skippedCount?: number }>("search", { query: searchQuery, folder: "Bookmarks" }, controller.signal)
+      void vaultRequest<{ items: { path: string }[]; truncated?: boolean; skippedCount?: number }>("search", { query: searchQuery, folder }, controller.signal)
         .then(page => setContentSearch({ query: searchQuery, paths: new Set(page.items.map(item => item.path)), searching: false, truncated: Boolean(page.truncated || page.skippedCount), error: "" }))
         .catch(reason => { if (!controller.signal.aborted) setContentSearch({ query: searchQuery, paths: new Set(), searching: false, truncated: false, error: reason instanceof Error ? reason.message : "Search could not finish." }); });
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [searchQuery]);
+  }, [folder, searchQuery]);
   const searchReady = !searchQuery || contentSearch.query === searchQuery && !contentSearch.searching && !contentSearch.error;
   const tags = canFilter ? [...new Set(items.flatMap(item => flags[item.path]?.tags ?? metadata[item.path]?.document?.content.tags ?? []))].sort((left, right) => left.localeCompare(right)) : [];
   const filtered = canFilter ? items.filter(item => {
@@ -226,6 +226,7 @@ export function VaultBookmarkLibrary({ items, previews, busy, previewOnly, onOpe
     try { template = readTemplate(opened.file, readDocument(opened.file)); }
     catch { /* A missing or invalid look leaves the saved file available through Edit. */ }
   }
+  const isSavedLink = Boolean(document && articleSource(document));
   const favorite = Boolean(document?.content.fields.texttextBookmarkFavorite);
   const readAt = typeof document?.content.fields.texttextBookmarkReadAt === "string" ? document.content.fields.texttextBookmarkReadAt : null;
   const archivedAt = typeof document?.content.fields.texttextBookmarkArchivedAt === "string" ? document.content.fields.texttextBookmarkArchivedAt : null;
@@ -443,6 +444,11 @@ export function VaultBookmarkLibrary({ items, previews, busy, previewOnly, onOpe
       {lastPage > 0 && <nav className="vault-bookmark-pages" aria-label="Bookmark pages"><button disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>{currentPage + 1} / {lastPage + 1}</span><button disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</button></nav>}
     </div>
     <article className="vault-bookmark-reader" aria-label="Bookmark reader">
+      {current && document && !isSavedLink ? <header>
+        <button className="vault-bookmark-reader-close" onClick={() => setCompactReaderOpen(false)}>Back to files</button>
+        <h2>{document.content.title || current.title || "Untitled"}</h2>
+        <button type="button" disabled={busy || previewOnly} onClick={() => onOpen(current.path)}>Open document</button>
+      </header> : <>
       {current && <header><div className="vault-bookmark-reader-navigation"><button className="vault-bookmark-reader-close" aria-label="Back to bookmarks" onClick={() => { setCompactReaderOpen(false); requestAnimationFrame(() => bookmarkList.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus({ preventScroll: true })); }}>‹ <span>Bookmarks</span></button><button aria-label="Previous bookmark" title="Previous bookmark" disabled={busy || currentFilteredIndex <= 0} onClick={() => navigateReader(-1)}>‹</button><button aria-label="Next bookmark" title="Next bookmark" disabled={busy || currentFilteredIndex >= filtered.length - 1} onClick={() => navigateReader(1)}>›</button></div><strong className="vault-bookmark-reader-current-title" title={preview?.title || current.title || "Saved link"}>{preview?.title || current.title || "Saved link"}</strong><div className="vault-bookmark-reader-tabs"><span aria-current="page">Reader</span>{preview?.sourceURL && <a href={preview.sourceURL} target="_blank" rel="noopener noreferrer">Original ↗</a>}</div><button className="vault-bookmark-reader-favorite" aria-label={favorite ? "Remove from favorites" : "Add to favorites"} title={favorite ? "Remove from favorites" : "Add to favorites"} disabled={busy || previewOnly || updating || !document} aria-pressed={favorite} onClick={() => void changeFlag("texttextBookmarkFavorite")}>{favorite ? "★" : "☆"}</button><details key={current.path} className="vault-bookmark-inspector"><summary aria-label="Bookmark details" title="Bookmark details">•••</summary><div className="vault-bookmark-inspector-panel">
       {readerActions}
       {document && <div className="vault-bookmark-tags" aria-label="Bookmark tags"><span>Tags</span>{document.content.tags.map(tag => <button key={tag} type="button" disabled={busy || previewOnly || updating} aria-label={`Remove ${tag} tag`} onClick={() => void changeTags(document.content.tags.filter(value => value !== tag))}>#{tag} ×</button>)}<form onSubmit={event => { event.preventDefault(); const tag = tagDraft.trim().replace(/^#/, "").slice(0, 40); if (!tag || document.content.tags.some(value => value.toLocaleLowerCase() === tag.toLocaleLowerCase())) return; void changeTags([...document.content.tags, tag]); setTagDraft(""); }}><input aria-label="Add bookmark tag" value={tagDraft} onChange={event => setTagDraft(event.target.value)} placeholder="Add tag" maxLength={41} disabled={busy || previewOnly || updating} /><button type="submit" disabled={busy || previewOnly || updating || !tagDraft.trim()}>Add</button></form></div>}
@@ -461,6 +467,7 @@ export function VaultBookmarkLibrary({ items, previews, busy, previewOnly, onOpe
       {document && resumeProgress > 0 && <button type="button" className="vault-bookmark-resume" onClick={resumeReading}>Continue at {resumeProgress}%</button>}
       {document && template ? <ArticleReader key={current?.path} document={document} template={template} update={previewOnly || busy ? undefined : updateReader} flushUpdate={flushReaderDraft} compact /> : <p>{current ? "Reading saved page…" : "Save a link to start reading."}</p>}
       {onAskAgent && current && document && !previewOnly && <form className="vault-bookmark-ask" aria-label="Ask about saved link" onSubmit={event => { event.preventDefault(); const question = askDraft.path === current.path ? askDraft.text.trim() : ""; if (question) onAskAgent(current.path, question); }}><input aria-label="Question about this link" placeholder="Ask anything about this link…" maxLength={4000} value={askDraft.path === current.path ? askDraft.text : ""} onChange={event => setAskDraft({ path: current.path, text: event.target.value })} /><button type="submit" aria-label="Review question with agent" disabled={askDraft.path !== current.path || !askDraft.text.trim()} title="Review with agent">↗</button></form>}
+      </>}
     </article>
   </div>;
 }

@@ -259,6 +259,16 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "feedChildren" || method === "feedKeep" || method === "feedDismiss") {
+      const action = method === "feedChildren" ? "children" : method === "feedKeep" ? "keep" : "dismiss";
+      const body = { action, subscriptionId: params.subscriptionId, ...(action === "children" ? {} : { itemId: params.itemId }) };
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/feeds`, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "feedDiscover" || method === "feedRead" || method === "feedEntry") {
       const field = method === "feedDiscover" ? "address" : "feedURL";
       const address = params[field];
@@ -280,7 +290,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       const query = params.query;
       if (typeof query !== "string" || query.length > 500) throw new Error("Enter a shorter search.");
       if (!query.trim()) return { items: [], truncated: false, skippedCount: 0 };
-      const folder = params.folder === "Bookmarks" ? "&folder=Bookmarks" : "";
+      const folder = typeof params.folder === "string" ? `&folder=${encodeURIComponent(params.folder)}` : "";
       const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/search?q=${encodeURIComponent(query)}${folder}`, {
         credentials: "same-origin", cache: "no-store", signal,
       });

@@ -1,3 +1,5 @@
+import { folderForItem } from "@/local-vault/folders";
+import { validVaultFolderPath } from "@/lib/vault/folder-identity";
 import { authorizeVaultWorkspaceOrScoped, canSeeVaultItem } from "@/app/api/vault/scoped-auth";
 import { listVaultTextpacks, searchVaultTextpacks, VaultBusyError } from "@/lib/store";
 
@@ -10,11 +12,12 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
   const query = new URL(request.url).searchParams.get("q") ?? "";
   const folder = new URL(request.url).searchParams.get("folder");
   if (!query.trim() || query.length > 500) return Response.json({ error: "Enter a search query up to 500 characters." }, { status: 400, headers });
+  if (folder && !validVaultFolderPath(folder)) return Response.json({ error: "Choose a valid folder." }, { status: 400, headers });
   const authorized = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
   if (authorized instanceof Response) return authorized;
   try {
     const manifest = await listVaultTextpacks(authorized);
-    const visible = manifest.items.filter(item => (folder !== "Bookmarks" || item.relativePath.startsWith("Bookmarks/")) &&
+    const visible = manifest.items.filter(item => (folder === null || folderForItem(item.relativePath) === folder) &&
       (authorized.fullAccess || canSeeVaultItem(authorized.grants, item.itemId, item.relativePath)));
     const page = await searchVaultTextpacks(authorized, visible, query, request.signal);
     const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);

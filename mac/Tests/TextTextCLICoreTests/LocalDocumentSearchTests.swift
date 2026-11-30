@@ -40,7 +40,13 @@ final class LocalDocumentSearchTests: XCTestCase {
         XCTAssertThrowsError(try LocalVaultDocumentStore(root: root).searchText(path: "Flowers.textpack", maximumTextBytes: 4))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Alias.textpack"), withDestinationURL: pack)
         XCTAssertEqual(try store.searchPage("Orchids").items.count, 1)
-        XCTAssertTrue(try store.searchPage("Orchids", folderPrefix: "Bookmarks/").items.isEmpty)
+        XCTAssertTrue(try store.searchPage("Orchids", parentFolder: "Bookmarks").items.isEmpty)
+        let nested = root.appendingPathComponent("Research/Child", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: pack, to: nested.appendingPathComponent("Garden.textpack"))
+        XCTAssertEqual(try store.searchPage("Orchids", parentFolder: "").items.map(\.id), ["Flowers.textpack"])
+        XCTAssertTrue(try store.searchPage("Orchids", parentFolder: "Research").items.isEmpty)
+        XCTAssertEqual(try store.searchPage("Orchids", parentFolder: "Research/Child").items.map(\.id), ["Research/Child/Garden.textpack"])
     }
 
     func testPackSearchCacheTracksExternalChangesImportRenameDeleteAndFailure() async throws {
