@@ -5,6 +5,47 @@ import ZIPFoundation
 @testable import TextTextApp
 
 final class LocalVaultAgentFilesTests: XCTestCase {
+    func testNotesPreviewUsesMarkdownOnlyTagsWithoutChangingArchive() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Notes"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try run("create_file", arguments: ["title": "Card", "body": "Tag fixture."], root: root)
+        let path = "Notes/Card.textpack"
+        try FileManager.default.moveItem(at: root.appendingPathComponent("Card.textpack"), to: root.appendingPathComponent(path))
+        let store = LocalVaultDocumentStore(root: root)
+        let initial = try store.read(path: path)
+        let current = try XCTUnwrap(initial.contents.documentJSON)
+        var snapshot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(current.utf8)) as? [String: Any])
+        var content = try XCTUnwrap(snapshot["content"] as? [String: Any])
+        content["tags"] = ["original"]
+        snapshot["content"] = content
+        let documentJSON = String(decoding: try JSONSerialization.data(withJSONObject: snapshot), as: UTF8.self)
+        let markdown = initial.contents.markdown.replacingOccurrences(of: "---\n", with: "---\ntags: [\"original\"]\n", options: .anchored)
+        let id = try XCTUnwrap(MarkdownIdentityCodec.extract(from: markdown)?.itemId)
+        let baseline = try XCTUnwrap(TextTextProjectionBaseline.stamp(itemId: id, markdown: Data(markdown.utf8), documentJSON: Data(documentJSON.utf8)))
+        let saved = try store.write(path: path, expectedHash: initial.hash, markdown: markdown, documentJSON: documentJSON,
+            templateJSON: initial.contents.templateJSON, templateAuthoringSourceJSON: initial.contents.templateAuthoringSourceJSON,
+            projectionJSON: String(decoding: baseline, as: UTF8.self))
+        let updated = try store.write(path: path, expectedHash: saved.hash,
+            markdown: markdown.replacingOccurrences(of: "[\"original\"]", with: "[\"#Changed\", \"changed\"]"),
+            documentJSON: saved.contents.documentJSON, templateJSON: saved.contents.templateJSON,
+            templateAuthoringSourceJSON: saved.contents.templateAuthoringSourceJSON)
+        let bytes = try Data(contentsOf: root.appendingPathComponent(path))
+        let preview = try LocalVaultWindowController.preview(store.readMetadata(path: path), metadataOnly: true)
+        let shown = (preview["document"] as? [String: Any])?["content"] as? [String: Any]
+        XCTAssertEqual(shown?["tags"] as? [String], ["changed"])
+        XCTAssertEqual(preview["excerpt"] as? String, "Tag fixture.")
+        XCTAssertEqual(try store.read(path: path).contents.documentJSON, saved.contents.documentJSON)
+        XCTAssertEqual(try store.read(path: path).hash, updated.hash)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), bytes)
+        let projectionJSON = String(decoding: baseline, as: UTF8.self)
+        let jsonOnly = documentJSON.replacingOccurrences(of: "\"original\"", with: "\"json-only\"")
+        XCTAssertEqual(TextTextProjectionBaseline.previewTags(markdown: markdown, documentJSON: jsonOnly,
+            projectionJSON: projectionJSON, storedTags: ["json-only"]), ["json-only"])
+        XCTAssertEqual(TextTextProjectionBaseline.previewTags(markdown: markdown.replacingOccurrences(of: "[\"original\"]", with: "[]"),
+            documentJSON: documentJSON, projectionJSON: projectionJSON, storedTags: ["original"]), [])
+    }
+
     func testCardIdentityResolvesAfterMoveAndRejectsDuplicatePacks() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -2,6 +2,7 @@ import { unzipSync, strFromU8 } from "fflate";
 import sharp from "sharp";
 import { emptyDocumentSnapshot, validateDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
 import { parsePostMarkdownFile } from "@/lib/markdown-files";
+import { PROJECTION_BASELINE_ENTRY, resolveProjection } from "@/lib/documents/projection-baseline";
 import { readVaultPublicationFromPack } from "./publication";
 
 type PreviewImage = { data: string; contentType: string };
@@ -11,7 +12,12 @@ export type VaultPreview = { metadataTruncated?: boolean; incompleteFields: stri
 export async function previewTextpack(bytes: Uint8Array, metadataOnly = false): Promise<VaultPreview> {
   if (bytes.length > 64 * 1024 * 1024) throw new Error("TextPack exceeds preview limit");
   let expanded = 0;
+  let projectionBytes = 0;
   const metadata = unzipSync(bytes, { filter(entry) {
+    if (entry.name === PROJECTION_BASELINE_ENTRY || entry.name.endsWith("/" + PROJECTION_BASELINE_ENTRY)) {
+      projectionBytes += entry.originalSize;
+      return projectionBytes <= 2 * 1024 * 1024;
+    }
     if (!/(?:^|\/)(document\.json|text\.md)$/.test(entry.name)) return false;
     if ((expanded += entry.originalSize) > 4 * 1024 * 1024) throw new Error("TextPack metadata exceeds preview limit");
     return true;
@@ -19,12 +25,20 @@ export async function previewTextpack(bytes: Uint8Array, metadataOnly = false): 
   const documents = Object.keys(metadata).filter((key) => /(?:^|\/)document\.json$/.test(key));
   if (documents.length !== 1) throw new Error("TextPack requires one document");
   const prefix = documents[0].slice(0, -"document.json".length);
-  const document = validateDocumentSnapshot(JSON.parse(strFromU8(metadata[documents[0]])));
+  const documentJSON = metadata[documents[0]];
+  const document = validateDocumentSnapshot(JSON.parse(strFromU8(documentJSON)));
   const markdown = metadata[prefix + "text.md"];
   const parsed = markdown ? parsePostMarkdownFile(strFromU8(markdown)) : null;
   const projection = emptyDocumentSnapshot(document.presentation.template);
   projection.content.subtitle = document.content.subtitle?.slice(0, 300);
-  projection.content.tags = document.content.tags.slice(0, 100);
+  let tags = document.content.tags;
+  const markdownTags = parsed?.fields.tags;
+  if (markdown && markdownTags && (markdownTags.length !== tags.length || markdownTags.some((tag, index) => tag !== tags[index]))) {
+    const effective = resolveProjection({ markdown, documentJSON, baseline: metadata[prefix + PROJECTION_BASELINE_ENTRY] });
+    if (effective.status === "document") tags = effective.document.content.tags;
+    else if (effective.status === "legacy") tags = markdownTags;
+  }
+  projection.content.tags = tags.slice(0, 100);
   for (const [key, value] of Object.entries(document.content.fields).slice(0, 64)) {
     if (key.length > 120) continue;
     if (typeof value === "string") projection.content.fields[key] = value.slice(0, 2048);
@@ -41,7 +55,7 @@ export async function previewTextpack(bytes: Uint8Array, metadataOnly = false): 
   if ((parsed?.fields.title ?? document.content.title) !== result.title) incomplete.push("title");
   if (document.content.subtitle !== projection.content.subtitle) incomplete.push("subtitle");
   if ((parsed?.body ?? document.content.body) !== result.excerpt) incomplete.push("body");
-  if (document.content.tags.length > 100) incomplete.push("tags");
+  if (tags.length > 100) incomplete.push("tags");
   for (const [key, value] of Object.entries(document.content.fields)) {
     if (!Object.hasOwn(projection.content.fields, key) || projection.content.fields[key] !== value) incomplete.push(`content.fields.${key}`);
     if (incomplete.length > 2048) break;

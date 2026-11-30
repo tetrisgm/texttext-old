@@ -1323,7 +1323,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             if changed { incomplete.append("content.fields." + key) }
             if incomplete.count > 2048 { break }
         }
-        let originalTags = content?["tags"] as? [String] ?? []
+        let storedTags = content?["tags"] as? [String] ?? []
+        let originalTags = markdown.frontMatter["tags"] == nil ? storedTags : TextTextProjectionBaseline.previewTags(
+            markdown: contents.markdown, documentJSON: contents.documentJSON, projectionJSON: contents.projectionJSON,
+            storedTags: storedTags)
         let tags = originalTags.prefix(100).map { rawBounded($0, to: 120) }.filter { !$0.isEmpty }
         if tags != originalTags { incomplete.append("tags") }
         let originalSubtitle = content?["subtitle"] as? String

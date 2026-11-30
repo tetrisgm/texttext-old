@@ -1,4 +1,5 @@
 import Foundation
+import TextTextWorkspaceCore
 
 /// Projection provenance for one TextPack, mirroring
 /// `src/lib/documents/projection-baseline.ts`. The sidecar records the last
@@ -13,6 +14,31 @@ import Foundation
 public enum TextTextProjectionBaseline {
     public static let entryName = "net.texttext.projection.json"
     public static let version = 1
+
+    /// Resolve the tag field for compact previews using the same Markdown
+    /// grammar and per-field three-way precedence as the document reader.
+    public static func previewTags(markdown: String, documentJSON: String?, projectionJSON: String?,
+                                   storedTags: [String]) -> [String] {
+        guard let header = frontmatter(ofMarkdown: markdown),
+              let parsed = try? MarkdownProjection.parse(frontmatter: header, body: ""),
+              let markdownTags = parsed["tags"] as? [String], markdownTags != storedTags else { return storedTags }
+        guard let documentJSON, let projectionJSON,
+              let baseline = try? JSONSerialization.jsonObject(with: Data(projectionJSON.utf8)) as? [String: Any],
+              baseline["version"] as? Int == version,
+              let itemId = MarkdownIdentityCodec.extract(from: markdown)?.itemId,
+              baseline["itemId"] as? String == itemId,
+              let markdownHash = baseline["markdownSha256"] as? String, markdownHash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              let documentHash = baseline["documentSha256"] as? String, documentHash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+              let snapshot = baseline["document"] as? [String: Any], snapshot["schemaVersion"] as? Int == 1,
+              let content = snapshot["content"] as? [String: Any] else { return markdownTags }
+        if TextTextStableDigest.sha256Hex(Data(markdown.utf8)) == markdownHash { return storedTags }
+        let baselineTags = content["tags"] as? [String] ?? []
+        // A changed structured tag field retains its value when Markdown
+        // leaves it alone or the two entries have competing tag changes.
+        if TextTextStableDigest.sha256Hex(Data(documentJSON.utf8)) != documentHash
+            && storedTags != baselineTags { return storedTags }
+        return markdownTags
+    }
 
     /// The authored body exactly as vault writers emit it: one separator line
     /// after the frontmatter, then the body byte for byte.

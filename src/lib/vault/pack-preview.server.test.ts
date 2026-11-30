@@ -2,9 +2,37 @@ import { describe, expect, it } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import sharp from "sharp";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
+import { stampProjectionBaseline, PROJECTION_BASELINE_ENTRY } from "@/lib/documents/projection-baseline";
+import { openPack } from "@/local-vault/pack";
+import { readDocument } from "@/local-vault/model";
 import { previewTextpack } from "./pack-preview.server";
 
 describe("TextPack folder previews", () => {
+  it("uses effective preview tags and preserves the raw Markdown-only archive", async () => {
+    const id = "tag-fixture";
+    const document = emptyDocumentSnapshot();
+    document.content.title = "Card";
+    document.content.body = "Body retained.";
+    document.content.tags = ["original"];
+    const markdown = `---\ntextTextId: ${id}\ntitle: "Card"\ntags: ["original"]\n---\n\nBody retained.`;
+    const documentJSON = JSON.stringify(document);
+    const baseline = stampProjectionBaseline(id, markdown, documentJSON)!;
+    expect(baseline).not.toBeNull();
+    const pack = (text: string, json: string) => zipSync({
+      "Card.textbundle/text.md": strToU8(text),
+      "Card.textbundle/document.json": strToU8(json),
+      ["Card.textbundle/" + PROJECTION_BASELINE_ENTRY]: baseline,
+    });
+    const compare = async (bytes: Uint8Array, tags: string[]) => {
+      const original = bytes.slice();
+      expect(readDocument(openPack(bytes, "Notes/Card.textpack", "", id).file).content.tags).toEqual(tags);
+      expect((await previewTextpack(bytes, true)).document.content.tags).toEqual(tags);
+      expect(bytes).toEqual(original);
+    };
+    await compare(pack(markdown.replace('["original"]', '["#Changed","changed"]'), documentJSON), ["changed"]);
+    await compare(pack(markdown, JSON.stringify({ ...document, content: { ...document.content, tags: ["json-only"] } })), ["json-only"]);
+    await compare(pack(markdown.replace('["original"]', "[]"), documentJSON), []);
+  });
   it("reports only a valid publication marker for story filters", async () => {
     const document = emptyDocumentSnapshot({ id: "texttext.article", version: 1 });
     const publishedAt = "2026-10-01T10:00:00.000Z";
