@@ -1,3 +1,5 @@
+import { hasSourceRole } from "@/lib/presentation/template-source-role";
+import { hasLegacyTemplateDefinition, isLegacyTemplateLibraryPath } from "./legacy-template-sources";
 import { KEPT_FEED_ENTRY_FIELD, POLLED_FEED_ENTRY_FIELD } from "@/lib/vault/rss";
 import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from "@/lib/documents/decision-supersession";
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
@@ -665,6 +667,7 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
           current = await maybeRead(source);
           result = conflict();
         } else {
+          await rememberLegacyTemplateSource(layout, intent.basePath, intent.itemId, removed);
           const history = await directory(layout.history, intent.itemId);
           await atomicWrite(path.join(history, `${intent.baseRevision}.textpack`), removed);
           await atomicWrite(metadataPath, json({ itemId: intent.itemId, relativePath: intent.relativePath,
@@ -865,6 +868,7 @@ export async function restoreVaultTextpack(input: VaultEntryMutation & { relativ
     const retained = await maybeRead(path.join(layout.history, input.itemId, `${input.baseRevision}.textpack`));
     if (!retained || hash(retained) !== input.baseRevision) throw new Error("Deleted file recovery is unavailable");
     validatePack(retained, input.itemId);
+    await rememberLegacyTemplateSource(layout, item.relativePath, input.itemId, retained);
     const files = unzipSync(retained);
     files["texttext-lifecycle.json"] = strToU8(json({ version: 1, generation: input.operationId }));
     // Restoring content must never silently restore public audience access.
@@ -1008,10 +1012,11 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
         for (const name of names) {
           const raw = await maybeRead(path.join(layout.items, name));
           if (!raw) continue;
-          const index = JSON.parse(raw.toString()) as { itemId: string; relativePath: string; deleted?: boolean };
-          if (index.deleted || !index.relativePath.startsWith("Templates/") || isTemplateRetirementPath(index.relativePath)) continue;
+          const index = JSON.parse(raw.toString()) as { itemId: string; relativePath: string; revision?: string; deleted?: boolean };
+          if (index.deleted || isTemplateRetirementPath(index.relativePath)) continue;
           // Never open a template artifact before the caller's current read grant.
           try { await input.beforeTemplateRead(index.itemId, index.relativePath); } catch { continue; }
+          if (!await templateSourceRole(layout, index)) continue;
           let source, file, definition;
           try {
             source = await collaborationItem(layout, index.itemId);
@@ -1768,7 +1773,7 @@ export async function retireVaultTemplate(input: VaultLocation & {
       return receipt.result;
     }
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
-    if (!source.relativePath.startsWith("Templates/") || isTemplateRetirementPath(source.relativePath) || source.revision !== input.sourceHash) throw new Error("Template source changed. Read it again.");
+    if (source.revision !== input.sourceHash || !await templateSourceRole(layout, { ...source, itemId: input.sourceItemId }, source.bytes)) throw new Error("Template source changed. Read it again.");
     const file = openPack(source.bytes, source.relativePath, source.revision, input.sourceItemId).file;
     const template = validateTemplateDefinition(JSON.parse(file.templateJSON ?? "null"));
     if (template.id !== input.templateId) throw new Error("Template identity does not match its source");
@@ -1868,7 +1873,8 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
     }
     let template, authoring;
     if (input.source) {
-      if (!source || source.revision !== input.source.revision || !source.relativePath.startsWith("Templates/")) throw new Error("Template source changed. List templates again.");
+      if (!source || source.revision !== input.source.revision ||
+          !await templateSourceRole(layout, { ...source, itemId: input.source.itemId }, source.bytes)) throw new Error("Template source changed. List templates again.");
       const file = openPack(source.bytes, source.relativePath, source.revision, input.source.itemId).file;
       if (!file.templateJSON) throw new Error("Template definition is missing");
       template = validateTemplateDefinition(JSON.parse(file.templateJSON));
@@ -1979,7 +1985,12 @@ export async function createVaultTemplate(input: VaultLocation & {
     if ("sourceHash" in input.creation && source?.revision !== input.creation.sourceHash) throw new Error("Template source changed. Read it again before saving its look.");
     if (await maybeRead(path.join(layout.items, `${input.itemId}.json`))) throw new Error("update" in input.creation ? "A newer template version already exists. Refresh the template list." : "Template identity is already in use");
     if ("update" in input.creation && (await retiredTemplateIds(layout)).has(input.creation.update.templateId)) throw new Error("This template is retired. Remix it into a new identity instead.");
-    const built = buildVaultTemplateArtifact(input.itemId, input.creation, source ?? undefined);
+    const legacySource = source && "sourceItemId" in input.creation &&
+      ("remix" in input.creation || "update" in input.creation) &&
+      (await rememberLegacyTemplateSource(layout, source.relativePath, input.creation.sourceItemId, source.bytes) ||
+        await recordedLegacyTemplateSource(layout, input.creation.sourceItemId));
+    const built = buildVaultTemplateArtifact(input.itemId, input.creation,
+      source ? { ...source, ...(legacySource && { legacySource: true }) } : undefined);
     validatePack(built.bytes, input.itemId);
     if (await maybeRead(await targetPath(layout, relativePath))) throw new Error("Template destination is occupied");
     await input.beforeCommit(relativePath);
@@ -2138,6 +2149,9 @@ export async function mutateVaultDocument(input: VaultLocation & {
       const source = await collaborationItem(layout, input.presentation.source.itemId);
       if (!source || source.revision !== input.presentation.source.revision) throw new Error("Template source changed. List templates again.");
       await input.beforeTemplateRead?.(input.presentation.source.itemId, source.relativePath);
+      if (!await templateSourceRole(layout, { ...source, itemId: input.presentation.source.itemId }, source.bytes)) {
+        throw new Error("Template source changed. List templates again.");
+      }
       const sourceFile = openPack(source.bytes, source.relativePath, source.revision, input.presentation.source.itemId).file;
       if (!sourceFile.templateJSON) throw new Error("Template definition is missing");
       template = validateTemplateDefinition(JSON.parse(sourceFile.templateJSON));
@@ -2651,6 +2665,73 @@ export async function listVaultReadFeedEntries(input: VaultLocation & { items: r
   }));
 }
 
+// Read roles only when a caller opens the template library. Cache by the same
+// file revision used for guarded edits. Ordinary manifest scans stay cheap.
+const sourceRoleCache = new Map<string, { revision: string; marked: boolean; legacyRejected?: true }>();
+const sourceRoleCacheKey = (layout: Layout, itemId: string) => JSON.stringify([layout.workspace, itemId]);
+
+const legacySourceFile = (layout: Layout, itemId: string) =>
+  path.join(layout.control, `legacy-template-source-${segment(itemId)}.role`);
+
+async function recordedLegacyTemplateSource(layout: Layout, itemId: string) {
+  return (await maybeRead(legacySourceFile(layout, itemId)))?.toString() === itemId + "\n";
+}
+
+async function rememberLegacyTemplateSource(layout: Layout, relativePath: string, itemId: string, bytes: Uint8Array) {
+  if (!isLegacyTemplateLibraryPath(relativePath)) return false;
+  if (await recordedLegacyTemplateSource(layout, itemId)) return true;
+  if (!hasLegacyTemplateDefinition(bytes)) return false;
+  return await createExclusive(legacySourceFile(layout, itemId), Buffer.from(itemId + "\n")) ||
+    await recordedLegacyTemplateSource(layout, itemId);
+}
+
+async function templateSourceRole(layout: Layout, item: { itemId: string; relativePath: string; revision?: string }, bytes?: Uint8Array) {
+  if (isTemplateRetirementPath(item.relativePath)) return false;
+  if (await recordedLegacyTemplateSource(layout, item.itemId)) return true;
+  if (!isLegacyTemplateLibraryPath(item.relativePath)) {
+    return bytes ? hasSourceRole(bytes, item.itemId) : markedTemplate(layout, item);
+  }
+  const key = sourceRoleCacheKey(layout, item.itemId);
+  const cached = sourceRoleCache.get(key);
+  if (cached && cached.revision === item.revision && (cached.marked || cached.legacyRejected)) return cached.marked;
+  const archive = bytes ?? await maybeRead(await existingTargetPath(layout, item.relativePath));
+  if (!archive) return false;
+  const revision = hash(archive);
+  if (item.revision && revision !== item.revision) return false;
+  const marked = hasSourceRole(archive, item.itemId);
+  if (!marked && await rememberLegacyTemplateSource(layout, item.relativePath, item.itemId, archive)) return true;
+  if (sourceRoleCache.size >= 20_000) sourceRoleCache.delete(sourceRoleCache.keys().next().value!);
+  sourceRoleCache.set(key, { revision, marked, ...(!marked && { legacyRejected: true }) });
+  return marked;
+}
+
+async function markedTemplate(layout: Layout, item: { itemId: string; relativePath: string; revision?: string }) {
+  const key = sourceRoleCacheKey(layout, item.itemId);
+  const cached = sourceRoleCache.get(key);
+  if (cached && cached.revision === item.revision) return cached.marked;
+  const bytes = await maybeRead(await targetPath(layout, item.relativePath));
+  if (!bytes) return false;
+  const revision = hash(bytes);
+  if (item.revision && revision !== item.revision) return false;
+  let marked = false;
+  try { marked = hasSourceRole(bytes, item.itemId); } catch { return false; }
+  if (sourceRoleCache.size >= 20_000) sourceRoleCache.delete(sourceRoleCache.keys().next().value!);
+  sourceRoleCache.set(key, { revision, marked });
+  return marked;
+}
+
+export async function listVaultTemplateSources(input: VaultLocation & {
+  items: readonly { itemId: string; relativePath: string; revision: string }[];
+}) {
+  const layout = await setup(input);
+  const result: string[] = [];
+  for (const item of input.items) {
+    try { if (await templateSourceRole(layout, item)) result.push(item.relativePath); }
+    catch { /* An invalid or replaced pack cannot establish a role. */ }
+  }
+  return result;
+}
+
 export async function readVaultTemplate(input: VaultLocation & { itemId: string }): Promise<{
   path: string; hash: string; templateJSON?: string; templateAuthoringSourceJSON?: string;
 } | null> {
@@ -2938,6 +3019,9 @@ async function manifestSnapshot(layout: Layout) {
       }
       byteSizes[item.itemId] = state.byteSize;
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision, ...generation });
+      if (isLegacyTemplateLibraryPath(item.relativePath)) {
+        await templateSourceRole(layout, { ...item, revision });
+      }
       if (isFolderPage({ path: item.relativePath, itemId: item.itemId })) {
         const folder = path.posix.dirname(item.relativePath);
         pageIds.set(folder, pageIds.has(folder) ? null : item.itemId);
@@ -3036,6 +3120,7 @@ async function discoverFiles(layout: Layout, folders: string[]): Promise<{
     // A new file, or an externally renamed file whose old path is absent.
     // This is a disposable index; the newly observed pack remains untouched.
     const revision = hash(bytes);
+    await rememberLegacyTemplateSource(layout, previous?.relativePath ?? relativePath, itemId, bytes);
     await observeCollaborationRevision(layout, itemId, revision);
     const item = { itemId, relativePath, revision };
     const history = await directory(layout.history, itemId);

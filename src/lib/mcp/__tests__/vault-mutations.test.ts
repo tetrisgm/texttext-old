@@ -317,8 +317,8 @@ describe("custom template creation under the file commit lock", () => {
     const args = { template_id: "custom.research", idempotency_key: "race" };
     await expect(mutateVaultTool("create_item", args, { ...context(), authorizeTemplate: async () => { throw new Error("denied"); } })).rejects.toThrow("unavailable");
     let reads = 0;
-    await expect(mutateVaultTool("create_item", args, { ...context(), authorizeTemplate: async () => {
-      if (++reads === 2) await fs.appendFile(path.join(root, "workspace", source.relativePath), "changed");
+    await expect(mutateVaultTool("create_item", args, { ...context(), authorizeTemplate: async itemId => {
+      if (itemId === source.itemId && ++reads === 2) await fs.appendFile(path.join(root, "workspace", source.relativePath), "changed");
     } })).rejects.toThrow("Template source changed");
     const files = await fs.readdir(path.join(root, "workspace", "Notes"));
     expect(files).toEqual(["A.textpack"]);
