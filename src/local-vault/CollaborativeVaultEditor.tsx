@@ -21,7 +21,7 @@ import { asPost, localBlog, readDocument, readTemplate, writePayload } from "./m
 import { ArticleReader } from "./ArticleReader";
 import { toggleNoteTask, VaultNoteDisplay } from "./VaultNoteDisplay";
 import { VaultStoryDisplay } from "./VaultStoryDisplay";
-import { ArticleCapture } from "./ArticleCapture";
+import { ArticleCapture, SavedArticleSource } from "./ArticleCapture";
 import { usesArticleReader } from "@/lib/vault/article-capture";
 import { WorkspaceTypeLibrary } from "./LocalTemplateLibrary";
 import { flushForNavigation, flushNativeForNavigation } from "./navigation-flush";
@@ -546,6 +546,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
         {passageNotice && <span role="status">{passageNotice}</span>}
       </div>}
       {editable && !inactiveHandoff && <ArticleCapture allowLinkedPage={experience === "note"} document={snapshot} readCurrent={() => latestSnapshot.current} update={updateArticle} beforeCapture={flush} saveCapture={saveCapture} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />}
+      {experience === "note" && ready && !blocked && (permissionReadOnly || !canEdit) && <SavedArticleSource document={snapshot} />}
       {usesArticleReader(snapshot) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => setReading(true)}>Read</button>{editable && <button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button>}</div>}
       {!editable || reading ? (usesArticleReader(snapshot) ? <ArticleReader document={display} template={template} update={editable ? updateArticle : undefined} /> : experience === "note" ? <VaultNoteDisplay document={display} sourceBody={snapshot.content.body} template={template} itemId={config.itemId} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onEdit={editable ? () => setReading(false) : undefined} onToggleTask={editable ? (index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } }) : undefined} /> : experience === "article" ? <VaultStoryDisplay document={display} template={template} onEdit={editable ? () => setReading(false) : undefined} /> : <DocumentRenderer document={display} template={template} />) :
         <HostedVaultEditor surfaceResetKey={generation > 0 ? `${config.itemId}:${generation}` : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} key={`${config.itemId}:${generation}`} transport="local" localDocument={bound?.doc ?? client.doc} localPresence={awareness ? { awareness, peers: presencePeers } : undefined} agentReplayReady={ready && (status === "ready" || status === "saving") && !inactiveHandoff} registerLocalRebind={registerRebind} resolveDocumentAssets={resolveAssets}

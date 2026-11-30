@@ -11,6 +11,8 @@ import{setVaultTransport}from'./src/local-vault/bridge';
 import{emptyDocumentSnapshot}from'./src/lib/documents/model';
 import{applyDocumentSnapshot}from'./src/lib/collab/document';
 const doc=emptyDocumentSnapshot({id:"texttext.note",version:1});doc.content.title='Shared target';doc.content.body='[Other card](<#texttext-card=other>)';
+doc.content.fields={sourceUrl:'https://publisher.example/original',capturedSourceBody:'Saved source prose. ![remote](https://publisher.example/tracker.png)',captureStatus:'complete',capturePreservesBody:true};
+const viewer = new URL(location.href).searchParams.has('viewer');
 const seed=new Y.Doc();applyDocumentSnapshot(seed,doc,'seed');const update=btoa(String.fromCharCode(...Y.encodeStateAsUpdate(seed)));seed.destroy();
 const file={path:'Notes/Target.textpack',hash:'a'.repeat(64),markdown:'---\\ntextTextId: target\\n---\\n'+doc.content.body,documentJSON:JSON.stringify(doc)};
 const source=emptyDocumentSnapshot({id:"texttext.note",version:1});source.content.title='Source card';source.content.body='See [Target](<#texttext-card=target>)';
@@ -19,7 +21,7 @@ setVaultTransport(async(method,params,signal)=>{
  window.calls.push({method,params});
  if(method==='collaborationRead'){
   if(params.waitMs)await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
-  return{epoch:1,seq:0,revision:file.hash,relativePath:file.path,update,canEditContent:true,canComment:true};
+  return{epoch:1,seq:0,revision:file.hash,relativePath:file.path,update,canEditContent:!viewer,canComment:true};
  }
  if(method==='search')return{items:[{path:'Notes/Source.textpack',title:'Source card'}]};
  if(method==='read')return{...file,path:'Notes/Source.textpack',markdown:source.content.body,documentJSON:JSON.stringify(source)};
@@ -34,7 +36,7 @@ try{
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://backlinks.test/**',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));
  await page.goto('https://backlinks.test');await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
- await page.getByText('Shared target',{exact:true}).waitFor();
+ await page.getByRole('heading',{name:'Shared target',exact:true}).waitFor();
  await page.getByRole('button',{name:'↶ Linked from',exact:true}).click({timeout:5000});
  await page.getByRole('region',{name:'Cards linking here'}).getByRole('button',{name:/Source card/}).click();
  assert.deepEqual(await page.evaluate(()=>window.opened),['Notes/Source.textpack']);
@@ -43,5 +45,24 @@ try{
  await page.waitForFunction(()=>window.opened.length===2);
  assert.deepEqual(await page.evaluate(()=>window.opened),['Notes/Source.textpack','Notes/Other.textpack']);
  assert.ok(await page.evaluate(()=>window.calls.some(call=>call.method==='resolveItemId'&&call.params.itemId==='other')));
+ await page.getByRole('button',{name:'Refresh article',exact:true}).waitFor();
+ const viewer=await browser.newPage();
+ const external=[];
+ viewer.on('request',request=>{if(request.url().startsWith('https://publisher.example/'))external.push(request.url());});
+ await viewer.route('https://backlinks.test/**',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));
+ await viewer.goto('https://backlinks.test/?viewer=1');
+ await viewer.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
+ const saved=viewer.getByRole('complementary',{name:'Article source'});
+ await saved.getByRole('link',{name:/Open original/}).waitFor();
+ assert.equal(await saved.getByRole('link',{name:/Open original/}).getAttribute('href'),'https://publisher.example/original');
+ await saved.getByText('Captured source',{exact:true}).click();
+ await saved.getByText('Saved source prose.',{exact:true}).waitFor();
+ assert.equal(await saved.getByRole('button').count(),0);
+ assert.equal(await saved.getByRole('textbox').count(),0);
+ assert.equal(await saved.locator('img').count(),0);
+ assert.deepEqual(external,[]);
+ const mutations=await viewer.evaluate(()=>window.calls.filter(call=>/extract|write|push/i.test(call.method)));
+ assert.deepEqual(mutations,[]);
+ console.log('PASS shared viewer reads the saved source without capture, write, or publisher image requests.');
  assert.deepEqual(errors,[]);console.log('PASS actual shared note reader exposes backlinks and navigates source/identity links.');
 }finally{await browser.close();}

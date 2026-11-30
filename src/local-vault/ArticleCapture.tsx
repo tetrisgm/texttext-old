@@ -1,9 +1,23 @@
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { applyArticleCapture, applyLinkedPageCapture, articleSource, isLinkPlaceholder, linkedPageSources, type ArticleCapture as CaptureResult } from "@/lib/vault/article-capture";
 import { DocumentRenderer } from "@/components/document/DocumentRenderer";
 import { BUILTIN_TEMPLATES } from "@/lib/presentation/templates";
 import { vaultRequest } from "./bridge";
+
+export function SavedArticleSource({ document }: { document: DocumentSnapshot }) {
+  const source = articleSource(document);
+  const captured = document.content.fields.capturedSourceBody;
+  if (!source || typeof captured !== "string" || !captured.trim()) return null;
+  return <aside className="vault-article" aria-label="Article source">
+    <a href={source} target="_blank" rel="noopener noreferrer">Open original ↗</a>
+    {captured !== document.content.body && <details><summary>Captured source</summary>
+      <div className="tt-prose"><ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={["img"]}>{captured}</ReactMarkdown></div>
+    </details>}
+  </aside>;
+}
 
 const unconfirmedSave = "The page was captured, but its save could not be confirmed. Keep this note open and retry saving.";
 
