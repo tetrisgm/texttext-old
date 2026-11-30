@@ -518,6 +518,13 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (write) manifest = null;
       return response.json();
     }
+    if (method === "list" && params?.templateSources === true) {
+      const result = await listing();
+      const response = await request(base + "?templateSources=1", { credentials: "same-origin", cache: "no-store", signal });
+      if (!response.ok) throw await failure(response);
+      const { paths } = await response.json() as { paths: string[] };
+      return { ...result, templateSources: paths };
+    }
     if (method === "list" || method === "open") return listing();
     if (method === "trashReconcile") { manifest = null; return null; }
     if (method === "trashList" || method === "trashRestore") {

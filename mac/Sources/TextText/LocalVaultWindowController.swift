@@ -911,7 +911,16 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 if replacementOperation { try requireRecoveryScope() }
                 let store = LocalVaultDocumentStore(root: root)
                 switch method {
-                case "list": return try Self.list(root: root)
+                case "list":
+                    var result = try Self.list(root: root)
+                    if params["templateSources"] as? Bool == true {
+                        let rows = result["items"] as? [[String: String]] ?? []
+                        result["templateSources"] = rows.compactMap { row -> String? in
+                            guard let path = row["path"], (try? store.isTemplateSource(path: path)) == true else { return nil }
+                            return path
+                        }
+                    }
+                    return result
                 case "sidebarTitles":
                     try requireRecoveryScope()
                     guard Set(params.keys) == ["paths"], let paths = params["paths"] as? [String],

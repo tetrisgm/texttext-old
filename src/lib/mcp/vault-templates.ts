@@ -1,3 +1,4 @@
+import { listVaultTemplateSources } from "@/lib/store";
 import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
 import { openPack } from "@/local-vault/pack";
 import { readDocument } from "@/local-vault/model";
@@ -10,6 +11,7 @@ import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { itemTypeSaveScopeSchema } from "@/lib/presentation/item-type-update";
 export type VaultTemplateContext = {
   receiptOnly?: boolean;
+  canList?: (item: { itemId: string; relativePath: string }) => boolean;
   root: string; workspaceId: string; actorUserId: string; actorType: "human" | "external_agent";
   authorizeFolder?: (folder: string) => Promise<void>;
   authorizeCreation?: (path: string) => Promise<void>;
@@ -103,7 +105,13 @@ export async function executeVaultTemplateTool(name: string, args: Record<string
       if (document.content.fields.texttextRecordType !== "template-retirement") throw new Error("Invalid template retirement record");
       retired.add(parseTemplateRetirement(document.content.body).templateId);
     }
-    const sources = inventory.items.filter(item => /^Templates\//i.test(item.relativePath) && !isTemplateRetirementPath(item.relativePath));
+    const readable = context.canList ? inventory.items.filter(context.canList) : [];
+    if (!context.canList) for (const item of inventory.items) {
+      try { await context.authorize(item.itemId, item.relativePath, false); } catch { continue; }
+      readable.push(item);
+    }
+    const paths = new Set(await listVaultTemplateSources({ ...location, items: readable }));
+    const sources = readable.filter(item => paths.has(item.relativePath));
     const custom: { definition: ReturnType<typeof validateTemplateDefinition>; scope: string; authoring_source?: ReturnType<typeof validatedLookSource>; source_item_id: string; source_hash: string; path: string }[] = [];
     let skipped = 0, accessible = 0, truncated = false;
     for (const item of sources) {

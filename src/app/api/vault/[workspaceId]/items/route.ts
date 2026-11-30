@@ -1,3 +1,4 @@
+import { listVaultTemplateSources } from "@/lib/store";
 import { createHash } from "node:crypto";
 import { authorizeVaultWorkspaceOrScoped, canSeeVaultFolder, canSeeVaultItem } from "@/app/api/vault/scoped-auth";
 import { listVaultTextpacks, listVaultFolderViews, listVaultKeptFeedEntries, listVaultReadFeedEntries, waitVaultTextpacks, VaultBusyError } from "@/lib/store";
@@ -53,6 +54,18 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
   const authorized = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
   if (authorized instanceof Response) return authorized;
   try {
+    if (new URL(request.url).searchParams.has("templateSources")) {
+      const visible = (manifest: Manifest, access: Access) => manifest.items.filter(item =>
+        access.fullAccess || canSeeVaultItem(access.grants, item.itemId, item.relativePath));
+      const items = visible(await scanManifest(authorized), authorized);
+      const paths = new Set(await listVaultTemplateSources({ ...authorized, items }));
+      const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
+      if (current instanceof Response) return current;
+      const latest = new Map(visible(await scanManifest(current), current).map(item => [item.itemId, item]));
+      return Response.json({ paths: items.filter(item => paths.has(item.relativePath) &&
+        latest.get(item.itemId)?.relativePath === item.relativePath && latest.get(item.itemId)?.revision === item.revision)
+        .map(item => item.relativePath) }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (new URL(request.url).searchParams.has("readFeedEntries")) {
       const manifest = await listVaultTextpacks(authorized);
       const permitted = manifest.items.filter(item => authorized.fullAccess || canSeeVaultItem(authorized.grants, item.itemId, item.relativePath));

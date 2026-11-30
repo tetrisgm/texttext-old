@@ -1,3 +1,4 @@
+import { rootDomainUrl } from "@/lib/site-url";
 import { blogBaseUrl, locatedPostUrl, notFound } from "@/lib/agent-surface";
 import type { Blog, Post } from "@/lib/content";
 import { postBodyPreview, stripMarkdown } from "@/lib/content";
@@ -43,7 +44,7 @@ function renderAtom(
   const entries = posts
     .map((post, index) => {
       const location = locations[index]!;
-      const url = location.publicPath ? new URL(location.publicPath, baseUrl).href : locatedPostUrl(baseUrl, location);
+      const url = location.publicPath ? new URL(location.publicPath, rootDomainUrl()).href : locatedPostUrl(baseUrl, location);
       const published = postDate(post).toISOString();
       const summary = postSubtitle(post) || plainTextSummary(postBodyPreview(post));
       const imageUrl = resolveCoverUrl(post, baseUrl);

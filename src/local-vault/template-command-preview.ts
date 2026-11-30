@@ -29,7 +29,7 @@ export function prepareTemplateCommandPreview(tool: string, args: Record<string,
     template = compileItemTypeBlueprint(blueprint, { id: "local.preview", version: 1 });
     sourceJSON = JSON.stringify({ kind: "item-type-blueprint", schemaVersion: 1, compilerVersion: ITEM_TYPE_BLUEPRINT_COMPILER_VERSION, blueprint });
   } else if (tool === "update_item_type") {
-    if (!source || source.hash !== args.source_hash || !source.path.startsWith("Templates/")) throw new Error("The template source changed. Ask for a new proposal.");
+    if (!source || source.hash !== args.source_hash) throw new Error("The template source changed. Ask for a new proposal.");
     const original = readTemplate(source, readDocument(source));
     if (original.id !== args.template_id || original.version !== args.base_version) throw new Error("The template version changed. Ask for a new proposal.");
     const authored = source.templateAuthoringSourceJSON ? validatedLookSource(original, JSON.parse(source.templateAuthoringSourceJSON)) : null;

@@ -8778,3 +8778,5 @@ export async function recoverVaultFolderCase(input:FolderMoveActor & import("@/s
    await db.insert(actionAudit).values({id,actorUserId:input.actorUserId,actorType:"human",actionName:"vault.folder.case.cancel",targetType:"folder",targetId:`${input.workspaceId}:${result.source}`,inputSummary:`operation ${input.operationId}`,outputSummary:`cancelled ${result.requestHash}`}).onConflictDoNothing({target:actionAudit.id});
   }});
 }
+
+export { listVaultTemplateSources } from "@/sync/engine/store";

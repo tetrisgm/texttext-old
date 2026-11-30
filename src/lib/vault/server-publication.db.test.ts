@@ -58,6 +58,14 @@ describe.skipIf(!enabled)("file-vault publication audit against local Postgres",
     expect((await store.mutateVaultPublication(publish)).status).toBe("written");
     expect((await store.readPublicVaultItem({ workspaceId, itemId }))?.document.content.body).toBe("Saved content");
     expect(await store.getFeedPostLocations(handle)).toMatchObject([{ publicPath: `/v/${workspaceId}/${itemId}`, post: { title: "Public title" } }]);
+    const context = { params: Promise.resolve({ handle }) };
+    const routes = [await import("@/app/t/[handle]/feed.xml/route"), await import("@/app/t/[handle]/atom.xml/route"),
+      await import("@/app/t/[handle]/feed.json/route")];
+    for (const route of routes) {
+      const response = await route.GET(new Request("https://texttext.app"), context);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain(`/v/${workspaceId}/${itemId}`);
+    }
     const current = (await store.readVaultPublication({ root, workspaceId, itemId }))!;
     expect((await store.mutateVaultPublication({ ...publish, operationId: randomUUID(),
       baseRevision: current.revision, published: false })).status).toBe("written");

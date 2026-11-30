@@ -32,7 +32,7 @@ export function useVaultTemplates(refreshKey?: string, enabled = true) {
     void Promise.resolve().then(async () => {
       if (!active) return;
       setLoading(true); setLooks([]); setNotice("");
-      const listing = await vaultRequest<VaultListing>("list");
+      const listing = await vaultRequest<VaultListing>("list", { templateSources: true });
       const retired = new Set<string>();
       const records = listing.items.filter(item => isTemplateRetirementPath(item.path));
       if (records.length > 1000) throw new Error("Template retirement inventory exceeds limits");
@@ -42,7 +42,8 @@ export function useVaultTemplates(refreshKey?: string, enabled = true) {
         if (document.content.fields.texttextRecordType !== "template-retirement") throw new Error("A template retirement record could not be read.");
         retired.add(parseTemplateRetirement(document.content.body).templateId);
       }
-      const files = listing.items.filter((item) => /^Templates\//i.test(item.path) && !isTemplateRetirementPath(item.path));
+      const sourcePaths = new Set(listing.templateSources ?? []);
+      const files = listing.items.filter(item => (sourcePaths.has(item.path) || /^Templates\//i.test(item.path)) && !isTemplateRetirementPath(item.path));
       const found: VaultLook[] = [];
       let skipped = 0;
       for (const item of files.slice(0, MAX_TEMPLATE_FILES)) {

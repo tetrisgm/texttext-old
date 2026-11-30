@@ -200,6 +200,19 @@ public struct LocalVaultDocumentStore: Sendable {
 
     public func list() throws -> [String] { try listingEntries(requireComplete: false, includeRevision: false).map(\.path) }
     public func metadataListing() throws -> [ListingEntry] { try listingEntries(requireComplete: false, includeRevision: true) }
+    /// Consult ZIP directory entries only on an explicit library lookup.
+    public func isTemplateSource(path: String) throws -> Bool {
+        if path.hasPrefix("Templates/") { return true }
+        let archive = try Archive(url: url(for: path), accessMode: .read)
+        guard let marker = archive.first(where: {
+            let name = $0.path.split(separator: "/").last ?? ""
+            return name.hasPrefix("texttext-template-source.") && name.hasSuffix(".role") && $0.uncompressedSize == 0
+        }) else { return false }
+        guard let id = MarkdownIdentityCodec.extract(from: try readMetadata(path: path).contents.markdown)?.itemId else { return false }
+        let leaf = "texttext-template-source." + id + ".role"
+        guard marker.path.split(separator: "/").last.map(String.init) == leaf else { return false }
+        return archive[String(marker.path.dropLast(leaf.count)) + "template.json"] != nil
+    }
     func generationPaths() throws -> [String] { try listingEntries(requireComplete: true, includeRevision: false).map(\.path) }
     static func validateGenerationInventoryCount(_ count: Int) throws {
         guard count <= 20_000 else { throw Failure.tooLarge }

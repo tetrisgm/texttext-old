@@ -1,3 +1,4 @@
+import { rootDomainUrl } from "@/lib/site-url";
 import { blogBaseUrl, locatedPostUrl, notFound } from "@/lib/agent-surface";
 import { postBodyPreview, stripMarkdown, type Post } from "@/lib/content";
 import { resolveCoverUrl } from "@/lib/cover";
@@ -29,7 +30,7 @@ export async function GET(_request: Request, { params }: Props) {
     language: "en",
     items: posts.map((post, index) => {
       const location = locations[index]!;
-      const url = location.publicPath ? new URL(location.publicPath, baseUrl).href : locatedPostUrl(baseUrl, location);
+      const url = location.publicPath ? new URL(location.publicPath, rootDomainUrl()).href : locatedPostUrl(baseUrl, location);
       const summary = postSubtitle(post) || plainTextSummary(postBodyPreview(post));
       const image = resolveCoverUrl(post, baseUrl);
 

@@ -28,7 +28,7 @@ vi.mock("@/lib/store", async () => {
       const { previewTextpack } = await import("@/lib/vault/pack-preview.server");
       return { ...await previewTextpack(pack.bytes, input.metadataOnly), sourceBytes: pack.bytes.length };
     },
-    listVaultTextpacks: engine.listVaultTextpacks, readVaultTemplate: engine.readVaultTemplate,
+    listVaultTemplateSources: engine.listVaultTemplateSources, listVaultTextpacks: engine.listVaultTextpacks, readVaultTemplate: engine.readVaultTemplate,
     mutateVaultDocument: (input: Parameters<typeof engine.mutateVaultDocument>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.mutateVaultDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: async () => {} }) };
 });
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
@@ -352,4 +352,16 @@ Human wording stays.` });
   expect(moved, JSON.stringify(moved)).not.toHaveProperty("isError", true);
   expect((await call("read_item", { id: task.itemId })).item).toMatchObject({ body: "Keep the dated restore receipt.", status: "draft",
     workflow_status: { field: "status", value: "in-progress", label: "In progress" } });
+});
+
+it("discovers a source after an arbitrary rename and reuses its exact version", async () => {
+  const created = await executeVaultTemplateTool("save_item_as_look", { id: target, name: "Moved look",
+    if_match_hash: revision, idempotency_key: "moved-look" }, context());
+  if (!("template_id" in created) || !created.revision) throw new Error("Missing artifact");
+  const { moveVaultTextpack } = await import("@/sync/engine/store");
+  const relativePath = "Design systems/Research.textpack";
+  await moveVaultTextpack({ ...location(), itemId: created.itemId, operationId: "move-look", basePath: created.relativePath,
+    baseRevision: created.revision, relativePath });
+  const listing = await executeVaultTemplateTool("list_document_templates", { template_id: created.template_id }, context());
+  expect(listing).toMatchObject({ templates: [expect.objectContaining({ source_item_id: created.itemId, path: relativePath })] });
 });

@@ -248,7 +248,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         const currentUser = await getUserIdBySub(sub as string), workspace = await getBlogEditRecord(blog.handle);
         if (itemScope || !withinFolder(folder) || !validFolderAgentPath(folder) || currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId && roleForVaultFolder(await activeVaultGrants({ ...location, userId }), folder) !== "editor") throw new Error("Folder editing is not allowed.");
       };
-      const action = () => executeVaultTemplateTool(name, args, { ...location, actorUserId: userId, actorType, authorize, authorizeCreation, authorizeFolder });
+      const action = () => executeVaultTemplateTool(name, args, { ...location, actorUserId: userId, actorType, canList: item => Boolean(allowed(item)), authorize, authorizeCreation, authorizeFolder });
       if (name === "set_folder_template" && args.target === "collection" && typeof args.folder_path === "string") {
         const result = await action();
         return json({ ...result, folder_path: args.folder_path, url: workspaceLink(identity.id, { folder: args.folder_path }) });
