@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     const report = await importBookmarksHtml({
       handle,
       html: body.html,
-      parentFolderPath: typeof body.parentFolderPath === "string" && body.parentFolderPath ? body.parentFolderPath : "bookmarks",
+      parentFolderPath: typeof body.parentFolderPath === "string" ? body.parentFolderPath : "",
       actor: { userId: owner.ownerId, actorType: "human" },
     });
     return json(report);

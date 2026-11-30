@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import type { Embedder } from "../embeddings.server";
 
@@ -305,21 +308,26 @@ describe.skipIf(!enabled)("reading search against Postgres", () => {
       </DL><p>
       <DT><A HREF="https://plain.example/b">Plain B</A>
     </DL><p>`;
-    const first = await migration.importBookmarksHtml({ handle, html, parentFolderPath: "bookmarks", actor: { userId, actorType: "human" } });
-    expect(first).toMatchObject({ added: 2, skipped: 0, failed: 0, folders: 1 });
-    const again = await migration.importBookmarksHtml({ handle, html, parentFolderPath: "bookmarks", actor: { userId, actorType: "human" } });
-    expect(again).toMatchObject({ added: 0, skipped: 2 });
-    const folders = await store.getFolders(handle);
-    const tools = folders.find((folder) => folder.path === "bookmarks/tools");
-    expect(tools?.mode).toBe("bookmarks");
-    const saved = await db!.select({ title: schema.posts.title, origin: schema.posts.origin, tags: schema.posts.tags, createdAt: schema.posts.createdAt }).from(schema.posts).where(and(eq(schema.posts.blogId, blogId), eq(schema.posts.folderId, tools!.id)));
-    expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ title: "Tool A", origin: "manual", tags: ["cli"] });
-    expect(saved[0].createdAt.toISOString()).toBe("2023-11-14T22:13:20.000Z");
-    const exported = await migration.exportBookmarksHtml({ handle, folderPath: "bookmarks" });
-    expect(exported).toContain('HREF="https://tools.example/a"');
-    expect(exported).toContain('TAGS="cli"');
-    expect(exported).not.toContain("https://s.example/1");
+    const root = await mkdtemp(path.join(tmpdir(), "texttext-bookmark-import-"));
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    try {
+      const options = { handle, html, parentFolderPath: "Research", actor: { userId, actorType: "human" as const } };
+      expect(await migration.importBookmarksHtml(options)).toMatchObject({ added: 2, skipped: 0, failed: 0, folders: 1 });
+      expect(await migration.importBookmarksHtml(options)).toMatchObject({ added: 0, skipped: 2 });
+      const manifest = await store.listVaultTextpacks({ root, workspaceId: blogId });
+      expect(manifest.items.map(item => path.dirname(item.relativePath)).sort()).toEqual(["Research", "Research/Tools"]);
+      const shadow = await db!.select({ id: schema.posts.id }).from(schema.posts).where(and(eq(schema.posts.blogId, blogId), eq(schema.posts.title, "Tool A")));
+      expect(shadow).toHaveLength(0);
+      const exported = await migration.exportBookmarksHtml({ handle, folderPath: "Research" });
+      const { parseBookmarksHtml } = await import("../bookmarks-html");
+      expect(parseBookmarksHtml(exported)).toEqual(expect.arrayContaining([
+        { title: "Tool A", folder: "Tools", addedAt: new Date(1700000000000), url: "https://tools.example/a", tags: ["cli"], description: "The first tool." },
+        { title: "Plain B", folder: null, addedAt: null, url: "https://plain.example/b", tags: [], description: null },
+      ]));
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("SEARCH-04: a folder scope narrows results and an unreadable scope returns nothing", async () => {

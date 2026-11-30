@@ -65,10 +65,14 @@ function escapeHtml(value: string): string {
 
 export function buildBookmarksHtml(input: {
   title: string;
-  bookmarks: Array<{ url: string; title: string; addedAt: Date; tags: string[]; folder: string; description?: string | null }>;
+  bookmarks: Array<{ url: string; title: string; addedAt: Date | null; tags: string[]; folder: string; description?: string | null }>;
 }): string {
   const byFolder = new Map<string, typeof input.bookmarks>();
-  for (const bookmark of input.bookmarks) byFolder.set(bookmark.folder, [...(byFolder.get(bookmark.folder) ?? []), bookmark]);
+  for (const bookmark of input.bookmarks) {
+    const group = byFolder.get(bookmark.folder);
+    if (group) group.push(bookmark);
+    else byFolder.set(bookmark.folder, [bookmark]);
+  }
   const lines = [
     "<!DOCTYPE NETSCAPE-Bookmark-file-1>",
     '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
@@ -76,15 +80,21 @@ export function buildBookmarksHtml(input: {
     `<H1>${escapeHtml(input.title)}</H1>`,
     "<DL><p>",
   ];
-  for (const [folder, bookmarks] of byFolder) {
-    lines.push(`    <DT><H3>${escapeHtml(folder)}</H3>`, "    <DL><p>");
+  let open: string[] = [];
+  for (const [folder, bookmarks] of [...byFolder].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const parts = folder.split("/").filter(Boolean);
+    let common = 0;
+    while (common < open.length && common < parts.length && open[common] === parts[common]) common++;
+    for (let i = open.length; i > common; i--) lines.push("    </DL><p>");
+    for (const name of parts.slice(common)) lines.push(`    <DT><H3>${escapeHtml(name)}</H3>`, "    <DL><p>");
+    open = parts;
     for (const bookmark of bookmarks) {
       const tags = bookmark.tags.length ? ` TAGS="${escapeHtml(bookmark.tags.join(","))}"` : "";
-      lines.push(`        <DT><A HREF="${escapeHtml(bookmark.url)}" ADD_DATE="${Math.floor(bookmark.addedAt.getTime() / 1000)}"${tags}>${escapeHtml(bookmark.title)}</A>`);
+      lines.push(`        <DT><A HREF="${escapeHtml(bookmark.url)}"${bookmark.addedAt ? ` ADD_DATE="${Math.floor(+bookmark.addedAt / 1000)}"` : ""}${tags}>${escapeHtml(bookmark.title)}</A>`);
       if (bookmark.description) lines.push(`        <DD>${escapeHtml(bookmark.description)}`);
     }
-    lines.push("    </DL><p>");
   }
+  for (let i = 0; i < open.length; i++) lines.push("    </DL><p>");
   lines.push("</DL><p>", "");
   return lines.join("\n");
 }

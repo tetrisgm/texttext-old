@@ -197,7 +197,7 @@ export function ManageSourcesDialog({
         const text = await file.text();
         // A browser or Pinboard export is a bookmark file, not a feed list.
         if (/NETSCAPE-Bookmark-file|<DL>|<DT><A\s/i.test(text) && !/<opml/i.test(text)) {
-          const result = await importBookmarksHtmlRequest({ handle, parentFolderPath: folderPath || "bookmarks", html: text });
+          const result = await importBookmarksHtmlRequest({ handle, parentFolderPath: folderPath || "", html: text });
           setImportReport(
             [
               `${result.added} bookmarks added`,
