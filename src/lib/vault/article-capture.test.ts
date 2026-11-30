@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
-import { applyArticleCapture, articleNeedsEnrichment, articleSource } from "./article-capture";
+import { applyArticleCapture, applyLinkedPageCapture, articleNeedsEnrichment, articleSource, linkedPageSources } from "./article-capture";
 const sourceURL = "https://example.com/article";
 function note(body = sourceURL) {
   const document = emptyDocumentSnapshot({ id: "texttext.bookmark", version: 1 });
@@ -92,5 +92,44 @@ describe("file-backed article capture", () => {
     image.content.fields.sourceUrl = sourceURL;
     expect(articleSource(image)).toBeNull();
     expect(articleNeedsEnrichment(image)).toBe(false);
+  });
+});
+
+describe("capture a page linked from a note", () => {
+  it("offers explicit Markdown links and bare web addresses without image, code, or credential URLs", () => {
+    expect(linkedPageSources([
+      "Read [report](https://example.com/article) and [the source][source].",
+      "See (https://example.net/story), or <http://example.org/direct>.",
+      "`https://example.com/code` ![image](https://example.com/image.png)",
+      "[private](https://user:password@example.com/private) [local](./notes)",
+      "Duplicate (https://example.com/article).",
+      "[source]: https://example.com/reference",
+    ].join("\n\n"))).toEqual([sourceURL, "https://example.com/reference", "https://example.net/story", "http://example.org/direct"]);
+  });
+
+  it("preserves the latest prose and keeps a URL-only note intact on refresh", () => {
+    const base = emptyDocumentSnapshot();
+    base.content.body = sourceURL;
+    const current = structuredClone(base);
+    current.content.title = "Edited while capturing";
+    current.content.body = `New paragraph. Read [source](${sourceURL}).`;
+    const saved = applyLinkedPageCapture(current, base, capture);
+    expect(saved.appliedToBody).toBe(false);
+    expect(saved.document.content.body).toBe(current.content.body);
+    expect(saved.document.content.title).toBe(current.content.title);
+    expect(saved.document.content.fields).toMatchObject({ sourceUrl: sourceURL, capturedSourceBody: capture.markdown, capturePreservesBody: true });
+    const urlOnly = applyLinkedPageCapture(base, base, capture).document;
+    expect(applyArticleCapture(urlOnly, urlOnly, capture).document.content.body).toBe(sourceURL);
+  });
+
+  it("refuses a removed link or competing source change", () => {
+    const base = emptyDocumentSnapshot();
+    base.content.body = sourceURL;
+    const current = structuredClone(base);
+    current.content.body = "Link removed.";
+    expect(() => applyLinkedPageCapture(current, base, capture)).toThrow("selected link changed");
+    current.content.body = base.content.body;
+    current.content.fields.sourceUrl = "https://elsewhere.example/article";
+    expect(() => applyLinkedPageCapture(current, base, capture)).toThrow("selected link changed");
   });
 });

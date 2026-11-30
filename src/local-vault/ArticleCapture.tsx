@@ -1,42 +1,53 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DocumentSnapshot } from "@/lib/documents/model";
-import { applyArticleCapture, articleSource, isLinkPlaceholder, type ArticleCapture as CaptureResult } from "@/lib/vault/article-capture";
+import { applyArticleCapture, applyLinkedPageCapture, articleSource, isLinkPlaceholder, linkedPageSources, type ArticleCapture as CaptureResult } from "@/lib/vault/article-capture";
 import { DocumentRenderer } from "@/components/document/DocumentRenderer";
 import { BUILTIN_TEMPLATES } from "@/lib/presentation/templates";
 import { vaultRequest } from "./bridge";
 
-export function ArticleCapture({ document, readCurrent, update, beforeCapture, onMediaPending, onCapturePending }: {
+export function ArticleCapture({ document, readCurrent, update, beforeCapture, onMediaPending, onCapturePending, allowLinkedPage = false }: {
   document: DocumentSnapshot;
   readCurrent: () => DocumentSnapshot;
   update: (transform: (current: DocumentSnapshot) => DocumentSnapshot) => void;
   beforeCapture: () => Promise<boolean>;
   onMediaPending?: () => void;
+  allowLinkedPage?: boolean;
   onCapturePending?: (pending: boolean) => void;
 }) {
   const source = articleSource(document);
+  const links = useMemo(() => allowLinkedPage && !source ? linkedPageSources(document.content.body) : [], [allowLinkedPage, document.content.body, source]);
+  const [selectedLink, setSelectedLink] = useState("");
   const active = useRef(true), running = useRef(false), attempted = useRef(false);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
 
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const capture = useCallback(async () => {
+  const capture = useCallback(async (linkedPage?: string) => {
     if (running.current) return;
     running.current = true; onCapturePending?.(true); setBusy(true); setNotice("");
     let base: DocumentSnapshot | undefined;
     try {
       if (!await beforeCapture() || !active.current) return;
       base = structuredClone(readCurrent());
-      const sourceURL = articleSource(base);
+      const sourceURL = linkedPage ?? articleSource(base);
+      if (linkedPage && (articleSource(base) || !linkedPageSources(base.content.body).includes(linkedPage))) {
+        throw new Error("The selected link changed. Choose a current link to try again.");
+      }
       if (!sourceURL) throw new Error("This item no longer has a source link.");
       const result = await vaultRequest<CaptureResult>("extractArticle", { sourceURL });
       if (!active.current) return;
       let applied = false;
-      update((current) => { const merged = applyArticleCapture(current, base!, result); applied = merged.appliedToBody; return merged.document; });
+      if (result.sourceURL !== sourceURL) throw new Error("The captured page did not match the selected link.");
+      update((current) => {
+        const merged = linkedPage ? applyLinkedPageCapture(current, base!, result) : applyArticleCapture(current, base!, result);
+        applied = merged.appliedToBody;
+        return merged.document;
+      });
       if (result.media?.length) onMediaPending?.();
       setNotice(applied ? "Article captured. Your original link is retained." : "Source captured separately. Your writing is unchanged.");
     } catch (error) {
       if (!active.current) return;
       // Persist the failure so reopening does not start an automatic retry loop.
-      if (base && articleSource(readCurrent()) === articleSource(base) &&
+      if (!linkedPage && base && articleSource(readCurrent()) === articleSource(base) &&
         readCurrent().content.fields.capturedAt === base.content.fields.capturedAt &&
         readCurrent().content.fields.capturedSourceBody === base.content.fields.capturedSourceBody) {
         try { update((current) => ({ ...current, content: { ...current.content, fields: { ...current.content.fields, captureStatus: "failed" } } })); } catch { /* Keep unresolved file conflicts intact. */ }
@@ -51,13 +62,24 @@ export function ArticleCapture({ document, readCurrent, update, beforeCapture, o
     void Promise.resolve().then(() => {
       const current = readCurrent();
       const status = current.content.fields.captureStatus;
-      if (!cancelled && !attempted.current && source && (status === undefined || status === "pending") && isLinkPlaceholder(current.content.body, source)) {
+      if (!cancelled && !attempted.current && source && (status === undefined || status === "pending") && current.content.fields.capturePreservesBody !== true && isLinkPlaceholder(current.content.body, source)) {
         attempted.current = true; void capture();
       }
     });
     return () => { cancelled = true; };
   }, [source, capture, readCurrent]);
-  if (!source) return null;
+  if (!source) {
+    if (!links.length && !notice) return null;
+    const choice = links.length === 1 ? links[0] : links.includes(selectedLink) ? selectedLink : "";
+    return <aside className="vault-article" aria-label="Save a linked page">
+      <div className="vault-linked-page-actions">{links.length > 1 && <label>Linked page <select disabled={busy} value={choice} onChange={event => setSelectedLink(event.target.value)}>
+        <option value="">Choose a link</option>
+        {links.map(link => <option key={link} value={link}>{link}</option>)}
+      </select></label>}
+      {links.length > 0 && <button type="button" disabled={busy || !choice} onClick={() => void capture(choice)}>{busy ? "Saving linked page…" : "Save linked page"}</button>}</div>
+      {notice && <p role="status">{notice}</p>}
+    </aside>;
+  }
   const captured = document.content.fields.capturedSourceBody;
   const sourceTemplate = BUILTIN_TEMPLATES.find((template) => template.id === "texttext.article")!;
   return <aside className="vault-article" aria-label="Article source">

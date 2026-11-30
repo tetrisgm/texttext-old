@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { Nodes } from "mdast";
 import { validateDocumentSnapshot, type DocumentAsset, type DocumentSnapshot } from "@/lib/documents/model";
 import { localizeRemoteMarkdownImages } from "@/lib/markdown-images";
 
@@ -17,15 +19,65 @@ export type ArticleCapture = {
 };
 export type CaptureApplication = { document: DocumentSnapshot; appliedToBody: boolean };
 
-export function articleSource(document: DocumentSnapshot): string | null {
-  // Gallery source metadata points to the image's origin, not an article to extract.
-  if (document.presentation.template.id === "texttext.gallery") return null;
-  const source = document.content.fields.sourceUrl;
-  if (typeof source !== "string") return null;
+function httpSource(source: string): string | null {
   try {
     const url = new URL(source);
-    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+    return source.length <= 4096 && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : null;
   } catch { return null; }
+}
+
+export function articleSource(document: DocumentSnapshot): string | null {
+  if (document.presentation.template.id === "texttext.gallery") return null;
+  const source = document.content.fields.sourceUrl;
+  return typeof source === "string" ? httpSource(source) : null;
+}
+
+export function usesArticleReader(document: DocumentSnapshot): boolean {
+  return document.content.fields.capturePreservesBody !== true && Boolean(articleSource(document));
+}
+
+export function linkedPageSources(body: string): string[] {
+  if (!/https?:\/\//i.test(body)) return [];
+  const tree = fromMarkdown(body);
+  const definitions = new Map<string, string>();
+  function registerDefinitions(node: Nodes) {
+    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    if ("children" in node) node.children.forEach(registerDefinitions);
+  }
+  registerDefinitions(tree);
+  const sources = new Set<string>();
+  const add = (candidate: string) => {
+    const source = httpSource(candidate);
+    if (source) sources.add(source);
+  };
+  function collect(node: Nodes) {
+    if (node.type === "link") add(node.url);
+    else if (node.type === "linkReference") add(definitions.get(node.identifier) ?? "");
+    else if (node.type === "text") {
+      for (const match of node.value.matchAll(/\bhttps?:\/\/[^\s<>"`]+/gi)) {
+        let url = match[0].replace(/[.,!?;:]+$/, "");
+        while (url.endsWith(")") && url.split(")").length > url.split("(").length) url = url.slice(0, -1);
+        add(url);
+      }
+    } else if ("children" in node) node.children.forEach(collect);
+  }
+  collect(tree);
+  return [...sources];
+}
+
+export function applyLinkedPageCapture(current: DocumentSnapshot, base: DocumentSnapshot, capture: ArticleCapture): CaptureApplication {
+  const source = capture.sourceURL;
+  if (current.content.fields.sourceUrl !== base.content.fields.sourceUrl ||
+      articleSource(base) || !linkedPageSources(base.content.body).includes(source) ||
+      !linkedPageSources(current.content.body).includes(source)) {
+    throw new Error("The selected link changed during capture. Choose a current link to try again.");
+  }
+  const withSource = (document: DocumentSnapshot): DocumentSnapshot => ({
+    ...document, content: { ...document.content,
+      fields: { ...document.content.fields, sourceUrl: source, capturePreservesBody: true },
+    },
+  });
+  return applyArticleCapture(withSource(current), withSource(base), capture);
 }
 
 export function isLinkPlaceholder(body: string, source: string): boolean {
@@ -84,7 +136,7 @@ export function applyArticleCapture(current: DocumentSnapshot, base: DocumentSna
   const previous = base.content.fields.capturedSourceBody;
   // Initial link placeholder or the last captured article can be refreshed.
   // User-authored body, including edits made while fetching, is never replaced.
-  const untouched = current.content.body === base.content.body &&
+  const untouched = current.content.fields.capturePreservesBody !== true && current.content.body === base.content.body &&
     (isLinkPlaceholder(base.content.body, source) || base.content.body.trim() === "" ||
       (typeof previous === "string" && base.content.body === previous));
   // A later capture or source edit has precedence over this late callback.
