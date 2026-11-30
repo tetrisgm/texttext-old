@@ -30,6 +30,7 @@ export async function openLocalSharedSession(
   const deadline = Date.now() + unchangedRetryMs;
   const certifiedDeadline = Date.now() + certifiedRetryMs;
   let certifiedRetries = 0;
+  let busyRetries = 0;
   for (let attempt = 0; attempt < 16; attempt++) {
     if (localHandoff) assertHandoffCurrent?.();
     try {
@@ -46,6 +47,11 @@ export async function openLocalSharedSession(
           continue;
         }
         throw new HandoffNotOpenedError(itemId, file.path, file.hash);
+      }
+      if (!localHandoff && error instanceof VaultError && error.code === "local_open_busy" &&
+          busyRetries < 4 && attempt < 15 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, Math.min(100 * 2 ** busyRetries++, deadline - Date.now())));
+        continue;
       }
       if (!(error instanceof VaultError) || error.code !== "local_changed" || attempt === 15) throw error;
       const fresh = await request<VaultFile>("read", { path: error.path ?? file.path });

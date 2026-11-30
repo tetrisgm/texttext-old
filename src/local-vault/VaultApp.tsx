@@ -1049,6 +1049,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const flushRef = useRef<(navigation?: boolean) => Promise<boolean>>(async () => true);
   const durabilityResultRef = useRef<() => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>>(async () => null);
   const localFileModeRef = useRef(false);
+  const idleAfterRefusedOpenRef = useRef<(() => boolean) | undefined>(undefined);
   useEffect(() => {
     const nativeWindow = window as Window & {
       texttextFlushForSignOut?: () => Promise<boolean>;
@@ -1066,7 +1067,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       const selectedFile = selectedRef.current;
       const currentFile = currentFileRef.current?.();
       const localFile = ok && localFileModeRef.current && durability === null && selectedFile && currentFile?.path === selectedFile.path ? currentFile : null;
-      return { ok, idle: ok && selectedRef.current === null && durability === null,
+      return { ok, idle: ok && durability === null && (selectedFile === null ||
+          currentFile?.path === selectedFile.path && idleAfterRefusedOpenRef.current?.() === true),
         durability: !ok ? { outcome: "pending" } : durability ?? (localFile ? { outcome: "local-file-durable", workspaceId: listingRef.current?.root ?? "",
           itemId: packIdentity(localFile.markdown), lifecycle: `local-file:${localFile.path}`, fileHash: localFile.hash }
           : { outcome: ok ? "durable" : "pending" }) };
@@ -1075,10 +1077,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, []);
   const publishFlushRef = useRef<() => Promise<string | false>>(async () => false);
   const saveStoryDetailsRef = useRef<(details: StoryDetails) => Promise<string | false>>(async () => false);
-  const registerFlush = useCallback<VaultEditorProps["registerFlush"]>((flush, currentFile, publishFlush, saveStoryDetails, durabilityResult, mode) => {
+  const registerFlush = useCallback<VaultEditorProps["registerFlush"]>((flush, currentFile, publishFlush, saveStoryDetails, durabilityResult, mode, idleAfterRefusedOpen) => {
     flushRef.current = flush; publishFlushRef.current = publishFlush; saveStoryDetailsRef.current = saveStoryDetails; currentFileRef.current = currentFile;
     durabilityResultRef.current = durabilityResult ?? (async () => null);
     localFileModeRef.current = mode === "local-file";
+    idleAfterRefusedOpenRef.current = idleAfterRefusedOpen;
   }, []);
   const capabilities = listingCapabilities(listing, access, allowFolderPicker, createdItem);
   const canCreate = capabilities.create(destinationFolder.trim());

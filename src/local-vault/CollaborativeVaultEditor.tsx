@@ -41,7 +41,7 @@ export type VaultEditorProps = {
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
   onOpenReference?: (id: string) => void;
   referenceChoices?: readonly import("@/lib/presentation/workspace-reference-choices").WorkspaceReferenceChoice[];
-  readOnly?: boolean; initial: VaultFile; root: string; onChanged: () => void; onRemoved: () => void; onTitleChange?: (path: string, title: string) => void; registerFlush: (flush: (navigation?: boolean) => Promise<boolean>, currentFile: () => VaultFile, publishFlush: () => Promise<string | false>, saveStoryDetails: (details: StoryDetails) => Promise<string | false>, durabilityResult?: () => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>, mode?: "local-file") => void; startEditing?: boolean; focusNewNote?: boolean; focusNewNoteTitle?: boolean; focusNewNoteOrigin?: HTMLElement | null; focusNewNoteSelection?: { anchor: number; head: number; direction?: "forward" | "backward" | "none" } | null; onNewNoteFocusHandled?: () => void };
+  readOnly?: boolean; initial: VaultFile; root: string; onChanged: () => void; onRemoved: () => void; onTitleChange?: (path: string, title: string) => void; registerFlush: (flush: (navigation?: boolean) => Promise<boolean>, currentFile: () => VaultFile, publishFlush: () => Promise<string | false>, saveStoryDetails: (details: StoryDetails) => Promise<string | false>, durabilityResult?: () => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>, mode?: "local-file", idleAfterRefusedOpen?: () => boolean) => void; startEditing?: boolean; focusNewNote?: boolean; focusNewNoteTitle?: boolean; focusNewNoteOrigin?: HTMLElement | null; focusNewNoteSelection?: { anchor: number; head: number; direction?: "forward" | "backward" | "none" } | null; onNewNoteFocusHandled?: () => void };
 function substitute<T>(value: T, assets: Map<string, string>): T {
   if (typeof value === "string") {
     let text = value as string;
@@ -84,6 +84,11 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const nativeSessionRef = useRef<NativeSharedSession | null>(null);
   const sessionRef = useRef<VaultDocumentHandle | null>(null);
   const failedNativeOpenRef = useRef<VaultDocumentHandle | null>(null);
+  const busyNativeOpenRef = useRef<VaultDocumentHandle | null>(null);
+  const idleAfterRefusedOpen = useCallback(() => {
+    const handle = sessionRef.current;
+    return Boolean(handle && busyNativeOpenRef.current === handle && !handle.session.hasClient && !handle.session.native);
+  }, []);
   const localFallbackRef = useRef(onLocalFallback); localFallbackRef.current = onLocalFallback;
   const viewEpochRef = useRef(0);
   const mountedRef = useRef(true);
@@ -141,7 +146,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
     let handle: VaultDocumentHandle;
     try { handle = acquireVaultDocument(config, file.current, root); }
     catch (error) { if (reopenRef.current === reopening) { reopening?.reject(error instanceof Error ? error : new Error("Could not open the shared file.")); reopenRef.current = null; } setStatus("error"); setDetail(error instanceof Error ? error.message : "Could not open the shared file."); return; }
-    sessionRef.current = handle; failedNativeOpenRef.current = null; acquiredRef.current?.(handle);
+    sessionRef.current = handle; failedNativeOpenRef.current = null; busyNativeOpenRef.current = null; acquiredRef.current?.(handle);
     const unsubscribe = handle.session.subscribe({
       changed: session => {
         if (stopped) return;
@@ -174,6 +179,10 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
     }).catch(async error => {
       if (stopped) return;
       if (reopenRef.current === reopening) { reopening?.reject(error instanceof Error ? error : new Error("Could not reopen the file.")); reopenRef.current = null; }
+      if (config.localFiles && !handle.session.identity.requireLocalHandoff && error instanceof VaultError && error.code === "local_open_busy" &&
+          !handle.session.hasClient && !handle.session.native) {
+        failedNativeOpenRef.current = handle; busyNativeOpenRef.current = handle;
+      }
       if (config.localFiles && error instanceof VaultError && error.code === "local_changed" &&
           (externalReloadRef.current || !handle.session.hasClient && !handle.session.native)) {
         if (!handle.session.hasClient && !handle.session.native) failedNativeOpenRef.current = handle;
@@ -215,7 +224,8 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   }, [config.namespace, config.workspaceId, config.itemId, config.accountId, config.localFiles, root, generation, onTitleChange, bind]);
   const flush = useCallback(async (navigation = false) => {
     const shared = clientRef.current;
-    if (!shared) return Boolean(config.localFiles && waitingForExternalSync && !nativeSessionRef.current && detachedSaveRef.current.matches(file.current));
+    if (!shared) return Boolean(navigation && idleAfterRefusedOpen() ||
+      config.localFiles && waitingForExternalSync && !nativeSessionRef.current && detachedSaveRef.current.matches(file.current));
     if (navigation && !config.localFiles) return flushForNavigation(shared, onChanged);
     if (navigation && config.localFiles) {
       // Closing or changing files only requires the durable local TextPack and
@@ -233,7 +243,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
       sessionRef.current?.session.replaceFile(next);
     } catch { /* The journal is durable; a temporarily unavailable file replica must not lose edits. */ }
     onChanged(); return true;
-  }, [config.localFiles, waitingForExternalSync, onChanged]);
+  }, [config.localFiles, waitingForExternalSync, onChanged, idleAfterRefusedOpen]);
   const saveCapture = useCallback(async () => {
     const shared = clientRef.current;
     if (!shared) return null;
@@ -278,7 +288,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
     updateArticle(document => applyStoryDetails(document, details));
     return publishFlush();
   }, [publishFlush, updateArticle]);
-  useEffect(() => { registerFlush(flush, () => file.current, publishFlush, saveStoryDetails, async () => clientRef.current?.flushLocalResult() ?? null); }, [flush, publishFlush, registerFlush, saveStoryDetails]);
+  useEffect(() => { registerFlush(flush, () => file.current, publishFlush, saveStoryDetails, async () => clientRef.current?.flushLocalResult() ?? null, undefined, idleAfterRefusedOpen); }, [flush, publishFlush, registerFlush, saveStoryDetails, idleAfterRefusedOpen]);
   const reset = useCallback(async (recovered = false, waitForSync = false) => {
     const epoch = viewEpochRef.current, key = viewKey;
     const current = () => mountedRef.current && viewEpochRef.current === epoch && viewKeyRef.current === key;

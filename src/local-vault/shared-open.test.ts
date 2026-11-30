@@ -46,6 +46,17 @@ it("retries a native baseline race even when the file bytes are unchanged", asyn
   expect(opens).toBe(2);
 });
 
+it("retries a certified busy ordinary open without touching the local pack", async () => {
+  let opens = 0;
+  const request = (async <T,>(method: string): Promise<T> => {
+    expect(method).toBe("collaborationOpen");
+    if (++opens === 1) throw new VaultError("shared editing is busy", "local_open_busy");
+    return { sessionToken: "session", path: file("old").path, hash: "old" } as T;
+  }) as typeof vaultRequest;
+  expect((await openLocalSharedSession(itemId, file("old"), request)).native.sessionToken).toBe("session");
+  expect(opens).toBe(2);
+});
+
 it("requires the actual private profile proof after a requested native handoff open", async () => {
   for (const proof of [undefined, { version: 1, profileVersion: 3 }, { version: 2, profileVersion: 4 }, { version: 1, profileVersion: 4, extra: true }]) {
     let calls = 0;
@@ -78,7 +89,7 @@ it("retains exact scoped certification after the bounded retry deadline", async 
   expect(error.matches(itemId, file("new"))).toBe(false); expect(calls).toBe(1);
 });
 it("never certifies generic, unknown, account or unrequested native errors", async () => {
-  for (const code of ["503", "profile_busy", "account_changed", "epoch_changed", "handoff_unverified", "handoff_not_open"]) {
+  for (const code of ["503", "profile_busy", "local_open_busy", "account_changed", "epoch_changed", "handoff_unverified", "handoff_not_open"]) {
     let calls = 0;
     const request = (async () => { calls++; throw new VaultError("refused", code); }) as typeof vaultRequest;
     const error = await openLocalSharedSession(itemId, file("old"), request, 0, code === "handoff_not_open" ? undefined : { version: 1, profileVersion: 4 }, 0).catch(error => error);

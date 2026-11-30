@@ -308,6 +308,10 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         let relay = LocalVaultCollaboration(verifiedCredentials: { credential }, expectedLifetime: .captured(credential), engine: { engine })
         let opened = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
         let token = try XCTUnwrap(opened["sessionToken"] as? String)
+        do {
+            _ = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
+            XCTFail("A second native open cannot replace the active session")
+        } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "local_open_busy") }
         credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-b")
         do {
             _ = try await request(relay, "collaborationCheckpoint", ["itemId": itemId, "sessionToken": token], root)

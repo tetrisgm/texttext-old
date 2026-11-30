@@ -775,6 +775,11 @@ final class LocalVaultCollaboration {
             catch LocalVaultSyncFailure.changed {
                 throw LocalVaultCollaborationError(code: "local_changed", message: "The file changed before shared editing opened.", path: path)
             }
+            catch LocalVaultSyncFailure.busy where !handoff {
+                // beginSharedEditing publishes its session only after acquiring
+                // both leases and finishing all throwing preparation steps.
+                throw LocalVaultCollaborationError(code: "local_open_busy", message: "Shared editing is busy. Reopen this file to try again.")
+            }
             if Task.isCancelled {
                 try? await engine.endSharedEditing(sessionToken: opened.sessionToken, itemId: itemId)
                 throw CancellationError()
