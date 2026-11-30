@@ -67,6 +67,7 @@ const LOCAL_WRITES: readonly WorkspaceToolName[] = [
   "set_reading_preference",
   "create_item",
   "update_item",
+  "supersede_decision",
   "revert_agent_change",
   "append_to_item",
   "move_item",

@@ -201,7 +201,10 @@ const cliSyncAPI = source(
 );
 const cliCommandRoute = source("src/app/api/agent/commands/route.ts");
 const cliPresenceRoute = source("src/app/api/agent/presence/route.ts");
-const mcpTools = source("src/lib/mcp/tools.ts");
+const vaultMutations = source("src/lib/mcp/vault-mutations.ts");
+const documentMutations = source("src/lib/collab/document.ts");
+const vaultEngine = source("src/sync/engine/store.ts");
+const vaultPresence = source("src/lib/mcp/vault-agent-presence.ts");
 
 assert(
   packageManifest.includes('.executable(name: "texttext"'),
@@ -368,15 +371,14 @@ assert(
 assert(
   cliSyncAPI.includes('"expected_section_body"') &&
     cliWorkspace.includes("agentUpdateItemSection") &&
-    mcpTools.includes("bodySection") &&
-    mcpTools.includes("DocumentSectionConflictError"),
+    vaultMutations.includes("mutation.bodySection") &&
+    documentMutations.includes("throw new DocumentSectionConflictError"),
   "Section edits must use a guarded live Yjs mutation instead of a whole-document overwrite",
 );
 assert(
-  mcpTools.includes(
-    "a whole-document overwrite could be saved while it is open",
-  ),
-  "Whole-document writes must fail while another editor has unmaterialized changes",
+  vaultMutations.includes("expectedRevision: args.if_match_hash") &&
+    vaultEngine.includes("baseline.revision !== input.expectedRevision"),
+  "File edits must check the live document revision before committing",
 );
 assert(
   cliPresence.includes("func around") && cliPresence.includes("defer"),
@@ -418,11 +420,11 @@ assert(
 
 // One construction site: hosted MCP must not rebuild agent presence by hand.
 assert(
-  mcpTools.includes("buildAgentPresence"),
+  vaultPresence.includes("buildAgentPresence"),
   "Hosted MCP must build agent presence through the shared helper",
 );
 assert(
-  !mcpTools.includes("createAgentAwareness("),
+  !vaultPresence.includes("createAgentAwareness("),
   "Hosted MCP must not construct awareness by hand; use buildAgentPresence",
 );
 
@@ -450,9 +452,9 @@ assert(
   "GET and DELETE must answer 405: the session and standalone-stream verbs are gone",
 );
 assert(
-  !transport.includes('"initialize"') &&
-    !transport.includes("notifications/initialized"),
-  "There must be no initialize handshake in the transport",
+  transport.includes('method === "initialize" && !modern') &&
+    transport.includes("if (!compatibility)") && transport.includes("validateHeaders(request, method"),
+  "Only compatibility clients negotiate initialize; current clients use validated request metadata",
 );
 assert(
   !/mcp-session-id/i.test(transport),

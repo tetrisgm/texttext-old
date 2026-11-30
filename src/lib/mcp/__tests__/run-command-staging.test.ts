@@ -1,16 +1,9 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
+import { callTool, listTools } from "../registry";
 
-// run_command executes a mapped tool through the shared executor, which
-// does not itself stage hosted proposals (the registry does, before calling
-// it). The case must therefore apply the same gate; this pins that it does.
-describe("run_command on hosted MCP", () => {
-  it("stages the same tools a direct call would stage", () => {
-    const source = readFileSync(new URL("../tools.ts", import.meta.url), "utf8");
-    const start = source.indexOf('case "run_command"');
-    expect(start).toBeGreaterThan(0);
-    const body = source.slice(start, source.indexOf("return jsonResult(outcome)", start));
-    expect(body).toContain("hostedToolNeedsProposal(tool, toolArgs)");
-    expect(body).toContain("stageHostedToolProposal(tool, toolArgs, extra)");
-  });
+it("rejects the retired SQL command dispatcher through the hosted registry", async () => {
+  expect(listTools().map(tool => String(tool.name)).includes("run_command")).toBe(false);
+  const result = await callTool("run_command", { text: "Delete a note", execute: true }, {});
+  expect(result.isError).toBe(true);
+  expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("does not support run_command") }]);
 });
