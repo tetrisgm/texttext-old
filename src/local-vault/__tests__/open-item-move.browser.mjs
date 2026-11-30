@@ -17,11 +17,11 @@ import {newItemPack} from '${root}/src/local-vault/new-item-pack';
 import {readDocument} from '${root}/src/local-vault/model';
 import {BUILTIN_TEMPLATES} from '${root}/src/lib/presentation/templates';
 import '${root}/src/local-vault/style.css';
-let files=new Map();let version=0;
+let files=new Map();let version=0;const createdFolders=[];const location=(folder,name)=>(folder?folder+"/":"")+name+".textpack";
 const template=BUILTIN_TEMPLATES.find(t=>t.id==='texttext.note');const parentDocument=emptyDocumentSnapshot({id:template.id,version:template.version});parentDocument.content.title='Native listing parent';parentDocument.content.body='Preserve parent content';
 const parentFile=openPack(newItemPack(parentDocument,{template}), 'Notes/Parent.textpack', 'parent').file;parentFile.markdown=replacePackIdentity(parentFile.markdown,'parent1193');files.set(parentFile.path,parentFile);
 window.calls=[];window.intent=null;window.files=files;
-setVaultTransport(async(method,params)=>{window.calls.push({method,params});if(method==='list')return{root:'vault:test',name:'Test',folders:window.moved?['Archive']:['Notes'],items:[...files.values()].map(f=>({path:f.path,itemId:packIdentity(f.markdown),canEditContent:true})),fullAccess:true,canCreateContent:true};if(method==='search')return {items:[...files.values()].filter(f=>readDocument(f).content.title.toLowerCase().includes(params.query.toLowerCase())).map(f=>({path:f.path,title:readDocument(f).content.title}))};if(method==='resolveItemId'){const f=[...files.values()].find(f=>packIdentity(f.markdown)===params.itemId);if(!f)throw Error('Missing item');return {path:f.path};}if(method==='folderViews')return{files:[]};if(method==='workspaceAccess')return{fullAccess:true,isOwner:true,canEditContent:true,canComment:true,canManageShares:true,grants:[]};if(method==='connection')return{connected:true,available:true};if(method==='collaborationConfig')return null;if(method==='importPack'){const file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),params.folder+'/'+params.title+'.textpack',String(++version)).file;files.set(file.path,file);return file;}if(method==='create'){const doc=emptyDocumentSnapshot();const file={path:params.folder+'/'+params.title+'.textpack',hash:String(++version),markdown:'---\\ntextTextId: '+crypto.randomUUID()+'\\n---\\n',documentJSON:JSON.stringify(doc)};files.set(file.path,file);return file;}if(method==='write'){const file={...files.get(params.path),...params,hash:String(++version)};files.set(file.path,file);return file;}if(method==='read'){const f=files.get(params.path);if(!f)throw Error('Missing file');return f;}if(method==='template'){const file=files.get(params.path);return{path:file.path,hash:file.hash,templateJSON:file.templateJSON}}if(method==='preview'){const file=files.get(params.path);return{path:file.path,title:JSON.parse(file.documentJSON).content.title,excerpt:JSON.parse(file.documentJSON).content.body,document:JSON.parse(file.documentJSON)}}throw Error(method);});
+setVaultTransport(async(method,params)=>{window.calls.push({method,params});if(method==='list')return{root:'vault:test',name:'Test',folders:[...(window.moved?['Archive']:['Notes']),...createdFolders],items:[...files.values()].map(f=>({path:f.path,itemId:packIdentity(f.markdown),canEditContent:true})),fullAccess:true,canCreateContent:true};if(method==='search')return {items:[...files.values()].filter(f=>readDocument(f).content.title.toLowerCase().includes(params.query.toLowerCase())).map(f=>({path:f.path,title:readDocument(f).content.title}))};if(method==='resolveItemId'){const f=[...files.values()].find(f=>packIdentity(f.markdown)===params.itemId);if(!f)throw Error('Missing item');return {path:f.path};}if(method==='folderViews')return{files:[]};if(method==='workspaceAccess')return{fullAccess:true,isOwner:true,canEditContent:true,canComment:true,canManageShares:true,grants:[]};if(method==='connection')return{connected:true,available:true};if(method==='collaborationConfig')return null;if(method==='importPack'){const file=openPack(Uint8Array.from(atob(params.data),c=>c.charCodeAt(0)),location(params.folder,params.title),String(++version)).file;files.set(file.path,file);return file;}if(method==='create'){const doc=emptyDocumentSnapshot();doc.content.title=params.title;const file={path:location(params.folder,params.title||'Untitled'),hash:String(++version),markdown:'---\\ntextTextId: '+crypto.randomUUID()+'\\n---\\n',documentJSON:JSON.stringify(doc)};files.set(file.path,file);return file;}if(method==='createFolder'){const parent=params.relativePath.split('/').slice(0,-1).join('/');if(parent&&!createdFolders.includes(parent))throw Error('Missing parent');createdFolders.push(params.relativePath);return {status:'folder_created',relativePath:params.relativePath};}if(method==='rename'){const f=files.get(params.path);if(!f||f.hash!==params.hash||files.has(params.newPath))throw Error('Guard rejected move');const next={...f,path:params.newPath};files.delete(f.path);files.set(next.path,next);return next;}if(method==='write'){const file={...files.get(params.path),...params,hash:String(++version)};files.set(file.path,file);return file;}if(method==='read'){const f=files.get(params.path);if(!f)throw Error('Missing file');return f;}if(method==='template'){const file=files.get(params.path);return{path:file.path,hash:file.hash,templateJSON:file.templateJSON}}if(method==='preview'){const file=files.get(params.path);return{path:file.path,title:JSON.parse(file.documentJSON).content.title,excerpt:JSON.parse(file.documentJSON).content.body,document:JSON.parse(file.documentJSON)}}throw Error(method);});
 const app=createRoot(document.getElementById('root'));window.render=()=>app.render(<VaultApp allowFolderPicker={false} templateIntent={window.intent}/>);window.render();
 `);
  await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});
@@ -41,7 +41,46 @@ const app=createRoot(document.getElementById('root'));window.render=()=>app.rend
  await page.getByRole('button',{name:'Finish',exact:true}).click();
  await page.waitForFunction(()=>JSON.parse(window.files.get('Archive/Parent.textpack').documentJSON).content.body==='Unsaved writing survives the move');
  assert.equal(await page.evaluate(()=>window.files.has('Notes/Parent.textpack')),false);
+ const goRoot=async()=>{
+  const showFolders=page.getByRole('button',{name:'Show folders',exact:true});
+  if(await showFolders.isVisible())await showFolders.click();
+  await page.locator('.vault-workspace-home').click();
+ };
+ await goRoot();
+ await page.evaluate(()=>window.dispatchEvent(new Event('texttext:vault-new')));
+ await page.waitForFunction(()=>window.calls.some(c=>c.method==='create'&&c.params.folder===''));
+ const rootFile=await page.evaluate(()=>window.files.get('Untitled.textpack'));
+ assert.ok(rootFile && !rootFile.path.includes('/'));
+ await page.getByRole('button',{name:'Back to Workspace',exact:true}).click();
+ const newFolder=async (name,location)=>{
+  await page.getByLabel('More actions',{exact:true}).click();
+  await page.getByRole('button',{name:'New folder',exact:true}).last().click();
+  const form=page.getByRole('form',{name:'New folder',exact:true});
+  await form.getByLabel('Folder name').fill(name);
+  assert.equal(await form.getByLabel('Location').inputValue(),location);
+  await form.getByRole('button',{name:'Create folder'}).click();
+  await form.waitFor({state:'hidden'});
+ };
+ await newFolder('Projects','');
+ await newFolder('Ideas','Projects');
+ await page.getByRole('button',{name:'New note',exact:true}).last().click();
+ await page.waitForFunction(()=>window.calls.some(c=>c.method==='create'&&c.params.folder==='Projects/Ideas'));
+ assert.equal(await page.evaluate(()=>window.files.has('Projects/Ideas/Untitled.textpack')),true);
+
+ // Move the existing edited item into the deliberate child folder. The mock
+ // requires the current guard and records the same pack bytes and identity.
+ await page.evaluate(()=>window.texttextOpenFile('Archive/Parent.textpack'));
+ await page.getByLabel('File actions',{exact:true}).click();
+ await page.getByRole('button',{name:'Move to folder',exact:true}).click();
+ await page.getByLabel('Destination folder').selectOption('Projects/Ideas');
+ await page.getByRole('button',{name:'Move item',exact:true}).click();
+ await page.waitForFunction(()=>window.files.has('Projects/Ideas/Parent.textpack'));
+ const moved=await page.evaluate(()=>window.files.get('Projects/Ideas/Parent.textpack'));
+ assert.match(moved.markdown,/parent1193/);
+ assert.equal(JSON.parse(moved.documentJSON).content.body,'Unsaved writing survives the move');
+ assert.equal(await page.evaluate(()=>window.files.has('Archive/Parent.textpack')),false);
  assert.deepEqual(errors,[]);
+ console.log('PASS root and nested folder creation, scoped creation, and guarded filing with stable identity and content.');
  console.log('PASS open item relocation: pending local typing survives stable-identity folder move and saves at its new path.');
 
 }finally{await browser?.close();await rm(dir,{recursive:true,force:true});}

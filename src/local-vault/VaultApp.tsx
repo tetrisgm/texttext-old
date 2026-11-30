@@ -932,12 +932,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [feedSubscribeOpen, setFeedSubscribeOpen] = useState(false);
   const [folderDesignOpen, setFolderDesignOpen] = useState(false);
   const [movingFolder, setMovingFolder] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState<{ root: string; parent: string; name: string; operationId: string } | null>(null);
+  const [moveToFolder, setMoveToFolder] = useState<{ path: string; destination: string } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [recovery, setRecovery] = useState<{ path?: string; scope: string } | null>(null);
   const [sharing, setSharing] = useState<VaultShareScope | null>(null);
   const [publishing, setPublishing] = useState<{ workspaceId: string; itemId: string; label: string } | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [fileAction, setFileAction] = useState<"rename" | "delete" | null>(null);
+  const [fileAction, setFileAction] = useState<"rename" | "move" | "delete" | null>(null);
   const [newPath, setNewPath] = useState("");
   const imageInput = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -979,7 +981,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [notebookTitles, setNotebookTitles] = useState<{ root: string; labels: Record<string, string> }>();
   const saveNotebookLabels = useCallback((root: string, labels: Record<string, string>) => setNotebookTitles({ root, labels }), []);
   const folderLabels = notebookTitles && notebookTitles.root === browseListing?.root ? notebookTitles.labels : {};
-  const tree = useMemo(() => folderTree(browseListing?.items ?? [], browseListing?.folders), [browseListing]);
+  const tree = useMemo(() => {
+    const items = browseListing?.items ?? [];
+    const pending = createdItem && createdItem.root === browseListing?.root && createdItem.path === selected?.path &&
+      !items.some(item => item.path === createdItem.path || item.itemId === createdItem.itemId);
+    return folderTree(pending ? [...items, createdItem] : items, browseListing?.folders);
+  }, [browseListing, createdItem, selected?.path]);
   const folders = useMemo(() => folderPaths(tree), [tree]);
   useEffect(() => {
     if (!visibleListing?.root || (!allowFolderPicker && !access) || restoredLocationRoot.current === visibleListing.root) return;
@@ -1222,18 +1229,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     finally { setBusy(false); }
   };
   const createNote = (origin: HTMLElement | null, firstText = "") => operate(async () => {
-    const folder = destinationFolder.trim() || "Notes";
+    const folder = destinationFolder.trim();
     const chosen = await loadFolderItemDefault(folder, listing);
     let created: VaultFile;
     if (chosen) {
       const document = emptyDocumentSnapshot({ id: chosen.template.id, version: chosen.template.version });
       document.content = { ...document.content, ...folderStarter(chosen.template, firstText ? { title: firstText } : {}) };
       created = await vaultRequest<VaultFile>("importPack", { title: document.content.title || "Untitled", folder, data: encodeBase64(newItemPack(document, { template: chosen.template, sourceJSON: chosen.authoringSource ? JSON.stringify(chosen.authoringSource) : null })) });
-    } else if (folder === "Blog") {
-      const template = BUILTIN_TEMPLATES.find(item => item.id === "texttext.article")!;
-      const document = emptyDocumentSnapshot({ id: template.id, version: template.version });
-      document.content.title = firstText;
-      created = await vaultRequest<VaultFile>("importPack", { title: firstText || "Untitled", folder, data: encodeBase64(newItemPack(document, { template })) });
     } else created = await vaultRequest<VaultFile>("create", { title: firstText, folder });
     setNewNoteFocus({ file: created, root: listing?.root ?? "", itemId: packIdentity(created.markdown), origin,
       focusPending: true, focusTitle: true, awaitSharedMode: allowFolderPicker });
@@ -1249,7 +1251,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       await operate(async () => {
         let completed = 0;
         let imported: VaultFile | null = null;
-        const folder = destinationFolder.trim() || "Gallery";
+        const folder = destinationFolder.trim();
         try {
           for (const file of files) {
             setImportStatus(`Importing image ${completed + 1} of ${files.length}…`);
@@ -1257,14 +1259,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             const pack = await prepareImagePack(new Uint8Array(await file.arrayBuffer()), file.name);
             imported = await vaultRequest<VaultFile>("importPack", { title: pack.title, data: encodeBase64(pack.bytes), folder });
             completed++;
-            if (pendingCreationLook?.kind === "gallery" && folder === "Gallery") {
+            if (pendingCreationLook?.kind === "gallery") {
               const document = readDocument(imported);
               imported = await vaultRequest<VaultFile>("write", writePayload(imported, { ...document, presentation: { ...document.presentation, template: { id: pendingCreationLook.template.id, version: pendingCreationLook.template.version } } }, { template: pendingCreationLook.template, sourceJSON: pendingCreationLook.sourceJSON }));
             }
           }
           closeRemoved();
           setImageCaptureOpen(false);
-          if (completed === 1 && folder === "Gallery" && imported) {
+          if (completed === 1 && imported) {
             setImportedGalleryPath(imported.path);
             setDestinationFolder(folder);
             setImportStatus("");
@@ -1299,7 +1301,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       imageEdit = await prepareEditorImagePaste({ document: draft, selection: { from: (initialBody ?? "").length, to: (initialBody ?? "").length }, files: initialImages, occupiedFilenames: source?.assets?.map(asset => asset.filename) });
     }
     const example = emptyDocumentSnapshot();
-    const fallback = builtinTemplate ?? chosen?.template ?? (source?.templateJSON ? validateTemplateDefinition(JSON.parse(source.templateJSON)) : BUILTIN_TEMPLATES.find(template => template.id === (folder === "Blog" ? "texttext.article" : "texttext.note")));
+    const fallback = builtinTemplate ?? chosen?.template ?? (source?.templateJSON ? validateTemplateDefinition(JSON.parse(source.templateJSON)) : BUILTIN_TEMPLATES.find(template => template.id === "texttext.note"));
     const starter = folderStarter(fallback, { title: initialTitle, body: initialBody, fields: { ...(initialColor === "default" ? {} : { texttextNoteColor: initialColor }), ...(noteIcon(initialIcon) ? { texttextNoteIcon: noteIcon(initialIcon) } : {}) } });
     const blank: DocumentSnapshot = { ...example, content: { ...example.content, title: starter.title, subtitle: "", body: imageEdit?.document.content.body ?? starter.body, fields: { ...starter.fields, ...(initialParents.length ? { parents: [...new Set(initialParents)] } : {}) }, tags: initialTags, assets: imageEdit?.document.content.assets ?? [] },
       presentation: fallback ? { ...example.presentation, template: { id: fallback.id, version: fallback.version } } : example.presentation };
@@ -1307,7 +1309,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     const created = await vaultRequest<VaultFile>("importPack", { title: blank.content.title || "Untitled", folder, data: encodeBase64(newItemPack(blank, { template: fallback, sourceJSON: chosen?.authoringSource ? JSON.stringify(chosen.authoringSource) : source?.templateAuthoringSourceJSON ?? null }, imageEdit?.addedAssets.map(asset => ({ ...asset, data: Uint8Array.from(atob(asset.data), character => character.charCodeAt(0)) })))) });
     if (stayInList) onCreated?.();
     else {
-      setNewNoteFocus({ file: created, root: listing?.root ?? "", itemId: packIdentity(created.markdown), origin: focusedControl(), focusPending: true, focusTitle: folder === "Blog" || folder === "Notes" && !initialBody, awaitSharedMode: allowFolderPicker });
+      setNewNoteFocus({ file: created, root: listing?.root ?? "", itemId: packIdentity(created.markdown), origin: focusedControl(), focusPending: true, focusTitle: !initialBody, awaitSharedMode: allowFolderPicker });
       rememberCreated(created, listing?.root);
       setSelected(created); setDestinationFolder(folder);
     }
@@ -1322,32 +1324,18 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const instructionContext = JSON.stringify([listing?.root, sharingWorkspaceId, nativeConnection?.accountId, instructionsFolder]);
   const openInstructions = () => { closeMoreActions(); setInstructionsOpen({ key: instructionContext, available: instructionsAvailable }); };
   const showingWorkspaceStart = !selected && !currentFolder && canCreate && capabilities.fullAccess && !folderDesignOpen;
-  const primaryLabel = currentFolder === "Bookmarks" ? "Save bookmark" : currentFolder === "Gallery" ? "Add images" : currentFolder === "Feeds" ? "Add source" : currentFolder === "Blog" ? "Write a story" : "New note";
-  const focusBookmarkSave = () => {
-    const input = document.querySelector<HTMLInputElement>('.vault-bookmark-quick-save input[aria-label="Web address to save"]');
-    if (input) { input.focus(); return true; }
-    const addLink = document.querySelector<HTMLButtonElement>(".vault-bookmark-add-link");
-    if (addLink) { addLink.click(); return true; }
-    return false;
-  };
-  const primaryAction = () => {
-    if (currentFolder === "Bookmarks") { if (!focusBookmarkSave()) openCapture(); return; }
-    if (currentFolder === "Gallery") { setImageCaptureOpen(true); return; }
-    if (currentFolder === "Feeds") { openFeedSubscribe(focusedControl()); return; }
-    if (currentFolder === "Blog") { void createForFolder("Blog", "Blog post"); return; }
-    if (currentFolder === "Notes") { void createForFolder("Notes", "Note"); return; }
-    createNote(focusedControl());
-  };
-  const openCapture = (mode?: "bookmark" | "mixed") => { closeMoreActions(); void operate(async () => setCaptureMode(mode || (destinationFolder.trim() === "Bookmarks" ? "bookmark" : "mixed"))); };
+  const primaryAction = () => { createNote(focusedControl()); };
+  const openCapture = (mode?: "bookmark" | "mixed") => { closeMoreActions(); void operate(async () => setCaptureMode(mode || "mixed")); };
   const quickSaveBookmark = async (address: string) => {
     if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
     const input = captureInput(address, "");
-    if (!input.sourceURL) throw new Error("Enter a web address to save it in Bookmarks.");
-    const created = await vaultRequest<VaultFile>("create", { ...input, folder: "Bookmarks" });
+    if (!input.sourceURL) throw new Error("Enter a web address to save it.");
+    const folder = destinationFolder.trim();
+    const created = await vaultRequest<VaultFile>("create", { ...input, folder });
     if (listing?.root) queueArticleEnrichment(listing.root, created.path);
+    rememberCreated(created, listing?.root);
     setPreferredBookmarkPath(created.path);
-    setDestinationFolder("Bookmarks");
-    setSelected(null);
+    setSelected(folder === "Bookmarks" ? null : created);
     await refresh();
   };
   const saveDroppedBookmark = (address: string) => {
@@ -1367,6 +1355,26 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   };
   const openRecovery = (path?: string) => { closeMoreActions(); setRecovery({ path, scope: recoveryScope }); };
   const openFolderDesign = () => { closeMoreActions(); setFolderDesignOpen(true); };
+  const openCreateFolder = () => {
+    if (!canManageFiles || !listing?.root) return;
+    closeMoreActions();
+    const parent = selected ? folderForItem(selected.path) : destinationFolder.trim();
+    setCreatingFolder({ root: listing.root, parent, name: "", operationId: crypto.randomUUID() });
+  };
+  const openMoveToFolder = () => {
+    if (!selected || !canManageFiles) return;
+    closeMoreActions();
+    setMoveToFolder({ path: selected.path, destination: folderForItem(selected.path) });
+    setFileAction("move");
+  };
+  const renameOrMove = async (newPath: string) => {
+    const observed = currentFileRef.current?.();
+    if (!observed || observed.path !== selected?.path) throw new Error("Wait for this file to finish opening.");
+    const renamed = await vaultRequest<VaultFile>("rename", { path: observed.path, hash: observed.hash, newPath });
+    setSelected(renamed);
+    setDestinationFolder(folderForItem(renamed.path));
+    refresh();
+  };
   const openSearch = useCallback(() => {
     if (searchOpen || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
     searchReturnFocus.current = focusedControl();
@@ -1500,15 +1508,16 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const commandFolder = destinationFolder.trim();
   const commandLocation = commandFolder || "the workspace root";
   if (canCreate) {
-    commandActions.push({ id: "new-note", label: "New note", description: "Write a card in Notes.", shortcut: "N" });
-    commandActions.push({ id: "write-story", label: "Write a story", description: "Start a draft in Blog.", shortcut: "C", keywords: ["medium"], aliases: ["New blog post", "Write article"] });
-    commandActions.push({ id: "save-bookmark", label: "Save bookmark", description: "Capture a link in Bookmarks.", shortcut: "B", keywords: ["shiori"], aliases: ["Read later", "Save link"] });
+    commandActions.push({ id: "new-note", label: "New note", description: `Write a note in ${commandLocation}.`, shortcut: "N" });
+    commandActions.push({ id: "write-story", label: "Write a story", description: `Start a draft in ${commandLocation}.`, shortcut: "C", keywords: ["medium"], aliases: ["New blog post", "Write article"] });
+    commandActions.push({ id: "save-bookmark", label: "Save bookmark", description: `Capture a link in ${commandLocation}.`, shortcut: "B", keywords: ["shiori"], aliases: ["Read later", "Save link"] });
     commandActions.push({ id: "capture", label: "Capture", description: "Save a link or note.", shortcut: "L", keywords: ["save", "link"] });
     commandActions.push(
       { id: "new-from-template", label: "New from template", description: `Create from a saved template in ${commandLocation}.`, shortcut: "T", keywords: ["starter", "look"] },
-      { id: "import-images", label: "Add images", description: "Collect images in Gallery.", shortcut: "I", keywords: ["visual", "gallery", "photo", "gif"] },
+      { id: "import-images", label: "Add images", description: `Collect images in ${commandLocation}.`, shortcut: "I", keywords: ["visual", "gallery", "photo", "gif"] },
     );
   }
+  if (canManageFiles) commandActions.push({ id: "new-folder", label: "New folder", description: `Create a folder in ${commandLocation}.`, keywords: ["nest", "organize"] });
   if (canSubscribeFeed) commandActions.push({ id: "subscribe-feed", label: "Add source", description: "Follow a site in Feeds.", shortcut: "F", keywords: ["rss", "atom", "news", "feed"] });
   if (allowFolderPicker && listing?.root) commandActions.push({ id: "import-file", label: "Import file", description: `Add a file to ${commandLocation}.`, shortcut: "P", keywords: ["textpack", "document"] });
   if (!selected && canCreate) commandActions.push({ id: "folder-design", label: "Choose folder design", description: `Change how ${commandLocation} is presented.`, shortcut: "V", keywords: ["view", "layout", "gallery", "table"] });
@@ -1533,17 +1542,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   if (selected && canPublish) contextualActions.push({ id: "publish-current", label: "Publish this item", description: "Review public access before publishing.", keywords: ["public", "website"] });
   if (selected && canOpenRecovery) contextualActions.push({ id: "version-history", label: "Version history", description: "Inspect saved versions of this item.", aliases: ["Restore version"], keywords: ["restore", "revisions"] });
   if (selected && canManageFiles) contextualActions.push(
+    { id: "move-current", label: "Move to folder", description: "Choose the destination for the open item.", keywords: ["file", "folder"] },
     { id: "rename-current", label: "Rename or move this item", description: "Change the file path of the open item.", aliases: ["Move this item"], keywords: ["file", "folder", "path"] },
     { id: "delete-current", label: "Delete this item", description: "Move the open item to Trash after confirmation.", aliases: ["Trash this item"], keywords: ["remove", "file"] },
   );
   if (selected) commandActions.unshift(...contextualActions);
   else {
-    const primaryByFolder: Record<string, string> = {
-      Notes: "new-note", Blog: "write-story", Bookmarks: "save-bookmark",
-      Gallery: "import-images", Feeds: "subscribe-feed",
-    };
-    const primaryIndex = commandActions.findIndex(action => action.id === primaryByFolder[commandFolder]);
-    if (primaryIndex > 0) commandActions.unshift(...commandActions.splice(primaryIndex, 1));
     commandActions.splice(1, 0, ...contextualActions);
   }
   if (selected || commandFolder) commandActions.push({ id: "go-home", label: "Go home", description: "Show all files in this workspace.", shortcut: "H", aliases: ["All files"], keywords: ["workspace", "home"] });
@@ -1559,13 +1563,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     if (id.startsWith("go-to-folder:")) return operate(async () => {
       closeRemoved(); setDestinationFolder(id.slice("go-to-folder:".length)); setFolderDesignOpen(false);
     }, true);
-    if (id === "new-note") return createForFolder("Notes", "Note");
-    if (id === "write-story") return createForFolder("Blog", "Blog post");
-    if (id === "save-bookmark") { if (currentFolder !== "Bookmarks" || !focusBookmarkSave()) openCapture("bookmark"); return; }
+    if (id === "new-note") return createNote(focusedControl());
+    if (id === "write-story") return createForFolder(commandFolder, "Blog post", undefined, BUILTIN_TEMPLATES.find(template => template.id === "texttext.article"));
+    if (id === "new-folder") { openCreateFolder(); return; }
+    if (id === "save-bookmark") { openCapture("bookmark"); return; }
     if (id === "capture") { openCapture("mixed"); return; }
     if (id === "new-from-template") { openTemplateLibrary(); return; }
     if (id === "subscribe-feed") { setDestinationFolder("Feeds"); openFeedSubscribe(searchButton.current); return; }
-    if (id === "import-images") { setDestinationFolder("Gallery"); setImageCaptureOpen(true); return; }
+    if (id === "import-images") { setImageCaptureOpen(true); return; }
     if (id === "import-file") { importFile(); return; }
     if (id === "folder-design") { openFolderDesign(); return; }
     if (id === "customize") return customizeCurrent();
@@ -1574,6 +1579,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     if (id === "show-comments") { setCommentsOpen(true); return; }
     if (id === "publish-current") { openPublish(); return; }
     if (id === "version-history" && selected) { openRecovery(selected.path); return; }
+    if (id === "move-current") { openMoveToFolder(); return; }
     if (id === "rename-current" && selected) { setNewPath(selected.path); setFileAction("rename"); return; }
     if (id === "delete-current" && selected) { setFileAction("delete"); return; }
     if (id === "trash-recovery") { openRecovery(); return; }
@@ -1627,16 +1633,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     window.addEventListener("texttext:vault-search", openSearch);
     return () => { window.removeEventListener("keydown", key); window.removeEventListener("texttext:vault-search", openSearch); };
   });
-  const selectedStory = (() => {
-    if (!selected || folderForItem(selected.path) !== "Blog") return false;
-    try { return templateExperience(readTemplate(selected, readDocument(selected))) === "article"; }
-    catch { return false; }
+  const selectedExperience = (() => {
+    if (!selected) return null;
+    try { return templateExperience(readTemplate(selected, readDocument(selected))); }
+    catch { return null; }
   })();
-  const selectedNote = (() => {
-    if (!selected || folderForItem(selected.path) !== "Notes") return false;
-    try { return templateExperience(readTemplate(selected, readDocument(selected))) === "note"; }
-    catch { return false; }
-  })();
+  const selectedStory = selectedExperience === "article";
+  const selectedNote = selectedExperience === "note";
+  const selectedFolder = selected ? folderForItem(selected.path) : "";
+  const selectedFolderName = selectedFolder ? workspaceFolderLabel(selectedFolder, folderLabels) : "Workspace";
   const selectedDecision = (() => {
     if (!selected) return false;
     try {
@@ -1681,7 +1686,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     <aside id="vault-sidebar" className="vault-sidebar" aria-hidden={!sidebarOpen}
       onClickCapture={(event) => {
         if (window.matchMedia("(max-width: 700px)").matches &&
-            !(event.target as HTMLElement).closest(".vault-connection") &&
+            !(event.target as HTMLElement).closest(".vault-connection,[data-sidebar-disclosure]") &&
             (event.target as HTMLElement).closest("button,a,summary")) setSidebarVisible(false);
       }}>
       <div className="vault-sidebar-header"><h1><button type="button" className="vault-home-button" onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true)}>TextText</button></h1>
@@ -1693,8 +1698,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <p className="vault-root" title={listing.root}>{listing.name || listing.root.split("/").filter(Boolean).at(-1)}</p>
         <button type="button" className="vault-workspace-home" disabled={busy} onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true)}>Workspace home</button>
         <button ref={searchButton} className="vault-search-trigger" disabled={busy} onClick={openSearch}><span>Search and actions</span><kbd>{shortcut("⌘K")}</kbd></button>
-        <nav aria-label="Folders"><FolderNavigation tree={tree} selectedFolder={selected ? folderForItem(selected.path) : destinationFolder.trim()}
-          onFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)} /></nav>
+        <nav aria-label="Folders"><FolderNavigation key={listing.root} tree={tree} busy={busy}
+          selectedFolder={selected ? folderForItem(selected.path) : destinationFolder.trim()} selectedPath={selected?.path}
+          selectedTitle={selected ? contextTitle : undefined}
+          onFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}
+          onItem={(path) => { if (selected?.path !== path) void operate(async () => {
+            setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); setFolderDesignOpen(false);
+          }, true); }} /></nav>
       </>}
       {allowFolderPicker && listing?.root ? <NativeConnection key={listing.root} root={listing.root} /> : accountMenu}
     </aside>
@@ -1703,15 +1713,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     <main>
       {listing?.root && <header className="vault-context-header">
         <div className="vault-context-location">
-          {selectedStory && <button type="button" className="vault-story-back" aria-label="Back to Blog" onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder("Blog"); setFolderDesignOpen(false); }, true)}>← Blog</button>}
-          {selectedNote && <button type="button" className="vault-note-back" aria-label="Back to Notes" onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder("Notes"); setFolderDesignOpen(false); }, true)}>← Notes</button>}
+          {(selectedStory || selectedNote) && <button type="button" className={selectedStory ? "vault-story-back" : "vault-note-back"} aria-label={`Back to ${selectedFolderName}`}
+            onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(selectedFolder); setFolderDesignOpen(false); }, true)}>← {selectedFolderName}</button>}
           {!sidebarOpen && <button ref={sidebarReopenButton} type="button" className="vault-sidebar-open"
             aria-controls="vault-sidebar" aria-expanded={false} onClick={() => setSidebarVisible(true)}>Show folders</button>}
           <div><p>{contextParent}</p><h2 title={selected?.path || destinationFolder.trim() || contextTitle}>{showingWorkspaceStart ? "Workspace home" : contextTitle}</h2></div>
         </div>
         <div className="vault-context-actions">
           {selectedStory ? <button className="vault-primary-action" disabled={busy || !canPublish} title={canPublish ? "Review public access for this story" : "Connect your workspace to publish this story"} onClick={openPublish}>Publish</button>
-            : canCreate && !showingWorkspaceStart && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>{primaryLabel}</button>}
+            : canCreate && !showingWorkspaceStart && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>New note</button>}
           {notebookOpen && canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose project layout</button>}
           {notebookOpen && connectHref && (access?.isOwner || allowFolderPicker && !sharingWorkspaceId) &&
             <a className="vault-connect-agent" href={connectHref + "#connect-native-cli"}>Connect your agent</a>}
@@ -1733,7 +1743,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 {selectedStory && canOpenComments && <button disabled={busy} onClick={() => { closeMoreActions(); setCommentsOpen(value => !value); }}>{commentsOpen ? "Hide comments" : "Comments"}</button>}
                 {selectedStory && canShare && sharingWorkspaceId && <button disabled={busy} onClick={() => { closeMoreActions(); shareCurrent(); }}>Share</button>}
                 {canPublish && sharingWorkspaceId && selectedItemId && !selectedStory && <button disabled={busy} onClick={() => { closeMoreActions(); openPublish(); }}>Publish</button>}
-                {selectedStory && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void createForFolder("Blog", "Blog post"); }}>Write another story</button>}
+                {selectedStory && canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); void createForFolder(folderForItem(selected.path), "Blog post", undefined, BUILTIN_TEMPLATES.find(template => template.id === "texttext.article")); }}>Write another story</button>}
+                {canManageFiles && <button disabled={busy} onClick={openMoveToFolder}>Move to folder</button>}
                 {canManageFiles && <button disabled={busy} onClick={() => { closeMoreActions(); setNewPath(selected.path); setFileAction("rename"); }}>Rename or move</button>}
                 {canManageFiles && <button disabled={busy} onClick={() => { closeMoreActions(); setFileAction("delete"); }}>Delete</button>}
                 {(allowFolderPicker || webAssistant) && <button disabled={busy} onClick={() => { closeMoreActions(); beginCustomize(selected.path); }}>Customize</button>}
@@ -1741,8 +1752,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
               </> : <>
                 {canCreate && <button disabled={busy} onClick={() => openCapture()}>Capture a link or note</button>}
                 {canCreate && <button disabled={busy} onClick={openTemplateLibrary}>New from template</button>}
+                {canManageFiles && <button disabled={busy} onClick={openCreateFolder}>New folder</button>}
                 {canSubscribeFeed && <button ref={feedSubscribeButton} disabled={busy} onClick={() => openFeedSubscribe(moreActionsSummary.current)}>Subscribe to a feed</button>}
-                {canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); setDestinationFolder("Gallery"); setImageCaptureOpen(true); }}>Import images…</button>}
+                {canCreate && <button disabled={busy} onClick={() => { closeMoreActions(); setImageCaptureOpen(true); }}>Import images…</button>}
                 {allowFolderPicker && <button disabled={busy} onClick={importFile}>Import file…</button>}
                 {canCreate && <label className="vault-folder-destination">Current folder
                   <input list="vault-folders" aria-label="Current folder" value={destinationFolder} placeholder="Workspace root"
@@ -1769,21 +1781,57 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         <div className="vault-image-capture" role="dialog" aria-modal="true" aria-label="Add images" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeImageCapture(); } }}
           onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
           onDrop={event => { if (!event.dataTransfer.files.length) return; event.preventDefault(); event.stopPropagation(); void importImages(Array.from(event.dataTransfer.files)); }}>
-          <header><div><h2>Add images</h2><p>Collect visual references in your Gallery.</p></div><button type="button" aria-label="Close image capture" onClick={closeImageCapture}>✕</button></header>
+          <header><div><h2>Add images</h2><p>{currentFolder ? `Save images in ${currentFolder}.` : "Save images at the workspace root."}</p></div><button type="button" aria-label="Close image capture" onClick={closeImageCapture}>✕</button></header>
           <div className="vault-image-capture-target"><span aria-hidden="true">＋</span><strong>Drop images here</strong><p>Paste an image with {shortcut("⌘V")}, or choose files from your device.</p><button type="button" autoFocus disabled={busy} onClick={() => imageInput.current?.click()}>Choose images</button></div>
         </div>
       </div>}
       {importStatus && <p role="status">{importStatus}</p>}
       {selected && canManageFiles && fileAction === "rename" && <div className="vault-file-operation"><form onSubmit={(event) => { event.preventDefault(); void operate(async () => {
-          const observed = currentFileRef.current?.();
-          if (!observed || observed.path !== selected.path) throw new Error("Wait for this file to finish opening.");
-          const renamed = await vaultRequest<VaultFile>("rename", { path: observed.path, hash: observed.hash, newPath: newPath.trim() });
-          setSelected(renamed); setFileAction(null); refresh();
+          await renameOrMove(newPath.trim());
         }); }}>
           <label>File path<input aria-label="New file path" value={newPath} onChange={(event) => setNewPath(event.target.value)} /></label>
           <button disabled={busy || !newPath.trim()} type="submit">Save path</button>
           <button type="button" onClick={() => setFileAction(null)}>Cancel</button>
         </form></div>}
+      {selected && canManageFiles && fileAction === "move" && moveToFolder?.path === selected.path && <div className="vault-file-operation"><form aria-label="Move to folder" onSubmit={(event) => {
+        event.preventDefault();
+        const filename = selected.path.split("/").at(-1)!;
+        void operate(() => renameOrMove(moveToFolder.destination ? `${moveToFolder.destination}/${filename}` : filename));
+      }}>
+        <label>Destination folder<select autoFocus value={moveToFolder.destination} onChange={(event) => setMoveToFolder({ ...moveToFolder, destination: event.target.value })}>
+          <option value="">Workspace root</option>
+          {folders.map(folder => <option key={folder} value={folder}>{folder}</option>)}
+        </select></label>
+        <button disabled={busy || moveToFolder.destination === folderForItem(selected.path)} type="submit">Move item</button>
+        <button type="button" onClick={() => setFileAction(null)}>Cancel</button>
+      </form></div>}
+      {creatingFolder && creatingFolder.root === listing?.root && canManageFiles && <div className="vault-file-operation"><form aria-label="New folder" onSubmit={(event) => {
+        event.preventDefault();
+        const name = creatingFolder.name.trim();
+        if (!name || /[\\/\x00-\x1f:*?"<>|]/.test(name) || name.startsWith(".") || name.endsWith(".") || /\.textpack$/i.test(name) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) {
+          setError("Choose a valid folder name."); return;
+        }
+        const path = creatingFolder.parent ? `${creatingFolder.parent}/${name}` : name;
+        void operate(async () => {
+          const receipt = await vaultRequest<{ status: string; relativePath: string }>("createFolder", { relativePath: path, operationId: creatingFolder.operationId });
+          if (receipt.status !== "folder_created" || receipt.relativePath !== path) throw new Error("Folder creation could not be confirmed.");
+          closeRemoved();
+          setFolderDesignOpen(false);
+          setDestinationFolder(path);
+          setCreatingFolder(null);
+          await refresh();
+        }, true);
+      }}>
+        <label>Folder name<input autoFocus maxLength={180} value={creatingFolder.name} onChange={(event) =>
+          setCreatingFolder({ ...creatingFolder, name: event.target.value, operationId: crypto.randomUUID() })} /></label>
+        <label>Location<select value={creatingFolder.parent} onChange={(event) =>
+          setCreatingFolder({ ...creatingFolder, parent: event.target.value, operationId: crypto.randomUUID() })}>
+          <option value="">Workspace root</option>
+          {folders.map(folder => <option key={folder} value={folder}>{folder}</option>)}
+        </select></label>
+        <button disabled={busy || !creatingFolder.name.trim()} type="submit">Create folder</button>
+        <button type="button" onClick={() => setCreatingFolder(null)}>Cancel</button>
+      </form></div>}
       {selected && canManageFiles && fileAction === "delete" && <div className="vault-file-operation" role="group" aria-label="Confirm file deletion">
           <p>Delete <strong>{selected.path}</strong>?</p>
           <button disabled={busy} onClick={() => void operate(async () => {
@@ -1845,17 +1893,16 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       {movingFolder && <FolderMoveDialog source={movingFolder} native={allowFolderPicker} onClose={() => setMovingFolder(null)} />}
       {captureMode && <CaptureDialog bookmarkOnly={captureMode === "bookmark"} onClose={() => { setCaptureMode(null); setPendingCreationLook(null); }} onSave={async (input) => {
         if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
-        let created = await vaultRequest<VaultFile>("create", { ...input, folder: input.sourceURL ? "Bookmarks" : destinationFolder.trim() || "Notes" });
+        const folder = destinationFolder.trim();
+        let created = await vaultRequest<VaultFile>("create", { ...input, folder });
         if (input.sourceURL && pendingCreationLook?.kind === "bookmark") {
           const document = readDocument(created);
           created = await vaultRequest<VaultFile>("write", writePayload(created, { ...document, presentation: { ...document.presentation, template: { id: pendingCreationLook.template.id, version: pendingCreationLook.template.version } } }, { template: pendingCreationLook.template, sourceJSON: pendingCreationLook.sourceJSON }));
         }
         if (input.sourceURL && listing?.root) queueArticleEnrichment(listing.root, created.path);
-        if (input.sourceURL) {
-          setPreferredBookmarkPath(created.path);
-          setDestinationFolder("Bookmarks");
-          setSelected(null);
-        } else setSelected(created);
+        rememberCreated(created, listing?.root);
+        if (input.sourceURL) setPreferredBookmarkPath(created.path);
+        setSelected(input.sourceURL && folder === "Bookmarks" ? null : created);
         refresh();
       }} />}
       {feedSubscribeOpen && <FeedSubscribeDialog folder={destinationFolder.trim()} folders={folders} onClose={closeFeedSubscribe} onSaved={file => {
@@ -1870,18 +1917,17 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       } : undefined} onCreateFromBuiltIn={(template) => {
         setTemplatePicker(false);
         setPendingCreationLook(null);
-        if (template.id === "texttext.bookmark") { setDestinationFolder("Bookmarks"); setCaptureMode("bookmark"); return; }
-        if (template.id === "texttext.gallery") { setDestinationFolder("Gallery"); setImageCaptureOpen(true); return; }
-        const destination = template.id === "texttext.article" ? ["Blog", "Blog post"] : template.id === "texttext.talk" ? ["Presentations", "Talk"] : ["Notes", "Note"];
-        void createForFolder(destination[0], destination[1], undefined, template);
+        if (template.id === "texttext.bookmark") { setCaptureMode("bookmark"); return; }
+        if (template.id === "texttext.gallery") { setImageCaptureOpen(true); return; }
+        void createForFolder(destinationFolder.trim(), template.name, undefined, template);
       }} onCreateFromFile={(path) => void operate(async () => {
         const source = await vaultRequest<VaultFile>("read", { path });
         const sourceDocument = readDocument(source);
         const selectedTemplate = source.templateJSON ? validateTemplateDefinition(JSON.parse(source.templateJSON)) : readTemplate(source, sourceDocument);
         const experience = templateExperience(selectedTemplate);
-        if (experience === "bookmark") { setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setDestinationFolder("Bookmarks"); setTemplatePicker(false); setCaptureMode("bookmark"); return; }
-        if (experience === "gallery") { setPendingCreationLook({ kind: "gallery", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setDestinationFolder("Gallery"); setTemplatePicker(false); setImageCaptureOpen(true); return; }
-        const folder = experience === "article" ? "Blog" : experience === "note" ? "Notes" : selectedTemplate.id === "texttext.talk" ? "Presentations" : destinationFolder.trim() || "Notes";
+        if (experience === "bookmark") { setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setTemplatePicker(false); setCaptureMode("bookmark"); return; }
+        if (experience === "gallery") { setPendingCreationLook({ kind: "gallery", template: selectedTemplate, sourceJSON: source.templateAuthoringSourceJSON }); setTemplatePicker(false); setImageCaptureOpen(true); return; }
+        const folder = destinationFolder.trim();
         const cloned = await vaultRequest<VaultFile>("create", { title: "Untitled", folder, sourcePath: path, sourceHash: source.hash });
         const example = readDocument(cloned);
         const starter = templateStarterDocument(example, selectedTemplate);
@@ -1943,9 +1989,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           try { return await moveBoardCard(sharingWorkspaceId, browseListing.root, move, nativeScope); }
           finally { await refresh(); }
         } : undefined}
-        onCreateCard={(title, body, tags, images, color, onCreated, icon, parents) => { void createForFolder("Notes", "Note", title, undefined, body, true, onCreated, tags, images, color, icon, parents); }}
-        onEditNote={(path) => { if (!capabilities.edit(path)) return; void operate(async () => { setNoteEditPath(path); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Notes"); }, true); }}
-        onCreateNote={(pastedText) => { if (pastedText) { const [firstLine, ...rest] = pastedText.trim().split(/\r?\n/); const title = firstLine.slice(0, 120) || "New card"; void createForFolder("Notes", "Note", title, undefined, rest.join("\n").replace(/^\n+/, "")); } else void createNote(focusedControl()); }}
+        onCreateCard={(title, body, tags, images, color, onCreated, icon, parents) => { void createForFolder(destinationFolder.trim(), "Note", title, undefined, body, true, onCreated, tags, images, color, icon, parents); }}
+        onEditNote={(path) => { if (!capabilities.edit(path)) return; void operate(async () => { setNoteEditPath(path); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); }, true); }}
+        onCreateNote={(pastedText) => { if (pastedText) { const [firstLine, ...rest] = pastedText.trim().split(/\r?\n/); const title = firstLine.slice(0, 120) || "New card"; void createForFolder(destinationFolder.trim(), "Note", title, undefined, rest.join("\n").replace(/^\n+/, "")); } else void createNote(focusedControl()); }}
         onOpenFolder={(path) => void operate(async () => { closeRemoved(); setDestinationFolder(path); setFolderDesignOpen(false); }, true)}
         onCreateNotebook={canCreate ? (folder, title) => createForFolder(folder, "Note", title) : undefined}
         onCreateDecision={canCreate ? template => { void createForFolder(destinationFolder.trim(), "Decision", undefined, template); } : undefined}
@@ -1958,15 +2004,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onCustomize={(allowFolderPicker || webAssistant) && canCreate ? beginCustomize : undefined}
         onCloseDesign={() => setFolderDesignOpen(false)}
         runFolderDefaultSave={operate}
-        onRevealBookmark={(path) => void operate(async () => { setSelected(null); setPreferredBookmarkPath(path); setDestinationFolder("Bookmarks"); }, true)}
+        onRevealBookmark={(path) => void operate(async () => { setSelected(null); setPreferredBookmarkPath(path); setDestinationFolder(folderForItem(path)); }, true)}
         onOpen={(path) => void operate(async () => { setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); }, true)} /></div> : <div className="vault-empty">
         <h2>{listing?.root ? "Your workspace" : allowFolderPicker ? "Open a workspace folder" : "Opening workspace"}</h2>
         <p>{listing?.root ? "Choose a TextPack or create a note." : allowFolderPicker ? "Choose a folder on your computer. Your documents and templates live there as TextPack files." : "Your files will appear here."}</p>
       </div>}
     </main>
-    {importedGalleryPath && destinationFolder.trim() === "Gallery" && !selected && <VaultGalleryLightbox key={importedGalleryPath} entries={[{ path: importedGalleryPath, index: 0 }]} initialSelection={0} commentsAccess={galleryCommentsAccess} onAskAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
+    {importedGalleryPath && !selected && <VaultGalleryLightbox key={importedGalleryPath} entries={[{ path: importedGalleryPath, index: 0 }]} initialSelection={0} commentsAccess={galleryCommentsAccess} onAskAgent={allowFolderPicker || webAssistant ? askItemAgent : undefined}
       onClose={() => { setImportedGalleryPath(null); refresh(); }}
-      onEdit={(path) => void operate(async () => { setImportedGalleryPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder("Gallery"); }, true)} />}
+      onEdit={(path) => void operate(async () => { setImportedGalleryPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); }, true)} />}
     {instructionsOpen?.key === instructionContext && !inputDisabled && <NotebookInstructions key={instructionContext}
       folder={instructionsFolder} notebookLabel={instructionsFolder ? workspaceFolderLabel(instructionsFolder, folderLabels) : undefined}
       available={instructionsOpen.available} onClose={() => { setInstructionsOpen(null); moreActionsSummary.current?.focus(); }} />}
