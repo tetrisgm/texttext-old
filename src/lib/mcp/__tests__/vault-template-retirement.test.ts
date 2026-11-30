@@ -62,6 +62,19 @@ it("honors direct file marker creation and removal without a preceding manifest 
  expect((await createVaultTemplate(input)).status).toBe("written");
 });
 
+it("keeps a retirement active after a raw rename of its parent without a preceding manifest request", async () => {
+  const marker = await retireVaultTemplate(request());
+  if (marker.status !== "written") throw new Error("Retirement failed");
+  const workspace = path.join(root, "workspace");
+  await fs.rename(path.join(workspace, "Templates/Retired"), path.join(workspace, "Moved marker folder"));
+  const input = { ...location(), itemId: "00c56737-2b69-4b8f-8db4-a0c9d6e728c3", operationId: "move-parent",
+    audit: request().audit, beforeCommit: async () => {}, beforeSourceRead: async () => {},
+    creation: { sourceItemId: sourceId, sourceHash, update: { templateId: template.id, baseVersion: 1, definition: template } } };
+  await expect(createVaultTemplate(input)).rejects.toThrow("retired");
+  expect((await readVaultTextpack({ ...location(), itemId: marker.itemId }))?.relativePath)
+    .toBe(`Moved marker folder/${path.basename(marker.relativePath)}`);
+});
+
 it("treats noncanonical directory casing consistently with client discovery",async()=>{
  const record=buildTemplateRetirement({format:"texttext-template-retirement",version:1,templateId:template.id,sourceItemId:sourceId,sourceHash,sourceVersion:1},"Research","case-variant");
  const target=path.join(root,"workspace",record.relativePath.replace("/Retired/","/retired/"));await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,record.bytes);

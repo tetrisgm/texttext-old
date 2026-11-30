@@ -15,7 +15,7 @@ import { detachDocumentAsset } from "@/lib/vault/asset-detachment";
 import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asset-command";
 import { extractFolderViewMetadata, FolderViewMetadataCache } from "@/local-vault/folder-view-metadata";
 import { buildTemplateRetirement, templateRetirementIdentity } from "@/lib/presentation/vault-template-retirement";
-import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
+import { isTemplateRetirementPath, parseTemplateRetirement, type TemplateRetirement } from "@/lib/presentation/template-retirement";
 import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
 import { matchesClaimedFolderMarker } from "./folder-identities";
@@ -481,6 +481,7 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
     if (current && revision) await atomicWrite(path.join(history, `${revision}.textpack`), current);
     await atomicWrite(path.join(history, `${intent.revision}.textpack`), bytes);
     if (revision !== intent.revision) await atomicWrite(target, bytes);
+    await rememberTemplateRetirement(layout, intent.relativePath, intent.itemId, bytes);
     await atomicWrite(path.join(layout.items, `${segment(intent.itemId)}.json`), json({
       itemId: intent.itemId, relativePath: intent.relativePath,
       revision: intent.revision,
@@ -668,6 +669,7 @@ async function applyEntry(layout: Layout, intent: EntryIntent, pendingDir: strin
           result = conflict();
         } else {
           await rememberLegacyTemplateSource(layout, intent.basePath, intent.itemId, removed);
+          await rememberTemplateRetirement(layout, intent.basePath, intent.itemId, removed);
           const history = await directory(layout.history, intent.itemId);
           await atomicWrite(path.join(history, `${intent.baseRevision}.textpack`), removed);
           await atomicWrite(metadataPath, json({ itemId: intent.itemId, relativePath: intent.relativePath,
@@ -1721,10 +1723,63 @@ export async function pushVaultCollaboration(input: VaultLocation & {
   });
 }
 
-/** Atomic agent command: replay receipt before stale-revision checks. */
-/** Read identity-wide records under the same workspace lock as selection/mutation. */
+const retirementDirectory = (layout: Layout) => path.join(layout.control, "template-retirements");
+const retirementFile = (layout: Layout, itemId: string) => path.join(retirementDirectory(layout), `${segment(itemId)}.role`);
+
+function packRetirement(bytes: Uint8Array, relativePath: string): TemplateRetirement {
+  if (bytes.byteLength > 64 * 1024) throw new Error("Template retirement record exceeds limits");
+  const document = readDocument(openPack(bytes, relativePath, hash(bytes)).file);
+  if (document.content.fields.texttextRecordType !== "template-retirement") throw new Error("Invalid template retirement record");
+  return parseTemplateRetirement(document.content.body);
+}
+
+async function rememberTemplateRetirement(layout: Layout, relativePath: string, itemId: string, bytes: Uint8Array) {
+  if (!isTemplateRetirementPath(relativePath)) return;
+  try { packRetirement(bytes, relativePath); } catch { return; }
+  await directory(layout.control, "template-retirements");
+  if (!await maybeRead(retirementFile(layout, itemId))) {
+    await createExclusive(retirementFile(layout, itemId), Buffer.from(itemId + "\n"));
+  }
+}
+
+/** Resolve retirement internally before returning any authorized source. */
 async function retiredTemplateIds(layout: Layout): Promise<Set<string>> {
   const retired = new Set<string>();
+  const archive = retirementDirectory(layout);
+  const archiveInfo = await fs.lstat(archive).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (archiveInfo) {
+    if (!archiveInfo.isDirectory()) throw new Error("Invalid template retirement record directory");
+    const names = (await fs.readdir(archive)).filter(name => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.role$/.test(name));
+    if (names.length > 10_000) throw new Error("Template retirement history exceeds limits");
+    let scannedForRawMove = false;
+    for (const name of names) {
+      const itemId = name.slice(0, -".role".length);
+      const claim = await maybeRead(path.join(archive, name));
+      if (!claim) continue;
+      if (claim.toString() !== itemId + "\n") throw new Error("Invalid template retirement role");
+      const metadataFile = path.join(layout.items, `${itemId}.json`);
+      let indexed = await maybeRead(metadataFile);
+      if (!indexed) continue;
+      let item = JSON.parse(indexed.toString()) as IndexedItem;
+      if (item.deleted) continue;
+      let bytes = await boundedRetirementPack(layout, item.relativePath, itemId);
+      if (!bytes && !scannedForRawMove) {
+        // A raw rename may have just removed the old indexed path.
+        await manifestSnapshot(layout);
+        scannedForRawMove = true;
+        indexed = await maybeRead(metadataFile);
+        if (!indexed) continue;
+        item = JSON.parse(indexed.toString()) as IndexedItem;
+        if (item.deleted) continue;
+        bytes = await boundedRetirementPack(layout, item.relativePath, itemId);
+      }
+      if (bytes) retired.add(packRetirement(bytes, item.relativePath).templateId);
+      if (retired.size > 1000) throw new Error("Template retirement inventory exceeds limits");
+    }
+  }
   let folder = layout.workspace;
   for (const name of ["Templates", "Retired"]) {
     // Match client path recognition even on case-insensitive filesystems.
@@ -1736,15 +1791,29 @@ async function retiredTemplateIds(layout: Layout): Promise<Set<string>> {
   const candidates = (await fs.readdir(/* turbopackIgnore: true */ folder)).filter(name => name.endsWith(".textpack"));
   if (candidates.length > 1000) throw new Error("Template retirement inventory exceeds limits");
   for (const name of candidates) {
-    const target = await targetPath(layout, `Templates/Retired/${name}`);
-    const info = await fs.lstat(target);
-    if (info.size > 64 * 1024) throw new Error("Template retirement record exceeds limits");
-    const bytes = await maybeRead(target); if (!bytes) continue;
-    const document = readDocument(openPack(bytes, `Templates/Retired/${name}`, hash(bytes)).file);
-    if (document.content.fields.texttextRecordType !== "template-retirement") throw new Error("Invalid template retirement record");
-    retired.add(parseTemplateRetirement(document.content.body).templateId);
+    const bytes = await boundedRetirementPack(layout, `Templates/Retired/${name}`); if (!bytes) continue;
+    retired.add(packRetirement(bytes, `Templates/Retired/${name}`).templateId);
   }
   return retired;
+}
+
+async function boundedRetirementPack(layout: Layout, relativePath: string, itemId?: string) {
+  const target = await verifyFolderParents(layout.workspace, relativePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!target) return null;
+  const info = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!info) return null;
+  if (info.size > 64 * 1024) throw new Error("Template retirement record exceeds limits");
+  const bytes = await maybeRead(target);
+  if (itemId && bytes) {
+    try { validatePack(bytes, itemId); } catch { return null; }
+  }
+  return bytes;
 }
 
 export async function retireVaultTemplate(input: VaultLocation & {
@@ -2725,8 +2794,17 @@ export async function listVaultTemplateSources(input: VaultLocation & {
 }) {
   const layout = await setup(input);
   const result: string[] = [];
+  const retired = await locked(layout, () => retiredTemplateIds(layout));
   for (const item of input.items) {
-    try { if (await templateSourceRole(layout, item)) result.push(item.relativePath); }
+    try {
+      if (!await templateSourceRole(layout, item)) continue;
+      if (retired.size) {
+        const current = await readVaultTemplate({ ...input, itemId: item.itemId });
+        if (!current?.templateJSON || current.path !== item.relativePath || current.hash !== item.revision ||
+            retired.has(validateTemplateDefinition(JSON.parse(current.templateJSON)).id)) continue;
+      }
+      result.push(item.relativePath);
+    }
     catch { /* An invalid or replaced pack cannot establish a role. */ }
   }
   return result;
@@ -3021,6 +3099,9 @@ async function manifestSnapshot(layout: Layout) {
       items.push({ itemId: item.itemId, relativePath: item.relativePath, revision, ...generation });
       if (isLegacyTemplateLibraryPath(item.relativePath)) {
         await templateSourceRole(layout, { ...item, revision });
+      } else if (isTemplateRetirementPath(item.relativePath)) {
+        const record = await maybeRead(await existingTargetPath(layout, item.relativePath));
+        if (record && hash(record) === revision) await rememberTemplateRetirement(layout, item.relativePath, item.itemId, record);
       }
       if (isFolderPage({ path: item.relativePath, itemId: item.itemId })) {
         const folder = path.posix.dirname(item.relativePath);
@@ -3121,6 +3202,7 @@ async function discoverFiles(layout: Layout, folders: string[]): Promise<{
     // This is a disposable index; the newly observed pack remains untouched.
     const revision = hash(bytes);
     await rememberLegacyTemplateSource(layout, previous?.relativePath ?? relativePath, itemId, bytes);
+    await rememberTemplateRetirement(layout, previous?.relativePath ?? relativePath, itemId, bytes);
     await observeCollaborationRevision(layout, itemId, revision);
     const item = { itemId, relativePath, revision };
     const history = await directory(layout.history, itemId);

@@ -1,9 +1,6 @@
 import { listVaultTemplateSources } from "@/lib/store";
-import { isTemplateRetirementPath, parseTemplateRetirement } from "@/lib/presentation/template-retirement";
-import { openPack } from "@/local-vault/pack";
-import { readDocument } from "@/local-vault/model";
 import { createHash } from "node:crypto";
-import { listVaultTextpacks, readVaultTemplate, mutateVaultDocument, createVaultTemplate, retireVaultTemplate, readVaultTextpack, setVaultFolderTemplate } from "@/lib/store";
+import { listVaultTextpacks, readVaultTemplate, mutateVaultDocument, createVaultTemplate, retireVaultTemplate, setVaultFolderTemplate } from "@/lib/store";
 import { BUILTIN_TEMPLATES, getBuiltinTemplate } from "@/lib/presentation/templates";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import type { VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
@@ -94,17 +91,6 @@ export async function executeVaultTemplateTool(name: string, args: Record<string
     if (Object.keys(args).some(key => key !== "template_id")) throw new Error("Unsupported template listing fields");
     const builtins = BUILTIN_TEMPLATES.filter(template => !args.template_id || template.id === args.template_id).map(definition => ({ definition, scope: "texttext" }));
     const inventory = await listVaultTextpacks(location);
-    const retired = new Set<string>();
-    const records = inventory.items.filter(item => isTemplateRetirementPath(item.relativePath));
-    if (records.length > 1000) throw new Error("Template retirement inventory exceeds limits");
-    for (const item of records) {
-      await context.authorize(item.itemId, item.relativePath, false);
-      const pack = await readVaultTextpack({ ...location, itemId: item.itemId });
-      if (!pack) throw new Error("Template retirement record changed. List templates again.");
-      const document = readDocument(openPack(pack.bytes, pack.relativePath, pack.revision, item.itemId).file);
-      if (document.content.fields.texttextRecordType !== "template-retirement") throw new Error("Invalid template retirement record");
-      retired.add(parseTemplateRetirement(document.content.body).templateId);
-    }
     const readable = context.canList ? inventory.items.filter(context.canList) : [];
     if (!context.canList) for (const item of inventory.items) {
       try { await context.authorize(item.itemId, item.relativePath, false); } catch { continue; }
@@ -122,7 +108,7 @@ export async function executeVaultTemplateTool(name: string, args: Record<string
         if (!metadata?.templateJSON || metadata.hash !== item.revision || metadata.path !== item.relativePath) { skipped++; continue; }
         const definition = validateTemplateDefinition(JSON.parse(metadata.templateJSON));
         await context.authorize(item.itemId, metadata.path, false);
-        if (!retired.has(definition.id) && (!args.template_id || definition.id === args.template_id)) custom.push({ definition, ...(metadata.templateAuthoringSourceJSON ? { authoring_source: validatedLookSource(definition, JSON.parse(metadata.templateAuthoringSourceJSON)) } : {}), scope: "workspace", source_item_id: item.itemId, source_hash: metadata.hash, path: metadata.path });
+        if (!args.template_id || definition.id === args.template_id) custom.push({ definition, ...(metadata.templateAuthoringSourceJSON ? { authoring_source: validatedLookSource(definition, JSON.parse(metadata.templateAuthoringSourceJSON)) } : {}), scope: "workspace", source_item_id: item.itemId, source_hash: metadata.hash, path: metadata.path });
       } catch { skipped++; }
     }
     return { templates: [...builtins, ...custom], truncated, skipped };

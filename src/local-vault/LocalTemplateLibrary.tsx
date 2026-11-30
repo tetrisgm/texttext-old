@@ -43,7 +43,8 @@ export function useVaultTemplates(refreshKey?: string, enabled = true) {
         retired.add(parseTemplateRetirement(document.content.body).templateId);
       }
       const sourcePaths = new Set(listing.templateSources ?? []);
-      const files = listing.items.filter(item => (sourcePaths.has(item.path) || /^Templates\//i.test(item.path)) && !isTemplateRetirementPath(item.path));
+      const files = listing.items.filter(item => (listing.templateSources ? sourcePaths.has(item.path) : /^Templates\//i.test(item.path)) &&
+        !isTemplateRetirementPath(item.path));
       const found: VaultLook[] = [];
       let skipped = 0;
       for (const item of files.slice(0, MAX_TEMPLATE_FILES)) {

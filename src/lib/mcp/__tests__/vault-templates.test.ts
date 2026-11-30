@@ -365,3 +365,22 @@ it("discovers a source after an arbitrary rename and reuses its exact version", 
   const listing = await executeVaultTemplateTool("list_document_templates", { template_id: created.template_id }, context());
   expect(listing).toMatchObject({ templates: [expect.objectContaining({ source_item_id: created.itemId, path: relativePath })] });
 });
+
+it("keeps the retirement after moving its record and hides the retired look from a scoped reader", async () => {
+  const { listVaultTextpacks, moveVaultTextpack, retireVaultTemplate } = await import("@/sync/engine/store");
+  const marker = await retireVaultTemplate({
+    ...location(), templateId: custom.id, sourceItemId: source, sourceHash: sourceRevision, operationId: "retire-moved-record",
+    audit: { actorUserId: "actor", actorType: "human" }, beforeCommit: async () => {}, beforeSourceRead: async () => {},
+    onReceipt: async () => {},
+  });
+  if (marker.status !== "written") throw new Error("Missing retirement record");
+  const destination = "Private records/Moved retirement.textpack";
+  await moveVaultTextpack({ ...location(), itemId: marker.itemId, operationId: "move-retirement-record",
+    basePath: marker.relativePath, baseRevision: marker.revision, relativePath: destination });
+  expect((await listVaultTextpacks(location())).items).toContainEqual(expect.objectContaining({ itemId: marker.itemId, relativePath: destination }));
+  const scoped = { ...context(), authorize: async (itemId: string) => {
+    if (itemId !== source) throw new Error("Private record");
+  } };
+  await expect(executeVaultTemplateTool("list_document_templates", { template_id: custom.id }, scoped))
+    .resolves.toEqual({ templates: [], truncated: false, skipped: 0 });
+});

@@ -898,6 +898,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let recoveryConnection = connection
         let recoveryAccount = credentials()
         let beforeNativeWrite = testDependencies?.beforeNativeWrite
+        let hostedTemplateSources = method == "list" && params["templateSources"] as? Bool == true &&
+            connection?.status["connected"] as? Bool == true
         io.async { [weak self] in
             let result: Result<[String: Any], Error> = Result {
                 func requireRecoveryScope() throws {
@@ -913,7 +915,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 switch method {
                 case "list":
                     var result = try Self.list(root: root)
-                    if params["templateSources"] as? Bool == true {
+                    if params["templateSources"] as? Bool == true && !hostedTemplateSources {
                         let rows = result["items"] as? [[String: String]] ?? []
                         result["templateSources"] = rows.compactMap { row -> String? in
                             guard let path = row["path"], (try? store.isTemplateSource(path: path)) == true else { return nil }
@@ -1170,6 +1172,28 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 }
                 let decorated = result.map { value in
                     method == "list" ? Self.withCapabilities(value, self?.connection?.capabilities) : value
+                }
+                if hostedTemplateSources, let self, case .success(let listing) = decorated {
+                    guard self.connection === recoveryConnection else { self.reply(id, result: .failure(CancellationError())); return }
+                    if self.collaboration == nil {
+                        self.collaboration = LocalVaultCollaboration(verifiedCredentials: self.credentials, expectedLifetime: .captured(self.profileAccount),
+                            engine: { [weak self] in self?.connection?.collaborationEngine },
+                            didRelease: { [weak self] in self?.connection?.schedule() })
+                    }
+                    self.collaboration?.start(id: id, method: "templateSources", params: [:], root: root) { [weak self] result in
+                        guard let self, self.root == root, self.connection === recoveryConnection else {
+                            self?.reply(id, result: .failure(CancellationError())); return
+                        }
+                        self.reply(id, result: result.flatMap { payload in
+                            guard let paths = payload?["paths"] as? [String] else {
+                                return .failure(VaultBridgeError("The workspace template library could not be read."))
+                            }
+                            var listing = listing
+                            listing["templateSources"] = paths
+                            return .success(listing)
+                        })
+                    }
+                    return
                 }
                 if method == "write", case .success = decorated, self?.connection === recoveryConnection {
                     let current = self?.credentials()

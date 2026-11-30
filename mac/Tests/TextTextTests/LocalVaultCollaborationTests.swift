@@ -3,6 +3,20 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
+    func testTemplateLibraryRelayRequestsOnlyTheBoundWorkspace() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId,
+            token: "fixture", method: "templateSources", params: [:])
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(url.path, "/api/vault/\(workspaceId)/items")
+        XCTAssertEqual(url.query, "templateSources=1")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId,
+            token: "fixture", method: "templateSources", params: ["workspaceId": "other"]))
+    }
+
     func testNotebookInstructionsRelayPinsWorkspaceAndSendsGuardedRevision() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspaceId = UUID().uuidString

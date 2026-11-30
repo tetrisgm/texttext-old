@@ -149,6 +149,18 @@ final class LocalVaultCollaboration {
     /// Pure request builder is shared by relay and validation tests.
     nonisolated static func request(origin: URL, workspaceId: String, token: String, method: String, params: [String: Any]) throws -> URLRequest {
         _ = try LocalVaultSyncBinding(origin: origin, workspaceId: workspaceId)
+        if method == "templateSources" {
+            guard identifier(workspaceId), params.isEmpty else {
+                throw LocalVaultCollaborationError(code: "400", message: "Invalid template library request.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("items")
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            components.queryItems = [URLQueryItem(name: "templateSources", value: "1")]
+            var request = URLRequest(url: components.url!, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            return request
+        }
         if ["notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
             let write = method != "notebookInstructionsRead"
             let memory = method == "notebookMemorySave"
