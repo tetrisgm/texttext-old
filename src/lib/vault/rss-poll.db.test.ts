@@ -89,8 +89,32 @@ it.skipIf(!enabled)("imports unattended, retains ordinary archives and tombstone
     expect(after.find(item => item.title === "Article 3")?.relativePath).toMatch(/^Reader\//);
     expect(after.find(item => item.itemId === one.itemId)?.kept).toBe(true);
     expect(await ingestVaultFeed({ ...source, actorUserId: randomUUID() }, load)).toBe(0);
+    // Two publishers can reuse an entry key in the same ordinary folder.
+    // A failed refresh must leave the other feed and hand-authored files intact.
+    const { mutateVaultTool } = await import("@/lib/mcp/vault-mutations");
+    const manual = { ...auth, authorize: async () => {} };
+    await mutateVaultTool("create_item", { folder_path: "Reader", kind: "note", title: "Field notes", body: "Keep these words." }, manual);
+    await mutateVaultTool("create_item", { folder_path: "Reader", kind: "bookmark", title: "Reference", fields: { sourceUrl: "https://manual.example/ref" } }, manual);
+    const otherURL = "https://another.example/rss";
+    const other = createFeedSubscriptionPack({ feedURL: otherURL, title: "Another publisher", description: null, format: "rss", siteUrl: null });
+    const otherId = openPack(other.bytes, "Reader/Second.textpack", "new").itemId;
+    await writeVaultTextpack({ ...auth, itemId: otherId, operationId: randomUUID(), relativePath: "Reader/Second.textpack", baseRevision: null, bytes: other.bytes });
+    const before = await listVaultTextpacks(location);
+    const second = { ...source, subscriptionId: otherId };
+    await expect(ingestVaultFeed(second, async () => { throw new Error("Publisher temporarily unavailable"); })).rejects.toThrow("temporarily unavailable");
+    expect((await listVaultTextpacks(location)).revision).toBe(before.revision);
+    const otherFeed = feedFixture(["1", "Independent source using the same key"]);
+    const loadOther = async () => ({ feedURL: otherURL, feedTitle: "Another publisher", entries: otherFeed.entries });
+    expect(await ingestVaultFeed(second, loadOther)).toBe(1);
+    expect(await ingestVaultFeed(second, loadOther)).toBe(0);
+    const final = await listVaultTextpacks(location);
+    expect(final.items).toHaveLength(before.items.length + 1);
+    expect(final.items).toEqual(expect.arrayContaining(before.items));
+    const [newStory] = await listVaultFeedChildren(location, otherId);
+    expect(newStory.itemId).not.toBe(one.itemId);
+    expect(newStory.relativePath).toMatch(/^Reader\//);
     const events = await db.select().from(actionAudit).where(eq(actionAudit.actorUserId, actorUserId));
-    expect(events.filter(event => event.actionName === "vault.write" && event.actorType === "external_agent")).toHaveLength(4);
+    expect(events.filter(event => event.actionName === "vault.write" && event.actorType === "external_agent")).toHaveLength(5);
   } finally {
     await db.delete(actionAudit).where(eq(actionAudit.actorUserId, actorUserId));
     await db.delete(blogs).where(eq(blogs.id, workspaceId));
