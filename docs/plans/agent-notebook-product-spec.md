@@ -47,6 +47,16 @@ These are proposed behaviors for one creation workflow. The user asks for the th
 
 An agent needs a discoverable description of available document types, view components and permitted edits. The first implementation can combine today's record, template and reference operations behind one user-visible result. Add a tool only where an existing operation cannot complete the workflow reliably. Arbitrary document requests do not imply running arbitrary generated code inside TextText.
 
+## Folders, views and incoming sources
+
+The workspace has one navigation tree. Selecting a folder opens a page showing its contents. Selecting a document in the tree opens that document directly. A folder without an assigned view uses the ordinary document listing, including folders named Bookmarks, Blog, Gallery, Notes and Feeds.
+
+A folder has two independent presentation choices. Its **folder view** arranges the documents together, for example as a blog index, gallery or reading inbox. Its **default document template** gives newly created documents their initial look. A reader template may include its own list beside a reading pane inside the page. Choosing another view removes that pane. Renaming a folder preserves its chosen view, and changing the view preserves document identities, files and links.
+
+An RSS subscription belongs to a destination folder. Each incoming entry creates one ordinary TextPack there with its source URL, feed identity and entry identity. Repeated polls reuse that identity. A folder can receive several feeds and also contain handwritten notes and manually saved links. A reading inbox can expose unread, keep and dismiss actions on feed entries. Keep retains the existing document and annotations. Dismiss removes the entry from the inbox and records the decision so another poll cannot resurrect it. Deleting a file is a separate explicit action. Feed refresh must preserve human edits and reading decisions.
+
+For acceptance, create an ordinary folder called Bookmarks and put a plain note in it. Opening the folder should show one workspace tree and a regular listing. Opening the note should show a note. Explicitly choose the reading inbox and verify its page-local list appears. Attach a disposable feed, poll twice and verify one file per entry. Keep one, annotate it, dismiss another, and change the folder to a gallery. Verify stable file IDs, annotations, dismissal across refresh and the ability to open those same records through Finder and an agent.
+
 ## Tools inside a document
 
 Documents and folders have stable identities. People choose a template to change how one looks, and agents can apply the same template. Questions, requests to pull out a decision, and reviews belong in the ordinary conversation. TextText gives the agent the current selection, access to the relevant records, stable references and revision history so it can carry out those requests.
