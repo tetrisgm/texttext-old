@@ -8,4 +8,11 @@ On the Mac, 70 Vitest checks passed, including a local PostgreSQL fixture with o
 
 The real publisher check used the Node 22 runtime and the NASA news-release RSS. The public fetcher parsed 10 entries with 26,439 Markdown body characters. In an isolated local vault, the manifest started with one subscription. The test closed Chromium, observed the first feed write in the local audit, then opened a fresh Chromium process. The reader listed persisted ordinary files, Keep retained the original ID without increasing the file count, and Dismiss landed the same ID in Trash. The test trashed its fixtures and stopped the local Next server. Run `npm run eval:file:rss` against a local server with `TEXTTEXT_ORACLE_FEED_POLL=1`.
 
-Signed Mac reader behavior still requires a native delivery check.
+
+## Hosted and installed acceptance
+
+Oracle release `texttext-oracle-20261130T032221Z-44dac402` began with one 3,623-byte subscription in an arbitrary disposable folder and zero articles. The fixture account's Chromium process stayed closed for 69 seconds. A fresh browser found 10 ordinary same-folder TextPacks with distinct identities. The subscription reader returned the same IDs as the ordinary manifest. The selected article `075b20af-bb76-822e-8c07-15a6a3ca53c9` downloaded as 6,881 bytes with SHA-256 `e8332a2dc1ba8a779b2a350b20128029af5895e76dc7f30c44664b011bf3b799`. Browser Keep retained the ID, path, body and file count. Dismiss put that ID in ordinary Trash.
+
+Signed installed Mac build 1329 opened a different article from the same subscription in its ordinary reader. The displayed file path contained stable ID `0931d216-60b7-8b62-a627-876c867e941e`, and the article's body rendered. Keep visibly changed the button to Kept. Independent HTTPS confirmed the same ID and path, nine live children, and the content revision changing from `e19983299a06ede12e86fe3384c19b977bf47cd45cf70d4ef9fc4029032117b1` to `2ed78b2bb5fae89d69d46c948b3f80d8baaeec8896a9e7cb90f979e3e2d08c0e`. Native Dismiss moved that ID to ordinary Trash.
+
+The native fixture used isolated state with Finder registration suppressed and a named credential for the retained disposable account. It closed its window on Quit and needed a termination signal to exit the isolated process. The regular app reopened the owner's My workspace. The named fixture grant was revoked and its bearer returned 401. Nine remaining synthetic files were moved to recoverable Trash.
