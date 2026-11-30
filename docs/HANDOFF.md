@@ -4,7 +4,7 @@ Start with the [reboot plan](plans/texttext-reboot.md), [acceptance ledger](plan
 
 ## Current product
 
-The workspace contains folders and documents. A saved design controls how a folder presents its immediate children. A subscription produces ordinary files beside the source. Keep, editing, moving and Trash operate on the same story ID. Read status belongs to each viewer. A page promoted into a folder retains its original ID and links. The signed Mac and hosted verification results, deployment identities and backup drill are in the [cutover receipt](verification/2026-11-29-folder-workspace-cutover.md).
+The workspace contains folders and documents. A saved design controls how a folder presents its immediate children. A subscription produces ordinary files beside the source. Keep, editing, moving and Trash operate on the same story ID. Read status belongs to each viewer. A page promoted into a folder retains its original ID and links. Oracle and signed private Mac build 1333 are at `4cf667e2`. Both passed linked-page capture with independent archive readback. The owner’s Mac workspace was restored. Deployment and backup details are in the [cutover receipt](verification/2026-11-29-folder-workspace-cutover.md).
 
 The [agent notebook specification](plans/agent-notebook-product-spec.md) covers install, account-wide project memory and teaching. Use the [delivery ledger](plans/reboot-acceptance.md#agent-notebook-release-checks) for clean Codex profiles, live agents, board handoff, collaboration and external document editors. The [previous handoff](https://github.com/tetrisgm/TextText/blob/98f04b75/docs/HANDOFF.md) retains the earlier implementation and delivery history.
 
