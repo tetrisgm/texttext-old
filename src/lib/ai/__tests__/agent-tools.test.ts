@@ -821,3 +821,35 @@ it("preserves staged feed review result without claiming a completed pool mutati
  const tools=createWorkspaceAgentTools({handle:"local",getPool:workspacePool,executeTool,refreshPool});
  expect(await tools.executor("add_feed",{url:"https://example.com/feed",parent_path:"bookmarks",idempotency_key:"key"})).toEqual(review);expect(refreshPool).not.toHaveBeenCalled();
 });
+
+describe("native notebook commands", () => {
+  const project = { project_id: "9e7dd338-d699-4a86-98d4-41e39a368b62" };
+
+  it.each([
+    ["recall", project],
+    ["remember", { ...project, type: "decision", topic_key: "workflow", statement: "Review the changes", idempotency_key: "remember-1" }],
+    ["bind_project", { ...project, folder_id: "folder-1" }],
+    ["make_view", { folder_path: "notes", layout: "list", idempotency_key: "view-1" }],
+  ] as const)("dispatches %s through the native executor", async (name, args) => {
+    const receipt = { status: "ready" };
+    const executeTool = vi.fn().mockResolvedValue(receipt);
+    const refreshPool = vi.fn();
+    const tools = createWorkspaceAgentTools({ handle: "local", getPool: workspacePool, executeTool, refreshPool });
+
+    expect(await tools.executor(name, args)).toEqual(receipt);
+    expect(executeTool).toHaveBeenCalledExactlyOnceWith(name, args);
+    expect(refreshPool).toHaveBeenCalledTimes(name === "recall" ? 0 : 1);
+  });
+
+  it("preserves a server memory denial and rejects a folder alias before dispatch", async () => {
+    const executeTool = vi.fn().mockRejectedValue(new Error("Project memory is disabled"));
+    const refreshPool = vi.fn();
+    const tools = createWorkspaceAgentTools({ handle: "local", getPool: workspacePool, executeTool, refreshPool });
+
+    await expect(tools.executor("recall", { project_id: "notes" })).rejects.toThrow();
+    expect(executeTool).not.toHaveBeenCalled();
+    await expect(tools.executor("recall", project)).rejects.toThrow("Project memory is disabled");
+    expect(executeTool).toHaveBeenCalledExactlyOnceWith("recall", project);
+    expect(refreshPool).not.toHaveBeenCalled();
+  });
+});

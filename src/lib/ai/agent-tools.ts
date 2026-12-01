@@ -552,6 +552,17 @@ export function createWorkspaceAgentTools(
         };
       }
 
+      case "recall":
+        return runRemote("recall", args as WorkspaceToolInput<"recall">);
+
+      case "remember":
+      case "bind_project":
+      case "make_view": {
+        const result = await runRemote(rawName, args as WorkspaceToolInput<typeof rawName>);
+        if (result.approvalRequired !== true) await refreshPoolAfterMutation();
+        return result;
+      }
+
       case "list_folders": {
         const current = pool();
         return {

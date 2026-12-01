@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ resolve: vi.fn(), execute: vi.fn(), stage: vi.fn(), blog: vi.fn() }));
 vi.mock("@/lib/api-tokens", () => ({ resolveApiToken: m.resolve }));
 vi.mock("@/lib/store", () => ({ getOwnedBlog: m.blog }));
-vi.mock("@/lib/ai/write-proposals.server", () => ({ createWorkspaceWriteProposal: m.stage }));
+vi.mock("@/lib/ai/write-proposals.server", () => ({
+  ClosedWorkspaceWriteProposalError: class extends Error {},
+  createWorkspaceWriteProposal: m.stage,
+}));
 vi.mock("@/lib/mcp/tools", () => ({
   resolveMcpScopeAccess: (scopes: string[]) => scopes.includes("read") ? "read-only" : scopes.includes("sync") ? "full" : "none",
   runWorkspaceToolForAuth: m.execute,
