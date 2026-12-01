@@ -4,7 +4,7 @@ import TextTextFileProviderKit
 import TextTextWorkspaceCore
 
 enum WorkspaceConnectionPoolError: Error, LocalizedError {
-    case accountChanged, workspaceChanged, rootChanged, rootAlias, released, retiring
+    case accountChanged, workspaceChanged, rootChanged, rootAlias, released, retiring, peerAttachments
     var errorDescription: String? {
         switch self {
         case .accountChanged: return "Return to the original account to continue this folder's saved work."
@@ -13,6 +13,7 @@ enum WorkspaceConnectionPoolError: Error, LocalizedError {
         case .rootAlias: return "This folder is already open through another location. Use the existing workspace window."
         case .released: return "This workspace attachment has closed."
         case .retiring: return "The workspace is finishing its previous session. Try again when it has closed."
+        case .peerAttachments: return "Close other TextText windows using this folder before reviewing saved work."
         }
     }
 }
@@ -121,6 +122,12 @@ final class WorkspaceConnectionLeaseCore<Connection: WorkspacePooledConnection> 
         try pool.setRetirementHandler(self, handler: handler)
     }
     func releaseAndWait() async { await pool?.release(self) }
+    /// Retires the sole attachment before a guarded synchronous root mutation.
+    /// The caller must acquire a fresh attachment after either success or failure.
+    func performExclusiveRootTransition(_ mutation: @escaping @MainActor () throws -> Void) async throws {
+        guard let pool else { throw WorkspaceConnectionPoolError.released }
+        try await pool.performExclusiveRootTransition(self, mutation: mutation)
+    }
 }
 
 /// The same root and principal receive the exact same native connection and
@@ -376,7 +383,29 @@ final class WorkspaceConnectionPoolCore<Connection: WorkspacePooledConnection> {
         entry.attachmentRetirements[id] = task
         return task
     }
-    private func retire(_ entry: Entry) -> Task<Void, Never> {
+    fileprivate func performExclusiveRootTransition(_ lease: WorkspaceConnectionLeaseCore<Connection>,
+                                                    mutation: @escaping @MainActor () throws -> Void) async throws {
+        try Task.checkCancellation()
+        guard !retiringAll else { throw WorkspaceConnectionPoolError.retiring }
+        let entry = try entry(for: lease)
+        guard entry.attachments == Set([lease.id]) else { throw WorkspaceConnectionPoolError.peerAttachments }
+        var outcome: Result<Void, Error>?
+        // retire marks the entry unavailable before its first suspension and
+        // keeps it registered through this callback. Acquisitions, releases and
+        // whole-pool retirement all wait on that exact same retirement task.
+        let retirement = retire(entry, beforeRemoval: { [self, entry] in
+            outcome = Result {
+                guard entry.scope.matches(credentials(), initial: entry.initialAccount) else { throw WorkspaceConnectionPoolError.accountChanged }
+                guard try FileIdentity.read(entry.root) == entry.identity else { throw WorkspaceConnectionPoolError.rootChanged }
+                _ = try validateBinding(root: entry.root, scope: entry.scope, requested: entry.workspaceId, entry: entry)
+                try mutation()
+            }
+        })
+        await retirement.value
+        guard let outcome else { throw WorkspaceConnectionPoolError.retiring }
+        try outcome.get()
+    }
+    private func retire(_ entry: Entry, beforeRemoval: (@MainActor () -> Void)? = nil) -> Task<Void, Never> {
         if let retirement = entry.retirement { return retirement }
         entry.retired = true; entry.gate.allowed = false
         let observers = Array(entry.observers.values)
@@ -392,6 +421,7 @@ final class WorkspaceConnectionPoolCore<Connection: WorkspacePooledConnection> {
             for task in pendingAttachments { await task.value }
             await entry.connection.stopAndWait()
             for task in pendingPreparations { _ = try? await task.value }
+            beforeRemoval?()
             if entry.scoped { resources.stopAccess(entry.accessRoot) }
             if entries[entry.root.path] === entry { entries.removeValue(forKey: entry.root.path) }
         }
@@ -416,7 +446,7 @@ final class WorkspaceConnectionPoolCore<Connection: WorkspacePooledConnection> {
             return
         }
         retiringAll = true
-        let tasks = Array(entries.values).map(retire)
+        let tasks = Array(entries.values).map { retire($0) }
         for task in tasks { await task.value }
         retiringAll = false
     }
