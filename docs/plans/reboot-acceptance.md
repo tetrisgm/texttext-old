@@ -34,6 +34,8 @@ The file workspace runs on Oracle and the private Mac. The installed [Finder and
 
 ## Owner gates and next checks
 
+- [Private 1350](../verification/2026-12-01-private-mac-1350.md) supersedes 1349 with cold sign-in, menu, Share and plain-text import corrections. Its focused Swift tests and signed live helper reads passed. Physical interactions remain blocked on the locked Mac.
+
 - [Private 1349 and live `f27460af`](../verification/2026-12-01-canonical-settings-cleanup-release.md) are delivered. Canonical Settings and live signed-helper hash readback passed; the [Mac receipt](../verification/2026-12-01-private-mac-1349.md) keeps physical checks open while the screen is locked. [Fresh SQL/vault recovery](../verification/2026-12-01-current-paired-restore.md#post-cleanup-pair) passed.
 
 - Codex on the Mac and Oracle can proceed now. The [customer installation and ordinary prompt trials](../verification/2026-11-29-live-codex-notebook-editions.md) passed for the named GPT-5.4 sessions. The [Oracle Codex model handoff](../verification/2026-11-29-oracle-codex-model-handoff.md) passed with temporary process-only model authorization. Both retained test identities now have independent email sign-ins. Shared-editor file-save revocation passed. The [second-account embedded viewer and browser fallback](../verification/2026-11-29-separate-account-document-app.md) passed. First-party embedded rendering requires a test session in a supported chat host connected to TextText. Use disposable identities and retain a short receipt with attempt counts, the exact client/build and independent readback.
