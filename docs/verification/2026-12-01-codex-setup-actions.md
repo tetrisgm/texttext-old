@@ -25,6 +25,21 @@ In isolated Chromium with an existing disposable account, **Link this app** issu
 
 ## Bundled hosted setup
 
-Connect offers separate copy commands for the Mac helper and the hosted Codex connector. The hosted command installs the public plugin and invokes Codex OAuth. The same explicit click can enable account project memory and copy the command. The Mac command still opens TextText for native sign-in. The browser fixture verified both clipboard paths and consent, as well as clipboard denial and rejected consent. The [public installed-plugin trial](2026-12-01-portable-codex-recall.md#bundled-codex-oauth-connector) verified real authorization and automatic recall separately.
+The first bundled setup offered separate copy commands for the Mac helper and the hosted Codex connector. The hosted command installs the public plugin and invokes Codex OAuth. The same explicit click can enable account project memory and copy the command. The Mac command still opens TextText for native sign-in. The browser fixture verified both clipboard paths and consent, as well as clipboard denial and rejected consent. The [public installed-plugin trial](2026-12-01-portable-codex-recall.md#bundled-codex-oauth-connector) verified real authorization and automatic recall separately.
 
 From an already open and signed-in Connect page, hosted first capture requires at least five deliberate submissions. Enable memory and copy the command, run it, approve OAuth, review and trust the hook, and submit the first decision. A shell without a browser adds opening the authorization URL and returning its callback. Cold sign-ins, project trust, and navigation can add actions. The prior standalone recipe displayed both add and login, but Codex 0.172 can launch OAuth directly from add. The bundled connector removes manual registration. The evidence does not establish a reduction in human submissions for clients where add already opened authorization.
+
+## Optional private memory during OAuth
+
+Commit `8f246edb` adds **Authorize and enable private project memory** to the verified Codex read/write approval page. **Authorize** remains the ordinary choice. Hosted setup in Connect now copies the command and leaves memory consent to that OAuth page. The Mac setup command still opens the native helper. The preference changes only when the authorization code is exchanged successfully for tokens. An intervening preference change invalidates the earlier memory consent. The same account audit records the actual transition.
+
+The direct terminal path has four known submissions with the browser already signed in and the model and checkout already ready.
+
+1. Run the one-line public plugin installer and hosted login.
+2. Choose **Authorize and enable private project memory**.
+3. Review and trust the TextText hook in Codex.
+4. Submit the first decision.
+
+Starting at Connect adds a copy action. A remote shell without a browser also requires opening the authorization URL and returning the callback. Cold account and model sign-ins, navigation, and any project-trust prompt count separately. This is a count of the direct path, not an observed cold four-action pass.
+
+Exact archived TypeScript and the isolated Connect clipboard and consent fixture passed. The 52 focused tests include PostgreSQL token issuance, PKCE rejection, unavailable workspace, stale preference revision, and replay. The additive migration was applied twice in a disposable database. The live OAuth and first-save checks are separate.
