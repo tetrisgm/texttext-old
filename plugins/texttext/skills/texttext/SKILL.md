@@ -120,20 +120,22 @@ If the user wants an answer only in chat, keep it in chat.
   exists, keep its ID and revise only what the current request changes.
   Use guarded edits and preserve human wording. Return the saved document link
   when provided, or open the saved item with the CLI.
-- **Live project view.** For a board over existing typed tasks, run `python3 scripts/attach_board.py <verified project id> <existing task id>` relative to this skill directory. It opens or attaches the pinned layout in the same folder and returns the verified page URL. If there is no compatible task yet, follow the steps below. Use the signed-in account command (`texttext do`) or connected hosted MCP. Read `list_items` with
-  `folder_path` and `include_folder_view: true`. Find the exact validated
-  template version shared by the records. For an editable board the cards
-  must use that exact type and version. If needed, create a reusable type
-  with `create_item_type` and use it for requested new records. Keep existing
-  records in place. Attach its layout with `set_folder_template` using
-  `target: "collection"`, the current view hash (or null for a new view),
-  the exact version and source pins for a custom type. Use a stable operation
-  key for an identical retry. If the requested design is already active,
-  return its page link. After a change, read back the live view and return its
-  URL and source notebook. For a `local.*` template, call `list_document_templates({"template_id":"<task template ID>"})` and choose the entry with the exact `definition.version`. Pass `{"folder_path":"<task folder>","target":"collection","template_id":"<task template ID>","template_version":1,"source_item_id":"<entry.source_item_id>","source_hash":"<entry.source_hash>","if_match_hash":null,"idempotency_key":"<stable view key>"}` to `set_folder_template`. Substitute the actual version and current `folder_view.hash`, including null for a new design. Treat `workflow_status.value` as the saved board
-  value and show its label with the task link when reporting open work.
-  Item `status` is publication state. Inspect `read_item` when a listing
-  cannot confirm the workflow status.
+- **Live project view.** Use the verified notebook's folder path and call
+  `make_view` through MCP or `texttext do make_view`. For a task board, pass
+  `{"folder_path":"<verified notebook>","layout":"board","idempotency_key":"<stable view key>"}`.
+  List, gallery and reader are also available. An empty board uses the project
+  workflow for new cards. When the folder has multiple workflows, pass a known
+  `source_record_id` from that folder. Return the stable URL from the receipt.
+  To replace a different saved design at the user's request, first read
+  `list_items` with `include_folder_view: true` and pass its current hash as
+  `if_match_hash`. Keep the key and arguments identical when retrying.
+  Existing untyped notes remain in the board and keep their content. Report
+  `workflow_status.value` and its label for a typed card. Item `status` is its
+  publication state.
+- **Older connectors.** If the server does not advertise `make_view`, a board
+  over an existing typed task can use
+  `python3 scripts/attach_board.py <verified project id> <existing task id>`
+  relative to this skill directory. Return the confirmed page URL.
 
 ## Mutation rules
 
