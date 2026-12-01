@@ -40,3 +40,5 @@ None of these unblocks 1345 on its own.
 ## Coordinator verification
 
 Local profile decoding confirmed all four Developer ID files still list certificate 76008d70298f…, while the current signing identity is 83247f5fc894…. No matching cached profile was found. The extension App IDs in the recommendation were inferred incorrectly. Their actual current Developer ID profiles identify net.writeapp.write.mac.share, net.writeapp.write.mac.quicklook, and net.writeapp.write.mac.fileprovider. The app identifies app.texttext.mac. Refresh the existing profiles with their established identifiers and capabilities. Do not create new identifiers or certificates.
+
+A December 1 check in a hidden, isolated browser reached Apple Developer sign-in rather than an authenticated profile list. No certificate, profile or active Mac browser session was changed. The remaining access path is an Apple Developer sign-in in an isolated browser, or refreshed copies of the four established profiles.
