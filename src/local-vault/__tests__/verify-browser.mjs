@@ -1020,7 +1020,10 @@ try {
   const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
   const importsBeforeImage = importedPacks.length;
   await page.getByLabel("Choose images", { exact: true }).setInputFiles({ name: "Original.gif", mimeType: "image/gif", buffer: gif });
-  await page.getByRole("status").filter({ hasText: "Imported 1 image." }).waitFor();
+  await waitForFixture(() => importedPacks.length === importsBeforeImage + 1, "single image import");
+  const originalImageDialog = page.getByRole("region", { name: "Original", exact: true });
+  await originalImageDialog.getByRole("img", { name: "Original", exact: true }).waitFor();
+  await originalImageDialog.getByRole("button", { name: "Close image", exact: true }).click();
   assert.equal(importedPacks.length, importsBeforeImage + 1);
   await page.locator('.vault-file-preview').first().waitFor();
   const importedGifPack = importedPacks.at(-1);
@@ -1037,7 +1040,7 @@ try {
   await page.locator('.vault-folder-collection img[src^="blob:"]').first().waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.vault-folder-collection img')].some((image) => image.naturalWidth > 0));
   await page.getByRole("button", { name: "Cancel preview", exact: true }).click();
-  await page.locator("main .vault-document-grid > button").filter({ hasText: "Original" }).click();
+  await page.locator("main .vault-document-grid").getByRole("button").filter({ hasText: "Original" }).click();
   await page.locator('main img[src^="blob:"]').first().waitFor();
   assert.equal(JSON.parse(visual.documentJSON).presentation.template.id, "texttext.gallery");
   assert.deepEqual(failures, []);
@@ -1065,6 +1068,10 @@ try {
   assert.equal(importedPacks.length, importsBeforeImage + 3);
   assert.deepEqual(failures, []);
   assert.deepEqual(await page.evaluate(() => window.__networkAttempts), []);
+  if (process.argv.includes("--image-import-only")) {
+    console.log("PASS image import: original GIF bytes, PNG preview, folder design preview, lightbox, drop and paste");
+    await browser.close(); process.exit(0);
+  }
   await page.getByRole("button", { name: "TextText", exact: true }).click();
   for (let index = 0; index < 30; index++) files.set(`Large/Note ${index}.textpack`, { ...initial, path: `Large/Note ${index}.textpack` });
   const referenceFixture = files.get("Large/Note 0.textpack");
@@ -1072,6 +1079,7 @@ try {
   referenceDocument.content.fields.sourceUrl = "https://www.figma.com/blog/how-figmas-multiplayer-technology-works/";
   files.set(referenceFixture.path, { ...referenceFixture, documentJSON: JSON.stringify(referenceDocument) });
   await page.evaluate(() => window.dispatchEvent(new Event("texttext:vault-changed")));
+  await chooseFolder("Large");
   await page.getByRole("navigation", { name: "File pages" }).waitFor();
   assert.equal(await page.locator(".vault-document-grid > button").count(), 24);
   await page.getByRole("navigation", { name: "File pages" }).getByRole("button", { name: "Next", exact: true }).click();
@@ -1221,6 +1229,11 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "Show folders" }).waitFor();
   assert.equal(await page.locator(".vault-sidebar").isVisible(), false);
+  if (process.argv.includes("--folder-workspace-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS folder workspace: bounded pagination, saved designs, navigation and responsive light/dark layouts");
+    await browser.close(); process.exit(0);
+  }
   const sample = (path, kind, title, body, fields = {}, assets = []) => {
     const document = { schemaVersion: 1, content: { title, body, fields, tags: [], assets }, presentation: { template: { id: `texttext.${kind}`, version: 1 }, theme: {} } };
     return { path, hash: `sample-${path}`, markdown: `---\ntextTextId: "${crypto.randomUUID()}"\ntitle: ${JSON.stringify(title)}\n---\n\n${body}`, documentJSON: JSON.stringify(document) };
@@ -1281,7 +1294,9 @@ try {
   await page.getByRole("button", { name: "Show folders" }).click();
   await page.getByRole("button", { name: "TextText", exact: true }).click();
   await chooseFolder("Bookmarks");
-  await page.getByRole("button", { name: "Save bookmark", exact: true }).waitFor();
+  await chooseMoreAction("Choose folder design");
+  await page.getByLabel("Folder design", { exact: true }).selectOption("texttext.folder-bookmark-library");
+  await page.getByRole("button", { name: "Keep folder design", exact: true }).click();
   await page.getByRole("listbox", { name: "Saved bookmarks" }).getByRole("group", { name: "Today" }).getByRole("option", { name: /A saved article/ }).waitFor();
   const bookmarkSearch = page.getByRole("searchbox", { name: "Search saved links" });
   await page.waitForFunction(() => !document.querySelector('.vault-bookmark-toolbar input[type="search"]')?.disabled);
