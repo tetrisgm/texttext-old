@@ -44,7 +44,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var watcherGeneration = UUID()
     private var watcherFallbackTimer: Timer?
     private var openError: String?
-    private var pendingPath: String?
+    private var pendingOpen: (path: String, mode: TextTextItemOpenMode?, manageAccess: Bool, itemId: String?)?
+    private var pendingItemLink: (link: TextTextItemLink, manageAccess: Bool)?
     private(set) var lastFlushDurability: [String: Any]?
     private var switchingWorkspace = false
     private var loaded = false
@@ -267,13 +268,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return url
     }
 
-    func openFile(_ url: URL) -> Bool {
+    func openFile(_ url: URL, mode: TextTextItemOpenMode? = nil, manageAccess: Bool = false, expectedItemId: String? = nil) -> Bool {
         guard let root else { return false }
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         guard path.hasPrefix(prefix), url.pathExtension.lowercased() == "textpack" else { return false }
-        pendingPath = String(path.dropFirst(prefix.count))
-        if loaded { emit("texttext:vault-open", value: ["path": pendingPath!]); pendingPath = nil }
+        pendingOpen = (String(path.dropFirst(prefix.count)), mode, manageAccess, expectedItemId)
+        sendPendingOpen()
         present(); return true
     }
     func openMirroredFile(itemId: String, workspaceId: String) -> Bool {
@@ -285,10 +286,54 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return openFile(url)
     }
 
+    enum ItemLinkDestination: Equatable {
+        case wait, unavailable, localFile(URL)
+    }
+
+    static func itemLinkDestination(_ link: TextTextItemLink, workspaceId: String?, verified: Bool,
+                                    mirrorPending: Bool, root: URL?, indexedPath: () -> String?) -> ItemLinkDestination {
+        guard let workspaceId, let root else { return .wait }
+        guard link.workspaceHandle == nil || link.workspaceHandle == workspaceId else { return .unavailable }
+        guard verified else { return .wait }
+        let store = LocalVaultDocumentStore(root: root)
+        if let path = indexedPath(), let file = try? store.readMetadata(path: path),
+           MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId == link.itemId,
+           let url = try? store.url(for: path) {
+            return .localFile(url)
+        }
+        return mirrorPending ? .wait : .unavailable
+    }
+
+    func openItemLink(_ link: TextTextItemLink, manageAccess: Bool = false) {
+        pendingItemLink = (link, manageAccess)
+        retryPendingItemLink()
+    }
+
+    private func retryPendingItemLink() {
+        guard let (link, manageAccess) = pendingItemLink, !switchingWorkspace, accountFence == nil,
+              let profileAccount, let current = credentials(), profileAccount.sameAccount(as: current) else { return }
+        let status = connection?.status ?? [:]
+        let destination = Self.itemLinkDestination(link, workspaceId: status["workspaceId"] as? String,
+            verified: status["accountId"] as? String == current.accountId && current.accountId != nil,
+            mirrorPending: status["mirrorPending"] as? Bool ?? true, root: root,
+            indexedPath: { connection?.indexedItemPath(link.itemId) })
+        switch destination {
+        case .wait: return
+        case .unavailable:
+            pendingItemLink = nil
+            emit("texttext:vault-item-unavailable", value: [:])
+        case .localFile(let url):
+            pendingItemLink = nil
+            _ = openFile(url, mode: link.mode, manageAccess: manageAccess, expectedItemId: link.itemId)
+        }
+    }
+
     func credentialsChanged() {
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
         if !same {
+            pendingItemLink = nil
+            pendingOpen = nil
             window?.title = folderWindowTitle
             feedProposalGeneration = UUID()
             agent?.stop(); agent = nil
@@ -307,6 +352,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.onChange = { [weak self] state, changed in
             self?.emit("texttext:vault-sync-status", value: state)
             if changed { self?.emit("texttext:vault-changed", value: [:]) }
+            self?.retryPendingItemLink()
         }
         connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
         emit("texttext:vault-sync-status", value: connection?.status ?? [:])
@@ -564,7 +610,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func newDocument() { emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
-        if let pendingPath { emit("texttext:vault-open", value: ["path": pendingPath]); self.pendingPath = nil }
+        sendPendingOpen()
+    }
+    private func sendPendingOpen() {
+        guard loaded, let request = pendingOpen else { return }
+        pendingOpen = nil
+        var value: [String: Any] = ["path": request.path, "manageAccess": request.manageAccess]
+        if let mode = request.mode { value["mode"] = mode.rawValue }
+        if let itemId = request.itemId { value["itemId"] = itemId }
+        emit("texttext:vault-open", value: value)
     }
 
     var policyFactory: LocalVaultConnectionController.MirrorPolicyFactory {
@@ -627,6 +681,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
         finderSelectionPath = nil
+        if root != nil {
+            pendingOpen = nil
+            pendingItemLink = nil
+        }
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
@@ -680,6 +738,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.onChange = { [weak self] state, filesChanged in
             self?.emit("texttext:vault-sync-status", value: state)
             if filesChanged { self?.emit("texttext:vault-changed", value: [:]) }
+            self?.retryPendingItemLink()
         }
         connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
         if preparedConnection != nil { connection?.activate() } else if testDependencies?.connectsAutomatically != false { connection?.connectAutomatically() }
@@ -711,7 +770,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             _ = try LocalVaultConfiguration.openSelection(root: selected, bookmarkData: bookmark)
         }
         activated = true
-        pendingPath = nil
+        pendingOpen = nil
         onSelectedFolder?()
         emit("texttext:vault-changed", value: [:])
         return listing

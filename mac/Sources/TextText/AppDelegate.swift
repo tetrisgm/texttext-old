@@ -1571,7 +1571,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             case "share":
                 presentSharePicker(for: target)
             case "manage-access":
-                presentAccessManagement(for: target)
+                if usesLegacyWorkspace { presentAccessManagement(for: target) }
+                else { openTextTextItem(link, manageAccess: true) }
             default:
                 appendActivity("Ignored unknown TextText action \(action)")
             }
@@ -1619,11 +1620,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         webWindow?.load(path: path)
     }
 
-    /// Main thread. Resolve a TextText deep link through the File Provider: the
-    /// item's stable identifier maps to a user-visible URL the managed opener
-    /// then interprets. A cold, freshly-created item may not be enumerated yet,
-    /// so a nil URL nudges the enumerator and retries briefly before giving up.
-    private func openTextTextItem(_ link: TextTextItemLink) {
+    /// Canonical windows resolve stable IDs against the active connection’s
+    /// mirror index. The legacy runtime still resolves through File Provider.
+    private func openTextTextItem(_ link: TextTextItemLink, manageAccess: Bool = false) {
+        if !usesLegacyWorkspace {
+            warmMainWindow()
+            localVaultWindow?.openItemLink(link, manageAccess: manageAccess)
+            showMainWindow()
+            return
+        }
         guard registeredFileProviderDomain != nil else {
             pendingItemLinks.enqueue(link)
             appendActivity("Queued a TextText item while files finish loading")

@@ -5,6 +5,37 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class OpenFileHandlerTests: XCTestCase {
+    @MainActor
+    func testCanonicalItemLinkUsesOnlyVerifiedWorkspaceAndCurrentIndexedPack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let moved = root.appendingPathComponent("Moved")
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let itemId = UUID().uuidString.lowercased()
+        let note = try BuiltinTextPackDocument.create(title: "Shared", body: "Shared fixture")
+        let pack = try TextTextTextBundlePackage.materialize(canonicalMarkdown: "---\ntextTextId: \"\(itemId)\"\n---\n\nShared fixture",
+            documentJSON: note.documentJSON, templateJSON: note.templateJSON, assets: [], sourceURL: nil, in: root)
+        let target = moved.appendingPathComponent("Shared.textpack")
+        try FileManager.default.moveItem(at: TextTextTextBundlePackage.zipToTextPack(packageURL: pack.url, in: root), to: target)
+        let link = try XCTUnwrap(TextTextItemLink(url: URL(string: "texttext-app://item/\(itemId)?workspace=shared-workspace&mode=edit")!))
+        var indexedPath: String? = "Old/Shared.textpack"
+        var lookups = 0
+        func resolve(workspace: String?, verified: Bool = true, pending: Bool = false) -> LocalVaultWindowController.ItemLinkDestination {
+            LocalVaultWindowController.itemLinkDestination(link, workspaceId: workspace, verified: verified,
+                mirrorPending: pending, root: root, indexedPath: { lookups += 1; return indexedPath })
+        }
+        XCTAssertEqual(resolve(workspace: nil), .wait)
+        XCTAssertEqual(resolve(workspace: "owner-workspace"), .unavailable)
+        XCTAssertEqual(resolve(workspace: "shared-workspace", verified: false), .wait)
+        XCTAssertEqual(lookups, 0)
+        XCTAssertEqual(resolve(workspace: "shared-workspace", pending: true), .wait)
+        indexedPath = "Moved/Shared.textpack"
+        XCTAssertEqual(resolve(workspace: "shared-workspace"), .localFile(target))
+        indexedPath = nil
+        XCTAssertEqual(resolve(workspace: "shared-workspace"), .unavailable)
+        XCTAssertEqual(LocalVaultConnectionController.indexedItemPaths(["a.textpack": "duplicate", "b.textpack": "duplicate", "Moved/Shared.textpack": itemId]), [itemId: "Moved/Shared.textpack"])
+    }
+
     func testLegacyItemLinkPreservesExistingOpenBehavior() {
         let link = TextTextItemLink(
             url: URL(string: "texttext-app://item/item-123")!

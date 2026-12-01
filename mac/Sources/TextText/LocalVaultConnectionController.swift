@@ -46,7 +46,18 @@ final class LocalVaultConnectionController {
     private var connecting = false
     private var stopped = false
     private var connectingTask: Task<Void, Never>?
-    private(set) var capabilities: LocalVaultSyncCapabilities?
+    private var itemPaths: [String: String] = [:]
+    private(set) var capabilities: LocalVaultSyncCapabilities? {
+        didSet {
+            guard oldValue?.pathIdentities != capabilities?.pathIdentities else { return }
+            itemPaths = Self.indexedItemPaths(capabilities?.pathIdentities ?? [:])
+        }
+    }
+    static func indexedItemPaths(_ identities: [String: String]) -> [String: String] {
+        Dictionary(grouping: identities, by: \.value)
+            .compactMapValues { $0.count == 1 ? $0[0].key : nil }
+    }
+    func indexedItemPath(_ itemId: String) -> String? { itemPaths[itemId] }
     private var catalogIssues: [LocalVaultCatalogIssue] = []
     private var onlineReady = false
     private var earlierPageIssue: (outcome: LocalVaultMirrorScheduleOutcome, message: String?, paths: [String])?
