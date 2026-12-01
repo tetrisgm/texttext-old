@@ -1751,12 +1751,8 @@ export const readingSavedSearches = pgTable(
   (t) => [index("reading_saved_searches_blog_idx").on(t.blogId)],
 );
 
-// One GitHub App installation per workspace, added by the owner from
-// Settings. It names where the workspace backup goes and nothing else: the
-// credential that reaches the repository is a short-lived installation token
-// minted from the app's private key, never a stored secret. Removing the row
-// forgets the connection; the installation itself is the person's to remove
-// on GitHub.
+// Retained legacy table for GitHub installation/backup data. Runtime integration
+// was retired; keep this schema and existing rows without reading or deleting them.
 export const githubInstallations = pgTable(
   "github_installations",
   {

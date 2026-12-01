@@ -46,7 +46,6 @@ import DeleteAccountDialog, {
 } from "./DeleteAccountDialog";
 import { ShareDialog } from "./ShareDialog";
 import { ConnectionGallery } from "./ConnectionGallery";
-import { GithubSettings } from "./GithubSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { ReadingPreferencesSettings } from "./ReadingPreferencesSettings";
 import styles from "./WorkspaceSettings.module.css";
@@ -680,8 +679,6 @@ export function WorkspaceSettings({
             )}
           </section>
         )}
-
-        <GithubSettings handle={blog.handle} />
 
         <NotificationSettings handle={blog.handle} />
 

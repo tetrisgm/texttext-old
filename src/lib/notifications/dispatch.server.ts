@@ -59,5 +59,4 @@ export async function dispatchNotification(input: { blogId: string; message: Not
 export const NOTIFICATION_EVENTS = [
   { id: "reading.digest", label: "Daily reading digest" },
   { id: "reading.alert", label: "Saved-search alerts" },
-  { id: "github.backup", label: "Backup outcomes" },
 ] as const;

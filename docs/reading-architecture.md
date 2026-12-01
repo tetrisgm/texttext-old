@@ -186,8 +186,7 @@ holds Apprise-style URLs and plain webhooks per workspace
 service's dialect: ntfy, Discord, Slack, Telegram, Pushover, a JSON
 endpoint, a self-hosted Apprise API, or `https://` receiving
 `texttext.notification.v1` JSON). Channels choose events: `reading.digest`,
-`reading.alert` (one per alert, so a channel can take alerts alone), and
-`github.backup`.
+`reading.alert` (one per alert, so a channel can take alerts alone).
 
 - The digest (`sendReadingDigest`) dispatches to channels alongside email.
   A channel failure never touches the email. A workspace with channels but

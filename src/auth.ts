@@ -21,9 +21,8 @@ import { oauthSubjectFor } from "@/lib/oauth-subject";
 const appleClientId = process.env.AUTH_APPLE_ID;
 const googleClientId = process.env.AUTH_GOOGLE_ID;
 const googleClientSecret = process.env.AUTH_GOOGLE_SECRET;
-// GitHub is the app's own GitHub App used as an OAuth provider: name, avatar
-// and verified email only. The same app reaches repositories through
-// installations (src/lib/github/app.server.ts); that half is not sign-in.
+// GitHub sign-in uses only the OAuth client credentials; repository integration
+// is retired and does not participate in account authentication.
 const github = githubSignInConfig();
 // Email magic links send over plain SMTP (MXroute): a full submission URL
 // like smtps://user:pass@host:465 or smtp://user:pass@host:587 (STARTTLS).
