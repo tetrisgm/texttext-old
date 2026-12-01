@@ -1,3 +1,5 @@
+> December 1 reboot update. The Feedbin and Google Reader compatibility endpoints described below were retired. File-backed workspace subscriptions, public feeds, OPML and bookmark import remain separate canonical features. Historical SQL libraries are retained while their remaining internal callers are audited.
+
 # Reading architecture
 
 How feeds become folders of ordinary items, what keeps an item, and how the
@@ -107,7 +109,7 @@ and parsing; it never fabricates a candidate.
   `reading_digest_sent_on` is the once-per-day key.
 - **Export**: `GET /api/workspace/reading/export` (JSON or CSV, all or kept,
   bounded to 5,000 rows).
-- **Feedbin-compatible API**: base URL `https://texttext.app/api/feedbin/v2`,
+- **Retired Feedbin-compatible API** (historical reference): base URL `https://texttext.app/api/feedbin/v2`,
   HTTP Basic with any username and a TextText API token as the password.
   authentication, subscriptions (list, create, rename, delete as detach),
   feeds/:id, feeds/:id/entries, taggings, tags, entries (ids, page/per_page,
@@ -122,7 +124,7 @@ and parsing; it never fabricates a candidate.
   and description, skipped by canonical address when already saved; export
   writes only the person's own bookmarks. Manage sources accepts either an
   OPML or a bookmark file in one Import button.
-- **Reader-compatible API**: base URL `https://texttext.app/api/reader`.
+- **Retired Reader-compatible API** (historical reference): base URL `https://texttext.app/api/reader`.
   Password is a TextText API token (email ignored). Implements ClientLogin,
   token, user-info, subscription/list, tag/list, unread-count,
   stream/items/ids (with continuation), stream/items/contents,
