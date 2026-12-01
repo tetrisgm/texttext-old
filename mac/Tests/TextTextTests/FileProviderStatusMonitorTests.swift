@@ -4,40 +4,6 @@ import XCTest
 @testable import TextTextApp
 
 final class FileProviderStatusMonitorTests: XCTestCase {
-    func testFileProviderSchemaRepairOnlyRunsForOlderSchemas() {
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 0))
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 1))
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 6))
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 7))
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 8))
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 9))
-        // Schema 11 (posts as .textpack): 10 is now an older schema and must rebuild.
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 10))
-        // v12 rebuilds so the post-.textpack mount recreates fresh placeholders
-        // that materialize with a non-nil documentSize (v11 left them 0-byte).
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 11))
-        // v13 rebuilds the disposable provider cache after canonical documents
-        // became mandatory, removing stale live projections without touching Trash.
-        XCTAssertTrue(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 12))
-        XCTAssertFalse(AppDelegate.needsFileProviderSchemaRepair(storedVersion: 13))
-    }
-
-    func testFileProviderSchemaRepairRequiresASettledPendingSet() {
-        XCTAssertEqual(
-            AppDelegate.fileProviderSchemaRepairDecision(
-                pendingCount: 0, error: nil),
-            .rebuildCache)
-        XCTAssertEqual(
-            AppDelegate.fileProviderSchemaRepairDecision(
-                pendingCount: 2, error: nil),
-            .waitForPendingItems)
-        XCTAssertEqual(
-            AppDelegate.fileProviderSchemaRepairDecision(
-                pendingCount: 0,
-                error: NSError(domain: "test", code: 1)),
-            .retry)
-    }
-
     @MainActor
     func testColdCanonicalMenuOffersWorkspaceActionsAndKeepsUnavailableActionsDisabled() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -390,35 +356,6 @@ private final class FakeFileProviderStatusProvider: FileProviderStatusProviding 
         let request = requests.removeFirst()
         guard !request.token.isCancelled else { return }
         request.completion(pendingCount, error)
-    }
-}
-
-final class FileProviderDomainWriteGuardTests: XCTestCase {
-    func testNormalRunsMayTouchTheDomain() {
-        XCTAssertTrue(AppDelegate.fileProviderDomainWritesAllowed(environment: [:]))
-        XCTAssertTrue(AppDelegate.fileProviderDomainWritesAllowed(
-            environment: ["TEXTTEXT_SERVER": ""]))
-    }
-
-    func testDevServerOverrideMayNotTouchTheRealMount() {
-        // The accident this guards: a dev run sharing the canonical state
-        // store rewrote the real extension's handoff to localhost, and every
-        // Finder fetch failed once that dev server stopped.
-        XCTAssertFalse(AppDelegate.fileProviderDomainWritesAllowed(
-            environment: ["TEXTTEXT_SERVER": "http://localhost:3000"]))
-        XCTAssertFalse(AppDelegate.fileProviderDomainWritesAllowed(
-            environment: [
-                "TEXTTEXT_SERVER": "http://localhost:3000",
-                "TEXTTEXT_DEV_FILEPROVIDER": "0",
-            ]))
-    }
-
-    func testDeliberateFileProviderDevelopmentKeepsAnEscapeHatch() {
-        XCTAssertTrue(AppDelegate.fileProviderDomainWritesAllowed(
-            environment: [
-                "TEXTTEXT_SERVER": "http://localhost:3000",
-                "TEXTTEXT_DEV_FILEPROVIDER": "1",
-            ]))
     }
 }
 

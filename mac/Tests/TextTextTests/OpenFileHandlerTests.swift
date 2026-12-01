@@ -5,6 +5,15 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class OpenFileHandlerTests: XCTestCase {
+    func testStoredItemLinkPreservesExactIdentityAndMode() throws {
+        let itemId = "6ff8302b-a47e-4320-83f3-10df80c2536b"
+        let link = try XCTUnwrap(AppDelegate.storedItemLink(id: itemId, mode: .edit))
+        XCTAssertEqual(link.itemId, itemId)
+        XCTAssertEqual(link.mode, .edit)
+        XCTAssertNil(link.workspaceHandle)
+        XCTAssertNil(AppDelegate.storedItemLink(id: "../unsafe"))
+    }
+
     @MainActor
     func testCanonicalItemLinkUsesOnlyVerifiedWorkspaceAndCurrentIndexedPack() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()

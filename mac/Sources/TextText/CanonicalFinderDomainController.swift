@@ -13,6 +13,10 @@ final class CanonicalFinderDomainController {
     private(set) var healthRoot: URL?
     private(set) var healthDomainEnabled: Bool?
     var healthSnapshot: FileProviderStatusSnapshot { healthStatusMonitor.snapshot }
+    var onHealthChange: ((FileProviderStatusSnapshot) -> Void)? {
+        get { healthStatusMonitor.onChange }
+        set { healthStatusMonitor.onChange = newValue }
+    }
 
     nonisolated private static let registrationKey = "TextTextCanonicalFinderDomain"
     private struct Binding: Equatable {

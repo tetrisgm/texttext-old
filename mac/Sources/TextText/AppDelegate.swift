@@ -5,7 +5,6 @@ import FileProvider
 import ServiceManagement
 import TextTextFileProviderKit
 import TextTextShareCore
-import TextTextSpotlight
 import TextTextWorkspaceCore
 
 /// Opens the bundled file workspace and coordinates native app lifecycle,
@@ -16,16 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private static let productionBundleIdentifier = "app.texttext.mac"
     private static let moveToApplicationsRelaunchArgument = "--texttext-moved-to-applications"
     private static let duplicateInstanceRecheckDelay: TimeInterval = 0.5
-    // Bumped 10 -> 11 to rebuild the File Provider replica once more, converting
-    // posts to `.textpack` (a single zipped textbundle) - the owner's create
-    // format. A .textpack is one leaf file, so it keeps the phantom-free guarantee
-    // of the interim flat `.md` (name and content are one node) while bundling
-    // assets and importing into Bear/Ulysses. (9->10 was the flat `.md` step.) The
-    // rebuild waits for zero pending local edits, so no in-flight edit is stranded.
-    // 11 -> 12: refill leaf .textpack files that materialized as 0 bytes (a leaf
-    // must advertise documentSize; see TextTextItem).
-    static let fileProviderSchemaVersion = 13
-    private static let fileProviderSchemaVersionKey = "TextTextFileProviderSchemaVersion"
     // Set once we have applied the launch-at-login default, so turning it off
     // in the menu is never overridden by the default on a later launch.
     private static let loginItemDefaultAppliedKey = "TextTextLoginItemDefaultApplied"
@@ -87,20 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let openFileQueue = DispatchQueue(
         label: "com.example.texttext.mac.open-files", qos: .userInitiated)
     private var pendingExternalImports: [PendingExternalImport] = []
-    // Spotlight state is owned by spotlightQueue exclusively; the main
-    // thread only ever schedules work onto it.
-    private var spotlightIndexer: WorkspaceSpotlightIndexer?
-    private var spotlightWatcher: WorkspaceFolderWatcher?
-    private var spotlightIndexRootPath: String?
-    private var spotlightIndexedIds = Set<String>()
-    private var spotlightIndexedSignatures: [String: String] = [:]
-    // Spotlight indexes from the server manifest (the mount's .textpack bodies are
-    // zipped and carry no textTextId). Cache per-folder etags + items so an unchanged
-    // folder is a cheap 304. Failed refreshes clear this access evidence.
-    private var spotlightFolderETags: [String: String] = [:]
-    private var spotlightManifestCache: [String: [ManifestItem]] = [:]
-    private let spotlightQueue = DispatchQueue(label: "com.example.texttext.mac.spotlight", qos: .utility)
-    private var spotlightDebounce: DispatchWorkItem?
     private var shareInboxWatcher: WorkspaceFolderWatcher?
     private var shareContainerAppearanceWatcher: WorkspaceFolderWatcher?
     private var shareInboxDebounce: DispatchWorkItem?
@@ -111,53 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // the app first becomes active. A login launch stays in the background, so
     // its window waits warm and hidden until the person summons it.
     private var hasRevealedInitialWindow = false
-    // The one File Provider domain registered for the signed-in workspace, if any.
-    private var registeredFileProviderDomain: NSFileProviderDomain?
     // Launch Services can deliver setup links and files before the app has
     // configured its device state and windows. Nil means startup finished.
     private(set) var pendingLaunchURLBatches: [[URL]]? = []
-    private var pendingItemLinks = PendingTextTextItemLinks()
-    private let fileProviderStatusMonitor = FileProviderStatusMonitor()
     // Main-thread generations for remote workspace metadata refreshes. A slower
     // older response may fill the cache after a newer request fails, but may not
     // overwrite a newer response that already landed.
     private var workspaceMetadataRefreshGeneration: UInt64 = 0
     private var workspaceMetadataAppliedGeneration: UInt64 = 0
     private var healthReporter: AppHealthReporter?
-    private var fileProviderUserVisibleURL: URL?
-    private var fileProviderDomainEpoch = 0
-    private var fileProviderDesiredIdentity: String?
-    private var fileProviderReconcileIdentity: String?
-    private var fileProviderRemovalInFlight = false
-    private var fileProviderRetry: DispatchWorkItem?
-    private var fileProviderSchemaRepairRetry: DispatchWorkItem?
-    private var fileProviderSchemaRepairInFlight = false
-    private var fileProviderSchemaPendingEnumeration:
-        (any FileProviderPendingEnumeration)?
-    private var materializationEpoch = 0
-    private var materializationRetry: DispatchWorkItem?
-    private var isMaterializing = false
-    /// What the walk still owes, for the campaign that is running. A new
-    /// campaign always starts a fresh walk from the root, the way the walk this
-    /// replaced did on every trigger, so a folder that was deleted or renamed
-    /// stops being discovered and files added since the last campaign are
-    /// found. The position is only worth keeping between the retries of one
-    /// campaign.
-    private var materializationCursor: MaterializationCursor?
-    private var materializationCancellation: MaterializationCancellation?
-    private let launchedAt = Date()
-    /// How long after launch the walk stays out of the way.
-    ///
-    /// Launch is the one time this must yield. The web view's first load is
-    /// several serialized round trips on a slow link, and a walk beside it
-    /// competes for the same link: bounding the walk cut it from over five
-    /// minutes to under one, and that alone moved a cold launch from a 2.8 s
-    /// median to 4.2 s, because the walk went from too slow to issue requests
-    /// to fast enough to saturate. Nothing waits on materialization, so it can
-    /// wait for the window. Ten seconds clears a measured first paint with
-    /// room to spare.
-    private static let materializationLaunchHold: TimeInterval = 10
-
     // MARK: Lifecycle
 
     private var installationPolicy: AppInstallationPolicy {
@@ -236,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // updater stays dormant and invisible (no Sparkle, no launch alert).
         if Updater.isConfigured {
             updater = Updater(isBusy: { [weak self] in
-                self?.fileProviderStatusMonitor.snapshot.severity == .working })
+                self?.canonicalFinderDomain.healthSnapshot.severity == .working })
         }
         let mainMenu = buildMainMenu()
         NSApp.mainMenu = mainMenu
@@ -252,8 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // A file-based workspace must still drain captures, and signed-out
         // startup keeps them queued until handleSignedIn retries the drain.
         configureShareInbox()
-        // Warm account.json for a returning user so the File Provider domain can
-        // register on launch. Best effort and file-free.
+        // Older device credentials still need a verified account ID before
+        // the canonical Finder domain can register.
         if localVaultWindow != nil {
             refreshLegacyAccountIdentityIfNeeded()
             refreshCanonicalFinderDomain()
@@ -261,49 +198,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             canonicalFinderDomain.suspend()
         }
 
-        fileProviderStatusMonitor.onChange = { [weak self] snapshot in
+        canonicalFinderDomain.onHealthChange = { [weak self] snapshot in
             guard let self else { return }
-            // The mount is the sole writer, so its status drives what the engine's
-            // onStateChange used to: let a Sparkle update deferred mid-sync surface
-            // once sync settles, and reindex Spotlight after content lands.
             let busy = snapshot.severity == .working
             if self.wasBusy && !busy {
                 self.updater?.busyDidEnd()
-                self.scheduleSpotlightReindex()
             }
             self.wasBusy = busy
             self.refreshUI()
         }
-        let canonicalFinder = true
         healthReporter = AppHealthReporter(
             stateStore: store,
             syncRootProvider: { [weak self] in
                 guard let self else { return nil }
-                if canonicalFinder {
-                    if Thread.isMainThread { return self.canonicalFinderDomain.healthRoot }
-                    return DispatchQueue.main.sync { self.canonicalFinderDomain.healthRoot }
-                }
-                return self.fileProviderUserVisibleURL
+                if Thread.isMainThread { return self.canonicalFinderDomain.healthRoot }
+                return DispatchQueue.main.sync { self.canonicalFinderDomain.healthRoot }
             },
             finderStatusProvider: { [weak self] in
                 guard let self else { return .unavailable }
                 if Thread.isMainThread {
-                    return canonicalFinder ? self.canonicalFinderDomain.healthSnapshot : self.fileProviderStatusMonitor.snapshot
+                    return self.canonicalFinderDomain.healthSnapshot
                 }
                 return DispatchQueue.main.sync {
-                    canonicalFinder ? self.canonicalFinderDomain.healthSnapshot : self.fileProviderStatusMonitor.snapshot
+                    self.canonicalFinderDomain.healthSnapshot
                 }
             },
             fileProviderDomainEnabledProvider: { [weak self] in
                 guard let self else { return nil }
                 if Thread.isMainThread {
-                    return canonicalFinder ? self.canonicalFinderDomain.healthDomainEnabled : self.registeredFileProviderDomain?.userEnabled
+                    return self.canonicalFinderDomain.healthDomainEnabled
                 }
                 return DispatchQueue.main.sync {
-                    canonicalFinder ? self.canonicalFinderDomain.healthDomainEnabled : self.registeredFileProviderDomain?.userEnabled
+                    self.canonicalFinderDomain.healthDomainEnabled
                 }
             },
-            canonicalFinder: canonicalFinder)
+            canonicalFinder: true)
         if localVaultWindow == nil { healthReporter?.start() }
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
@@ -386,7 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                         self.showMainWindow()
                         return
                     }
-                } else if domain?.rawValue == Self.fileProviderDomainId {
+                } else if domain?.rawValue == Self.retainedFinderDomainID {
                     self.resolveAndOpenManagedFile(url, fileProviderIdentifier: identifier?.rawValue)
                 } else if OpenFileHandler.isTextTextFileProviderItem(identifier?.rawValue) {
                     self.appendActivity("Open the matching TextText workspace and wait for the file to sync.")
@@ -475,14 +404,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         mode: TextTextItemOpenMode? = nil
     ) {
         guard let itemId = target.itemId,
-              TextTextItemLink.isValidItemId(itemId) else { showMainWindow(); return }
+              let link = Self.storedItemLink(id: itemId, mode: mode) else { showMainWindow(); return }
+        openTextTextItem(link)
+    }
+
+    static func storedItemLink(id: String, mode: TextTextItemOpenMode? = nil) -> TextTextItemLink? {
+        guard TextTextItemLink.isValidItemId(id) else { return nil }
         var parts = URLComponents()
         parts.scheme = "texttext-app"
         parts.host = "item"
-        parts.path = "/\(itemId)"
+        parts.path = "/\(id)"
         parts.queryItems = mode.map { [URLQueryItem(name: "mode", value: $0.rawValue)] }
-        guard let url = parts.url, let link = TextTextItemLink(url: url) else { return }
-        openTextTextItem(link)
+        return parts.url.flatMap(TextTextItemLink.init(url:))
     }
 
     func application(
@@ -494,7 +427,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
               let id = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String else {
             return false
         }
-        openTextTextItem(id: id)
+        guard let link = Self.storedItemLink(id: id) else { return false }
+        openTextTextItem(link)
         return true
     }
 
@@ -523,8 +457,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         cancelSignInForTermination()
         guard !needsWorkspaceRepair else { return }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        materializationRetry?.cancel()
-        fileProviderRetry?.cancel()
         quickCaptureRetry?.cancel()
         quickCaptureHotKey?.unregister()
         quickBookmarkHotKey?.unregister()
@@ -851,7 +783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             appendActivity(
                 "Filed \(summary.savedItems.count) capture\(summary.savedItems.count == 1 ? "" : "s")")
             DispatchQueue.main.async { [weak self] in
-                self?.signalFileProviderChange(serverReachable: true)
+                self?.signalCanonicalFinderDomain()
             }
         }
         for message in summary.rejectedMessages {
@@ -952,7 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 case .success:
                     self.updateQuickCaptureFeedback(.undone(receipt.title))
                     self.appendActivity("Undid capture \(receipt.title)")
-                    self.signalFileProviderChange(serverReachable: true)
+                    self.signalCanonicalFinderDomain()
                 case .failure(.workspaceMismatch):
                     self.presentQuickCaptureUndoError(
                         "Switch back to \(handle), then retry Undo. Nothing changed.")
@@ -1127,285 +1059,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
-    private struct SpotlightPersistedState: Codable {
-        var rootPath: String
-        var indexedIds: [String]
-    }
-
-    private var spotlightStateURL: URL {
-        store.baseDir.appendingPathComponent("spotlight-index.json")
-    }
-
-    private func configureSpotlightIndexing() {
-        resolveFileProviderRoot { [weak self] root in
-            guard let self, let root else { return }
-            self.configureSpotlightIndexing(root: root)
-        }
-    }
-
-    /// Completion runs on the main thread. nil means the domain has not
-    /// materialized yet.
-    private func resolveFileProviderRoot(completion: @escaping (URL?) -> Void) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.resolveFileProviderRoot(completion: completion)
-            }
-            return
-        }
-        if let cached = fileProviderUserVisibleURL {
-            completion(cached)
-            return
-        }
-        guard let domain = registeredFileProviderDomain,
-              let manager = NSFileProviderManager(for: domain) else {
-            // No File Provider domain yet: the mount is the sole writer, so there
-            // is no mirror to index; wait for the domain to materialize.
-            completion(nil)
-            return
-        }
-        manager.getUserVisibleURL(for: .rootContainer) { [weak self] url, _ in
-            DispatchQueue.main.async {
-                if let url { self?.fileProviderUserVisibleURL = url }
-                completion(url)
-            }
-        }
-    }
-
-    private func configureSpotlightIndexing(root: URL) {
-        spotlightQueue.async { [weak self] in
-            guard let self else { return }
-            let rootPath = root.standardizedFileURL.path
-            // Same root already wired: a cheap incremental reindex, no rebuild
-            // of the indexer/watcher. Covers the re-drive on every remote change.
-            if self.spotlightIndexRootPath == rootPath, self.spotlightIndexer != nil {
-                self.scheduleSpotlightReindexOnQueue()
-                return
-            }
-            self.spotlightWatcher?.stop()
-            self.spotlightIndexer = WorkspaceSpotlightIndexer()
-            self.spotlightIndexRootPath = rootPath
-            self.spotlightIndexedSignatures = [:]
-            self.spotlightFolderETags = [:]
-            self.spotlightManifestCache = [:]
-            // Reconcile with what earlier runs indexed: a changed root drops
-            // the whole domain; the same root seeds the known-id set so items
-            // deleted while the app was not running get removed on the first
-            // refresh instead of persisting forever.
-            if let data = try? Data(contentsOf: self.spotlightStateURL),
-               let persisted = try? JSONDecoder().decode(SpotlightPersistedState.self, from: data),
-               persisted.rootPath == rootPath {
-                self.spotlightIndexedIds = Set(persisted.indexedIds)
-            } else {
-                self.spotlightIndexer?.removeAll()
-                self.spotlightIndexedIds = []
-            }
-            self.spotlightWatcher = WorkspaceFolderWatcher(
-                path: root.path, queue: self.spotlightQueue
-            ) { [weak self] in
-                self?.scheduleSpotlightReindexOnQueue()
-            }
-            self.scheduleSpotlightReindexOnQueue()
-        }
-    }
-
-    /// Safe from any thread.
-    private func scheduleSpotlightReindex() {
-        spotlightQueue.async { [weak self] in
-            self?.scheduleSpotlightReindexOnQueue()
-        }
-    }
-
-    /// spotlightQueue only.
-    private func scheduleSpotlightReindexOnQueue() {
-        spotlightDebounce?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.refreshSpotlightIndex() }
-        spotlightDebounce = work
-        spotlightQueue.asyncAfter(deadline: .now() + 1, execute: work)
-    }
-
-    /// spotlightQueue only. Missing access evidence clears the index.
-    private func clearSpotlightIndex() {
-        (spotlightIndexer ?? WorkspaceSpotlightIndexer()).removeAll()
-        spotlightIndexedIds = []
-        spotlightIndexedSignatures = [:]
-        spotlightFolderETags = [:]
-        spotlightManifestCache = [:]
-        try? FileManager.default.removeItem(at: spotlightStateURL)
-    }
-
-    private func refreshSpotlightIndex() {
-        guard let indexer = spotlightIndexer else { return }
-        // Source of truth is the server manifest, not a file scan: the mount's
-        // .textpack bodies are zipped and carry no textTextId. Signed-out or
-        // unavailable workspace state cannot authorize a local index.
-        guard let credentials = store.loadCredentials(),
-              let workspace = store.cachedWorkspace() else { clearSpotlightIndex(); return }
-        let client = ServerClient(
-            origin: resolveServerOrigin(credentials: credentials),
-            token: credentials.token)
-        let mountRoot = spotlightIndexRootPath.map {
-            URL(fileURLWithPath: $0, isDirectory: true)
-        }
-
-        var documents: [WorkspaceSpotlightDocument] = []
-        var signatures: [String: String] = [:]
-        let foldersById = Dictionary(
-            uniqueKeysWithValues: workspace.folders.map { ($0.id, $0) })
-        for folder in workspace.folders {
-            let items: [ManifestItem]
-            switch client.manifest(
-                folderId: folder.id, etag: spotlightFolderETags[folder.id]
-            ) {
-            case .success(.manifest(let fetched, let etag)):
-                spotlightFolderETags[folder.id] = etag
-                spotlightManifestCache[folder.id] = fetched
-                items = fetched
-            case .success(.notModified):
-                items = spotlightManifestCache[folder.id] ?? []
-            case .failure:
-                // An offline cache cannot prove continued access. Remove indexed
-                // content even on transient failures; the next change repopulates it.
-                clearSpotlightIndex()
-                return
-            }
-            for item in items {
-                guard item.spotlightEligible == true, let id = item.id, !id.isEmpty else { continue }
-                let relativePath = Self.spotlightRelativePath(
-                    item: item, folder: folder, workspace: workspace,
-                    foldersById: foldersById)
-                let signature = Self.spotlightSignature(
-                    item: item, folder: folder,
-                    workspaceHandle: workspace.blog.handle,
-                    relativePath: relativePath)
-                var document = makeSpotlightDocument(
-                    item: item, workspaceHandle: workspace.blog.handle,
-                    relativePath: relativePath, mountRoot: mountRoot)
-                if spotlightIndexedSignatures[id] != signature {
-                    do {
-                        let read = try client.command("read_item", args: ["id": id])
-                        guard let markdown = read["markdown"] as? String else { clearSpotlightIndex(); return }
-                        document.textContent = String(TextTextMarkdownPreviewRenderer.parse(markdown).body.prefix(100_000))
-                    } catch { clearSpotlightIndex(); return }
-                }
-                documents.append(document)
-                signatures[id] = signature
-            }
-        }
-
-        guard store.loadCredentials()?.token == credentials.token else {
-            clearSpotlightIndex()
-            return
-        }
-        let currentIds = Set(signatures.keys)
-        let changed = documents.filter {
-            spotlightIndexedSignatures[$0.textTextId] != signatures[$0.textTextId]
-        }
-        let removed = spotlightIndexedIds.subtracting(currentIds)
-        if !removed.isEmpty {
-            let done = DispatchSemaphore(value: 0)
-            var succeeded = false
-            indexer.remove(ids: Array(removed)) { error in succeeded = error == nil; done.signal() }
-            guard done.wait(timeout: .now() + 15) == .success, succeeded else { return }
-            // Forget removed signatures so a reappearing id is indexed again.
-            for id in removed { spotlightIndexedSignatures[id] = nil }
-        }
-        if !changed.isEmpty {
-            let done = DispatchSemaphore(value: 0)
-            var succeeded = false
-            indexer.indexDocuments(changed) { error in succeeded = error == nil; done.signal() }
-            guard done.wait(timeout: .now() + 15) == .success, succeeded else { return }
-        }
-
-        let knownIds = currentIds
-        spotlightIndexedIds = knownIds
-        for (id, signature) in signatures {
-            spotlightIndexedSignatures[id] = signature
-        }
-        let persisted = SpotlightPersistedState(
-            rootPath: spotlightIndexRootPath ?? "",
-            indexedIds: Array(knownIds)
-        )
-        if let data = try? JSONEncoder().encode(persisted) {
-            try? data.write(to: spotlightStateURL, options: .atomic)
-        }
-    }
-
-    /// Build typed Spotlight metadata directly from the authoritative manifest.
-    /// A Spotlight click routes by textTextId to openTextTextItem(id:), so no
-    /// on-disk body or resolved URL is required.
-    private func makeSpotlightDocument(
-        item: ManifestItem, workspaceHandle: String,
-        relativePath: String, mountRoot: URL?
-    ) -> WorkspaceSpotlightDocument {
-        let fileURL = (mountRoot ?? URL(fileURLWithPath: "/"))
-            .appendingPathComponent(relativePath)
-        return WorkspaceSpotlightDocument(
-            textTextId: item.id ?? "",
-            workspaceHandle: workspaceHandle,
-            title: item.title,
-            kind: item.kind,
-            status: item.status,
-            canonicalURL: item.canonicalUrl,
-            relativePath: relativePath,
-            fileURL: fileURL)
-    }
-
-    /// Spotlight metadata changes when an item moves even if its Markdown hash
-    /// does not. Include every manifest field used to build the searchable item,
-    /// plus its reconstructed File Provider path.
-    static func spotlightSignature(
-        item: ManifestItem, folder: WorkspaceFolder, workspace: Workspace
-    ) -> String {
-        spotlightSignature(
-            item: item, folder: folder,
-            workspaceHandle: workspace.blog.handle,
-            relativePath: spotlightRelativePath(
-                item: item, folder: folder, workspace: workspace))
-    }
-
-    private static func spotlightSignature(
-        item: ManifestItem, folder: WorkspaceFolder,
-        workspaceHandle: String, relativePath: String
-    ) -> String {
-        [
-            item.hash, item.title, item.kind, item.status, item.slug,
-            item.canonicalUrl ?? "", folder.id, workspaceHandle, relativePath,
-        ].map { "\($0.utf8.count):\($0)" }.joined()
-    }
-
-    /// Reconstruct the File Provider mount path from user-visible workspace,
-    /// folder, and title components. The sync manifest's `posts/<slug>` path is
-    /// a transport path and does not exist in Finder.
-    static func spotlightRelativePath(
-        item: ManifestItem, folder: WorkspaceFolder, workspace: Workspace
-    ) -> String {
-        let foldersById = Dictionary(
-            uniqueKeysWithValues: workspace.folders.map { ($0.id, $0) })
-        return spotlightRelativePath(
-            item: item, folder: folder, workspace: workspace,
-            foldersById: foldersById)
-    }
-
-    private static func spotlightRelativePath(
-        item: ManifestItem, folder: WorkspaceFolder, workspace: Workspace,
-        foldersById: [String: WorkspaceFolder]
-    ) -> String {
-        var chain: [String] = []
-        var current: WorkspaceFolder? = folder
-        var visited = Set<String>()
-        while let value = current, visited.insert(value.id).inserted {
-            chain.append(TextTextFilename.encodeComponent(value.name))
-            current = value.parentId.flatMap { foldersById[$0] }
-        }
-        let representation = TextTextFileRepresentation.inferred(
-            fromFilename: item.file) ?? .textpack
-        let filename = TextTextFilename.filename(
-            title: item.title, slug: item.slug, representation: representation)
-        let workspaceName = TextTextFilename.encodeComponent(workspace.blog.name)
-        return ([workspaceName] + Array(chain.reversed()) + [filename])
-            .joined(separator: "/")
-    }
-
     /// Main thread. Resolution happens off-main and only through the known
     /// indexes: the scheme is invokable by any app on the system, so an
     /// unknown id must cost a dictionary miss, never a workspace scan.
@@ -1459,8 +1112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
-    /// Canonical windows resolve stable IDs against the active connection’s
-    /// mirror index. The legacy runtime still resolves through File Provider.
+    /// Resolve stable IDs only through the active, verified workspace mirror.
     private func openTextTextItem(_ link: TextTextItemLink, manageAccess: Bool = false) {
         warmMainWindow()
         localVaultWindow?.openItemLink(link, manageAccess: manageAccess)
@@ -1492,76 +1144,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return receipt.canUndo
         }
         return true
-    }
-
-    private func drainPendingItemLinks() {
-        for link in pendingItemLinks.drain() {
-            openTextTextItem(
-                id: link.itemId,
-                handle: link.workspaceHandle,
-                mode: link.mode
-            )
-        }
-    }
-
-    private func openTextTextItem(
-        id: String,
-        handle explicitHandle: String? = nil,
-        mode: TextTextItemOpenMode? = nil
-    ) {
-        guard TextTextItemLink.isValidItemId(id) else {
-            appendActivity("Ignored TextText link with an invalid item id")
-            return
-        }
-        guard let handle = explicitHandle ?? store.cachedWorkspace()?.blog.handle,
-              TextTextItemLink.isValidWorkspaceHandle(handle),
-              let domain = registeredFileProviderDomain,
-              let manager = NSFileProviderManager(for: domain) else {
-            appendActivity("No item found for TextText link")
-            return
-        }
-        let identifier = NSFileProviderItemIdentifier(
-            rawValue: TextTextItemIdentifier.file(handle: handle, id: id).rawValue)
-        resolveTextTextFileProviderURL(identifier, manager: manager) { [weak self] url in
-            guard let self else { return }
-            guard let url else {
-                self.appendActivity("No item found for TextText link")
-                return
-            }
-            self.resolveAndOpenManagedFile(
-                url,
-                fileProviderIdentifier: identifier.rawValue,
-                openMode: mode
-            )
-        }
-    }
-
-    /// Ask the File Provider for an item's user-visible URL, nudging the
-    /// enumerator and retrying a couple of times for a just-created cold item.
-    /// Completion runs on the main thread.
-    private func resolveTextTextFileProviderURL(
-        _ identifier: NSFileProviderItemIdentifier,
-        manager: NSFileProviderManager,
-        attempt: Int = 0,
-        completion: @escaping (URL?) -> Void
-    ) {
-        manager.getUserVisibleURL(for: identifier) { [weak self] url, _ in
-            if let url {
-                DispatchQueue.main.async { completion(url) }
-                return
-            }
-            guard let self, attempt < 2 else {
-                DispatchQueue.main.async { completion(nil) }
-                return
-            }
-            // Not enumerated yet: nudge the working set and retry shortly.
-            manager.signalEnumerator(for: .workingSet) { _ in }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                self.resolveTextTextFileProviderURL(
-                    identifier, manager: manager,
-                    attempt: attempt + 1, completion: completion)
-            }
-        }
     }
 
     // MARK: Account
@@ -1623,7 +1205,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         nativeAppleSignIn.cancel()
         #endif
         store.deleteCredentials()
-        spotlightQueue.async { [weak self] in self?.clearSpotlightIndex() }
         if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
         appendActivity("Signed out; local files kept")
         if let localVaultWindow {
@@ -1640,9 +1221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: File Provider domain
 
-    /// Signal content immediately, then refresh account.json from the server.
-    /// Keep newly-created folders and workspace renames visible to Spotlight
-    /// and the File Provider handoff without waiting for an app relaunch.
+    /// Verify the principal on older device credentials without changing the workspace.
     func refreshLegacyAccountIdentityIfNeeded(fetch: ((Credentials) -> (String?, Data?))? = nil) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in self?.refreshLegacyAccountIdentityIfNeeded(fetch: fetch) }
@@ -1705,669 +1284,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
-    /// One stable "TextText" File Provider domain now spans every workspace: the
-    /// root lists a folder per workspace, so the Finder Locations entry is a
-    /// single "TextText" and the workspace name lives on the folder inside it.
-    private static let fileProviderDomainId = "texttext"
-    private static let fileProviderDomainName = "TextText"
+    // Used only to recognize OS open events from the retained Finder mount.
+    private static let retainedFinderDomainID = "texttext"
 
-    /// Warm account.json so the File Provider domain can register: syncFileProvider-
-    /// Domain() needs a cached workspace handle, which a fresh sign-in does not yet
-    /// have (the retired mirror engine's first pass used to populate it). A
-    /// lightweight workspace fetch, no local writes; on success it drives the
-    /// File Provider domain forward now that the identity is known.
-    ///
-    /// The GUI no longer has the mirror engine's 60s timer to auto-recover a
-    /// transient sign-in fetch failure, so retry with bounded backoff; otherwise a
-    /// single hiccup at sign-in would leave the user unsynced (no mount, no mirror)
-    /// for the whole session. When identity is already cached, just (re)drive the
-    /// domain - this also makes "Sync Now"/wake a recovery lever.
-    /// Reconcile the single "TextText" File Provider domain with sign-in + cached
-    /// workspace state, and (re)publish the credential handoff for the extension.
-    /// The app holds one workspace token today, so the handoff carries a
-    /// one-element workspace list; the extension already fans out per handle, so
-    /// joining more workspaces later just appends descriptors.
-    /// Whether this process may write the File Provider handoff or touch the
-    /// registered domain. The mount is one shared resource on this Mac, and
-    /// the handoff origin comes from `resolveServerOrigin`, so a development
-    /// run with TEXTTEXT_SERVER set would repoint the REAL extension at a dev
-    /// server that will later stop existing: that exact accident broke Finder
-    /// sync on the owner's Mac on 2026-09-02, with every fetch failing once
-    /// the dev server was gone. A dev preview keeps its hands off the domain
-    /// entirely; TEXTTEXT_DEV_FILEPROVIDER=1 is the deliberate escape hatch
-    /// for working on the File Provider itself against a local server.
-    static func fileProviderDomainWritesAllowed(
-        environment: [String: String]
-    ) -> Bool {
-        guard let override = environment["TEXTTEXT_SERVER"],
-              !override.isEmpty else { return true }
-        return environment["TEXTTEXT_DEV_FILEPROVIDER"] == "1"
-    }
-
-    private func syncFileProviderDomain(
-        signalExistingDomain: Bool = false
-    ) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.syncFileProviderDomain(
-                    signalExistingDomain: signalExistingDomain)
-            }
-            return
-        }
-        guard registeredFileProviderDomain != nil else { return }
-        guard Self.fileProviderDomainWritesAllowed(
-            environment: ProcessInfo.processInfo.environment
-        ) else {
-            appendActivity(
-                "Dev server override: leaving the File Provider mount alone")
-            return
-        }
-        guard let credentials = store.loadCredentials() else {
-            removeFileProviderDomain()
-            return
-        }
-        // A completed sync repopulates transient workspace metadata. Keep the
-        // existing domain while that cache is unavailable so wake/focus cannot
-        // turn a temporary read failure into a destructive Finder reimport.
-        guard let blog = store.cachedWorkspace()?.blog,
-              !blog.handle.isEmpty else { return }
-        let origin = resolveServerOrigin(credentials: credentials).absoluteString
-        let handoff = FileProviderHandoff(version: 1, workspaces: [
-            TextTextFileProviderKit.FileProviderWorkspace(
-                name: blog.name.isEmpty ? blog.handle : blog.name,
-                handle: blog.handle, origin: origin, token: credentials.token)
-        ])
-        let identity = [origin, blog.handle, blog.name, credentials.token]
-            .joined(separator: "\u{0}")
-
-        if fileProviderDesiredIdentity == identity {
-            guard persistFileProviderHandoff(handoff) else {
-                scheduleFileProviderRetry(identity: identity)
-                return
-            }
-            if signalExistingDomain, registeredFileProviderDomain != nil {
-                signalFileProviderChange()
-            }
-            return
-        }
-
-        fileProviderDesiredIdentity = identity
-        fileProviderRemovalInFlight = false
-        fileProviderDomainEpoch += 1
-        let epoch = fileProviderDomainEpoch
-        invalidateMaterialization()
-        fileProviderRetry?.cancel()
-        fileProviderRetry = nil
-        fileProviderReconcileIdentity = identity
-
-        guard persistFileProviderHandoff(handoff) else {
-            fileProviderReconcileIdentity = nil
-            appendActivity("File Provider credentials could not be published; retrying")
-            scheduleFileProviderRetry(identity: identity)
-            return
-        }
-
-        let identifier = NSFileProviderDomainIdentifier(rawValue: Self.fileProviderDomainId)
-        NSFileProviderManager.getDomainsWithCompletionHandler { [weak self] domains, _ in
-            DispatchQueue.main.async {
-                guard let self,
-                      self.fileProviderDomainEpoch == epoch,
-                      self.fileProviderDesiredIdentity == identity else { return }
-                // Only remove domains created by the old per-workspace scheme.
-                // Other identifiers must never be treated as ours by accident.
-                for domain in domains where domain.identifier.rawValue.hasPrefix("workspace-") {
-                    self.removeFileProviderDomainPreservingLocalData(domain)
-                }
-                if let existing = domains.first(where: { $0.identifier == identifier }) {
-                    // The domain is intentionally stable across app updates. An
-                    // upgrade signals the existing cache; it never destroys the
-                    // user's local replica or pending changes.
-                    self.finishFileProviderReconcile(
-                        domain: existing, handoff: handoff, epoch: epoch, identity: identity,
-                        existingDomain: true)
-                    return
-                }
-                self.addFileProviderDomain(
-                    identifier: identifier, handoff: handoff,
-                    epoch: epoch, identity: identity)
-            }
-        }
-    }
-
-    /// Legacy key (workspace name once labelled the mount); cleared on sign-out.
-    private static let fpDomainNameKey = "fpDomainName"
-
-    private func addFileProviderDomain(
-        identifier: NSFileProviderDomainIdentifier, handoff: FileProviderHandoff,
-        epoch: Int, identity: String
-    ) {
-        let domain = NSFileProviderDomain(
-            identifier: identifier, displayName: Self.fileProviderDomainName)
-        NSFileProviderManager.add(domain) { [weak self] error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard self.fileProviderDomainEpoch == epoch,
-                      self.fileProviderDesiredIdentity == identity else {
-                    if error == nil, self.fileProviderDesiredIdentity == nil {
-                        self.removeFileProviderDomainPreservingLocalData(domain)
-                    }
-                    return
-                }
-                if let error, (error as NSError).code != NSFileWriteFileExistsError {
-                    self.appendActivity(
-                        "File Provider register failed: \(error.localizedDescription)")
-                    self.fileProviderReconcileIdentity = nil
-                    self.scheduleFileProviderRetry(identity: identity)
-                    return
-                }
-                self.finishFileProviderReconcile(
-                    domain: domain, handoff: handoff, epoch: epoch, identity: identity,
-                    existingDomain: false)
-            }
-        }
-    }
-
-    private func finishFileProviderReconcile(
-        domain: NSFileProviderDomain, handoff: FileProviderHandoff,
-        epoch: Int, identity: String, existingDomain: Bool
-    ) {
-        guard fileProviderDomainEpoch == epoch,
-              fileProviderDesiredIdentity == identity else { return }
-        guard persistFileProviderHandoff(handoff) else {
-            fileProviderReconcileIdentity = nil
-            scheduleFileProviderRetry(identity: identity)
-            return
-        }
-        registeredFileProviderDomain = domain
-        fileProviderStatusMonitor.bind(to: domain)
-        fileProviderReconcileIdentity = nil
-        // Where the mount lives is a cheap question, and everything that wants
-        // an answer (Open Folder, Spotlight, the health check) is blocked until
-        // it has one. It used to be answered only as a side effect of the
-        // materialization walk, so holding that walk until ten seconds past
-        // launch also withheld the mount's location for ten seconds, and the
-        // launch health report failed because the mount had not resolved yet.
-        resolveFileProviderRoot(domain: domain)
-        if existingDomain, !handoff.workspaces.isEmpty,
-           Self.needsFileProviderSchemaRepair(
-            storedVersion: UserDefaults.standard.integer(
-                forKey: Self.fileProviderSchemaVersionKey)
-           ) {
-            repairFileProviderSchema(
-                domain: domain, handoff: handoff,
-                epoch: epoch, identity: identity)
-            return
-        }
-        UserDefaults.standard.set(
-            Self.fileProviderSchemaVersion, forKey: Self.fileProviderSchemaVersionKey)
-        signalFileProviderChange()
-        scheduleFileProviderMaterialization(epoch: epoch, identity: identity)
-        drainPendingItemLinks()
-    }
-
-    static func needsFileProviderSchemaRepair(storedVersion: Int) -> Bool {
-        storedVersion < fileProviderSchemaVersion
-    }
-
-    enum FileProviderSchemaRepairDecision: Equatable {
-        case rebuildCache
-        case waitForPendingItems
-        case retry
-    }
-
-    static func fileProviderSchemaRepairDecision(
-        pendingCount: Int, error: Error?
-    ) -> FileProviderSchemaRepairDecision {
-        if error != nil { return .retry }
-        return pendingCount == 0 ? .rebuildCache : .waitForPendingItems
-    }
-
-    /// A representation migration can leave Finder's downloaded replica with
-    /// old `.md` files while the provider now advertises `.textbundle` packages.
-    /// Reimporting preserves those stale paths, so File Provider can never create
-    /// the replacement items. Rebuild the disposable provider cache only after
-    /// Finder confirms there are no pending local edits. The server-backed
-    /// workspace remains authoritative and is materialized again immediately.
-    private func repairFileProviderSchema(
-        domain: NSFileProviderDomain, handoff: FileProviderHandoff,
-        epoch: Int, identity: String, attempt: Int = 0
-    ) {
-        guard fileProviderDomainEpoch == epoch,
-              fileProviderDesiredIdentity == identity,
-              !fileProviderSchemaRepairInFlight else { return }
-        guard let provider = SystemFileProviderStatusProvider(domain) else {
-            scheduleFileProviderSchemaRepair(
-                domain: domain, handoff: handoff,
-                epoch: epoch, identity: identity, attempt: attempt + 1)
-            return
-        }
-        fileProviderSchemaRepairRetry?.cancel()
-        fileProviderSchemaRepairRetry = nil
-        fileProviderSchemaRepairInFlight = true
-        fileProviderSchemaPendingEnumeration = provider.enumeratePendingItems {
-            [weak self] pendingCount, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.fileProviderSchemaPendingEnumeration = nil
-                guard self.fileProviderDomainEpoch == epoch,
-                      self.fileProviderDesiredIdentity == identity else { return }
-                switch Self.fileProviderSchemaRepairDecision(
-                    pendingCount: pendingCount, error: error
-                ) {
-                case .retry:
-                    self.fileProviderSchemaRepairInFlight = false
-                    self.appendActivity(
-                        "Finder migration check failed: "
-                        + (error?.localizedDescription ?? "Unknown error"))
-                    self.scheduleFileProviderSchemaRepair(
-                        domain: domain, handoff: handoff,
-                        epoch: epoch, identity: identity,
-                        attempt: attempt + 1)
-                case .waitForPendingItems:
-                    self.fileProviderSchemaRepairInFlight = false
-                    self.appendActivity(
-                        "Waiting for \(pendingCount) Finder change"
-                        + (pendingCount == 1 ? "" : "s")
-                        + " before upgrading the local cache")
-                    self.signalFileProviderChange()
-                    self.scheduleFileProviderSchemaRepair(
-                        domain: domain, handoff: handoff,
-                        epoch: epoch, identity: identity,
-                        attempt: attempt + 1)
-                case .rebuildCache:
-                    self.rebuildFileProviderCache(
-                        domain: domain, handoff: handoff,
-                        epoch: epoch, identity: identity,
-                        attempt: attempt)
-                }
-            }
-        }
-    }
-
-    private func rebuildFileProviderCache(
-        domain: NSFileProviderDomain, handoff: FileProviderHandoff,
-        epoch: Int, identity: String, attempt: Int
-    ) {
-        NSFileProviderManager.remove(domain, mode: .removeAll) {
-            [weak self] _, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.fileProviderSchemaRepairInFlight = false
-                guard self.fileProviderDomainEpoch == epoch,
-                      self.fileProviderDesiredIdentity == identity else { return }
-                if let error {
-                    self.appendActivity(
-                        "Finder cache upgrade failed: \(error.localizedDescription)")
-                    self.scheduleFileProviderSchemaRepair(
-                        domain: domain, handoff: handoff,
-                        epoch: epoch, identity: identity,
-                        attempt: attempt + 1)
-                    return
-                }
-
-                self.registeredFileProviderDomain = nil
-                self.fileProviderStatusMonitor.unbind()
-                self.fileProviderUserVisibleURL = nil
-                self.invalidateMaterialization()
-                UserDefaults.standard.set(
-                    Self.fileProviderSchemaVersion,
-                    forKey: Self.fileProviderSchemaVersionKey)
-                self.appendActivity("Upgraded Finder's local TextText cache")
-                self.addFileProviderDomain(
-                    identifier: domain.identifier, handoff: handoff,
-                    epoch: epoch, identity: identity)
-            }
-        }
-    }
-
-    private func scheduleFileProviderSchemaRepair(
-        domain: NSFileProviderDomain, handoff: FileProviderHandoff,
-        epoch: Int, identity: String, attempt: Int
-    ) {
-        guard fileProviderDomainEpoch == epoch,
-              fileProviderDesiredIdentity == identity else { return }
-        fileProviderSchemaRepairRetry?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.repairFileProviderSchema(
-                domain: domain, handoff: handoff,
-                epoch: epoch, identity: identity, attempt: attempt)
-        }
-        fileProviderSchemaRepairRetry = work
-        let delay = min(pow(2, Double(min(attempt, 4))), 30)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    private func scheduleFileProviderMaterialization(
-        epoch: Int, identity: String, delay: TimeInterval = 2
-    ) {
-        let work = DispatchWorkItem { [weak self] in
-            guard let self,
-                  self.fileProviderDomainEpoch == epoch,
-                  self.fileProviderDesiredIdentity == identity else { return }
-            self.materializeWorkspace()
-        }
-        // Not just a cancel: cancelling the retry of a live campaign leaves
-        // isMaterializing true, and the work item below calls in at attempt 0,
-        // where the gate drops it. Invalidating ends the campaign and fences
-        // any pass still running, so the fresh one can actually start.
-        invalidateMaterialization()
-        materializationRetry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    private func scheduleFileProviderRetry(identity: String) {
-        guard fileProviderDesiredIdentity == identity else { return }
-        fileProviderRetry?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.fileProviderDesiredIdentity == identity else { return }
-            self.fileProviderDesiredIdentity = nil
-            self.syncFileProviderDomain()
-        }
-        fileProviderRetry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
-    }
-
-    private func removeFileProviderDomain() {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in self?.removeFileProviderDomain() }
-            return
-        }
-        // A dev-server run may not remove the real mount either: signing out
-        // of a preview instance must not unregister the installed app's
-        // Finder domain.
-        guard Self.fileProviderDomainWritesAllowed(
-            environment: ProcessInfo.processInfo.environment
-        ) else {
-            appendActivity(
-                "Dev server override: leaving the File Provider mount alone")
-            return
-        }
-        guard !fileProviderRemovalInFlight else { return }
-        fileProviderRemovalInFlight = true
-        fileProviderDomainEpoch += 1
-        let epoch = fileProviderDomainEpoch
-        fileProviderDesiredIdentity = nil
-        fileProviderReconcileIdentity = nil
-        fileProviderRetry?.cancel()
-        fileProviderRetry = nil
-        fileProviderSchemaRepairRetry?.cancel()
-        fileProviderSchemaRepairRetry = nil
-        fileProviderSchemaPendingEnumeration?.cancel()
-        fileProviderSchemaPendingEnumeration = nil
-        fileProviderSchemaRepairInFlight = false
-        invalidateMaterialization()
-        registeredFileProviderDomain = nil
-        fileProviderStatusMonitor.unbind()
-        fileProviderUserVisibleURL = nil
-        UserDefaults.standard.removeObject(forKey: Self.fileProviderSchemaVersionKey)
-        UserDefaults.standard.removeObject(forKey: Self.fpDomainNameKey)
-        FileProviderHandoffStore.clear()
-        NSFileProviderManager.getDomainsWithCompletionHandler { [weak self] domains, _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard self.fileProviderDomainEpoch == epoch else { return }
-                self.fileProviderRemovalInFlight = false
-                // Sign-out removes TextText from Locations, but all downloaded files
-                // and any dirty local edits are preserved by File Provider.
-                for domain in domains where
-                    domain.identifier.rawValue == Self.fileProviderDomainId
-                    || domain.identifier.rawValue.hasPrefix("workspace-") {
-                    self.removeFileProviderDomainPreservingLocalData(domain)
-                }
-            }
-        }
-    }
-
-    private func removeFileProviderDomainPreservingLocalData(_ domain: NSFileProviderDomain) {
-        NSFileProviderManager.remove(
-            domain, mode: .preserveDownloadedUserData
-        ) { [weak self] preservedLocation, error in
-            guard let error else {
-                if let preservedLocation {
-                    self?.appendActivity(
-                        "Preserved local TextText files at \(preservedLocation.path)")
-                }
-                return
-            }
-            self?.appendActivity(
-                "Could not remove old File Provider domain: \(error.localizedDescription)")
-        }
-    }
-
-    /// Signal the registered domain that the workspace changed. Called from the
-    /// app's existing long-poll; the long-poll lives here, not in the extension.
-    private func signalFileProviderChange(serverReachable: Bool = false) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.signalFileProviderChange(serverReachable: serverReachable)
-            }
-            return
-        }
-        guard let domain = registeredFileProviderDomain,
-              let manager = NSFileProviderManager(for: domain) else { return }
-        if serverReachable {
-            let error = NSError(
-                domain: NSFileProviderErrorDomain,
-                code: NSFileProviderError.serverUnreachable.rawValue)
-            manager.signalErrorResolved(error) { _ in }
-        }
-        manager.signalEnumerator(for: .rootContainer) { _ in }
-        manager.signalEnumerator(for: .workingSet) { _ in }
-        if let workspace = store.cachedWorkspace() {
-            let handle = workspace.blog.handle
-            manager.signalEnumerator(
-                for: NSFileProviderItemIdentifier(
-                    rawValue: TextTextItemIdentifier.workspace(handle).rawValue)
-            ) { _ in }
-            for folder in workspace.folders {
-                manager.signalEnumerator(
-                    for: NSFileProviderItemIdentifier(
-                        rawValue: TextTextItemIdentifier.folder(
-                            handle: handle, id: folder.id
-                        ).rawValue)
-                ) { _ in }
-            }
-        }
-        // A remote change can add files; keep the workspace fully downloaded.
-        materializeWorkspace()
-    }
-
-    /// Keep the workspace materialized on disk instead of dataless cloud
-    /// placeholders: walk every folder (root -> workspace -> system folders ->
-    /// posts) and read each file so the system downloads it (a dataless File
-    /// Provider file materializes on read). Off the main thread, coalesced, and
-    /// retried on a delay: a COLD first enumeration right after a domain
-    /// (re)register can time out and cache a folder as empty, so we re-drive the
-    /// walk until the tree lists fully and no file is still dataless.
-    ///
-    /// One pass is bounded and resumable, and WorkspaceMaterialization says why.
-    /// What matters here is that a pass now ends on a budget instead of running
-    /// until the tree is exhausted, so this can no longer hold the File Provider
-    /// path open for minutes, and that the position survives the pass, so the
-    /// bound costs progress rather than repeating it.
-    private func materializeWorkspace(attempt: Int = 0, generation: Int? = nil) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.materializeWorkspace(attempt: attempt, generation: generation)
-            }
-            return
-        }
-        guard let domain = registeredFileProviderDomain,
-              let manager = NSFileProviderManager(for: domain) else {
-            // A retry owns a campaign. Walking away from one without ending it
-            // leaves isMaterializing true, and every later trigger is then
-            // dropped by the gate below for the life of the process.
-            if attempt > 0 { endMaterializationCampaign() }
-            return
-        }
-        let activeGeneration: Int
-        if attempt == 0 {
-            if isMaterializing { return }
-            let sinceLaunch = Date().timeIntervalSince(launchedAt)
-            if sinceLaunch < Self.materializationLaunchHold {
-                // Not yet. Hold the first campaign until the window has had the
-                // link to itself, and coalesce every trigger that arrives in
-                // the meantime onto one deferred start.
-                let work = DispatchWorkItem { [weak self] in self?.materializeWorkspace() }
-                materializationRetry?.cancel()
-                materializationRetry = work
-                DispatchQueue.main.asyncAfter(
-                    deadline: .now() + (Self.materializationLaunchHold - sinceLaunch),
-                    execute: work)
-                return
-            }
-            isMaterializing = true
-            materializationEpoch += 1
-            activeGeneration = materializationEpoch
-            materializationCancellation = MaterializationCancellation()
-            // A campaign is a fresh walk. See materializationCursor.
-            materializationCursor = nil
-        } else {
-            guard let generation, generation == materializationEpoch else { return }
-            activeGeneration = generation
-        }
-        manager.getUserVisibleURL(for: .rootContainer) { [weak self] rootURL, _ in
-            DispatchQueue.main.async {
-                guard let self, activeGeneration == self.materializationEpoch else { return }
-                guard let root = rootURL else {
-                    self.endMaterializationCampaign()
-                    return
-                }
-                self.fileProviderUserVisibleURL = root
-                // The mount is the sole content source now: (re)point Spotlight
-                // at it here so the launch race and every remote change re-drive
-                // indexing against the freshly-resolved root.
-                self.configureSpotlightIndexing(root: root)
-                self.refreshUI()
-                // A cursor for a different root describes a tree that is gone,
-                // so `resumed(at:)` keeps the position only when the mount is
-                // the same one.
-                let cursor = self.materializationCursor?.resumed(at: root)
-                    ?? MaterializationCursor.starting(at: root)
-                let cancellation = self.materializationCancellation
-                DispatchQueue.global(qos: .utility).async {
-                let scoped = root.startAccessingSecurityScopedResource()
-                let outcome = WorkspaceMaterialization.runPass(
-                    cursor: cursor,
-                    budget: .standard,
-                    filesystem: LiveMaterializationFilesystem(),
-                    now: Date.init,
-                    isCancelled: { cancellation?.isCancelled ?? false })
-                if scoped { root.stopAccessingSecurityScopedResource() }
-                DispatchQueue.main.async {
-                    guard activeGeneration == self.materializationEpoch else { return }
-                    self.materializationCursor =
-                        outcome.cursor.isFinished ? nil : outcome.cursor
-                    self.reportMaterialization(outcome)
-                    // A pass that got somewhere does not count against the
-                    // attempt cap. The cap is there to stop a campaign that is
-                    // retrying a cold tree forever, and a bounded pass now ends
-                    // on its budget with work still owed, which is the opposite
-                    // case: stopping there would leave the mount half
-                    // downloaded until some unrelated trigger came along.
-                    // Progress is finite, so a productive campaign still ends.
-                    let progressed = outcome.downloaded > 0
-                        || outcome.cursor.visited.count > cursor.visited.count
-                    let nextAttempt = progressed ? 0 : attempt + 1
-                    if outcome.incomplete && nextAttempt <= 5 {
-                        let work = DispatchWorkItem { [weak self] in
-                            self?.materializeWorkspace(
-                                attempt: max(nextAttempt, 1), generation: activeGeneration)
-                        }
-                        self.materializationRetry?.cancel()
-                        self.materializationRetry = work
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
-                    } else {
-                        self.isMaterializing = false
-                        self.materializationRetry = nil
-                    }
-                }
-            }
-            }
-        }
-    }
-
-    /// Stop the campaign that is running, if one is. Every path that abandons a
-    /// campaign has to come through here: isMaterializing is the gate every
-    /// trigger is tested against, so a campaign that ends without clearing it
-    /// silently turns materialization off for the rest of the process.
-    private func endMaterializationCampaign() {
-        materializationRetry?.cancel()
-        materializationRetry = nil
-        // A pass already on the queue cannot be pulled back, so tell it to stop
-        // between listings instead of leaving it to finish a tree the app has
-        // stopped believing in.
-        materializationCancellation?.cancel()
-        materializationCancellation = nil
-        materializationCursor = nil
-        isMaterializing = false
-    }
-
-    /// End the campaign and make any pass still in flight unable to report:
-    /// the epoch it was started under is gone, so its result is discarded
-    /// instead of scheduling a retry for a tree that has been replaced.
-    /// Publish where the mount is, independent of whether anything is being
-    /// downloaded into it.
-    private func resolveFileProviderRoot(domain: NSFileProviderDomain) {
-        guard let manager = NSFileProviderManager(for: domain) else { return }
-        let epoch = fileProviderDomainEpoch
-        manager.getUserVisibleURL(for: .rootContainer) { [weak self] url, _ in
-            DispatchQueue.main.async {
-                guard let self, let url,
-                      self.fileProviderDomainEpoch == epoch else { return }
-                guard self.fileProviderUserVisibleURL != url else { return }
-                self.fileProviderUserVisibleURL = url
-                self.configureSpotlightIndexing(root: url)
-                self.refreshUI()
-            }
-        }
-    }
-
-    private func invalidateMaterialization() {
-        materializationEpoch += 1
-        endMaterializationCampaign()
-    }
-
-    /// Say what a pass cost, because nothing did. A walk that ran for five
-    /// minutes on every launch went unnoticed for months partly because it
-    /// reported nothing at all, and every number in the budget is a guess until
-    /// there is something to read it against.
-    private func reportMaterialization(_ outcome: MaterializationOutcome) {
-        guard !outcome.wasCancelled else { return }
-        guard outcome.stoppedOnBudget || outcome.failedListings > 0
-            || outcome.stillDataless > 0 || outcome.unclassified > 0 else {
-            if outcome.downloaded > 0 {
-                appendActivity("Downloaded \(outcome.downloaded) items for offline use")
-            }
-            return
-        }
-        var parts: [String] = []
-        if outcome.downloaded > 0 {
-            parts.append("downloaded \(outcome.downloaded)")
-        }
-        if !outcome.cursor.isFinished {
-            parts.append("\(outcome.cursor.pending.count) folders to go")
-        }
-        if outcome.failedListings > 0 {
-            parts.append("\(outcome.failedListings) did not list yet")
-        }
-        if outcome.stillDataless > 0 {
-            parts.append("\(outcome.stillDataless) did not download yet")
-        }
-        if outcome.unclassified > 0 {
-            parts.append("\(outcome.unclassified) unreadable")
-        }
-        let detail = parts.isEmpty ? "nothing to do yet" : parts.joined(separator: ", ")
-        appendActivity("Still setting up offline files: \(detail)")
-    }
-
-    /// Publish the credential handoff to the shared keychain group the File
-    /// Provider extension reads. Keychain, not the app-group container: a
-    /// non-sandboxed app is blocked from writing a Group Container even when
-    /// entitled (that write is sandbox-gated, EPERM), but the keychain is not.
-    @discardableResult
-    private func persistFileProviderHandoff(_ handoff: FileProviderHandoff) -> Bool {
-        FileProviderHandoffStore.save(handoff)
+    @MainActor
+    private func signalCanonicalFinderDomain() {
+        guard canonicalFinderAllowed, localVaultWindow != nil else { return }
+        if !canonicalFinderDomain.signal() { refreshCanonicalFinderDomain() }
     }
 
     // MARK: Self-install (move to /Applications), copied from partyparty
@@ -2574,8 +1497,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         controller.onSelectedFolder = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.localVaultWindow = controller
-            self.materializationRetry?.cancel()
-            self.fileProviderRetry?.cancel()
             self.quickCaptureRetry?.cancel()
             self.healthReporter = nil
             self.retryShareInboxDrain()
@@ -2594,39 +1515,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     @objc private func showInFinderAction() {
         guard let url = localVaultWindow?.finderSelectionURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    @objc private func openFolderAction() {
-        if let selected = try? LocalVaultConfiguration.load(), let root = try? selected.resolvingRoot() {
-            NSWorkspace.shared.open(root); return
-        }
-        // Only ever open the File Provider mount (the sole location now). Never
-        // create/open a legacy `~/TextText` mirror.
-        if let fileProviderUserVisibleURL {
-            NSWorkspace.shared.open(fileProviderUserVisibleURL)
-            return
-        }
-        guard let domain = registeredFileProviderDomain,
-              let manager = NSFileProviderManager(for: domain) else {
-            appendActivity(store.loadCredentials() == nil
-                ? "Sign in to open your TextText folder"
-                : "TextText folder is still setting up; try again in a moment")
-            materializeWorkspace()
-            return
-        }
-        manager.getUserVisibleURL(for: .rootContainer) { [weak self] url, _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if let url {
-                    self.fileProviderUserVisibleURL = url
-                    NSWorkspace.shared.open(url)
-                } else {
-                    self.appendActivity(
-                        "TextText folder is still setting up; try again in a moment")
-                    self.materializeWorkspace()
-                }
-            }
-        }
     }
 
     @objc private func openBlogAction() {
@@ -2718,8 +1606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             }
             localVaultWindow?.onRemoteFilesChanged = { [weak self] in
                 DispatchQueue.main.async {
-                    guard let self, self.canonicalFinderAllowed else { return }
-                    if !self.canonicalFinderDomain.signal() { self.refreshCanonicalFinderDomain() }
+                    self?.signalCanonicalFinderDomain()
                 }
             }
             localVaultWindow?.onSelectedFolder = { [weak self] in
