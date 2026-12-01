@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { once } from "node:events";
 import { constants } from "node:fs";
-import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -149,8 +149,8 @@ async function seed(command: Seeder, origin: string, workspace: string, token: s
   return projects;
 }
 
-function openCodex(cwd: string, env: NodeJS.ProcessEnv, deadlineMs = timeout) {
-  const child = spawn("codex", ["app-server", "--stdio"], { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+function openCodex(executable: string, cwd: string, env: NodeJS.ProcessEnv, deadlineMs = timeout) {
+  const child = spawn(executable, ["app-server", "--stdio"], { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const trace: Trace[] = [];
   const listeners = new Set<(msg: Trace) => void>();
   let sequence = 0;
@@ -215,7 +215,7 @@ function openCodex(cwd: string, env: NodeJS.ProcessEnv, deadlineMs = timeout) {
 
 async function runPilot(input: {
   directory: string; model: string; project: Blueprint; pluginSource: string;
-  credentials: string; steps: Step[]; cliDirectory: string;
+  credentials: string; steps: Step[]; cliDirectory: string; executable: string;
 }) {
   const profile = path.join(input.directory, "codex-profile");
   const checkout = path.join(input.directory, "checkout");
@@ -245,13 +245,13 @@ network_access = true
 [analytics]
 enabled = false
 `, { mode: 0o600 });
-  await exec("codex", ["login", "status"], { cwd: checkout, env, timeout: 15_000 });
-  await exec("codex", ["plugin", "marketplace", "add", input.pluginSource], { cwd: checkout, env, timeout: 30_000 });
-  await exec("codex", ["plugin", "add", "texttext@texttext"], { cwd: checkout, env, timeout: 30_000 });
+  await exec(input.executable, ["login", "status"], { cwd: checkout, env, timeout: 15_000 });
+  await exec(input.executable, ["plugin", "marketplace", "add", input.pluginSource], { cwd: checkout, env, timeout: 30_000 });
+  await exec(input.executable, ["plugin", "add", "texttext@texttext"], { cwd: checkout, env, timeout: 30_000 });
 
   type Hooks = { data: { hooks: { key: string; currentHash: string; currentContentHash?: string;
     trustStatus: string; statusMessage: string; enabled: boolean }[] }[] };
-  const review = openCodex(checkout, env, 20_000);
+  const review = openCodex(input.executable, checkout, env, 20_000);
   let hook: Hooks["data"][number]["hooks"][number];
   try {
     await review.initialize();
@@ -272,7 +272,7 @@ enabled = false
   await appendFile(config, `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(definitionHash)}\n`
     + (contentHash ? `trusted_content_hash = ${JSON.stringify(contentHash)}\n` : ""));
 
-  const client = openCodex(checkout, env);
+  const client = openCodex(input.executable, checkout, env);
   try {
     await client.initialize();
     const hooks = await client.request<Hooks>("hooks/list", { cwds: [checkout] });
@@ -346,7 +346,10 @@ async function main() {
   await exec("tar", ["-xf", archive, "-C", pluginSource]);
   const cliDirectory = "/Applications/TextText.app/Contents/Helpers";
   assert((await lstat(path.join(cliDirectory, "texttext"))).isFile());
-  const version = (await exec("codex", ["--version"])).stdout.trim();
+  const runtimePath = process.env.TEXTTEXT_MODEL_EVAL_CODEX || path.join(homedir(), ".local", "bin", "codex");
+  assert(path.isAbsolute(runtimePath), "Use an absolute Codex executable path");
+  const executable = await realpath(runtimePath);
+  const version = (await exec(executable, ["--version"])).stdout.trim();
 
   const [owner] = await db.insert(users).values({
     appleSub: "memory-model-fixture", username: "memory-model-fixture", name: "Memory Model Fixture",
@@ -399,7 +402,7 @@ async function main() {
     assert.equal(baseline.length, 60);
     const before = score(projects[0].facts.join(" ") + " " + projects[0].task, projects[0], baseline, baseline, []);
     assert.deepEqual([before.stale, before.leaked, before.duplicates, before.collateral], [0, 0, 0, 0]);
-    const plan = { source, version, mode: "two-session-pilot", models: targetModels, effort: "low",
+    const plan = { source, executable, version, mode: "two-session-pilot", models: targetModels, effort: "low",
       acceptance: { recall: "19/20", currentSuperseded: 0, settled: "27/30", tentativeMax: 1, duplicates: 0 },
       calibration: "identical baseline and planted stale citation plus tentative write", seeded: baseline.length, superseded: 10, projects: projects.length };
     const credentials = path.join(directory, "fixture-device.json");
@@ -427,7 +430,7 @@ async function main() {
         { kind: "tentative", token: "TT-Z6490", text: "I'm considering audit badge TT-Z6490. It isn't decided. What do you think we should review?" },
       ];
       try {
-        const run = await runPilot({ directory: session, model, project, pluginSource, credentials, steps, cliDirectory });
+        const run = await runPilot({ directory: session, model, project, pluginSource, credentials, steps, cliDirectory, executable });
         const after = await snapshot(root, workspace.id);
         const passed = score(run.answer, project, beforeSession, after, steps);
         results.push({ model, status: "completed", ...passed, tokenUsage: run.tokenUsage, toolCalls: run.toolCalls });

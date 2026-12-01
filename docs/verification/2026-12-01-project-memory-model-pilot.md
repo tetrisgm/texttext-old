@@ -25,3 +25,17 @@ A second pair used the same ordinary prompts and the private opt-in command hint
 | Total | 2/2 | 0/3 | 0/3 | 0 | 50,653 | 328,320 | 3,117 |
 
 Both answers excluded superseded decisions. Sol cited both source links. An isolated Codex app-server request inspection verified that an ordinary subsequent turn still received the original brief, the foreground capture command, and an execution tool with automatic tool selection. The signed-in helper separately advertised `remember`. The failure is therefore an observed lack of capture attempts at these settings. The 20-session gate remains unrun and its thresholds are unchanged.
+
+## Supported standalone runtime
+
+The first four attempts used the desktop-bundled Codex CLI 0.171.0-alpha.13.2 because it preceded the standalone installation on PATH. The standalone CLI and the Codex executable shipped inside TextText build 1343 both report 0.172.0. The harness now chooses the standalone executable by absolute path and records its resolved path and version. Set `TEXTTEXT_MODEL_EVAL_CODEX` to select another absolute executable. The plan continues to pin the source commit.
+
+The controlled 0.172.0 repeat used `08971598`, the same ordinary prompts, and the same low-effort models.
+
+| Model, low effort | Current decisions and first task | Settled saved | Tentative saved | Model tool calls | Fresh input | Cached input | Output |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| GPT-6 Luna | Pass | 2/2 | 0/1 | 7 | 23,109 | 254,720 | 1,581 |
+| GPT-6.2 Sol | Pass | 1/1 | 0/2 | 12 | 25,629 | 292,096 | 1,750 |
+| Total | 2/2 | 3/3 | 0/3 | 19 | 48,738 | 546,816 | 3,331 |
+
+Neither answer cited superseded decisions or included source links. There were no duplicates or collateral edits. An isolated App Server request inspection showed developer-role capture guidance and command execution in both runtimes. A direct command in the original pilot sandbox also wrote a guarded synthetic receipt. The observed difference is specific to these runs. The full 20-session gate requires its own independent baseline for each session.
