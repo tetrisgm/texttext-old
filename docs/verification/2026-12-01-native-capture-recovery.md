@@ -1,0 +1,17 @@
+# Native unfinished-capture recovery
+
+Source implementation adds a device-private recovery journal for the ordinary capture form. It is recovery metadata outside workspace content, search and sync; it adds no content primitive. Native authority binds root device/inode, account and window. Raw text, Unicode normalization, whitespace, title, destination and design references survive acknowledged checkpoints unchanged.
+
+Begin and ordered compare-and-swap checkpoint/discard operations preserve originals on error. Publication uses pinned directory descriptors, no-follow opens, exclusive locks, atomic replacement, synchronization and readback. Quotas count records and bytes. Future formats, unknown records and unsafe paths fail closed. Explicit recovery can claim a closed window’s record; another live owner or unfinished receiving draft blocks the claim. Recovery-only receipts cannot satisfy document-close durability.
+
+The frontend serializes raw checkpoints and retains uncertain requests for exact retry. On renderer reopen it reads native recovery before accepting replayed clipboard input. Explicit Recover unfinished captures lists same-account/workspace records after app/window closure. Restore opens the ordinary form without filing it. Save derives creation input from the acknowledged raw snapshot; native validation binds the resulting title/body/link/destination/design before publication. Unsupported Foundation/WHATWG URL normalization differences fail closed with the raw draft retained.
+
+Capture creation reuses the durable creation journal with one native capture ID. Lost replies return the original stable item rather than creating another. Custom designs retain assets, authoring source and opaque archive entries while replacing the captured title/body. Later human edits are preserved. Created receipts resolve current item identity before reopening; absent items keep the recovery record. Native clipboard fallback stays until a verified raw record or explicit cancellation, and finite bridge tasks retire with the window.
+
+## Verification
+
+Developer ID focused checks passed 31 native app tests and 20 shared creation tests. These cover raw Unicode/NUL and normalization differences, ordered/duplicate/stale checkpoints, interrupted publication, exact retry, quota/maximum sequence, competing locks, replaced roots, private account/window isolation, explicit claims, malformed bridge input, recovery-only close rejection, stable capture identity and template archive preservation. Existing renderer/bridge/pooled-window checks are included. Log: `/private/tmp/texttext-capture-native-tests.log`.
+
+Frontend checks passed 23 focused tests, fresh source TypeScript checking and a local UI bundle. They include delayed acknowledgments, uncertain retry/discard, recovery admission ordering and stable created-item reopening. Logs: `/private/tmp/texttext-capture-parent-tests.log`, `/private/tmp/texttext-capture-parent-fresh-types.log`; bundle: `/private/tmp/texttext-capture-recovery-local-ui`.
+
+The Store edition also passed the same 31 app and 20 shared creation tests (`/private/tmp/texttext-capture-store-tests.log`). A final filesystem-root refusal check is separate. Signed private installation is pending at this source checkpoint. Actual installed crash recovery, menus/hotkeys, OS interaction and the remaining reboot matrix require separate physical evidence. No public release or Claude implementation test was resumed.

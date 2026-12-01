@@ -1,6 +1,6 @@
 # Native recovery of unfinished captures
 
-Status: required implementation, not delivered. CaptureDialog keeps raw text/title in React state. Native capture delivery currently clears the pending clipboard request once the form accepts it, which proves neither item creation nor recoverable storage. Ordinary editor drafts and native shared checkpoints already have separate recovery formats; preserve those.
+Status: implemented in source; installed crash/recovery acceptance remains open. See the [verification receipt](../verification/2026-12-01-native-capture-recovery.md). Ordinary editor drafts and legacy capture recovery retain their separate formats.
 
 ## Native authority and record
 
