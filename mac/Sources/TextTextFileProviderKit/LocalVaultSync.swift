@@ -57,6 +57,8 @@ public struct LocalVaultSyncReport: Sendable {
     public var errors: [String] = []
     public var failureOutcomes: [LocalVaultMirrorScheduleOutcome] = []
     public var hasMore = false
+    /// Number of identities beyond the completed page, excluding retry debt.
+    public var unvisitedItemCount = 0
     mutating func failed(_ error: Error, message: String, path: String? = nil) throws {
         try Task.checkCancellation()
         let outcome = LocalVaultMirrorScheduleOutcome.failure(error)
@@ -3104,7 +3106,8 @@ public actor LocalVaultSync {
             }
         }
         state.cursor = (start + count) % ids.count
-        report.hasMore = report.hasMore || !indexComplete || start + count < ids.count
+        report.unvisitedItemCount = ids.count - start - count
+        report.hasMore = report.hasMore || !indexComplete || report.unvisitedItemCount > 0
         var remainingCandidates: [LocalVaultMirrorQueueCandidate] = []
         for pending in state.outbox.values.sorted(by: { $0.path < $1.path }) where !deferredQueuedUploads.contains(pending.operationId) {
             do {

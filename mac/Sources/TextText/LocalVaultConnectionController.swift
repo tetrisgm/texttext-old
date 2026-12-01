@@ -49,6 +49,7 @@ final class LocalVaultConnectionController {
     private(set) var capabilities: LocalVaultSyncCapabilities?
     private var catalogIssues: [LocalVaultCatalogIssue] = []
     private var onlineReady = false
+    private var earlierPageIssue: (outcome: LocalVaultMirrorScheduleOutcome, message: String?, paths: [String])?
     private var connectRetry: Task<Void, Never>?
     private var connectFailures = 0
     var onChange: (([String: Any], Bool) -> Void)?
@@ -444,6 +445,7 @@ final class LocalVaultConnectionController {
     }
     private func cancelRun() {
         running?.cancel(); running = nil; runID = nil
+        earlierPageIssue = nil
     }
     private func run() {
         guard !stopped, schedulingWait != .authRequired, schedulingWait != .policyUnavailable, let engine, running == nil else { return }
@@ -480,22 +482,30 @@ final class LocalVaultConnectionController {
                 }
                 self.catalogIssues = report.catalogIssues
                 self.hasConflicts = !report.conflicts.isEmpty
-                self.attentionPaths = Array(report.attentionPaths.sorted().prefix(50))
+                let earlier = self.earlierPageIssue
+                self.attentionPaths = Array(report.attentionPaths.union(earlier?.paths ?? []).sorted().prefix(50))
                 self.mirrorPending = report.hasMore || self.rerun
-                self.onlineReady = report.errors.isEmpty && report.conflicts.isEmpty
+                let firstError = earlier?.message ?? report.errors.first
+                self.onlineReady = firstError == nil && report.conflicts.isEmpty
                 if !report.conflicts.isEmpty { self.recordSyncMessage("Conflicting edits were kept in this folder's recovery copies.") }
-                else { self.recordSyncMessage(report.errors.first) }
+                else { self.recordSyncMessage(firstError) }
                 self.notifyCompletedSync(downloaded: report.downloaded, capabilityChanged: capabilityChanged)
                 if report.uploaded > 0 { self.onServerManifestChange?() }
-                let outcome: LocalVaultMirrorScheduleOutcome = report.failureOutcomes.contains(.storage) ? .storage :
-                    report.failureOutcomes.contains(.policyUnavailable) ? .policyUnavailable :
-                    report.failureOutcomes.contains(.transient) ? .transient :
-                    report.failureOutcomes.first ?? .success
+                let outcomes = report.failureOutcomes + (earlier.map { [$0.outcome] } ?? [])
+                let outcome = [LocalVaultMirrorScheduleOutcome.policyUnavailable, .storage, .transient]
+                    .first(where: { outcomes.contains($0) }) ?? outcomes.first ?? .success
+                // A failed item in a completed page cannot park unrelated
+                // work. The final page still reports accumulated failures and
+                // uses the normal stop/backoff rule when the suffix is empty.
+                self.earlierPageIssue = report.unvisitedItemCount > 0
+                    ? (outcome, firstError, self.attentionPaths) : nil
+                let canFinishSweep = report.unvisitedItemCount > 0 && [.storage, .conflict, .permission].contains(outcome)
+                let scheduledOutcome: LocalVaultMirrorScheduleOutcome = canFinishSweep ? .success : outcome
                 let rerun = self.rerun; self.rerun = false
-                guard let next = await self.decision(outcome, failures: self.syncFailures, hasMore: report.hasMore, rerun: rerun) else { return }
+                guard let next = await self.decision(scheduledOutcome, failures: self.syncFailures, hasMore: report.hasMore, rerun: rerun) else { return }
                 guard self.runID == id, generation == self.credentialGeneration else { return }
                 self.syncFailures = next.consecutiveFailures
-                self.install(next, outcome: outcome)
+                self.install(next, outcome: scheduledOutcome)
             } catch {
                 guard let self, self.runID == id, generation == self.credentialGeneration,
                       !Task.isCancelled, !self.stopped else { return }

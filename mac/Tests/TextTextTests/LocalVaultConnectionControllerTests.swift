@@ -52,6 +52,50 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testItemFailureDoesNotParkARealSuffixAndTerminalFailureDoesNotRepeat() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CredentialRefreshProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        CredentialRefreshProtocol.setExpectedToken("Bearer fixture-before")
+        let credential = LocalVaultAccountCredential(origin: URL(string: "https://texttext.test")!, token: "fixture-before", accountId: "account-a")
+        let suffix = expectation(description: "independent suffix ran")
+        let repeated = expectation(description: "terminal failure must not restart a sweep")
+        repeated.isInverted = true
+        var pages = 0
+        let connection = testConnection(root: root, session: session, verifiedCredentials: { credential }, syncPass: { _ in
+            pages += 1
+            var report = LocalVaultSyncReport()
+            if pages == 1 {
+                report.errors = ["Retained file needs review"]
+                report.failureOutcomes = [.storage]
+                report.attentionPaths = ["Blocked.textpack"]
+                report.unvisitedItemCount = 1
+                report.hasMore = true
+            } else if pages == 2 {
+                // A healthy suffix can finish while retry debt remains elsewhere.
+                report.uploaded = 1
+                report.hasMore = true
+            } else { repeated.fulfill() }
+            return report
+        })
+        defer { connection.stop() }
+        _ = try await connection.connect(startSync: false)
+        connection.onServerManifestChange = { suffix.fulfill() }
+        connection.schedule()
+        await fulfillment(of: [suffix], timeout: 3)
+        await fulfillment(of: [repeated], timeout: 0.8)
+        XCTAssertEqual(pages, 2)
+        XCTAssertEqual(connection.status["attentionPaths"] as? [String], ["Blocked.textpack"])
+        XCTAssertFalse(connection.status["onlineReady"] as? Bool ?? true)
+        XCTAssertTrue(connection.status["mirrorPending"] as? Bool ?? false)
+        await connection.stopAndWait()
+    }
+
+    @MainActor
     func testCancelledPassCannotClearReplacementAfterTokenRefresh() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

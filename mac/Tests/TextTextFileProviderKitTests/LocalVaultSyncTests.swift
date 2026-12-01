@@ -1419,6 +1419,37 @@ final class LocalVaultSyncTests: XCTestCase {
         XCTAssertEqual(first.expectedHash, TextTextStableDigest.sha256Hex(Data("first".utf8)))
     }
 
+    func testCompletedPageReportsOnlyTheUnvisitedSuffixWithBlockedAndHealthyItems() async throws {
+        let laterID = "zz-unvisited", laterPath = "Notes/Unvisited.textpack"
+        let first = try pack("Already saved"), later = try pack("Already saved later", id: laterID)
+        try putLocal(first)
+        try later.write(to: root.appendingPathComponent(laterPath))
+        let transport = FakeVaultTransport(), sync = try engine(transport)
+        _ = try await sync.sync()
+        let initialOperations = await transport.operations()
+
+        let identicalFirst = try await sync.sync(maxItems: 1)
+        let identicalLast = try await sync.sync(maxItems: 1)
+        XCTAssertEqual([identicalFirst.unvisitedItemCount, identicalLast.unvisitedItemCount], [1, 0])
+        XCTAssertEqual(identicalFirst.uploaded + identicalLast.uploaded, 0)
+        let identicalOperations = await transport.operations()
+        XCTAssertEqual(identicalOperations, initialOperations)
+
+        try first.write(to: root.appendingPathComponent("Notes/Duplicate.textpack"))
+        try pack("Independent saved update", id: laterID).write(to: root.appendingPathComponent(laterPath))
+        let blockedFirst = try await sync.sync(maxItems: 1)
+        XCTAssertEqual(blockedFirst.unvisitedItemCount, 1)
+        XCTAssertEqual(blockedFirst.failureOutcomes, [.storage])
+        XCTAssertEqual(blockedFirst.uploaded, 0)
+        let afterBlocked = await transport.operations()
+        XCTAssertEqual(afterBlocked, initialOperations)
+        let healthyLast = try await sync.sync(maxItems: 1)
+        XCTAssertEqual(healthyLast.unvisitedItemCount, 0)
+        XCTAssertEqual(healthyLast.uploaded, 1)
+        let afterHealthy = await transport.operations()
+        XCTAssertEqual(afterHealthy.count, initialOperations.count + 1)
+    }
+
     func testIdleActorReloadsNewBaselinesBeforeItsBoundedPass() async throws {
         try putLocal(pack("First"))
         let transport = FakeVaultTransport(), first = try engine(transport)
