@@ -939,10 +939,9 @@ try {
   await page.getByRole("button", { name: "Save to folder", exact: true }).click();
   await page.getByRole("dialog", { name: "Save a link or note" }).waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("group", { name: "Bookmark filters" }).count(), 0, "capturing a link must not add a second navigation sidebar");
-  await page.getByRole("article", { name: "Bookmark reader" }).getByLabel("Bookmark details").click();
-  await page.getByRole("article", { name: "Bookmark reader" }).getByRole("button", { name: "Edit" }).waitFor();
+  await page.getByRole("region", { name: "Article reader", exact: true }).waitFor();
   await page.screenshot({ path: "/tmp/texttext-after-capture-reference.png" });
-  await page.getByRole("article", { name: "Bookmark reader" }).getByRole("button", { name: "Edit" }).click();
+  await page.locator(".vault-reading-switch").getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByText("Article captured. Your original link is retained.", { exact: true }).waitFor();
   await page.getByText("Your notes", { exact: true }).click();
   await page.getByRole("textbox", { name: "Your article notes", exact: true }).fill("My annotation survives source refresh.");
@@ -953,6 +952,7 @@ try {
   const captured = [...files.values()].find((file) => JSON.parse(file.documentJSON).content.fields.sourceUrl === "https://example.com/capture");
   assert.equal(JSON.parse(captured.documentJSON).content.fields.commentary, "My annotation survives source refresh.");
   assert.match(JSON.parse(captured.documentJSON).content.body, /Captured reading/);
+  await page.locator(".vault-reading-switch").getByRole("button", { name: "Read", exact: true }).click();
   const reader = page.getByRole("region", { name: "Article reader", exact: true });
   await reader.waitFor();
   await page.evaluate(() => {
@@ -969,7 +969,9 @@ try {
   await page.getByRole("button", { name: "Highlight selection", exact: true }).click();
   await page.getByRole("textbox", { name: "Note about this highlight", exact: true }).fill("Keep this cited excerpt.");
   await page.getByRole("button", { name: "TextText", exact: true }).click();
-  await page.locator("main .vault-document-grid > button").filter({ hasText: "example.com" }).click();
+  const capturedFolder = captured.path.split("/").slice(0, -1).join("/");
+  if (capturedFolder) await chooseFolder(capturedFolder);
+  await page.locator("main .vault-document-grid").getByRole("button").filter({ hasText: "example.com" }).click();
   await page.getByRole("textbox", { name: "Note about this highlight", exact: true }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Note about this highlight", exact: true }).inputValue(), "Keep this cited excerpt.");
   assert.equal(JSON.parse(files.get(captured.path).documentJSON).content.fields.readerHighlights[0].quote, "readable article");
@@ -1006,6 +1008,10 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__networkAttempts), []);
   assert.deepEqual(network, []);
   assert.deepEqual(failures, []);
+  if (process.argv.includes("--capture-reading-only")) {
+    console.log("PASS document capture, annotation, retained highlights, and clean and dirty deletion recovery with zero network calls");
+    await browser.close(); process.exit(0);
+  }
   await page.getByRole("button", { name: "TextText", exact: true }).click();
   await openMoreActions();
   await page.getByLabel("Current folder", { exact: true }).fill("Visuals");
