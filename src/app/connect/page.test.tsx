@@ -22,7 +22,7 @@ vi.mock("@/lib/store", () => ({
 vi.mock("@/app/editor/token-actions", () => ({ listApiTokensAction: async () => [] }));
 vi.mock("@/components/ConnectPanel", () => ({ ConnectPanel: () => null, ProjectMemoryInstruction: () => null }));
 
-import ConnectPage from "./page";
+import ConnectPage, { dynamic } from "./page";
 import { CodexMemorySetup } from "@/components/CodexMemorySetup";
 
 function descendants(node: ReactNode): ReactNode[] {
@@ -42,6 +42,10 @@ describe("project memory from Connect", () => {
     fixture.current = { sub: "first-user" };
     fixture.accountId = null;
     fixture.enabled = false;
+  });
+
+  it("renders account-specific controls at request time", () => {
+    expect(dynamic).toBe("force-dynamic");
   });
 
   it("shows the first-run choice and provisions only when the signed-in owner enables memory", async () => {

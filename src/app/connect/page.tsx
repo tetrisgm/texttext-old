@@ -18,6 +18,9 @@ import { getCurrentUser } from "@/lib/session";
 import { rootDomainUrl } from "@/lib/site-url";
 import "@/styles/connect.css";
 
+// Release builds omit auth credentials. Resolve the signed-in controls at request time.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Connect Claude and Codex",
   description:

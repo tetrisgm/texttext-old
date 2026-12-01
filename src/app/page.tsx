@@ -6,6 +6,8 @@ import { LandingHeader } from "@/components/LandingHeader";
 import { getCurrentUser } from "@/lib/session";
 import styles from "./landing.module.css";
 
+export const dynamic = "force-dynamic";
+
 const description = "A private project notebook for shared notes, decisions, and work with Claude Code and Codex CLI.";
 
 export const metadata: Metadata = {

@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
 import { AccountLinkRequiredError, ensureOwnerBlog } from "@/lib/store";
 
+export const dynamic = "force-dynamic";
+
 export default async function EditorPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/signin?callbackUrl=%2Feditor");

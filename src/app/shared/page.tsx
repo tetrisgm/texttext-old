@@ -10,6 +10,8 @@ import { SharedWithMe } from "@/components/workspace/SharedWithMe";
 import { SharedVaults } from "./SharedVaults";
 import "./shared.css";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Shared with me",
   description: "Items and workspaces other people have shared with you.",
