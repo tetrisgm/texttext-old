@@ -43,9 +43,11 @@ December 1, 2026. Track the [Claude blueprint](../reviews/2026-12-01-claude-agen
 | Setup | Open. [The public Mac archive is unavailable](../verification/2026-12-01-public-codex-distribution.md#cold-setup-remains-open). The deployed warm setup combined consent and copying, and a fresh profile activated the hook with the existing helper. Cold sign-in, trust and first save still need a measured run. [Action count](../verification/2026-12-01-codex-setup-actions.md). |
 | Interactive pages | One call returns a usable page. [Passed 10/10 saved built-in boards](../verification/2026-12-01-saved-board-agent-read.md) with one returned link, confirmed browser move, hard reload, and an exact fresh Sol read. Hosted and installed query-view acceptance remains separate. |
 | Human editing | Passed 10/10 hosted Undo runs preserving later human text; overlapping edits refused. Signed installed 1352 Activity/Undo also passed the exact later-human-text case. [Mac receipt](../verification/2026-12-01-private-mac-1352.md). [Live receipt](../verification/2026-12-01-web-notebook-release.md). |
-| Dogfood | Open. Actual use began December 1. The full working handoff is now in TextText. Keep it there for 10 working days and record dates and evidence of use. [Current project record](../HANDOFF.md#blueprint-project-record). |
+| Ongoing use feedback | **Not a release gate.** On December 1 the owner rejected the fixed ten-working-day requirement. Keep the working handoff in TextText and incorporate observed defects, but do not wait for elapsed days, run a fixed-duration acceptance task, or block goal completion on this suggestion. Readiness is judged by concrete workflow and reliability evidence. |
 
 ## Decisions and bounded research
+
+- Owner correction, December 1: the original blueprint’s ten-working-day dogfooding suggestion is superseded as a release criterion. It is optional ongoing feedback, not required acceptance or a waiting period. Source and installed checks proceed immediately; no calendar-duration gate remains.
 
 - Keep the renderer declarative under the repository contract. Running sandboxed agent-written views in TextText needs a separate owner decision.
 - Keep automatic memory private pending a decision on shared, nonpublic projects. Current project grants cannot silently widen standing consent.
