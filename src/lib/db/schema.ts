@@ -71,6 +71,7 @@ export const users = pgTable("users", {
   /** pricing tier: "free" | "paid" (guests have no user row at all) */
   plan: text("plan").notNull().default("free"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  deletedAt: timestamp("deleted_at"),
 }, (t) => [uniqueIndex("users_username_idx").on(t.username)]);
 
 // One person, several ways to sign in.
@@ -159,7 +160,20 @@ export const deletedAccounts = pgTable("deleted_accounts", {
   requestedAt: timestamp("requested_at").defaultNow().notNull(),
   /** null while the purge is still owed; scripts/finish-pending-account-deletions.ts finds these */
   completedAt: timestamp("completed_at"),
-});
+  /** The person deliberately signed in again, but older sessions stay revoked. */
+  reopenedAt: timestamp("reopened_at"),
+}, (t) => [index("deleted_accounts_user_idx").on(t.userId)]);
+
+/** Close records every owned vault before removing its workspace row. */
+export const deletedAccountWorkspaces = pgTable("deleted_account_workspaces", {
+  workspaceId: uuid("workspace_id").primaryKey(),
+  userId: uuid("user_id").notNull(),
+  handle: text("handle").notNull(),
+  vaultRoot: text("vault_root"),
+}, (t) => [
+  index("deleted_account_workspaces_user_idx").on(t.userId),
+  index("deleted_account_workspaces_handle_idx").on(t.handle),
+]);
 
 // Collaboration seed: a person granted a role on a workspace, folder, or a
 // single item. Realtime editing arrives later; the permission shape lands

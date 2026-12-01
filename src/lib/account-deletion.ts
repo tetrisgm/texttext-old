@@ -1,268 +1,209 @@
-/**
- * Deleting an account.
- *
- * This file owns the ORDER. The primitives live in store.ts; nothing else knows
- * the whole sequence, and nothing else should.
- *
- * The shape is CLOSE then PURGE.
- *
- * CLOSE is one atomic batch that stamps blogs.deleted_at, revokes the tokens,
- * writes the tombstone and writes the audit row. That single deleted_at UPDATE
- * is the load-bearing move: every read path filters it, so one committed
- * statement takes down the public pages, the feeds, the sync API and workspace
- * resolution together, and it cannot half-apply. After CLOSE the account is
- * unusable even if everything below fails.
- *
- * PURGE is the irreversible part, and it is deliberately NOT one transaction.
- * The Neon HTTP driver has no interactive transactions, and the blob deletes are
- * network calls to another service that no database transaction could cover
- * anyway. So it is written as a resumable sequence instead: each phase exists
- * because the next one is blocked by a NO ACTION foreign key or by an address
- * that is about to be destroyed, and an interrupted run can be finished later
- * from the tombstone.
- *
- * Two things are deliberately NOT destroyed.
- *
- * action_audit rows have their actor nulled and are never deleted. They are the
- * accountability record for every mutation, including ones made by AI and by
- * external agents, and that record has to outlive the person leaving.
- *
- * The five ON DELETE SET NULL references are left exactly as the schema handles
- * them: comments this person wrote on other people's documents, templates they
- * authored elsewhere, capability links they minted there. The author becomes
- * null and the row survives with its author-name snapshot. That is other
- * people's workspaces, and deleting from them is not this operation's business.
- * OAuth access tokens are also api_tokens. CLOSE revokes them and their
- * authorization codes and refresh families; connector rows cascade when
- * PURGE removes the user.
- */
-
+import { lstat, realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { auditInsertQuery } from "@/lib/audit";
 import { purgeWorkspaceBlobs } from "@/lib/blob-purge";
-import { db, executeAtomicBatch } from "@/lib/db/client";
+import { db, type Database } from "@/lib/db/client";
 import {
-  apiTokens,
-  blogs,
-  deletedAccounts,
-  oauthAuthorizationCodes,
-  oauthRefreshTokenFamilies,
+  actionAudit, apiTokens, blogs, collaborators, deletedAccounts, deletedAccountWorkspaces,
+  oauthAuthorizationCodes, oauthRefreshTokenFamilies, userIdentities, users, vaultGrants, vaultItemIndex,
 } from "@/lib/db/schema";
 import {
-  anonymizeAuditActor,
-  completeAccountTombstone,
-  deleteUserRow,
-  deleteWorkspaceRow,
-  findAccountTombstone,
-  getAccountDeletionSummary,
-  hashAccountSub,
-  listWorkspaceAssetUrls,
-  purgeUserIdentityRows,
-  purgeWorkspaceContent,
-  type AccountDeletionSummary,
+  anonymizeAuditActor, deleteUserRow, deleteWorkspaceRow, findAccountTombstone,
+  getAccountDeletionSummary, hashAccountSub, listWorkspaceAssetUrls, lockAccountSubject,
+  purgeUserIdentityRows, purgeWorkspaceContent, type AccountDeletionSummary, type AccountTombstone,
 } from "@/lib/store";
-import { and, eq, isNull } from "drizzle-orm";
+import { purgeClosedVaultWorkspace } from "@/lib/vault/server-store";
 
-type AccountDeletionStep =
-  | "close"
-  | "blobs"
-  | "content"
-  | "workspace"
-  | "identity"
-  | "audit"
-  | "finish";
+type DeletionKey = Pick<AccountTombstone, "subHash" | "userId" | "blogId" | "handle">;
 
-/**
- * The order, as data, so it can be asserted without a database.
- *
- * Each entry says why it sits where it does. If one of these moves, something
- * downstream breaks in a way that is hard to see in review.
- */
-export function accountDeletionPlan(): {
-  step: AccountDeletionStep;
-  because: string;
-}[] {
+async function configuredVaultRoot(): Promise<string | null> {
+  const root = process.env.TEXTTEXT_VAULT_ROOT;
+  if (!root) return null;
+  if (!isAbsolute(root)) throw new Error("The hosted vault root must be absolute");
+  const info = await lstat(root);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("The hosted vault root must be a directory");
+  return realpath(root);
+}
+
+export function accountDeletionPlan() {
   return [
-    {
-      step: "close",
-      because:
-        "One atomic batch. Everything after this is cleanup on an account that is already unusable.",
-    },
-    {
-      step: "blobs",
-      because:
-        "Before any row is deleted: the rows carry the only addresses these files have, and the handle is the only prefix key.",
-    },
-    {
-      step: "content",
-      because:
-        "Collab rows before posts, since collab_state holds a post foreign key; then posts, folders, idempotency keys.",
-    },
-    {
-      step: "workspace",
-      because:
-        "The blogs row, once nothing references it. Cascades the AI config and the templates.",
-    },
-    {
-      step: "identity",
-      because:
-        "The user-level rows that block DELETE FROM users, plus the residue that no foreign key reaches.",
-    },
-    {
-      step: "audit",
-      because:
-        "Null the actor on the history. Never a delete, and it must precede the users row that it references.",
-    },
-    {
-      step: "finish",
-      because:
-        "The users row last, then mark the tombstone complete.",
-    },
+    { step: "close", because: "Fence the account and its workspaces in one transaction before cleanup." },
+    { step: "blobs", because: "Remove file data and scoped legacy assets while the recorded addresses are still held." },
+    { step: "content", because: "Remove legacy work before its workspace rows because documents and folders reference them." },
+    { step: "workspace", because: "Remove workspace metadata, including file grants and search projections." },
+    { step: "identity", because: "Remove account-level references before removing the identity they reference." },
+    { step: "audit", because: "Detach the leaving user from the retained audit history before removing the user." },
+    { step: "finish", because: "Remove the user and mark all of its tombstones complete together." },
   ];
 }
 
-/**
- * CLOSE. One batch, every statement unconditional and addressed by
- * id. The audit row is written HERE, while the users row still exists to
- * satisfy action_audit.actor_user_id; a moment later there would be nothing for
- * that foreign key to point at.
- */
-export async function closeAccount(
-  summary: AccountDeletionSummary,
-): Promise<void> {
-  const subHash = hashAccountSub(summary.sub);
-  const now = new Date();
-  await executeAtomicBatch((executor) => [
-    executor
-      .update(blogs)
-      .set({ deletedAt: now })
-      .where(
-        and(
-          eq(blogs.id, summary.blogId),
-          eq(blogs.ownerId, summary.userId),
-          isNull(blogs.deletedAt),
-        ),
-      ),
-    executor
-      .update(oauthAuthorizationCodes)
-      .set({ consumedAt: now })
-      .where(and(eq(oauthAuthorizationCodes.userId, summary.userId),
-        isNull(oauthAuthorizationCodes.consumedAt))),
-    executor
-      .update(oauthRefreshTokenFamilies)
-      .set({ revokedAt: now })
-      .where(and(eq(oauthRefreshTokenFamilies.userId, summary.userId),
-        isNull(oauthRefreshTokenFamilies.revokedAt))),
-    // Refresh rotation also locks the family before it touches api_tokens.
-    // Keep CLOSE in that order so the two transactions cannot deadlock and a
-    // rotation completed just before CLOSE has its new access token revoked.
-    executor
-      .update(apiTokens)
-      .set({ revokedAt: now })
-      .where(
-        and(eq(apiTokens.userId, summary.userId), isNull(apiTokens.revokedAt)),
-      ),
-    executor.insert(deletedAccounts).values({
-      subHash,
-      userId: summary.userId,
-      blogId: summary.blogId,
-      username: summary.username,
-      handle: summary.handle,
-    }),
-    auditInsertQuery(
-      {
-        actorUserId: summary.userId,
-        actorType: "human",
-        actionName: "delete_account",
-        targetType: "workspace",
-        targetId: summary.blogId,
-        inputSummary: `documents=${summary.documents} published=${summary.publishedDocuments} collaborators=${summary.collaborators} tokens=${summary.apiTokens}`,
-      },
-      executor,
-    ),
-  ]);
-}
-
-/**
- * PURGE. Resumable: every phase is safe to run again, so an interrupted run can
- * be finished from the tombstone rather than leaving rows nobody can reach.
- * A blob failure warns and continues, because storage being down must not stop
- * a person from deleting their account.
- */
-export async function purgeAccount(
-  summary: AccountDeletionSummary,
-): Promise<void> {
-  const blobUrls = await listWorkspaceAssetUrls(summary.blogId);
-  await purgeWorkspaceBlobs({
-    handle: summary.handle,
-    urls: blobUrls,
+/** Close re-enumerates owned workspaces and identities while holding the account
+ * lock. The ownership trigger takes the same lock before a workspace can join
+ * this set. OAuth issuance serializes on the account; rotation on the family. */
+export async function closeAccount(summary: AccountDeletionSummary): Promise<DeletionKey> {
+  if (!db) throw new Error("Account deletion requires DATABASE_URL");
+  return db.transaction(async tx => {
+    const [owner] = await tx.select().from(users).where(eq(users.id, summary.userId)).for("no key update");
+    if (!owner || owner.deletedAt) {
+      const tombstone = await findAccountTombstone(summary.sub, tx);
+      if (tombstone?.userId !== summary.userId) throw new Error("Account is unavailable");
+      return tombstone;
+    }
+    const vaultRoot = await configuredVaultRoot();
+    const identities = await tx.select({ sub: userIdentities.subject }).from(userIdentities)
+      .where(eq(userIdentities.userId, owner.id)).orderBy(asc(userIdentities.createdAt));
+    const subject = owner.appleSub ?? identities[0]?.sub;
+    if (!subject || subject !== summary.sub) throw new Error("Account identity changed");
+    const workspaces = await tx.select({ workspaceId: blogs.id, handle: blogs.handle }).from(blogs)
+      .where(eq(blogs.ownerId, owner.id)).orderBy(asc(blogs.createdAt), asc(blogs.id)).for("no key update");
+    if (!vaultRoot) {
+      const fileHistory = await tx.execute<{ exists: boolean }>(sql`
+        select exists (select 1 from ${blogs}
+          where ${blogs.ownerId} = ${owner.id} and (
+            exists (select 1 from ${vaultItemIndex} where ${vaultItemIndex.workspaceId} = ${blogs.id}) or
+            exists (select 1 from ${actionAudit} where ${actionAudit.targetId} = ${blogs.id}::text
+              and ${actionAudit.actionName} = 'provision_file_workspace_v1_complete')
+          ))`);
+      if (fileHistory.rows[0]?.exists) throw new Error("The hosted vault root is unavailable");
+    }
+    const now = new Date();
+    const primary = workspaces[0];
+    await tx.update(users).set({ deletedAt: now }).where(eq(users.id, owner.id));
+    await tx.update(blogs).set({ deletedAt: now }).where(and(eq(blogs.ownerId, owner.id), isNull(blogs.deletedAt)));
+    await tx.update(oauthAuthorizationCodes).set({ consumedAt: now })
+      .where(and(eq(oauthAuthorizationCodes.userId, owner.id), isNull(oauthAuthorizationCodes.consumedAt)));
+    await tx.update(oauthRefreshTokenFamilies).set({ revokedAt: now })
+      .where(and(eq(oauthRefreshTokenFamilies.userId, owner.id), isNull(oauthRefreshTokenFamilies.revokedAt)));
+    await tx.update(apiTokens).set({ revokedAt: now }).where(and(eq(apiTokens.userId, owner.id), isNull(apiTokens.revokedAt)));
+    // Revoke incoming grants too. Some legacy authorization paths can match
+    // an unbound invitation by the session's address.
+    const { email } = owner;
+    await tx.update(collaborators).set({ revokedAt: now }).where(and(isNull(collaborators.revokedAt), or(
+      eq(collaborators.userId, owner.id),
+      email ? and(isNull(collaborators.userId), sql`lower(${collaborators.invitedEmail}) = lower(${email})`) : undefined,
+    )));
+    await tx.update(vaultGrants).set({ revokedAt: now }).where(and(isNull(vaultGrants.revokedAt), or(
+      eq(vaultGrants.userId, owner.id),
+      email ? and(isNull(vaultGrants.userId), sql`lower(${vaultGrants.invitedEmail}) = lower(${email})`) : undefined,
+    )));
+    if (workspaces.length) {
+      await tx.insert(deletedAccountWorkspaces).values(workspaces.map(workspace => ({
+        ...workspace, userId: owner.id, vaultRoot,
+      })));
+    }
+    const subjects = new Set([subject, ...identities.map(identity => identity.sub)]);
+    const deletion = {
+      subHash: hashAccountSub(subject), userId: owner.id,
+      blogId: primary?.workspaceId ?? null, handle: primary?.handle ?? null,
+    };
+    for (const identity of subjects) {
+      const subHash = hashAccountSub(identity);
+      await tx.insert(deletedAccounts).values({
+        subHash, userId: owner.id, requestedAt: now,
+        blogId: identity === subject ? deletion.blogId : null,
+        username: identity === subject ? owner.username : null,
+        handle: identity === subject ? deletion.handle : null,
+      }).onConflictDoUpdate({
+        target: deletedAccounts.subHash,
+        set: { userId: owner.id, requestedAt: now, completedAt: null, reopenedAt: null,
+          username: identity === subject ? sql`coalesce(${deletedAccounts.username}, ${owner.username})` : null,
+          blogId: identity === subject ? deletion.blogId : null,
+          handle: identity === subject ? sql`coalesce(${deletedAccounts.handle}, ${deletion.handle})` : null },
+        setWhere: isNotNull(deletedAccounts.reopenedAt),
+      });
+      const recorded = await findAccountTombstone(identity, tx);
+      if (recorded?.userId !== owner.id) throw new Error("Account identity is already closed");
+    }
+    await auditInsertQuery({
+      actorUserId: summary.userId, actorType: "human", actionName: "delete_account",
+      targetType: "workspace", targetId: deletion.blogId,
+      inputSummary: `workspaces=${workspaces.length} documents=${summary.documents} published=${summary.publishedDocuments} collaborators=${summary.collaborators} tokens=${summary.apiTokens}`,
+    }, tx);
+    return deletion;
   });
-  await purgeWorkspaceContent(summary.blogId);
-  await deleteWorkspaceRow(summary.blogId);
-  await purgeUserIdentityRows(summary.userId, summary.sub, summary.email);
-  await anonymizeAuditActor(summary.userId);
-  await deleteUserRow(summary.userId);
-  await completeAccountTombstone(hashAccountSub(summary.sub));
 }
 
-type AccountDeletionOutcome = {
-  closed: boolean;
-  complete: boolean;
-};
+async function recordedWorkspaces(tx: Database, deletion: DeletionKey, userId: string) {
+  const targets = await tx.select().from(deletedAccountWorkspaces).where(eq(deletedAccountWorkspaces.userId, userId))
+    .orderBy(asc(deletedAccountWorkspaces.workspaceId));
+  if (targets.length || !deletion.blogId || !deletion.handle) return targets;
+  // Older tombstones captured just one workspace. Its exact stored UUID and
+  // handle are usable only while the same closed owner row still confirms them.
+  const [legacy] = await tx.select({ workspaceId: blogs.id, handle: blogs.handle }).from(blogs)
+    .where(and(eq(blogs.id, deletion.blogId), eq(blogs.ownerId, userId),
+      eq(blogs.handle, deletion.handle), isNotNull(blogs.deletedAt))).limit(1);
+  return legacy ? [{ ...legacy, userId, vaultRoot: await configuredVaultRoot() }] : [];
+}
 
-/**
- * The whole thing. Returns closed=true as soon as CLOSE commits, because from
- * that instant the account is gone as far as anyone can observe, and reporting
- * failure afterwards would be a lie.
- */
-export async function executeAccountDeletion(
-  summary: AccountDeletionSummary,
-): Promise<AccountDeletionOutcome> {
-  await closeAccount(summary);
+/** Files are removed before the SQL purge commits. A failed wipe rolls back
+ * cleanup, so the committed fence and exact target list remain retryable. */
+export async function purgeAccount(deletion: DeletionKey): Promise<boolean> {
+  if (!db) throw new Error("Account deletion requires DATABASE_URL");
+  const userId = deletion.userId;
+  if (!userId) {
+    await db.update(deletedAccounts).set({ completedAt: new Date() })
+      .where(and(eq(deletedAccounts.subHash, deletion.subHash), isNull(deletedAccounts.completedAt)));
+    return true;
+  }
+  return db.transaction(async tx => {
+    const lock = await tx.execute<{ acquired: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtextextended(${userId}, 451302)) as acquired`);
+    if (!lock.rows[0]?.acquired) return false;
+    const pending = await tx.select({ subHash: deletedAccounts.subHash }).from(deletedAccounts)
+      .where(and(eq(deletedAccounts.userId, userId), isNull(deletedAccounts.completedAt)))
+      .orderBy(asc(deletedAccounts.subHash));
+    if (!pending.length) return true;
+    for (const { subHash } of pending) await lockAccountSubject(tx, subHash);
+
+    const targets = await recordedWorkspaces(tx, deletion, userId);
+    const vaultRoot = targets.some(target => target.vaultRoot) ? await configuredVaultRoot() : null;
+    for (const target of targets) {
+      const [row] = await tx.select({ ownerId: blogs.ownerId, deletedAt: blogs.deletedAt })
+        .from(blogs).where(eq(blogs.id, target.workspaceId)).limit(1);
+      if (row && (row.ownerId !== userId || !row.deletedAt)) throw new Error("Deletion workspace no longer matches its closed owner");
+      if (target.vaultRoot) {
+        if (vaultRoot !== target.vaultRoot) throw new Error("The recorded hosted vault root changed");
+        await purgeClosedVaultWorkspace(target.vaultRoot, target.workspaceId);
+      }
+      const blobs = await purgeWorkspaceBlobs({
+        handle: target.handle, urls: await listWorkspaceAssetUrls(target.workspaceId, tx),
+      });
+      if (blobs.failed) throw new Error("Legacy media purge is incomplete");
+      await purgeWorkspaceContent(target.workspaceId, tx);
+      await deleteWorkspaceRow(target.workspaceId, userId, tx);
+    }
+    // Support SQL-only deletions recorded before users had a closed state.
+    await tx.update(users).set({ deletedAt: new Date() })
+      .where(and(eq(users.id, userId), isNull(users.deletedAt)));
+    await purgeUserIdentityRows(userId, tx);
+    await anonymizeAuditActor(userId, tx);
+    await deleteUserRow(userId, tx);
+    await tx.update(deletedAccountWorkspaces).set({ vaultRoot: null }).where(eq(deletedAccountWorkspaces.userId, userId));
+    await tx.update(deletedAccounts).set({ completedAt: new Date() })
+      .where(and(eq(deletedAccounts.userId, userId), isNull(deletedAccounts.completedAt)));
+    return true;
+  });
+}
+
+export async function executeAccountDeletion(summary: AccountDeletionSummary): Promise<{ closed: true; complete: boolean }> {
+  const deletion = await closeAccount(summary);
   try {
-    await purgeAccount(summary);
-    return { closed: true, complete: true };
+    return { closed: true, complete: await purgeAccount(deletion) };
   } catch (error) {
-    console.error("account purge incomplete; tombstone left open", error);
+    console.error("Account purge remains pending", error instanceof Error ? error.name : "Unknown error");
     return { closed: true, complete: false };
   }
 }
 
-/**
- * Finish a purge that was interrupted. Called when the same identity signs in
- * again, and by scripts/finish-pending-account-deletions.ts.
- *
- * Deliberately re-derives nothing from the live tables: by this point the
- * workspace read paths no longer resolve the handle, so the tombstone is the
- * only remaining record of what has to be cleaned up.
- */
 export async function resumeAccountDeletion(sub: string): Promise<boolean> {
   if (!db) return false;
   const tombstone = await findAccountTombstone(sub);
   if (!tombstone || tombstone.completedAt) return true;
-  if (!tombstone.userId || !tombstone.blogId || !tombstone.handle) {
-    // Nothing addressable left to purge; close it out rather than retrying
-    // forever on every sign-in.
-    await completeAccountTombstone(tombstone.subHash);
-    return true;
-  }
   try {
-    await purgeAccount({
-      userId: tombstone.userId,
-      sub,
-      email: null,
-      username: tombstone.username,
-      blogId: tombstone.blogId,
-      handle: tombstone.handle,
-      workspaceName: "",
-      documents: 0,
-      publishedDocuments: 0,
-      collaborators: 0,
-      apiTokens: 0,
-      hasCloudAiKey: false,
-    });
-    return true;
+    return await purgeAccount(tombstone);
   } catch (error) {
-    console.error("resuming account deletion failed", error);
+    console.error("Account purge remains pending", error instanceof Error ? error.name : "Unknown error");
     return false;
   }
 }

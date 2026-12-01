@@ -12,11 +12,8 @@ import { isMediaStorageConfigured, mediaKeyFromUrl } from "@/lib/media-storage";
  * into a document and later removed from it is orphaned immediately, reachable
  * from no row, and the first pass cannot see it.
  *
- * Both passes are best effort and neither throws. Row deletion must never
- * depend on blob storage being reachable, or a storage outage would leave a
- * person unable to delete their account. What it must not do is run late:
- * handles are released on delete and can be taken again, so a prefix sweep
- * after the blogs row is gone could belong to somebody else.
+ * A storage failure leaves cleanup pending. Account access is already closed
+ * and the workspace handle remains held until cleanup resumes.
  */
 
 const DELETE_CHUNK = 100;
@@ -66,7 +63,7 @@ export async function purgeWorkspaceBlobs({
     blob = await import("@/lib/media-storage");
   } catch (error) {
     console.warn("blob purge unavailable", error instanceof Error ? error.name : "unknown error");
-    return result;
+    return { ...result, failed: 1 };
   }
 
   // Pass 1: everything a row pointed at.
@@ -89,7 +86,8 @@ export async function purgeWorkspaceBlobs({
       try {
         listed = await blob.list({ prefix, cursor });
       } catch (error) {
-        console.warn(`blob sweep failed for ${prefix}`, error instanceof Error ? error.name : "unknown error");
+        result.failed += 1;
+        console.warn("blob sweep failed", error instanceof Error ? error.name : "unknown error");
         break;
       }
       // Re-check the prefix on every path before deleting it. The trailing
@@ -109,6 +107,10 @@ export async function purgeWorkspaceBlobs({
         }
       }
       if (!listed.hasMore) break;
+      if (page === MAX_LIST_PAGES - 1 || !listed.cursor) {
+        result.failed += 1;
+        break;
+      }
       cursor = listed.cursor;
     }
   }

@@ -275,6 +275,7 @@ async function setup(location: VaultLocation) {
   const root = await fs.realpath(location.root);
   const workspace = await directory(root, segment(location.workspaceId));
   const control = await directory(workspace, ".texttext");
+  await requireOpenWorkspace(control);
   const pending = await directory(control, "pending");
   const receipts = await directory(control, "receipts");
   const items = await directory(control, "items");
@@ -287,6 +288,17 @@ async function setup(location: VaultLocation) {
   return { workspace, control, pending, receipts, items, conflicts, locks, history, removed, collaboration, presence, onReceipt: location.onReceipt, onFolderMove: location.onFolderMove };
 }
 type Layout = Awaited<ReturnType<typeof setup>>;
+
+const accountClosureMarker = "account-closed";
+
+async function requireOpenWorkspace(control: string): Promise<void> {
+  try { await fs.lstat(path.join(control, accountClosureMarker)); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error("Workspace is closed");
+}
 
 type IndexedItem = {
   itemId?: string;
@@ -423,7 +435,7 @@ interface Contender { pid: number; host: string; choosing: boolean; ticket: stri
  * record cannot delete a new writer's record. No clock expiry or lease stealing.
  * A shared network volume spanning multiple server hosts is unsupported.
  */
-async function locked<T>(layout: Layout, action: () => Promise<T>): Promise<T> {
+async function locked<T>(layout: Pick<Layout, "locks" | "control">, action: () => Promise<T>, closingAccount = false): Promise<T> {
   const id = randomUUID();
   const lock = path.join(layout.locks, `${id}.json`);
   const own: Contender = { pid: process.pid, host: hostname(), choosing: true, ticket: "0" };
@@ -465,8 +477,55 @@ async function locked<T>(layout: Layout, action: () => Promise<T>): Promise<T> {
       if (Date.now() >= deadline) throw new VaultBusyError();
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
+    if (!closingAccount) await requireOpenWorkspace(layout.control);
     return await action();
   } finally { await fs.rm(lock, { force: true }); }
+}
+
+/** Only the account deletion coordinator calls this, after committing the SQL fence.
+ * Keep the marker and writer lock at the old UUID so a queued or stale writer
+ * cannot recreate the vault. No operation recovery is run on a closed vault. */
+export async function purgeClosedVaultWorkspace(root: string, workspaceId: string): Promise<void> {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(workspaceId) ||
+      !path.isAbsolute(root) || await fs.realpath(root) !== root) {
+    throw new Error("Invalid closed vault location");
+  }
+  const device = (await fs.lstat(root)).dev;
+  async function onRootFilesystem(parent: string, name: string) {
+    const target = await directory(parent, name);
+    if ((await fs.lstat(target)).dev !== device) throw new Error("Closed vault crosses a filesystem boundary");
+    return target;
+  }
+  const workspace = await onRootFilesystem(root, workspaceId);
+  const control = await onRootFilesystem(workspace, ".texttext");
+  const locks = await onRootFilesystem(control, "locks");
+
+  async function erase(target: string): Promise<void> {
+    try {
+      const info = await fs.lstat(target);
+      if (info.dev !== device) throw new Error("Closed vault crosses a filesystem boundary");
+      if (info.isDirectory()) {
+        for (const name of await fs.readdir(target)) await erase(path.join(target, name));
+        await fs.rmdir(target);
+      } else {
+        await fs.unlink(target); // lstat above ensures links are unlinked, never followed.
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+
+  await locked({ control, locks }, async () => {
+    await atomicWrite(path.join(control, accountClosureMarker), "closed\n");
+    for (const name of await fs.readdir(workspace)) {
+      if (name !== ".texttext") await erase(path.join(workspace, name));
+    }
+    for (const name of await fs.readdir(control)) {
+      if (name !== accountClosureMarker && name !== "locks") await erase(path.join(control, name));
+    }
+    await syncDirectory(workspace);
+    await syncDirectory(control);
+  }, true);
 }
 
 async function apply(layout: Layout, intent: Intent, pendingDir: string): Promise<VaultWriteResult> {
@@ -3722,6 +3781,27 @@ export async function listVaultTextpacks(input: VaultLocation & { includeModifie
   const layout = await setup(input);
   return locked(layout, async () => { beforeScan?.(); await recover(layout); return manifestSnapshot(layout, input.includeModifiedDates); });
 }
+
+/** A single writer-lock snapshot includes retained item and folder Trash IDs. */
+export async function inventoryVaultAccountItems(input: VaultLocation): Promise<Map<string, boolean>> {
+  try { await fs.lstat(path.join(input.root, segment(input.workspaceId))); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
+    throw error;
+  }
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await recover(layout);
+    const manifest = await manifestSnapshot(layout);
+    const items = new Map(manifest.tombstones.map(item => [item.itemId, false]));
+    for (const item of manifest.items) {
+      const bytes = await maybeRead(await existingTargetPath(layout, item.relativePath));
+      items.set(item.itemId, Boolean(bytes && readVaultPublicationFromPack(bytes)));
+    }
+    return items;
+  });
+}
+
 async function manifestSnapshot(layout: Layout, includeModifiedDates = false) {
     const modifiedDates: Record<string, number> | undefined = includeModifiedDates ? Object.create(null) : undefined;
     const folders: string[] = [];

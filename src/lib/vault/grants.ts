@@ -31,7 +31,8 @@ function stronger(left: ItemShareRole | null, right: ItemShareRole): ItemShareRo
  * route parameter or a token's arbitrary display name. */
 export async function activeVaultGrants(input: { root: string; workspaceId: string; userId: string }): Promise<ActiveVaultGrant[]> {
   if (!db || !isUuid(input.workspaceId) || !isUuid(input.userId)) return [];
-  const account = await db.select({ email: users.email }).from(users).where(eq(users.id, input.userId)).limit(1);
+  const account = await db.select({ email: users.email }).from(users)
+    .where(and(eq(users.id, input.userId), isNull(users.deletedAt))).limit(1);
   if (!account[0]) return [];
   const email = account[0].email ? normalizeAccessEmail(account[0].email) : "";
   const identity = email ? or(eq(vaultGrants.userId, input.userId), and(isNull(vaultGrants.userId), eq(vaultGrants.invitedEmail, email)))
@@ -61,7 +62,8 @@ export async function activeVaultGrants(input: { root: string; workspaceId: stri
  * identity, and visible files before returning an entry point to the user. */
 export async function candidateVaultSharedWorkspaces(userId: string): Promise<string[]> {
   if (!db || !isUuid(userId)) return [];
-  const account = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const account = await db.select({ email: users.email }).from(users)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
   if (!account[0]) return [];
   const email = account[0].email ? normalizeAccessEmail(account[0].email) : "";
   const identity = email ? or(eq(vaultGrants.userId, userId), and(isNull(vaultGrants.userId), eq(vaultGrants.invitedEmail, email)))

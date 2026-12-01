@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
 import { auditInsertQuery, type AuditEntry } from "./audit";
 import { sql } from "drizzle-orm";
-import { db, executeAtomicBatch } from "./db/client";
+import { db } from "./db/client";
 import { apiTokens, oauthAccessTokens, oauthRefreshTokenFamilies, projectMemoryConnectionActivity, users } from "./db/schema";
 import {
   API_TOKEN_KINDS,
@@ -126,7 +126,14 @@ export async function createApiToken(
     .returning();
   const audit = options.audit ?? { actorUserId: userId, actorType: "human" as const,
     actionName: "token.create", targetType: "workspace" as const, inputSummary: name };
-  const inserted = (await executeAtomicBatch((executor) => [insert(executor), auditInsertQuery(audit, executor)] as const))[0];
+  const inserted = await db.transaction(async tx => {
+    const [owner] = await tx.select({ id: users.id }).from(users)
+      .where(and(eq(users.id, userId), isNull(users.deletedAt))).for("no key update");
+    if (!owner) throw new Error("Account is unavailable");
+    const tokens = await insert(tx);
+    await auditInsertQuery(audit, tx);
+    return tokens;
+  });
   if (!inserted[0]) throw new Error("failed to create the token");
   return { raw, record: mapToken(inserted[0]) };
 }
@@ -263,6 +270,7 @@ export async function resolveApiToken(
     .where(
       and(
         eq(apiTokens.tokenHash, hashApiToken(token)),
+        isNull(users.deletedAt),
         isNull(apiTokens.revokedAt),
         or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, now)),
       ),

@@ -238,6 +238,12 @@ const authConfig = {
     //   email  -> "email:<lowercased address>" (the adapter user id)
     //   dev    -> "dev:<email>" (default token sub from authorize())
     async jwt({ token, user, account, profile }) {
+      if (!account && token.sub) {
+        token.authenticatedAt ??= (token.iat ?? 0) * 1000;
+        const { findAccountTombstone } = await import("@/lib/store");
+        const tombstone = await findAccountTombstone(token.sub);
+        if (tombstone && (!tombstone.reopenedAt || token.authenticatedAt < tombstone.reopenedAt.getTime())) return null;
+      }
       // Connecting a second provider, not signing in as somebody else. The two
       // are byte-identical on the wire, so the difference is established by
       // BOTH halves at once: the signed link-intent cookie a server action
@@ -291,7 +297,7 @@ const authConfig = {
               "@/lib/store"
             );
             const tombstone = await findAccountTombstone(identity);
-            if (tombstone) {
+            if (tombstone && !tombstone.reopenedAt) {
               if (!tombstone.completedAt) {
                 const { resumeAccountDeletion } = await import(
                   "@/lib/account-deletion"
@@ -303,9 +309,8 @@ const authConfig = {
               await clearAccountTombstone(identity);
             }
           } catch (error) {
-            // Never block a sign-in on this. The worst case is that the person
-            // sees the deleted state once more and tries again.
-            console.warn("account tombstone check failed", error);
+            console.warn("account tombstone check failed", error instanceof Error ? error.name : "Unknown error");
+            return null;
           }
         }
       }
@@ -320,6 +325,7 @@ const authConfig = {
         if (name) token.name = name;
       }
       if (account && token.sub) {
+        token.authenticatedAt = Date.now();
         const userId = await userIdForSessionSub(token.sub);
         if (userId) {
           token.userId = userId;

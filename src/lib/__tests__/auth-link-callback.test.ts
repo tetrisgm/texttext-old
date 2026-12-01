@@ -1,11 +1,11 @@
 import { encode } from "@auth/core/jwt";
 import { afterEach, expect, it, vi } from "vitest";
 import { LINK_INTENT_COOKIE, mintLinkIntent } from "../link-intent";
-const mocks=vi.hoisted(()=>({init:vi.fn(),cookies:vi.fn(),link:vi.fn()}));
+const mocks=vi.hoisted(()=>({init:vi.fn(),cookies:vi.fn(),link:vi.fn(),tombstone:vi.fn()}));
 vi.mock("next-auth",()=>({default:mocks.init}));
 vi.mock("next/headers",()=>({cookies:mocks.cookies}));
 vi.mock("@/lib/db/client",()=>({db:null}));
-vi.mock("@/lib/store",()=>({linkIdentityToUser:mocks.link}));
+vi.mock("@/lib/store",()=>({linkIdentityToUser:mocks.link,findAccountTombstone:mocks.tombstone}));
 vi.mock("@/lib/auth-email",()=>({createAuthAdapter:vi.fn(),sendTextTextVerificationRequest:vi.fn()}));
 afterEach(()=>vi.unstubAllEnvs());
 it("actual jwt callback links using incoming cookie despite fresh Auth.js token and fails closed",async()=>{
@@ -23,4 +23,18 @@ it("actual jwt callback links using incoming cookie despite fresh Auth.js token 
   expect(mocks.link).toHaveBeenCalledWith("owner","google:new-provider");expect(jar.delete).toHaveBeenCalledWith(LINK_INTENT_COOKIE);
   entries.length=0;mocks.link.mockClear();
   await expect(jwt(args)).rejects.toThrow("original account");expect(mocks.link).not.toHaveBeenCalled();
+});
+
+it("rejects old linked sessions after a deliberate sign-in reopens the identity", async () => {
+  mocks.init.mockReturnValue({handlers:{},auth:vi.fn(),signIn:vi.fn(),signOut:vi.fn()});
+  await import("@/auth");
+  const jwt = mocks.init.mock.calls[0][0]().callbacks.jwt;
+  const sub = "google:linked-fixture";
+  const old = await jwt({ token: { sub, iat: 1 } });
+  expect(old.authenticatedAt).toBe(1000);
+  mocks.tombstone.mockResolvedValue({ reopenedAt: null });
+  expect(await jwt({ token: { ...old, iat: 30 } })).toBeNull();
+  mocks.tombstone.mockResolvedValue({ reopenedAt: new Date(2000) });
+  expect(await jwt({ token: { ...old, iat: 30 } })).toBeNull();
+  expect(await jwt({ token: { sub, authenticatedAt: 3000 } })).toMatchObject({ sub });
 });

@@ -52,6 +52,7 @@ import {
   listVaultRecovery as listDirectoryRecovery,
   readVaultRecovery as readDirectoryRecovery,
   listVaultFolderViews as listDirectoryFolderViews,
+  inventoryVaultAccountItems,
   listVaultKeptFeedEntries as listDirectoryKeptFeedEntries,
   listVaultReadFeedEntries as listDirectoryReadFeedEntries,
   listVaultTextpacks as listDirectoryTextpacks,
@@ -259,7 +260,7 @@ export async function readPublicVaultItem(input: { workspaceId: string; itemId: 
   const root = process.env.TEXTTEXT_VAULT_ROOT;
   if (!root || !await getVaultWorkspaceIdentity(input.workspaceId)) return null;
   const item = await readDirectoryTextpack({ root, ...input, ...folderMoveCoordinator(root) });
-  if (!item) return null;
+  if (!item || !await getVaultWorkspaceIdentity(input.workspaceId)) return null;
   try { return publishedVaultView(item.bytes, input.workspaceId, input.itemId); }
   catch { return null; }
 }
@@ -268,7 +269,7 @@ export async function readPublicVaultAsset(input: { workspaceId: string; itemId:
   const root = process.env.TEXTTEXT_VAULT_ROOT;
   if (!root || !await getVaultWorkspaceIdentity(input.workspaceId)) return null;
   const item = await readDirectoryTextpack({ root, workspaceId: input.workspaceId, itemId: input.itemId, ...folderMoveCoordinator(root) });
-  if (!item) return null;
+  if (!item || !await getVaultWorkspaceIdentity(input.workspaceId)) return null;
   try { return publishedVaultAsset(item.bytes, input.workspaceId, input.itemId, input.assetPath); }
   catch { return null; }
 }
@@ -580,7 +581,7 @@ import {
 import { getBlogCore, getBlogCoreByUsername } from "./blog-core";
 import { folderModeForPostType } from "./markdown-files";
 import { holdInsertCte, holdInsertQuery, holdReleaseQuery } from "./reading/holds";
-import { db, executeAtomicBatch } from "./db/client";
+import { db, executeAtomicBatch, type Database } from "./db/client";
 import {
   actionAudit,
   apiTokens,
@@ -592,11 +593,13 @@ import {
   collaborators,
   contentReports,
   deletedAccounts,
+  deletedAccountWorkspaces,
   deviceLinks,
   documentCapabilityLinks,
   documentResponses,
   documentTemplates,
   feedReceipts,
+  feedConnections,
   folders,
   idempotencyKeys,
   itemComments,
@@ -605,6 +608,7 @@ import {
   userIdentities,
   users,
   verificationTokens,
+  vaultGrants,
   workspaceAiConfigs,
   notificationChannels,
 } from "./db/schema";
@@ -6130,17 +6134,17 @@ export async function restorePost(
   return mapPost(updated);
 }
 
-async function deleteCollabDataForPostIds(ids: string[]): Promise<void> {
-  if (!db) return;
+async function deleteCollabDataForPostIds(ids: string[], executor = db): Promise<void> {
+  if (!executor) return;
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
-    await db
+    await executor
       .delete(collabPresence)
       .where(inArray(collabPresence.postId, chunk));
-    await db.delete(collabUpdates).where(inArray(collabUpdates.postId, chunk));
+    await executor.delete(collabUpdates).where(inArray(collabUpdates.postId, chunk));
     // collab_state has its own post foreign key. It must be removed too, or a
     // post that has ever joined a collab epoch cannot be permanently deleted.
-    await db.delete(collabState).where(inArray(collabState.postId, chunk));
+    await executor.delete(collabState).where(inArray(collabState.postId, chunk));
   }
 }
 
@@ -7274,7 +7278,9 @@ async function uniqueHandle(seed: string): Promise<string> {
       .from(deletedAccounts)
       .where(eq(deletedAccounts.handle, candidate))
       .limit(1);
-    if (!taken[0] && !held[0]) return candidate;
+    const heldWorkspace = await db!.select({ id: deletedAccountWorkspaces.workspaceId })
+      .from(deletedAccountWorkspaces).where(eq(deletedAccountWorkspaces.handle, candidate)).limit(1);
+    if (!taken[0] && !held[0] && !heldWorkspace[0]) return candidate;
   }
   // Fallback: keep it inside the 32-char tenant-handle limit (tenants.ts regex).
   const suffix = Date.now().toString(36);
@@ -7309,7 +7315,8 @@ export async function getOwnedBlog(sub: string): Promise<Blog | null> {
     })
     .from(blogs)
     .leftJoin(users, eq(blogs.ownerId, users.id))
-    .where(and(eq(users.appleSub, sub), isNull(blogs.deletedAt)))
+    .where(and(isNull(users.deletedAt), isNull(blogs.deletedAt), or(eq(users.appleSub, sub),
+      sql`exists (select 1 from ${userIdentities} where ${userIdentities.userId} = ${users.id} and ${userIdentities.subject} = ${sub})`)))
     .orderBy(asc(blogs.createdAt))
     .limit(1);
   const row = rows[0];
@@ -7337,13 +7344,14 @@ async function getUserIdBySubUncached(sub: string): Promise<string | null> {
   const linked = await db
     .select({ id: userIdentities.userId })
     .from(userIdentities)
-    .where(eq(userIdentities.subject, sub))
+    .innerJoin(users, eq(userIdentities.userId, users.id))
+    .where(and(eq(userIdentities.subject, sub), isNull(users.deletedAt)))
     .limit(1);
   if (linked[0]) return linked[0].id;
   const rows = await db
     .select({ id: users.id })
     .from(users)
-    .where(eq(users.appleSub, sub))
+    .where(and(eq(users.appleSub, sub), isNull(users.deletedAt)))
     .limit(1);
   return rows[0]?.id ?? null;
 }
@@ -7404,6 +7412,11 @@ export async function linkIdentityToUser(
 ): Promise<"linked" | "already-yours" | "taken"> {
   if (!db) throw new Error("linkIdentityToUser requires DATABASE_URL");
   return db.transaction(async (tx) => {
+    await lockAccountSubject(tx, hashAccountSub(sub));
+    const [owner] = await tx.select({ id: users.id }).from(users)
+      .where(and(eq(users.id, userId), isNull(users.deletedAt))).for("no key update");
+    const tombstone = await findAccountTombstone(sub, tx);
+    if (!owner || (tombstone && !tombstone.completedAt)) return "taken";
     const provider = providerForSubject(sub, userId);
     const inserted = await tx.insert(userIdentities).values({ userId, provider, subject: sub })
       .onConflictDoNothing().returning({ userId: userIdentities.userId });
@@ -7411,6 +7424,10 @@ export async function linkIdentityToUser(
       const [existing] = await tx.select({ userId: userIdentities.userId }).from(userIdentities)
         .where(eq(userIdentities.subject, sub)).limit(1);
       return existing?.userId === userId ? "already-yours" : "taken";
+    }
+    if (tombstone && !tombstone.reopenedAt) {
+      await tx.update(deletedAccounts).set({ reopenedAt: new Date() })
+        .where(and(eq(deletedAccounts.subHash, tombstone.subHash), isNotNull(deletedAccounts.completedAt)));
     }
     await tx.insert(actionAudit).values({ actorUserId: userId, actorType: "human",
       actionName: "account.link_identity", targetType: "account", targetId: userId,
@@ -7422,119 +7439,52 @@ export async function linkIdentityToUser(
 async function upsertUser(
   user: StoreUser,
 ): Promise<{ id: string; name: string | null; username: string | null }> {
-  // The resurrection fence. Sessions are JWTs with no server-side session
-  // table, so a cookie minted before a deletion still verifies afterwards, and
-  // this onConflictDoUpdate would insert the users row straight back on the
-  // next authenticated request. Signing in again on purpose clears the
-  // tombstone first (src/auth.ts); anything else stops here.
-  if (await findAccountTombstone(user.sub)) {
-    throw new AccountDeletedError();
-  }
+  return db!.transaction(async tx => {
+    await lockAccountSubject(tx, hashAccountSub(user.sub));
+    const tombstone = await findAccountTombstone(user.sub, tx);
+    if (tombstone && !tombstone.reopenedAt) throw new AccountDeletedError();
 
-  // An identity already pointing at somebody means this subject is theirs, and
-  // the users row below must not be touched: the insert would be a no-op but
-  // the onConflictDoUpdate would rewrite another person's name and email from
-  // whatever profile just signed in.
-  const linked = await db!
-    .select({ id: userIdentities.userId })
-    .from(userIdentities)
-    .where(eq(userIdentities.subject, user.sub))
-    .limit(1);
-  if (linked[0]) {
-    const owner = (
-      await db!
-        .select({ id: users.id, name: users.name, username: users.username })
-        .from(users)
-        .where(eq(users.id, linked[0].id))
-        .limit(1)
-    )[0];
-    if (owner) return owner;
-  }
+    const userColumns = { id: users.id, name: users.name, username: users.username };
+    const [linked] = await tx.select(userColumns).from(userIdentities)
+      .innerJoin(users, eq(users.id, userIdentities.userId))
+      .where(and(eq(userIdentities.subject, user.sub), isNull(users.deletedAt)))
+      .for("key share", { of: users });
+    if (linked) return linked;
+    const currentTombstone = await findAccountTombstone(user.sub, tx);
+    if (currentTombstone && !currentTombstone.reopenedAt) throw new AccountDeletedError();
 
-  // A second provider with the same address is not automatically the same
-  // person. Require the existing account to sign in and connect this provider
-  // in Settings before it can reach that workspace. Never silently create a
-  // second workspace that looks like the first person's files disappeared.
-  const normalizedEmail = user.email?.trim().toLowerCase();
-  if (normalizedEmail) {
-    return db!.transaction(async (tx) => {
-      // Serialize first sign-ins for this address, including the insert. A
-      // separate read followed by an insert would let concurrent providers
-      // each create a workspace before either observed the other's address.
+    // Serialize first sign-ins to the same address across providers. Matching
+    // addresses require explicit account linking.
+    const normalizedEmail = user.email?.trim().toLowerCase();
+    if (normalizedEmail) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${normalizedEmail}))`);
-      const originalSubject = (
-        await tx.select({ id: users.id }).from(users)
-          .where(eq(users.appleSub, user.sub)).limit(1)
-      )[0];
-      if (!originalSubject) {
-        const existingEmail = (
-          await tx.select({ id: users.id }).from(users)
-            .where(sql`lower(${users.email}) = ${normalizedEmail}`).limit(1)
-        )[0];
-        if (existingEmail) throw new AccountLinkRequiredError();
-      }
-      await tx.insert(users).values({
-        appleSub: user.sub,
-        name: user.name ?? null,
-        email: user.email ?? null,
-      }).onConflictDoUpdate({
-        target: users.appleSub,
-        set: {
-          name: user.name ?? sql`${users.name}`,
-          email: user.email ?? sql`${users.email}`,
-        },
-      });
-      const row = (
-        await tx.select({ id: users.id, name: users.name, username: users.username })
-          .from(users).where(eq(users.appleSub, user.sub)).limit(1)
-      )[0];
-      if (!row) throw new Error("failed to resolve user");
-      await tx.insert(userIdentities).values({
-        userId: row.id,
-        provider: providerForSubject(user.sub, row.id),
-        subject: user.sub,
-      }).onConflictDoNothing();
-      return row;
-    });
-  }
+      const [other] = await tx.select({ id: users.id }).from(users)
+        .where(and(sql`lower(${users.email}) = ${normalizedEmail}`,
+          sql`not exists (select 1 from users where apple_sub = ${user.sub})`))
+        .limit(1);
+      if (other) throw new AccountLinkRequiredError();
+    }
 
-  await db!
-    .insert(users)
-    .values({
+    const [row] = await tx.insert(users).values({
       appleSub: user.sub,
       name: user.name ?? null,
       email: user.email ?? null,
-    })
-    .onConflictDoUpdate({
+    }).onConflictDoUpdate({
       target: users.appleSub,
       set: {
         name: user.name ?? sql`${users.name}`,
         email: user.email ?? sql`${users.email}`,
       },
-    });
-
-  const row = (
-    await db!
-      .select({ id: users.id, name: users.name, username: users.username })
-      .from(users)
-      .where(eq(users.appleSub, user.sub))
-      .limit(1)
-  )[0];
-  if (!row) throw new Error("failed to resolve user");
-
-  // Record how they got in. Without this a brand new account would have no
-  // identity row and would depend on the appleSub fallback forever, which is
-  // the thing this table exists to retire.
-  await db!
-    .insert(userIdentities)
-    .values({
+      setWhere: isNull(users.deletedAt),
+    }).returning(userColumns);
+    if (!row) throw new AccountDeletedError();
+    await tx.insert(userIdentities).values({
       userId: row.id,
       provider: providerForSubject(user.sub, row.id),
       subject: user.sub,
-    })
-    .onConflictDoNothing();
-
-  return row;
+    }).onConflictDoNothing();
+    return row;
+  });
 }
 
 function usernameSeedForUser(user: StoreUser, fallback: string): string {
@@ -7580,7 +7530,7 @@ async function ensureUserUsername(
 ): Promise<string> {
   if (owner.username) return owner.username;
   const username = await uniqueUsername(seed, owner.id);
-  await db!.update(users).set({ username }).where(eq(users.id, owner.id));
+  await db!.update(users).set({ username }).where(and(eq(users.id, owner.id), isNull(users.deletedAt)));
   owner.username = username;
   return username;
 }
@@ -7737,7 +7687,9 @@ export async function updateBlogByHandle(
           and(eq(users.username, username), ne(users.id, existing.ownerId)),
         )
         .limit(1);
-      if (taken[0]) throw new Error("That username is taken");
+      const [held] = await db.select({ id: deletedAccounts.id }).from(deletedAccounts)
+        .where(eq(deletedAccounts.username, username)).limit(1);
+      if (taken[0] || held) throw new Error("That username is taken");
       // Validated here, written only after the blogs update succeeds, so a
       // failed blog patch never leaves a half-applied rename (no transactions
       // on the Neon HTTP driver).
@@ -7755,7 +7707,11 @@ export async function updateBlogByHandle(
         .from(blogs)
         .where(and(eq(blogs.handle, handle), ne(blogs.id, existing.id)))
         .limit(1);
-      if (taken[0]) throw new Error("That handle is taken");
+      const [held] = await db.select({ id: deletedAccountWorkspaces.workspaceId }).from(deletedAccountWorkspaces)
+        .where(eq(deletedAccountWorkspaces.handle, handle)).limit(1);
+      const [legacyHold] = await db.select({ id: deletedAccounts.id }).from(deletedAccounts)
+        .where(eq(deletedAccounts.handle, handle)).limit(1);
+      if (taken[0] || held || legacyHold) throw new Error("That handle is taken");
       set.handle = handle;
     }
   }
@@ -7765,7 +7721,7 @@ export async function updateBlogByHandle(
     await db!
       .update(users)
       .set({ username: nextUsername })
-      .where(eq(users.id, existing.ownerId));
+      .where(and(eq(users.id, existing.ownerId), isNull(users.deletedAt)));
   };
 
   if (Object.keys(set).length === 0) {
@@ -7831,6 +7787,9 @@ export async function ensureOwnerBlog(user: StoreUser): Promise<Blog> {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const handle = await uniqueHandle(seed);
     const inserted = await db.transaction(async tx => {
+      const [active] = await tx.select({ id: users.id }).from(users)
+        .where(and(eq(users.id, owner.id), isNull(users.deletedAt))).for("no key update");
+      if (!active) throw new AccountDeletedError();
       const rows = await tx.insert(blogs).values({ handle, name, ownerId: owner.id }).onConflictDoNothing().returning();
       if (rows[0]) await tx.insert(actionAudit).values({ actorUserId: owner.id, actorType: "human",
         actionName: "provision_file_workspace_v1", targetType: "workspace", targetId: rows[0].id });
@@ -7876,69 +7835,52 @@ export function hashAccountSub(sub: string): string {
   return createHash("sha256").update(sub).digest("hex");
 }
 
-export type AccountTombstone = {
-  subHash: string;
-  userId: string | null;
-  blogId: string | null;
-  username: string | null;
-  handle: string | null;
-  completedAt: Date | null;
+export async function lockAccountSubject(executor: Database, subHash: string): Promise<void> {
+  await executor.execute(sql`select pg_advisory_xact_lock(hashtextextended(${subHash}, 734029))`);
+}
+
+export type AccountTombstone = Pick<typeof deletedAccounts.$inferSelect,
+  "subHash" | "userId" | "blogId" | "username" | "handle" | "requestedAt" | "completedAt" | "reopenedAt">;
+
+const accountTombstoneColumns = {
+  subHash: deletedAccounts.subHash,
+  userId: deletedAccounts.userId,
+  blogId: deletedAccounts.blogId,
+  username: deletedAccounts.username,
+  handle: deletedAccounts.handle,
+  requestedAt: deletedAccounts.requestedAt,
+  completedAt: deletedAccounts.completedAt,
+  reopenedAt: deletedAccounts.reopenedAt,
 };
 
-export async function findAccountTombstone(
-  sub: string,
-): Promise<AccountTombstone | null> {
-  if (!db) return null;
-  const rows = await db
-    .select({
-      subHash: deletedAccounts.subHash,
-      userId: deletedAccounts.userId,
-      blogId: deletedAccounts.blogId,
-      username: deletedAccounts.username,
-      handle: deletedAccounts.handle,
-      completedAt: deletedAccounts.completedAt,
-    })
-    .from(deletedAccounts)
-    .where(eq(deletedAccounts.subHash, hashAccountSub(sub)))
-    .limit(1);
-  return rows[0] ?? null;
+export async function findAccountTombstone(sub: string, executor = db): Promise<AccountTombstone | null> {
+  if (!executor) return null;
+  const [row] = await executor.select(accountTombstoneColumns).from(deletedAccounts)
+    .where(eq(deletedAccounts.subHash, hashAccountSub(sub))).limit(1);
+  return row ?? null;
 }
 
-/** Every tombstone whose purge never finished, for the operator recovery command. */
-export async function listPendingAccountTombstones(): Promise<
-  AccountTombstone[]
-> {
+/** Account-level recovery needs only one provider's tombstone per account. */
+export async function listPendingAccountTombstones(): Promise<AccountTombstone[]> {
   if (!db) return [];
-  return db
-    .select({
-      subHash: deletedAccounts.subHash,
-      userId: deletedAccounts.userId,
-      blogId: deletedAccounts.blogId,
-      username: deletedAccounts.username,
-      handle: deletedAccounts.handle,
-      completedAt: deletedAccounts.completedAt,
-    })
-    .from(deletedAccounts)
-    .where(isNull(deletedAccounts.completedAt));
+  const rows = await db.select(accountTombstoneColumns).from(deletedAccounts)
+    .where(isNull(deletedAccounts.completedAt))
+    .orderBy(sql`${deletedAccounts.blogId} nulls last`);
+  const accounts = new Map<string, AccountTombstone>();
+  for (const row of rows) {
+    const key = row.userId ?? row.subHash;
+    if (!accounts.has(key)) accounts.set(key, row);
+  }
+  return [...accounts.values()];
 }
 
-export async function completeAccountTombstone(subHash: string): Promise<void> {
-  if (!db) return;
-  await db
-    .update(deletedAccounts)
-    .set({ completedAt: new Date() })
-    .where(eq(deletedAccounts.subHash, subHash));
-}
-
-/**
- * Lets an identity be used again. Only ever called when someone signs in
- * deliberately after deleting, and only once any owed purge has finished.
- */
 export async function clearAccountTombstone(sub: string): Promise<void> {
   if (!db) return;
-  await db
-    .delete(deletedAccounts)
-    .where(eq(deletedAccounts.subHash, hashAccountSub(sub)));
+  // Release the identity on deliberate sign-in but keep the JWT cutoff and
+  // reserved addresses.
+  await db.update(deletedAccounts).set({ reopenedAt: new Date() })
+    .where(and(eq(deletedAccounts.subHash, hashAccountSub(sub)),
+      isNotNull(deletedAccounts.completedAt), isNull(deletedAccounts.reopenedAt)));
 }
 
 export type AccountDeletionSummary = {
@@ -7946,9 +7888,9 @@ export type AccountDeletionSummary = {
   sub: string;
   email: string | null;
   username: string | null;
-  blogId: string;
   handle: string;
   workspaceName: string;
+  workspaceCount: number;
   documents: number;
   publishedDocuments: number;
   collaborators: number;
@@ -7956,74 +7898,68 @@ export type AccountDeletionSummary = {
   hasCloudAiKey: boolean;
 };
 
-/**
- * What the person is about to lose, for the confirmation copy. Counts every
- * document including trashed ones, because Trash goes too.
- */
-export async function getAccountDeletionSummary(
-  sub: string,
-): Promise<AccountDeletionSummary | null> {
+function legacyWorkspaceShareScopes(executor: Database, ids: string[]) {
+  return or(
+    and(eq(collaborators.scopeType, "workspace"), inArray(collaborators.scopeId, ids)),
+    and(eq(collaborators.scopeType, "item"), inArray(collaborators.scopeId,
+      executor.select({ id: posts.id }).from(posts).where(inArray(posts.blogId, ids)))),
+    and(eq(collaborators.scopeType, "folder"), inArray(collaborators.scopeId,
+      executor.select({ id: folders.id }).from(folders).where(inArray(folders.blogId, ids)))),
+  );
+}
+
+/** Count canonical IDs, including Trash, and residual SQL documents whose
+ * IDs are absent from the file vault. */
+export async function getAccountDeletionSummary(userId: string): Promise<AccountDeletionSummary | null> {
   if (!db) return null;
-  const owner = (
-    await db
-      .select({ id: users.id, email: users.email, username: users.username })
-      .from(users)
-      .where(eq(users.appleSub, sub))
-      .limit(1)
-  )[0];
+  const [owner] = await db.select({ sub: users.appleSub, email: users.email, username: users.username })
+    .from(users).where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
   if (!owner) return null;
-  const blog = (
-    await db
-      .select({ id: blogs.id, handle: blogs.handle, name: blogs.name })
-      .from(blogs)
-      .where(and(eq(blogs.ownerId, owner.id), isNull(blogs.deletedAt)))
-      .limit(1)
-  )[0];
-  if (!blog) return null;
+  const [identity] = owner.sub ? [] : await db.select({ sub: userIdentities.subject }).from(userIdentities)
+    .where(eq(userIdentities.userId, userId)).orderBy(asc(userIdentities.createdAt)).limit(1);
+  const sub = owner.sub ?? identity?.sub;
+  if (!sub) return null;
 
-  const counted = await db
-    .select({
-      documents: sql<number>`count(*)::int`,
-      published: sql<number>`count(*) filter (where ${posts.publishedAt} is not null)::int`,
-    })
-    .from(posts)
-    .where(eq(posts.blogId, blog.id));
-  // Collaborators are scoped, not owned: a workspace grant is scopeType
-  // "workspace" with the blog id as scopeId. Revoked grants do not count.
-  const shared = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(collaborators)
-    .where(
-      and(
-        eq(collaborators.scopeType, "workspace"),
-        eq(collaborators.scopeId, blog.id),
-        isNull(collaborators.revokedAt),
-      ),
-    );
-  const tokens = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(apiTokens)
-    .where(and(eq(apiTokens.userId, owner.id), isNull(apiTokens.revokedAt)));
-  const aiKey = await db
-    .select({ id: workspaceAiConfigs.blogId })
-    .from(workspaceAiConfigs)
-    .where(eq(workspaceAiConfigs.blogId, blog.id))
-    .limit(1);
-
-  return {
-    userId: owner.id,
-    sub,
-    email: owner.email,
-    username: owner.username,
-    blogId: blog.id,
-    handle: blog.handle,
-    workspaceName: blog.name,
-    documents: counted[0]?.documents ?? 0,
-    publishedDocuments: counted[0]?.published ?? 0,
-    collaborators: shared[0]?.n ?? 0,
-    apiTokens: tokens[0]?.n ?? 0,
-    hasCloudAiKey: Boolean(aiKey[0]),
-  };
+  const workspaces = await db.select({ id: blogs.id, handle: blogs.handle, name: blogs.name })
+    .from(blogs).where(and(eq(blogs.ownerId, userId), isNull(blogs.deletedAt)))
+    .orderBy(asc(blogs.createdAt), asc(blogs.id));
+  const ids = workspaces.map(workspace => workspace.id);
+  const root = process.env.TEXTTEXT_VAULT_ROOT;
+  let documents = 0;
+  let publishedDocuments = 0;
+  let collaboratorCount = 0;
+  let hasCloudAiKey = false;
+  if (ids.length) {
+    const [legacy, shares, legacyShares, ai] = await Promise.all([
+      db.select({ id: posts.id, workspaceId: posts.blogId, published: posts.publishedAt, deleted: posts.deletedAt })
+        .from(posts).where(inArray(posts.blogId, ids)),
+      db.select({ n: sql<number>`count(*)::int` }).from(vaultGrants)
+        .where(and(inArray(vaultGrants.workspaceId, ids), isNull(vaultGrants.revokedAt))),
+      db.select({ n: sql<number>`count(*)::int` }).from(collaborators)
+        .where(and(isNull(collaborators.revokedAt), legacyWorkspaceShareScopes(db, ids))),
+      db.select({ id: workspaceAiConfigs.blogId }).from(workspaceAiConfigs)
+        .where(inArray(workspaceAiConfigs.blogId, ids)).limit(1),
+    ]);
+    collaboratorCount = (shares[0]?.n ?? 0) + (legacyShares[0]?.n ?? 0);
+    hasCloudAiKey = Boolean(ai[0]);
+    for (const { id } of workspaces) {
+      const items = root ? await inventoryVaultAccountItems({ root, workspaceId: id, ...folderMoveCoordinator(root) }) : new Map<string, boolean>();
+      for (const item of legacy) {
+        if (item.workspaceId === id && !items.has(item.id)) items.set(item.id, Boolean(item.published && !item.deleted));
+      }
+      documents += items.size;
+      for (const published of items.values()) if (published) publishedDocuments++;
+    }
+  }
+  const [tokens] = await db.select({ n: sql<number>`count(*)::int` }).from(apiTokens)
+    .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)));
+  const [stillOpen] = await db.select({ id: users.id }).from(users)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
+  if (!stillOpen) return null;
+  return { userId, sub, email: owner.email, username: owner.username,
+    handle: workspaces[0]?.handle ?? userId, workspaceName: workspaces[0]?.name ?? "",
+    workspaceCount: workspaces.length, documents, publishedDocuments,
+    collaborators: collaboratorCount, apiTokens: tokens?.n ?? 0, hasCloudAiKey };
 }
 
 /**
@@ -8032,9 +7968,9 @@ export async function getAccountDeletionSummary(
  */
 export async function listWorkspaceAssetUrls(
   blogId: string,
+  executor: Database,
 ): Promise<string[]> {
-  if (!db) return [];
-  const rows = await db.select().from(posts).where(eq(posts.blogId, blogId));
+  const rows = await executor.select().from(posts).where(eq(posts.blogId, blogId));
   const urls = new Set<string>();
   for (const row of rows) {
     for (const ref of listItemAssetReferences(row as never)) {
@@ -8051,27 +7987,26 @@ export async function listWorkspaceAssetUrls(
  * all of them. item_comments, document_capability_links and document_responses
  * cascade off posts and need no statement here.
  */
-export async function purgeWorkspaceContent(blogId: string): Promise<number> {
-  if (!db) throw new Error("purgeWorkspaceContent requires DATABASE_URL");
+export async function purgeWorkspaceContent(blogId: string, executor: Database): Promise<void> {
   const ids = (
-    await db
+    await executor
       .select({ id: posts.id })
       .from(posts)
       .where(eq(posts.blogId, blogId))
   ).map((row) => row.id);
   // Collab rows first: collab_state holds a post foreign key, so a document
   // that ever joined an epoch cannot be deleted while its state row lives.
-  await deleteCollabDataForPostIds(ids);
-  await db.delete(posts).where(eq(posts.blogId, blogId));
-  await db.delete(folders).where(eq(folders.blogId, blogId));
-  await db.delete(idempotencyKeys).where(eq(idempotencyKeys.blogId, blogId));
-  return ids.length;
+  await executor.delete(collaborators).where(legacyWorkspaceShareScopes(executor, [blogId]));
+  await deleteCollabDataForPostIds(ids, executor);
+  await executor.delete(feedConnections).where(eq(feedConnections.blogId, blogId));
+  await executor.delete(posts).where(eq(posts.blogId, blogId));
+  await executor.delete(folders).where(eq(folders.blogId, blogId));
+  await executor.delete(idempotencyKeys).where(eq(idempotencyKeys.blogId, blogId));
 }
 
 /** The workspace row. Cascades workspace_ai_config and document_templates. */
-export async function deleteWorkspaceRow(blogId: string): Promise<void> {
-  if (!db) throw new Error("deleteWorkspaceRow requires DATABASE_URL");
-  await db.delete(blogs).where(eq(blogs.id, blogId));
+export async function deleteWorkspaceRow(blogId: string, ownerId: string, executor: Database): Promise<void> {
+  await executor.delete(blogs).where(and(eq(blogs.id, blogId), eq(blogs.ownerId, ownerId), isNotNull(blogs.deletedAt)));
 }
 
 /**
@@ -8081,40 +8016,32 @@ export async function deleteWorkspaceRow(blogId: string): Promise<void> {
  */
 export async function purgeUserIdentityRows(
   userId: string,
-  sub: string,
-  email: string | null,
+  executor: Database,
 ): Promise<void> {
-  if (!db) throw new Error("purgeUserIdentityRows requires DATABASE_URL");
-  await db.delete(apiTokens).where(eq(apiTokens.userId, userId));
-  await db.delete(appHealthReports).where(eq(appHealthReports.userId, userId));
-  await db.delete(deviceLinks).where(eq(deviceLinks.approvedByUserId, userId));
-  await db
-    .delete(collaborators)
-    .where(
-      or(
-        eq(collaborators.userId, userId),
-        eq(collaborators.invitedById, userId),
-      ),
-    );
+  const [owner] = await executor.select({ sub: users.appleSub, email: users.email }).from(users)
+    .where(eq(users.id, userId)).limit(1);
+  const identities = await executor.select({ sub: userIdentities.subject }).from(userIdentities)
+    .where(eq(userIdentities.userId, userId));
+  await executor.delete(apiTokens).where(eq(apiTokens.userId, userId));
+  await executor.delete(appHealthReports).where(eq(appHealthReports.userId, userId));
+  await executor.delete(deviceLinks).where(eq(deviceLinks.approvedByUserId, userId));
+  await executor.delete(collaborators).where(eq(collaborators.userId, userId));
+  await executor.update(collaborators).set({ invitedById: null }).where(eq(collaborators.invitedById, userId));
   // No foreign key reaches these, so nothing above removed them.
-  if (email) {
-    await db
-      .delete(verificationTokens)
-      .where(eq(verificationTokens.identifier, email));
-    // Invitations addressed TO this person by other people, in their workspaces.
-    await db
-      .delete(collaborators)
-      .where(sql`lower(${collaborators.invitedEmail}) = lower(${email})`);
+  if (owner?.email) {
+    await executor.delete(verificationTokens).where(eq(verificationTokens.identifier, owner.email.toLowerCase()));
+    await executor.delete(collaborators).where(and(isNull(collaborators.userId),
+      sql`lower(${collaborators.invitedEmail}) = lower(${owner.email})`));
+    await executor.delete(vaultGrants).where(and(isNull(vaultGrants.userId),
+      sql`lower(${vaultGrants.invitedEmail}) = lower(${owner.email})`));
   }
   // Poll votes cast on OTHER people's documents. Both key shapes exist in the
   // wild: the responder key is written as `user:${userId ?? sub}`.
-  await db
+  const responders = new Set([userId, ...(owner?.sub ? [owner.sub] : []), ...identities.map(identity => identity.sub)]);
+  await executor
     .delete(documentResponses)
     .where(
-      inArray(documentResponses.responderKey, [
-        `user:${userId}`,
-        `user:${sub}`,
-      ]),
+      inArray(documentResponses.responderKey, [...responders].map(subject => `user:${subject}`)),
     );
 }
 
@@ -8128,18 +8055,18 @@ export async function purgeUserIdentityRows(
  */
 export async function anonymizeAuditActor(
   userId: string,
+  executor: Database,
   batchSize = 5000,
 ): Promise<number> {
-  if (!db) throw new Error("anonymizeAuditActor requires DATABASE_URL");
   let total = 0;
   for (let pass = 0; pass < 1000; pass += 1) {
-    const batch = await db
+    const batch = await executor
       .select({ id: actionAudit.id })
       .from(actionAudit)
       .where(eq(actionAudit.actorUserId, userId))
       .limit(batchSize);
     if (batch.length === 0) break;
-    await db
+    await executor
       .update(actionAudit)
       .set({ actorUserId: null })
       .where(
@@ -8154,9 +8081,8 @@ export async function anonymizeAuditActor(
 }
 
 /** The users row. Last, once every reference above is gone. */
-export async function deleteUserRow(userId: string): Promise<void> {
-  if (!db) throw new Error("deleteUserRow requires DATABASE_URL");
-  await db.delete(users).where(eq(users.id, userId));
+export async function deleteUserRow(userId: string, executor: Database): Promise<void> {
+  await executor.delete(users).where(and(eq(users.id, userId), isNotNull(users.deletedAt)));
 }
 
 // ---------------------------------------------------------------------------

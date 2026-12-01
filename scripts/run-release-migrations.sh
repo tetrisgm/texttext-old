@@ -70,6 +70,7 @@ migrations=(
   scripts/migrate-add-project-memory-notebook-recall.mjs
   scripts/migrate-add-shared-project-memory.mjs
   scripts/migrate-add-oauth-private-memory-consent.mjs
+  scripts/migrate-add-file-account-deletion.mjs
 )
 
 missing=()

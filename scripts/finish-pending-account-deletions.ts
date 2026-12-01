@@ -41,41 +41,22 @@ async function main(): Promise<void> {
   }
   if (listOnly) return;
 
-  // resumeAccountDeletion takes the sub, which is exactly what a tombstone does
-  // not keep: it stores a one-way hash so a deleted person's identifier is not
-  // sitting in the table. Purge from the recorded ids instead.
   const { purgeAccount } = await import("@/lib/account-deletion");
-  const { completeAccountTombstone } = await import("@/lib/store");
   let finished = 0;
   for (const tombstone of pending) {
-    if (!tombstone.userId || !tombstone.blogId || !tombstone.handle) {
-      await completeAccountTombstone(tombstone.subHash);
-      finished += 1;
-      continue;
-    }
+    const label = tombstone.handle ?? tombstone.subHash.slice(0, 12);
     try {
-      await purgeAccount({
-        userId: tombstone.userId,
-        // Only used for the poll-vote key shape and the Apple revoke, neither of
-        // which is recoverable from a hash. The userId form still matches.
-        sub: "",
-        email: null,
-        username: tombstone.username,
-        blogId: tombstone.blogId,
-        handle: tombstone.handle,
-        workspaceName: "",
-        documents: 0,
-        publishedDocuments: 0,
-        collaborators: 0,
-        apiTokens: 0,
-        hasCloudAiKey: false,
-      });
-      finished += 1;
-      console.log(`  finished ${tombstone.handle}`);
+      if (await purgeAccount(tombstone)) {
+        finished += 1;
+        console.log(`  finished ${label}`);
+      } else {
+        console.log(`  in progress ${label}`);
+      }
     } catch (error) {
-      console.error(`  FAILED ${tombstone.handle}`, error);
+      console.error(`  FAILED ${label}`, error instanceof Error ? error.name : "Unknown error");
     }
   }
+  if (finished !== pending.length) process.exitCode = 1;
   console.log(`Finished ${finished} of ${pending.length}.`);
 }
 

@@ -194,15 +194,14 @@ export const databaseAuthorizationCodeStore: OAuthAuthorizationCodeStore = {
     if (!db) throw new Error("OAuth authorization codes require DATABASE_URL");
 
     const { enablePrivateMemory, ...code } = input;
-    await db.delete(oauthAuthorizationCodes).where(lt(oauthAuthorizationCodes.expiresAt, new Date()));
-    const preference = enablePrivateMemory
-      ? (await db.select({ revision: users.projectMemoryRevision }).from(users)
-          .where(eq(users.id, code.userId)).limit(1))[0]
-      : undefined;
-    if (enablePrivateMemory && !preference) {
-      throw new OAuthRequestError("invalid_grant", "account is unavailable");
-    }
-    await db.insert(oauthAuthorizationCodes).values({ ...code, privateMemoryRevision: preference?.revision });
+    await db.transaction(async tx => {
+      const [owner] = await tx.select({ revision: users.projectMemoryRevision }).from(users)
+        .where(and(eq(users.id, code.userId), isNull(users.deletedAt))).for("no key update");
+      if (!owner) throw new OAuthRequestError("invalid_grant", "account is unavailable");
+      await tx.delete(oauthAuthorizationCodes).where(lt(oauthAuthorizationCodes.expiresAt, new Date()));
+      await tx.insert(oauthAuthorizationCodes).values({ ...code,
+        privateMemoryRevision: enablePrivateMemory ? owner.revision : undefined });
+    });
   },
 
   async consume(input) {
@@ -260,6 +259,9 @@ export const databaseOAuthTokenStore: OAuthTokenStore = {
     const accessToken = generateApiToken();
     const accessTokenId = randomUUID();
     await db.transaction(async (database) => {
+      const [owner] = await database.select({ id: users.id }).from(users)
+        .where(and(eq(users.id, input.userId), isNull(users.deletedAt))).for("no key update");
+      if (!owner) throw new OAuthRequestError("invalid_grant", "account is unavailable");
       // Lock the workspace row against account CLOSE. A code approved just
       // before deletion must not mint a fresh credential after CLOSE revokes
       // the user's existing tokens.
