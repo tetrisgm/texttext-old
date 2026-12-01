@@ -8,6 +8,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ workspaceId: string }> };
 const headers = { "Cache-Control": "private, no-store" };
+// Durable audit receipts carry a hash formatted as a PostgreSQL UUID.
+const activityId = z.guid();
 const error = (status: number, message: string) => Response.json({ error: message }, { status, headers });
 
 async function activityContext(request: Request, workspaceId: string) {
@@ -28,7 +30,7 @@ export async function GET(request: Request, params: Params) {
   if (context instanceof Response) return context;
   const query = new URL(request.url).searchParams;
   const cursorDate = query.get("before"), cursorId = query.get("id"), folder = query.get("folder");
-  const cursor = cursorDate && cursorId && z.uuid().safeParse(cursorId).success && z.iso.datetime().safeParse(cursorDate).success
+  const cursor = cursorDate && cursorId && activityId.safeParse(cursorId).success && z.iso.datetime().safeParse(cursorDate).success
     ? { date: new Date(cursorDate), id: cursorId } : undefined;
   if ((cursorDate || cursorId) && !cursor || folder && !validVaultFolderPath(folder)) {
     return error(400, "Choose a valid Activity filter.");
@@ -46,7 +48,7 @@ export async function POST(request: Request, params: Params) {
   const context = await activityContext(request, workspaceId);
   if (context instanceof Response) return context;
   const body = await readBoundedJson(request, 2048);
-  const decoded = z.object({ id: z.uuid(), action: z.enum(["undo", "correct"]),
+  const decoded = z.object({ id: activityId, action: z.enum(["undo", "correct"]),
     expectedHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().safeParse("value" in body ? body.value : null);
   if (!decoded.success) return error(400, "Choose an Activity entry.");
   try {

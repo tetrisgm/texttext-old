@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const authenticate = vi.hoisted(() => vi.fn());
@@ -43,5 +44,23 @@ describe("Activity route", () => {
     expect((await post({ id, action: "undo", expectedHash: "a".repeat(64), extra: true })).status).toBe(400);
     expect((await post({ id, action: "undo", expectedHash: "a".repeat(64) })).status).toBe(200);
     expect(change).toHaveBeenCalledOnce();
+  });
+
+  it("accepts durable receipt IDs for Undo and cursor pagination", async () => {
+    const digest = createHash("sha256").update(`vault:${workspaceId}:fixture-operation`).digest("hex");
+    const receiptId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+    const date = "2026-12-01T09:00:00.000Z";
+    const mutation = { id: receiptId, action: "undo", expectedHash: "b".repeat(64) };
+    list.mockResolvedValue({ entries: [], cursor: null });
+    change.mockResolvedValue({ status: "written" });
+
+    const undo = await POST(new Request(endpoint, { method: "POST", body: JSON.stringify(mutation) }), params);
+    expect(undo.status).toBe(200);
+    expect(change).toHaveBeenCalledWith(expect.anything(), mutation);
+
+    const cursor = new URLSearchParams({ before: date, id: receiptId });
+    const page = await GET(new Request(endpoint + "?" + cursor), params);
+    expect(page.status).toBe(200);
+    expect(list).toHaveBeenCalledWith(expect.anything(), { cursor: { date: new Date(date), id: receiptId }, folder: undefined });
   });
 });
