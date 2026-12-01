@@ -108,6 +108,12 @@ createRoot(document.getElementById('root')).render(<div className="applecms conn
       await route.fulfill({ json: { url: "https://vault.test/signin" } }); return;
     }
     if (url.pathname === "/signin") { await route.fulfill({ body: "Signed out", contentType: "text/html" }); return; }
+    if (url.pathname === "/api/agent/notebook-instructions") {
+      assert.equal(request.method(), "GET");
+      assert.deepEqual(Object.fromEntries(url.searchParams), { workspaceId: "workspace", list: "1" });
+      await route.fulfill({ json: { paths: [] } });
+      return;
+    }
     if (url.pathname === "/api/vault/workspaces") {
       assert.equal(request.method(), "GET");
       await route.fulfill({ json: { defaultWorkspaceId: "workspace", workspaces: [{ id: "workspace", name: "Web test workspace", access: "owner" }] } });
