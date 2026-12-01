@@ -62,6 +62,7 @@ final class LocalVaultCollaboration {
     private let didRelease: () -> Void
     private var localSessions: [String: (itemId: String, engine: LocalVaultSync, account: LocalVaultAccountCredential?)] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
+    private var retiringSessions: [UUID: Task<Void, Never>] = [:]
     private var retired = false
 #if TEXTTEXT_STRESS_ACTOR
     func stressAssetSession(itemId: String) async throws -> LocalVaultSync.StressSessionObservation {
@@ -106,11 +107,17 @@ final class LocalVaultCollaboration {
     deinit { for task in tasks.values { task.cancel() }; session.invalidateAndCancel() }
     func cancel(_ requestId: String) { tasks[requestId]?.cancel() }
     func cancelAll() {
-        for task in tasks.values { task.cancel() }; tasks.removeAll()
+        // Keep canceled operations tracked until their own completion. A later
+        // retirement must await an in-flight open's lease cleanup as well.
+        for task in tasks.values { task.cancel() }
         let closing = localSessions; localSessions.removeAll()
-        let released = didRelease
         for (token, active) in closing {
-            Task { try? await active.engine.endSharedEditing(sessionToken: token, itemId: active.itemId); released() }
+            let id = UUID()
+            retiringSessions[id] = Task { [self] in
+                defer { retiringSessions.removeValue(forKey: id) }
+                try? await active.engine.endSharedEditing(sessionToken: token, itemId: active.itemId)
+                didRelease()
+            }
         }
     }
 
@@ -120,6 +127,8 @@ final class LocalVaultCollaboration {
         for task in pending { task.cancel() }
         for task in pending { await task.value }
         tasks.removeAll()
+        let retiring = Array(retiringSessions.values)
+        for task in retiring { await task.value }
         let closing = localSessions; localSessions.removeAll()
         for (token, active) in closing {
             try? await active.engine.endSharedEditing(sessionToken: token, itemId: active.itemId)
