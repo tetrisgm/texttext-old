@@ -24,6 +24,7 @@ import { matchesClaimedFolderMarker } from "./folder-identities";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
 import * as Y from "yjs";
 import { applyDocumentMutation, applyDocumentSnapshot, type DocumentMutation } from "@/lib/collab/document";
+import { anchorPassage, currentPassage, passageCaret, passageChunkEnd, type PassageAnchors } from "@/lib/collab/passage";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { watch, constants } from "node:fs";
@@ -1348,13 +1349,18 @@ async function observeCollaborationRevision(layout: Layout, itemId: string, revi
   await retainCollaborationEpoch(layout, itemId, state, revision === null);
   await atomicWrite(file, json({ ...state, revision: "" }));
 }
-async function collaborationItem(layout: Layout, itemId: string) {
+async function collaborationPath(layout: Layout, itemId: string) {
   const metadataPath = path.join(layout.items, `${segment(itemId)}.json`);
   const raw = await maybeRead(metadataPath);
   if (!raw) return null;
   const item = JSON.parse(raw.toString()) as { relativePath: string; deleted?: boolean };
-  if (item.deleted) return null;
-  const target = await targetPath(layout, item.relativePath);
+  return item.deleted ? null : item.relativePath;
+}
+async function collaborationItem(layout: Layout, itemId: string) {
+  const metadataPath = path.join(layout.items, `${segment(itemId)}.json`);
+  const relativePath = await collaborationPath(layout, itemId);
+  if (!relativePath) return null;
+  const target = await targetPath(layout, relativePath);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const before = await fingerprint(target);
     const bytes = before ? await maybeRead(target) : null;
@@ -1362,7 +1368,7 @@ async function collaborationItem(layout: Layout, itemId: string) {
     if (before !== after) continue;
     if (!bytes || !after) return null;
     validatePack(bytes, itemId);
-    return { relativePath: item.relativePath, bytes, revision: hash(bytes),
+    return { relativePath, bytes, revision: hash(bytes),
       metadataPath, target, targetFingerprint: after };
   }
   throw new VaultBusyError();
@@ -2494,6 +2500,208 @@ export async function mutateVaultDocument(input: VaultLocation & {
   const result = await run();
   if (!result) throw new Error("Image preparation did not complete");
   return result;
+}
+
+export type ExternalPassageEdit = {
+  start: number;
+  end: number;
+  expectedText: string;
+  replacement: string;
+  baseRevision: string;
+  idempotencyKey: string;
+};
+
+type PassageDisposition = { state: "in_progress" | "completed" | "stopped" | "interrupted";
+  reason?: "stopped_by_person" | "passage_changed" | "document_reset" };
+
+type PassageStream = PassageDisposition & {
+  version: 1;
+  requestHash: string;
+  itemId: string;
+  connectionId: string;
+  epoch: number;
+  anchors: PassageAnchors;
+  baseRevision: string;
+  revision: string;
+  offset: number;
+  total: number;
+  sequence: number;
+  pending?: { operationId: string; requestHash: string; end: number };
+};
+
+type PassageStreamLocation = VaultLocation & {
+  itemId: string;
+  authorize: (relativePath: string) => Promise<void>;
+  signal?: AbortSignal;
+};
+
+function passageProgress(streamId: string, stream: PassageStream, caret?: ReturnType<typeof passageCaret>) {
+  return {
+    streamId, state: stream.state, ...(stream.reason && { reason: stream.reason }),
+    appliedChars: stream.offset, totalChars: stream.total, revision: stream.revision,
+    originalRevision: stream.baseRevision, ...(caret && { caret }),
+  };
+}
+
+async function readPassageStream(file: string): Promise<PassageStream | null> {
+  const saved = await maybeRead(file);
+  if (!saved) return null;
+  const stream = JSON.parse(saved.toString()) as PassageStream;
+  if (stream.version !== 1 || !["in_progress", "completed", "stopped", "interrupted"].includes(stream.state)) {
+    throw new Error("Invalid saved passage operation.");
+  }
+  return stream;
+}
+
+/** A durable intent may have completed while the caller was disconnected.
+ * Only its exact TextPack receipt advances the accepted cursor. */
+async function recoverPassageChunk(layout: Layout, file: string, stream: PassageStream) {
+  const pending = stream.pending;
+  if (!pending) return stream;
+  const bytes = await maybeRead(path.join(layout.receipts, `${segment(pending.operationId)}.json`));
+  const next = { ...stream };
+  delete next.pending;
+  if (bytes) {
+    const saved = JSON.parse(bytes.toString()) as Receipt<VaultWriteResult>;
+    if (saved.requestHash !== pending.requestHash || saved.result.itemId !== stream.itemId) {
+      throw new Error("Saved passage receipt does not match this stream.");
+    }
+    if (saved.result.status === "written") {
+      next.offset = pending.end;
+      next.revision = saved.result.revision;
+      next.sequence++;
+      if (next.offset === next.total) next.state = "completed";
+    } else {
+      next.state = "interrupted";
+      next.reason = "passage_changed";
+    }
+  }
+  await atomicWrite(file, json(next));
+  return next;
+}
+
+async function authorizePassage(layout: Layout, input: PassageStreamLocation) {
+  input.signal?.throwIfAborted();
+  const relativePath = await collaborationPath(layout, input.itemId);
+  if (!relativePath) throw new Error("The passage is unavailable.");
+  await input.authorize(relativePath);
+  input.signal?.throwIfAborted();
+  return relativePath;
+}
+
+/** Advance one bounded edit under the same lock as the human editor. Paced
+ * callers wait between these steps, outside the workspace lock. */
+export async function advanceVaultPassage(input: PassageStreamLocation & ExternalPassageEdit & {
+  actorUserId: string;
+  connectionId: string;
+}) {
+  const { itemId, actorUserId, connectionId, start, end, expectedText, replacement, baseRevision, idempotencyKey } = input;
+  if (!input.onReceipt || input.receiptOnly || !actorUserId || !connectionId || !idempotencyKey ||
+      idempotencyKey.length > 500 || expectedText.length > 12_000 || replacement.length > 12_000 ||
+      !/^[a-f0-9]{64}$/.test(baseRevision) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+      start < 0 || end - start !== expectedText.length) throw new Error("Invalid passage edit.");
+  const streamId = hash(json(["external-passage", actorUserId, idempotencyKey]));
+  const requestHash = hash(json([itemId, start, end, expectedText, replacement, baseRevision]));
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await authorizePassage(layout, input);
+    await recover(layout);
+    const relativePath = await authorizePassage(layout, input);
+    const file = path.join(await directory(layout.control, "passage-streams"), `${streamId}.json`);
+    let stream = await readPassageStream(file);
+    if (stream) {
+      if (stream.connectionId !== connectionId || stream.itemId !== itemId || stream.requestHash !== requestHash) {
+        throw new Error("Passage idempotency key already belongs to another request.");
+      }
+      stream = await recoverPassageChunk(layout, file, stream);
+      if (stream.state !== "in_progress") {
+        await authorizePassage(layout, input);
+        return passageProgress(streamId, stream);
+      }
+    }
+    const item = await collaborationItem(layout, itemId);
+    if (!item || item.relativePath !== relativePath) throw new Error("The passage is unavailable.");
+    const baseline = await collaborationCheckpoint(layout, itemId, item);
+    const doc = new Y.Doc();
+    try {
+      Y.applyUpdate(doc, Buffer.from(baseline.update, "base64"));
+      if (!stream) {
+        if (baseline.revision !== baseRevision) throw new Error("The passage changed. Read it again.");
+        const anchors = anchorPassage(doc, input, expectedText);
+        if (!anchors) throw new Error("The passage changed. Read it again.");
+        stream = { version: 1, state: "in_progress", requestHash, itemId, connectionId, epoch: baseline.epoch, anchors,
+          baseRevision, revision: baseRevision, offset: 0, total: replacement.length, sequence: 0 };
+        if (replacement === expectedText) {
+          stream.state = "completed";
+          stream.offset = replacement.length;
+          await authorizePassage(layout, input);
+          await atomicWrite(file, json(stream));
+          return passageProgress(streamId, stream);
+        }
+      }
+      const accepted = replacement.slice(0, stream.offset);
+      const previous = stream.sequence ? accepted : expectedText;
+      const range = stream.epoch === baseline.epoch ? currentPassage(doc, stream.anchors, previous) : null;
+      if (!range) {
+        stream.state = "interrupted";
+        stream.reason = stream.epoch === baseline.epoch ? "passage_changed" : "document_reset";
+        await authorizePassage(layout, input);
+        await atomicWrite(file, json(stream));
+        return passageProgress(streamId, stream);
+      }
+      const chunkEnd = passageChunkEnd(replacement, stream.offset);
+      const text = replacement.slice(stream.offset, chunkEnd);
+      const operationId = hash(json(["external-passage-chunk", streamId, stream.sequence]));
+      const chunkHash = hash(json([requestHash, stream.sequence, baseline.revision, range, previous, text]));
+      const vector = Y.encodeStateVector(doc);
+      applyDocumentMutation(doc, { textRange: stream.sequence
+        ? { field: "body", start: range.end, end: range.end, expectedText: "", replacementText: text }
+        : { field: "body", ...range, expectedText: previous, replacementText: text } });
+      doc.getMap("document").delete("agentOperations");
+      const update = Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString("base64");
+      const next = applyVaultCollaboration(baseline, item.bytes, [update], relativePath);
+      validatePack(next.bytes, itemId);
+      await authorizePassage(layout, input);
+      stream.pending = { operationId, requestHash: chunkHash, end: chunkEnd };
+      await atomicWrite(file, json(stream));
+      const pendingDir = await directory(layout.pending, operationId);
+      await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);
+      const intent: Intent = { itemId, operationId, relativePath, baseRevision: item.revision, revision: next.state.revision,
+        requestHash: chunkHash, workspaceId: input.workspaceId, audit: { actorUserId, actorType: "external_agent" },
+        collaboration: next.state, ...(input.activityActor && { activityActor: input.activityActor }) };
+      await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
+      await syncDirectory(layout.pending);
+      await apply(layout, intent, pendingDir);
+      stream = await recoverPassageChunk(layout, file, stream);
+      await authorizePassage(layout, input);
+      const caret = stream.state === "interrupted" ? null : passageCaret(doc, stream.anchors, replacement.slice(0, stream.offset));
+      return passageProgress(streamId, stream, caret);
+    } finally { doc.destroy(); }
+  });
+}
+
+/** The human and the writer serialize on the document workspace lock. When
+ * Stop wins, an already authorized durable chunk stays and nothing follows it. */
+export async function stopVaultPassage(input: PassageStreamLocation & { streamId: string }) {
+  if (!/^[a-f0-9]{64}$/.test(input.streamId) || !input.onReceipt || input.receiptOnly) throw new Error("The passage is unavailable.");
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await authorizePassage(layout, input);
+    await recover(layout);
+    await authorizePassage(layout, input);
+    const directory = path.join(layout.control, "passage-streams");
+    const file = path.join(directory, `${input.streamId}.json`);
+    let stream = await readPassageStream(file);
+    if (!stream || stream.itemId !== input.itemId) throw new Error("The passage is unavailable.");
+    stream = await recoverPassageChunk(layout, file, stream);
+    if (stream.state === "in_progress") {
+      stream.state = "stopped";
+      stream.reason = "stopped_by_person";
+      await authorizePassage(layout, input);
+      await atomicWrite(file, json(stream));
+    }
+    return passageProgress(input.streamId, stream);
+  });
 }
 
 /** Comments are a validated TextPack entry. The durable intent also adopts the

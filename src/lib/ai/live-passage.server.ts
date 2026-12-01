@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import type { AgentSelectionState } from "@/lib/collab";
-import { documentText } from "@/lib/collab/document";
+import { anchorPassage, currentPassage, passageCaret, type PassageAnchors } from "@/lib/collab/passage";
 import { getBlogEditRecord, mutateVaultDocument, readVaultCollaboration } from "@/lib/store";
 import type { SelectionEnvelope } from "./selection-envelope";
 
@@ -22,15 +22,12 @@ export async function openLivePassage(input: {
   const initial = await readVaultCollaboration(location);
   if (!initial || initial.revision !== selection.revision) throw new Error("The passage changed. Select it again.");
   const doc = new Y.Doc();
-  let anchors: { start: Y.RelativePosition; end: Y.RelativePosition };
+  let anchors: PassageAnchors;
   try {
     Y.applyUpdate(doc, Buffer.from(initial.update, "base64"));
-    const body = documentText(doc, "body");
-    if (body.toString().slice(selection.start, selection.end) !== selection.text) throw new Error("The passage changed. Select it again.");
-    anchors = {
-      start: Y.createRelativePositionFromTypeIndex(body, selection.start, -1),
-      end: Y.createRelativePositionFromTypeIndex(body, selection.end),
-    };
+    const located = anchorPassage(doc, selection, selection.text);
+    if (!located) throw new Error("The passage changed. Select it again.");
+    anchors = located;
   } finally { doc.destroy(); }
   let pending = "";
   let applied = "";
@@ -48,12 +45,8 @@ export async function openLivePassage(input: {
     const saved = new Y.Doc();
     try {
       Y.applyUpdate(saved, Buffer.from(state.update, "base64"));
-      const body = documentText(saved, "body");
-      const start = Y.createAbsolutePositionFromRelativePosition(anchors.start, saved);
-      if (start?.type !== body || body.toString().slice(start.index, start.index + accepted.length) !== accepted) return;
-      const end = Y.createRelativePositionFromTypeIndex(body, start.index + accepted.length, -1);
-      const position = Buffer.from(Y.encodeRelativePosition(end)).toString("base64");
-      await input.onCaret({ field: "body", anchor: position, head: position });
+      const caret = passageCaret(saved, anchors, accepted);
+      if (caret) await input.onCaret(caret);
     } finally { saved.destroy(); }
   };
   return async (delta: string, finish = false): Promise<string> => {
@@ -68,14 +61,9 @@ export async function openLivePassage(input: {
       let range: { start: number; end: number };
       try {
         Y.applyUpdate(current, Buffer.from(state.update, "base64"));
-        const body = documentText(current, "body");
-        const start = Y.createAbsolutePositionFromRelativePosition(anchors.start, current);
-        const end = Y.createAbsolutePositionFromRelativePosition(anchors.end, current);
-        if (start?.type !== body || end?.type !== body || start.index > end.index ||
-            body.toString().slice(start.index, end.index) !== expected) {
-          throw new Error("The passage changed. Select it again.");
-        }
-        range = { start: start.index, end: end.index };
+        const located = currentPassage(current, anchors, expected);
+        if (!located) throw new Error("The passage changed. Select it again.");
+        range = located;
       } finally { current.destroy(); }
       const text = pending;
       try {
