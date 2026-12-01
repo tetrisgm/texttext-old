@@ -62,7 +62,12 @@ const bundle = await build({
         snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD] = encodeFolderRecordQuery({ record_type: "task", workflow_status: "todo" });
         const files = [{ ...sharedDesign, documentJSON: JSON.stringify(snapshot) }];
         const itemIds = status === "todo" ? [queryItem.itemId] : [];
-        return queryFixture.connected ? { files, query: { itemIds, incomplete: false } } : { files };
+        return queryFixture.connected === true ? { files, query: { itemIds, incomplete: false } } : { files };
+      }
+      if (queryFixture && method === "folderQuery") {
+        if (!queryFixture.connected) throw new Error("The workspace is offline.");
+        return { query: { viewHash: queryFixture.connected === "relay" ? sharedDesign.hash : "stale",
+          itemIds: [queryItem.itemId], incomplete: false } };
       }
       if (queryFixture && method === "preview") {
         const document = emptyDocumentSnapshot(taskTemplate);
@@ -138,7 +143,7 @@ const bundle = await build({
         onMoveBoardCard={async move => { window.moves.push(move); return "server"; }} />);
     };
     function renderQuery() {
-      root.render(<FolderPresentation key={queryFixture.connected ? "query" : "offline-query"} listing={{
+      root.render(<FolderPresentation key={String(queryFixture.connected) + "-query"} listing={{
         root: "workspace", items: [queryItem, unselected],
       }} folder={folder} busy={false} onOpen={() => {}}
       onMoveBoardCard={async move => { window.moves.push(move); status = move.to; renderQuery(); return "server"; }} />);
@@ -249,8 +254,13 @@ try {
   await queryCard.selectOption("done");
   await queryCard.waitFor({ state: "detached" });
   assert.deepEqual(await page.evaluate(() => window.moves.at(-1).path), "Source/Original task.textpack");
+  await page.evaluate(() => window.openQueriedFolder("relay"));
+  await queryCard.waitFor();
+  await page.evaluate(() => window.openQueriedFolder("stale"));
+  await page.getByText("Connect or open this query in the web workspace").waitFor();
+  assert.equal(await queryCard.count(), 0);
   await page.evaluate(() => window.openQueriedFolder(false));
-  await page.getByText("Open this query view in the connected web workspace").waitFor();
+  await page.getByText("Connect or open this query in the web workspace").waitFor();
   assert.equal(await page.getByRole("button", { name: "Immediate child" }).count(), 0);
   console.log("PASS board edits, decision resolution, query membership and writeback, scoped access, and narrow light/dark layout.");
 } finally {

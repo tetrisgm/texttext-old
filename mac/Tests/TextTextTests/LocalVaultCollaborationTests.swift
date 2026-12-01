@@ -42,6 +42,24 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "feedOpmlImport", params: ["folder": "", "opml": String(repeating: "a", count: 2_000_001)]))
     }
 
+    func testFolderQueryRequestsOnlyTheBoundWorkspaceAndProjection() throws {
+        let origin = try XCTUnwrap(URL(string: "https://texttext.example"))
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+            token: "fixture-only", method: "folderQuery", params: ["folder": "Parent/A & B"])
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(url.path, "/api/vault/workspace-1/items")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-only")
+        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(Set(query), Set([
+            URLQueryItem(name: "folderViews", value: "Parent/A & B"), URLQueryItem(name: "queryOnly", value: "1")
+        ]))
+        for params in [["folder": "Parent/../Other"], ["folder": "Parent", "workspaceId": "different-workspace"]] {
+            XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+                token: "fixture-only", method: "folderQuery", params: params))
+        }
+    }
+
     func testTemplateLibraryRelayRequestsOnlyTheBoundWorkspace() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspaceId = UUID().uuidString

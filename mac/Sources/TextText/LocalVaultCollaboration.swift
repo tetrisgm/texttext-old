@@ -191,6 +191,22 @@ final class LocalVaultCollaboration {
             }
             return request
         }
+        if method == "folderQuery" {
+            guard Set(params.keys) == ["folder"], let folder = params["folder"] as? String,
+                  folder.utf8.count <= 1000, !folder.contains("\\"),
+                  (folder.isEmpty || folder.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+                      !$0.isEmpty && !$0.hasPrefix(".") && !$0.unicodeScalars.contains(where: { $0.value < 32 })
+                  }) else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose a valid query folder.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("items")
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            components.queryItems = [URLQueryItem(name: "folderViews", value: folder), URLQueryItem(name: "queryOnly", value: "1")]
+            var request = URLRequest(url: components.url!, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            return request
+        }
         if ["notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
             let write = method == "notebookInstructionsSave" || method == "notebookMemorySave"
             let memory = method == "notebookMemorySave"
@@ -977,7 +993,7 @@ final class LocalVaultCollaboration {
                         request.setValue("native-editor", forHTTPHeaderField: "X-TextText-Edit-Origin")
                     }
                 }
-                let maxBytes = method == "binaryRead" ? 16 * 1024 * 1024 : (method == "folderMoveReview" || method == "workspaceAccess") ? 2_100_000 : method == "accountRead" ? 64 * 1024 : method.hasPrefix("publication") ? 64 * 1024 : method.hasPrefix("share") ? 256 * 1024 : method.hasPrefix("comments") || method.hasPrefix("feed") ? 2_100_000 : 16 * 1024 * 1024
+                let maxBytes = method == "binaryRead" ? 16 * 1024 * 1024 : (method == "folderMoveReview" || method == "workspaceAccess") ? 2_100_000 : (method == "accountRead" || method == "folderQuery") ? 64 * 1024 : method.hasPrefix("publication") ? 64 * 1024 : method.hasPrefix("share") ? 256 * 1024 : method.hasPrefix("comments") || method.hasPrefix("feed") ? 2_100_000 : 16 * 1024 * 1024
                 var (data, status) = try await Self.responseData(session: self.session, request: request, maxBytes: maxBytes)
                 try Task.checkCancellation()
                 // A response can arrive after credential renewal. Retry only

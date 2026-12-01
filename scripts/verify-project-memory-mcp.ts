@@ -409,6 +409,17 @@ async function main() {
       return (await response.json()).query as { itemIds: string[]; incomplete: boolean };
     };
     assert.deepEqual(new Set((await browserQuery(appToken)).itemIds), new Set([task.itemId, card.itemId]));
+    const nativeQueryPath = new URL(queryPath);
+    nativeQueryPath.searchParams.set("queryOnly", "1");
+    const nativeQuery = await fetch(nativeQueryPath, {
+      headers: { Authorization: `Bearer ${appToken}` }, signal: AbortSignal.timeout(8_000),
+    });
+    assert.equal(nativeQuery.status, 200, await nativeQuery.clone().text());
+    const onlyProjection = await nativeQuery.json() as { query: { viewHash: string; itemIds: string[] } };
+    assert.deepEqual(Object.keys(onlyProjection), ["query"]);
+    assert.equal(onlyProjection.query.viewHash, queryView.revision);
+    assert.deepEqual(new Set(onlyProjection.query.itemIds), new Set([task.itemId, card.itemId]));
+
     const grant = { root: process.env.TEXTTEXT_VAULT_ROOT!, workspaceId: workspace.id, actorUserId: owner.id };
     const recipient = "memory-other@example.test";
     const viewer = (await createApiToken(other.id, "Fixture query viewer", { kind: "app", scopes: "sync" })).raw;

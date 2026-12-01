@@ -97,8 +97,10 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
           keptAt: entry.keptAt, ...(entry.readAt ? { readAt: entry.readAt } : {}) }));
       return Response.json({ hashes: visible.map(entry => entry.hash).sort(), entries: visible }, { headers: { "Cache-Control": "no-store" } });
     }
-    const folder = new URL(request.url).searchParams.get("folderViews");
+    const viewParams = new URL(request.url).searchParams;
+    const folder = viewParams.get("folderViews");
     if (folder !== null) {
+      const queryOnly = viewParams.get("queryOnly") === "1";
       if (!authorized.fullAccess && !canSeeVaultFolder(authorized.grants, folder)) {
         return Response.json({ error: "Folder not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
       }
@@ -117,7 +119,7 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
         return Response.json({ error: "Folder not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
       }
       if (request.signal.aborted) return new Response(null, { status: 204 });
-      if (!query || !descriptor) return Response.json(views, { headers: { "Cache-Control": "no-store" } });
+      if (!query || !descriptor || !view) return Response.json(queryOnly ? { query: null } : views, { headers: { "Cache-Control": "no-store" } });
       const latest = await listVaultTextpacks(current);
       const final = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
       if (final instanceof Response) return final;
@@ -133,8 +135,9 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
           (!source || item.relativePath.startsWith(source.relativePath + "/")) &&
           (final.fullAccess || canSeeVaultItem(final.grants, item.itemId, item.relativePath));
       }) : [];
-      return Response.json({ ...views, query: { itemIds: matching.slice(0, 100).map(item => item.itemId),
-        incomplete: query.incomplete || matching.length > 100 } }, { headers: { "Cache-Control": "no-store" } });
+      const projection = { viewHash: view.hash, itemIds: matching.slice(0, 100).map(item => item.itemId),
+        incomplete: query.incomplete || matching.length > 100 };
+      return Response.json({ ...(queryOnly ? {} : views), query: projection }, { headers: { "Cache-Control": "no-store" } });
     }
     const previous = request.headers.get("If-None-Match");
     const options = new URL(request.url).searchParams;
