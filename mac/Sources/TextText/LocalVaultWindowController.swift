@@ -53,6 +53,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var finderSelectionItemId: String?
     private var exportControl: NativeDocumentExportControl?
     private var finderSelectionPath: String?
+    let captureRecoveryWindowID = UUID()
+    private var deliveredCaptureLaunch: NativeCaptureLaunch?
+    var onCaptureRecoveryClaim: ((UUID) -> Bool)?
+    private lazy var captureRecoveryBridge = NativeCaptureRecoveryBridge(context: { [weak self] in
+        guard let self else { throw NativeCaptureRecoveryBridge.Failure.unavailable }
+        return try self.captureRecoveryContext()
+    }, didKeepInput: { [weak self] in self?.cancelCaptureLaunch() }, didDiscard: { [weak self] in self?.cancelCaptureLaunch() })
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
     private var watcherGeneration = UUID()
@@ -343,6 +350,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let pendingAttachments = Array(attachmentTasks.values)
         let scopedRoot = scoped ? root : nil; scoped = false
         shutdownTask = Task { @MainActor [self] in
+            await captureRecoveryBridge.retireAndWait()
             for task in pendingAttachments { _ = await task.result }
             if let retiringAttachment {
                 await retiringAttachment.retireAndWait()
@@ -837,6 +845,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
         loaded = false
+        // Native-delivered clipboard bytes remain available until the raw
+        // recovery journal acknowledges them, even if JavaScript dies first.
+        if pendingCaptureLaunch == nil, let deliveredCaptureLaunch {
+            pendingCaptureLaunch = deliveredCaptureLaunch
+        }
         rendererUnavailable = true
         rendererRecoveryGeneration = UUID()
         lastFlushDurability = nil
@@ -926,6 +939,25 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if pendingCaptureLaunch == nil { pendingCaptureLaunch = launch }
         deliverCaptureLaunch()
     }
+    func recoverUnfinishedCaptures() { guard attachmentReady, !shutDown else { return }; emit("texttext:vault-recover-captures", value: [:]) }
+
+    private func captureRecoveryContext() throws -> NativeCaptureRecoveryBridge.Context {
+        guard attachmentReady, !shutDown, !rendererUnavailable, let root, let account = credentials(), profileMatches(account) else {
+            throw NativeCaptureRecoveryBridge.Failure.unavailable
+        }
+        let origin = try PortableWorkspaceBinding.normalized(LocalVaultSyncBinding(origin: account.origin, workspaceId: "capture-scope")).origin.absoluteString
+        let principal = origin + "|" + (account.accountId.map { "account:" + $0 } ?? "legacy:" + legacyLifetime.uuidString)
+        let scope = try NativeCaptureRecoveryStore.Scope(root: root, principal: principal, windowID: captureRecoveryWindowID)
+        let generation = watcherGeneration, epoch = pageBridge.epoch
+        return NativeCaptureRecoveryBridge.Context(scope: scope, principal: principal, current: { [weak self] in
+            guard let self else { return false }
+            return !self.shutDown && !self.rendererUnavailable && self.attachmentReady && self.root == root
+                && self.watcherGeneration == generation && self.pageBridge.epoch == epoch && self.profileMatches(self.credentials())
+        }, canClaim: { [weak self] owner in
+            guard let self else { return false }
+            return owner == self.captureRecoveryWindowID || self.onCaptureRecoveryClaim?(owner) == true
+        })
+    }
     @objc private func cancelPendingCaptureAction(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw) else { return }
         if cancelPendingCapture(id: id) { sender.isEnabled = false }
@@ -940,6 +972,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private func cancelCaptureLaunch() {
         captureLaunchGeneration = UUID()
         captureLaunchTask?.cancel(); captureLaunchTask = nil; pendingCaptureLaunch = nil
+        deliveredCaptureLaunch = nil
     }
     private func deliverCaptureLaunch() {
         guard captureLaunchTask == nil, let launch = pendingCaptureLaunch else { return }
@@ -956,7 +989,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         "return window.texttextCapture?.(request) ?? false", arguments: ["request": launch.payload.merging(["workspaceRoot": self.root?.path as Any? ?? NSNull()]) { _, next in next }], in: nil, contentWorld: .page)
                     guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id,
                       self.accountFence == nil, self.profileMatches(self.credentials()) else { return }
-                    if accepted as? Bool == true && !self.rendererUnavailable && self.pageBridge.epoch == epoch { self.pendingCaptureLaunch = nil; return }
+                    if accepted as? Bool == true && !self.rendererUnavailable && self.pageBridge.epoch == epoch {
+                        self.deliveredCaptureLaunch = launch
+                        self.pendingCaptureLaunch = nil; return
+                    }
                 }
                 do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
             }
@@ -1415,6 +1451,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let route = operation.route(connected: connection?.status["connected"] as? Bool == true,
                                     hasRecoveryEngine: connection?.collaborationEngine != nil)
         let params = body["params"] as? [String: Any] ?? [:]
+        if [.captureRecoveryBegin, .captureRecoveryCheckpoint, .captureRecoveryRead, .captureRecoveryDiscard].contains(operation) {
+            captureRecoveryBridge.perform(method, params: params) { [weak self] result in self?.reply(id, result: result) }
+            return
+        }
         if method == "finderSelection" {
             let currentRoot = params["workspaceRoot"] as? String == root?.path
             finderSelectionPath = currentRoot ? params["path"] as? String : nil
@@ -1682,6 +1722,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         let recoveryConnection = connection
         let recoveryAccount = credentials()
+        let captureContext: NativeCaptureRecoveryBridge.Context?
+        do {
+            if method == "create", params["captureRecovery"] != nil {
+                guard params["captureRecovery"] is [String: Any] else { throw NativeCaptureRecoveryBridge.Failure.invalid }
+                captureContext = try captureRecoveryContext()
+            } else { captureContext = nil }
+        } catch { reply(id, result: .failure(error)); return }
         let beforeNativeWrite = testDependencies?.beforeNativeWrite
         let hostedTemplateSources = method == "list" && params["templateSources"] as? Bool == true &&
             connection?.status["connected"] as? Bool == true
@@ -1925,6 +1972,37 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                             addedAssets: try Self.pastedAssets(params))
                     })
                 case "create":
+                    if let context = captureContext, let fields = params["captureRecovery"] as? [String: Any] {
+                        guard Set(fields.keys) == ["id", "sequence", "hash"] else { throw NativeCaptureRecoveryBridge.Failure.invalid }
+                        try requireRecoveryScope()
+                        guard DispatchQueue.main.sync(execute: { context.current() }) else { throw CancellationError() }
+                        let captureID = try NativeCaptureRecoveryBridge.id(fields)
+                        let sequence = try NativeCaptureRecoveryBridge.sequence(fields)
+                        let hash = try NativeCaptureRecoveryBridge.hash(fields, "hash")
+                        let recovery = try NativeCaptureRecoveryStore(scope: context.scope)
+                        let record = try recovery.read(id: captureID)
+                        guard record.windowID == context.scope.windowID, record.sequence == sequence, record.hash == hash,
+                              record.snapshot.folder == (params["folder"] as? String ?? "") else { throw NativeCaptureRecoveryStore.Failure.changed }
+                        if let look = record.snapshot.look {
+                            guard look.path == params["sourcePath"] as? String, look.hash == params["sourceHash"] as? String else { throw NativeCaptureRecoveryStore.Failure.changed }
+                        } else if params["sourcePath"] != nil { throw NativeCaptureRecoveryStore.Failure.changed }
+                        var request = NativeCaptureCreation.Request(captureId: captureID, workspaceRoot: root.path, scope: context.principal, title: try Self.string(params, "title"))
+                        request.body = params["body"] as? String ?? ""; request.folder = params["folder"] as? String
+                        request.kind = params["kind"] as? String ?? "note"; request.sourceURL = params["sourceURL"] as? String
+                        request.sourcePath = params["sourcePath"] as? String; request.sourceHash = params["sourceHash"] as? String
+                        request.documentJSON = params["documentJSON"] as? String; request.templateJSON = params["templateJSON"] as? String
+                        request.templateAuthoringSourceJSON = params["templateAuthoringSourceJSON"] as? String
+                        try NativeCaptureCreation.validateSnapshot(record.snapshot, request: request)
+                        if let receipt = record.created {
+                            guard let path = try store.path(forItemId: receipt.itemId) else { throw VaultBridgeError("The saved capture is unavailable. Your recovery text is kept.") }
+                            return try Self.payload(store.read(path: path))
+                        }
+                        let created = try NativeCaptureCreation.create(root: root, currentScope: context.principal, request: request)
+                        guard let itemId = MarkdownIdentityCodec.extract(from: created.contents.markdown)?.itemId else { throw VaultBridgeError("The saved capture has no verified identity. Its recovery text is kept.") }
+                        _ = try recovery.markCreated(id: captureID, sequence: sequence, hash: hash,
+                            receipt: .init(itemId: itemId, path: created.path, fileHash: created.hash))
+                        return Self.payload(created)
+                    }
                     let files = DocumentStore(root: root)
                     let title = try Self.string(params, "title")
                     let folder = params["folder"] as? String

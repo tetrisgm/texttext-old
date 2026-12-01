@@ -813,7 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         if !acceptsWorkspaceCommands {
             switch menuItem.action {
             case #selector(newNoteAction), #selector(newWorkspaceWindowAction), #selector(openLocalVaultAction),
-                 #selector(canonicalCaptureAction), #selector(undoAction), #selector(redoAction): return false
+                 #selector(canonicalCaptureAction), #selector(recoverCapturesAction), #selector(undoAction), #selector(redoAction): return false
             default: break
             }
         }
@@ -821,7 +821,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return localVaultWindow?.finderSelectionURL != nil
         }
         switch menuItem.action {
-        case #selector(newNoteAction), #selector(reviewSavedWorkAction), #selector(recoverOlderDraftsAction),
+        case #selector(newNoteAction), #selector(reviewSavedWorkAction), #selector(recoverOlderDraftsAction), #selector(recoverCapturesAction),
              #selector(undoAction), #selector(redoAction):
             return localVaultWindow != nil
         default: break
@@ -1209,6 +1209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func showMainWindowAction() { showMainWindow() }
     @objc private func recoverOlderDraftsAction() { localVaultWindow?.recoverOlderDrafts(captureBaseDirs: store.legacyCaptureBaseDirs) }
+    @objc private func recoverCapturesAction() { guard acceptsWorkspaceCommands else { return }; localVaultWindow?.recoverUnfinishedCaptures() }
     @objc private func reviewSavedWorkAction() { localVaultWindow?.reviewSavedWork() }
 
     @objc private func toggleMainWindowAction() {
@@ -1299,6 +1300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.signOut(completion: completion)
         }
         controller.onSettings = { [weak self] in self?.showStatusWindow() }
+        controller.onCaptureRecoveryClaim = { [weak self, weak controller] owner in
+            guard let self, self.acceptsWorkspaceCommands else { return false }
+            return !self.workspaceWindows.sessions.contains { $0 !== controller && $0.captureRecoveryWindowID == owner }
+        }
         controller.onFocusExistingItem = { [weak self, weak controller] root, itemId in
             guard let self, self.acceptsWorkspaceCommands,
                   let owner = self.workspaceWindows.sessions.first(where: {
@@ -1508,6 +1513,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         review.target = self
         let older = file.addItem(withTitle: "Recover older drafts…", action: #selector(recoverOlderDraftsAction), keyEquivalent: "")
         older.target = self
+        let unfinished = file.addItem(withTitle: "Recover unfinished captures…", action: #selector(recoverCapturesAction), keyEquivalent: "")
+        unfinished.target = self
         let capture = file.addItem(withTitle: "Capture a link or note…", action: #selector(canonicalCaptureAction), keyEquivalent: "c")
         capture.keyEquivalentModifierMask = [.command, .shift]
         capture.target = self

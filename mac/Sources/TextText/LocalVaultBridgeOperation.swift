@@ -19,6 +19,10 @@ enum LocalVaultBridgeOperation: String, CaseIterable {
     case binaryPatch
     case binaryRead
     case cancelUncapturedDeletion
+    case captureRecoveryBegin
+    case captureRecoveryCheckpoint
+    case captureRecoveryRead
+    case captureRecoveryDiscard
     case cleanHostedRevision
     case collaborationCancel
     case collaborationCheckpoint
@@ -120,7 +124,7 @@ enum LocalVaultBridgeOperation: String, CaseIterable {
 
     func route(connected: Bool, hasRecoveryEngine: Bool) -> Route {
         switch self {
-        case .connect, .connection, .extractArticle, .finderSelection, .`import`, .open, .openWeb, .recovery, .settings, .signIn, .signOut, .sync, .trashReconcile, .workspaceOpen, .workspacesList: return .native
+        case .captureRecoveryBegin, .captureRecoveryCheckpoint, .captureRecoveryRead, .captureRecoveryDiscard, .connect, .connection, .extractArticle, .finderSelection, .`import`, .open, .openWeb, .recovery, .settings, .signIn, .signOut, .sync, .trashReconcile, .workspaceOpen, .workspacesList: return .native
         case .accountRead, .activityChange, .activityList, .adoptBoardStatus, .binaryManifest, .binaryPatch, .binaryRead, .cleanHostedRevision, .collaborationCancel, .collaborationCheckpoint, .collaborationClose, .collaborationConfig, .collaborationOpen, .collaborationPush, .collaborationRead, .collaborationRecover, .commentsAdd, .commentsRead, .commentsResolve, .decisionHistory, .feedChildren, .feedDiscover, .feedDismiss, .feedEntry, .feedKeep, .feedOpmlExport, .feedOpmlImport, .feedRead, .folderMoveReview, .folderQuery, .folderTrash, .folderTrashPreview, .folderTrashRestore, .notebookInstructionsRead, .notebookInstructionsSave, .notebookList, .notebookMemorySave, .personalReadList, .personalReadSet, .presenceJoin, .presenceLeave, .presenceRead, .presenceUpdate, .publicationRead, .publicationSet, .saveRecordView, .shareInvite, .shareList, .shareRevoke, .shareRole, .stopAgentPassage, .supersedeDecision, .trashList, .trashRestore, .workspaceAccess: return .hosted
         case .agentCancel, .agentConnect, .agentDisconnect, .agentProposalResult, .agentSend, .agentStatus: return .agent
         case .acknowledgeConflictArchive, .folderSyncMoveRead, .keepSavedFileMoveNames, .resolveFolderSyncMove, .retrySavedFileMove, .reviewConflictArchive, .savedFileMoveRead: return .syncRecovery

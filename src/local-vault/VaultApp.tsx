@@ -62,6 +62,9 @@ import { ArticleEnrichmentWorker } from "./ArticleEnrichmentWorker";
 import { queueArticleEnrichment } from "./article-enrichment";
 import { CaptureDialog, captureInput } from "./CaptureDialog";
 import { NativeCaptureHandoff } from "./native-capture";
+import { NativeCaptureRecoveryAdmission, NativeCaptureRecoveryOwner, parseNativeCaptureRecoveryRecord, type NativeCaptureRecoveryRecord } from "./native-capture-recovery";
+import { inspectCaptureRecovery } from "./capture-recovery-session";
+import { CaptureRecoveryPicker } from "./CaptureRecoveryPicker";
 import { FeedSubscribeDialog, FeedSubscriptionReader } from "./VaultFeeds";
 import { PersonalReadingScope } from "./personal-reading";
 import { RecoveryDialog } from "./RecoveryDialog";
@@ -952,6 +955,17 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const consumedTemplateIntent = useRef<{ query: string } | null>(null);
   const [captureMode, setCaptureMode] = useState<"bookmark" | "mixed" | null>(null);
   const [captureInitialText, setCaptureInitialText] = useState("");
+  const [captureInitialTitle, setCaptureInitialTitle] = useState("");
+  const nativeCaptureRecoveryEnabled = allowFolderPicker && typeof window !== "undefined" && Boolean(
+    (window as unknown as { webkit?: { messageHandlers?: { localVault?: unknown } } }).webkit?.messageHandlers?.localVault);
+  const [captureRecoveryStatus, setCaptureRecoveryStatus] = useState("");
+  const [captureRecoveryRecords, setCaptureRecoveryRecords] = useState<NativeCaptureRecoveryRecord[] | null>(null);
+  const captureContext = useRef<{ root: string; accountId?: string; owner: NativeCaptureRecoveryOwner; unsubscribe: () => void } | null>(null);
+  const captureOpenRef = useRef(false);
+  captureOpenRef.current = captureMode !== null;
+  const autoCaptureRecoveryRoot = useRef("");
+  const captureRecoveryAdmission = useRef(new NativeCaptureRecoveryAdmission());
+  const captureRecoveryTicket = useRef<ReturnType<NativeCaptureRecoveryAdmission["begin"]> | null>(null);
   const nativeCaptureHandoff = useRef(new NativeCaptureHandoff());
   useEffect(() => { if (captureMode === null) nativeCaptureHandoff.current.release(); }, [captureMode]);
   const [pendingCreationLook, setPendingCreationLook] = useState<{ kind: "bookmark" | "gallery"; template: TemplateDefinition; source: VaultFile } | null>(null);
@@ -993,6 +1007,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [importStatus, setImportStatus] = useState("");
   useEffect(() => { queueMicrotask(() => setImportStatus("")); }, [listing?.root, selected?.path, destinationFolder]);
   const [nativeConnection, setNativeConnection] = useState<{ root: string; workspaceId: string; webURL?: string; accountId?: string } | null>(null);
+  const nativeConnectionRef = useRef(nativeConnection);
+  nativeConnectionRef.current = nativeConnection;
   const [nativeWorkspaceName, setNativeWorkspaceName] = useState<NativeWorkspaceName | null>(null);
   const [nativePublishAccess, setNativePublishAccess] = useState<{ workspaceId: string; itemId: string; canPublish: boolean } | null>(null);
   const [nativePublishRefresh, setNativePublishRefresh] = useState(0);
@@ -1464,16 +1480,146 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const openInstructions = () => { closeMoreActions(); setInstructionsOpen({ key: instructionContext, available: instructionsAvailable }); };
   const rootTitle = (access && !access.fullAccess) ? "Shared files" : capabilities.fullAccess && canCreate ? "Workspace home" : "All files";
   const primaryAction = () => { createNote(focusedControl()); };
-  const openCapture = (mode?: "bookmark" | "mixed") => { closeMoreActions(); void operate(async () => setCaptureMode(mode || "mixed")); };
+  const captureScopeCurrent = (root: string, accountId?: string) => {
+    if (listingRef.current?.root !== root || accountId && nativeConnectionRef.current?.accountId !== accountId)
+      throw new Error("This capture belongs to the original workspace and account. Its recovery copy is kept there.");
+  };
+  const attachCaptureOwner = (root: string, record?: NativeCaptureRecoveryRecord) => {
+    const accountId = nativeConnectionRef.current?.accountId;
+    const owner = new NativeCaptureRecoveryOwner(async (method, params) => {
+      captureScopeCurrent(root, accountId);
+      const response = await vaultRequest(method, params);
+      captureScopeCurrent(root, accountId);
+      return response;
+    }, { record });
+    captureContext.current?.unsubscribe();
+    const context = { root, accountId, owner, unsubscribe: () => {} };
+    captureContext.current = context;
+    context.unsubscribe = owner.subscribe(() => { if (captureContext.current === context) setCaptureRecoveryStatus(owner.status.message); });
+    setCaptureRecoveryStatus(owner.status.message);
+    return context;
+  };
+  const updateRawCapture = (raw: { text: string; title: string }) => {
+    if (!nativeCaptureRecoveryEnabled || !listing?.root || !captureMode) return;
+    try {
+      const context = captureContext.current ?? attachCaptureOwner(listing.root);
+      captureScopeCurrent(context.root, context.accountId);
+      const previous = context.owner.rawSnapshot;
+      const look = pendingCreationLook?.kind === "bookmark" ? pendingCreationLook.source : undefined;
+      context.owner.update({ ...raw, mode: captureMode, folder: previous?.folder ?? destinationFolder.trim(),
+        ...(look ? { look: { path: look.path, hash: look.hash } } : previous?.look ? { look: previous.look } : {}) });
+    } catch (reason) { setCaptureRecoveryStatus(reason instanceof Error ? reason.message : "Recovery copy unavailable. Your input is still here."); }
+  };
+  const closeCapture = () => {
+    captureContext.current?.unsubscribe(); captureContext.current = null;
+    captureOpenRef.current = false;
+    nativeCaptureHandoff.current.release(); setCaptureInitialText(""); setCaptureInitialTitle(""); setCaptureRecoveryStatus("");
+    setCaptureMode(null); setPendingCreationLook(null);
+  };
+  const restoreCapture = async (original: NativeCaptureRecoveryRecord, claim: boolean) => {
+    if (captureOpenRef.current) throw new Error("Save or cancel the current capture before restoring another draft.");
+    const root = listingRef.current?.root;
+    if (!nativeCaptureRecoveryEnabled || !root) throw new Error("Open this workspace in the Mac app to recover captures.");
+    const accountId = nativeConnectionRef.current?.accountId;
+    const assertCurrent = () => captureScopeCurrent(root, accountId);
+    const response = claim ? await vaultRequest<{ records: unknown[] }>("captureRecoveryRead", { id: original.id,
+      claim: { sequence: original.sequence, hash: original.hash } }) : null;
+    assertCurrent();
+    const record = response ? parseNativeCaptureRecoveryRecord(response.records.find(value => (value as { id?: string })?.id === original.id)) : original;
+    let recoveryWarning = "";
+    let inspected: Awaited<ReturnType<typeof inspectCaptureRecovery>>;
+    try {
+      inspected = await inspectCaptureRecovery(record, { assertCurrent,
+        resolve: itemId => vaultRequest("resolveItemId", { itemId }), read: path => vaultRequest<VaultFile>("read", { path }) });
+    } catch (reason) {
+      assertCurrent();
+      if (record.created) throw reason;
+      // Missing presentation or destination must not hide the retained input.
+      // Save still validates the original destination and pinned look below.
+      recoveryWarning = reason instanceof Error ? reason.message : "The saved capture settings need review. Your raw input is restored.";
+      inspected = { kind: "draft", look: undefined };
+    }
+    assertCurrent();
+    if (inspected.kind === "created") {
+      if (!await flushRef.current(true) || !await flushDocumentSessions()) throw new Error("Save or resolve the open document before recovering this captured item.");
+      assertCurrent();
+      setSelected(inspected.file); setDestinationFolder(folderForItem(inspected.file.path)); rememberCreated(inspected.file, root);
+      await vaultRequest("captureRecoveryDiscard", { id: record.id, sequence: record.sequence, hash: record.hash });
+      assertCurrent(); setCaptureRecoveryRecords(null); void refresh();
+      const ticket = captureRecoveryTicket.current;
+      if (ticket?.root === root) captureRecoveryAdmission.current.complete(ticket);
+      return;
+    }
+    if (record.snapshot.folder && !listingRef.current?.folders?.includes(record.snapshot.folder))
+      recoveryWarning = "The capture's destination folder is unavailable. Your input is restored. Restore that folder before saving.";
+    attachCaptureOwner(root, record);
+    setCaptureInitialText(record.snapshot.text); setCaptureInitialTitle(record.snapshot.title);
+    setPendingCreationLook(inspected.look ?? null); setDestinationFolder(record.snapshot.folder);
+    nativeCaptureHandoff.current.setDirty(record.snapshot.text.length > 0 || record.snapshot.title.length > 0);
+    if (recoveryWarning) setCaptureRecoveryStatus(recoveryWarning);
+    captureOpenRef.current = true; setCaptureMode(record.snapshot.mode); setCaptureRecoveryRecords(null);
+    const ticket = captureRecoveryTicket.current;
+    if (ticket?.root === root) captureRecoveryAdmission.current.complete(ticket);
+  };
+  const showCaptureRecovery = async () => {
+    closeMoreActions();
+    if (captureOpenRef.current) throw new Error("Save or cancel the current capture before reviewing other recovery copies.");
+    const root = listingRef.current?.root;
+    if (!nativeCaptureRecoveryEnabled || !root) return;
+    const accountId = nativeConnectionRef.current?.accountId;
+    const own = await vaultRequest<{ records: unknown[] }>("captureRecoveryRead", {});
+    captureScopeCurrent(root, accountId);
+    if (!own.records.length) {
+      const ticket = captureRecoveryTicket.current;
+      if (ticket?.root === root) captureRecoveryAdmission.current.complete(ticket);
+    }
+    const response = await vaultRequest<{ records: unknown[] }>("captureRecoveryRead", { allWindows: true });
+    captureScopeCurrent(root, accountId);
+    setCaptureRecoveryRecords(response.records.map(parseNativeCaptureRecoveryRecord));
+  };
+  useEffect(() => {
+    if (!nativeCaptureRecoveryEnabled || !listing?.root || autoCaptureRecoveryRoot.current === listing.root) return;
+    const root = listing.root; autoCaptureRecoveryRoot.current = root;
+    const ticket = captureRecoveryAdmission.current.begin(root);
+    captureRecoveryTicket.current = ticket;
+    let active = true;
+    void vaultRequest<{ records: unknown[] }>("captureRecoveryRead", {}).then(async response => {
+      if (!active || listingRef.current?.root !== root || captureOpenRef.current) return;
+      const records = response.records.map(parseNativeCaptureRecoveryRecord);
+      if (records.length === 1) await restoreCapture(records[0], false);
+      else if (records.length) setCaptureRecoveryRecords(records);
+      if (active && !records.length) captureRecoveryAdmission.current.complete(ticket);
+    }).catch(reason => { if (active && listingRef.current?.root === root) setError(reason instanceof Error ? reason.message : "Capture recovery copies could not be read."); });
+    return () => { active = false; };
+  // Restore once per native root lifetime; inventory refreshes do not reopen drafts.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeCaptureRecoveryEnabled, listing?.root]);
+  useEffect(() => {
+    const recover = () => { void showCaptureRecovery().catch(reason => setError(reason instanceof Error ? reason.message : "Capture recovery copies could not be read.")); };
+    window.addEventListener("texttext:vault-recover-captures", recover);
+    return () => window.removeEventListener("texttext:vault-recover-captures", recover);
+  });
+  useEffect(() => () => { captureContext.current?.unsubscribe(); }, []);
+  const openCapture = (mode?: "bookmark" | "mixed") => {
+    closeMoreActions();
+    if (nativeCaptureRecoveryEnabled && !captureRecoveryAdmission.current.ready(listing?.root)) {
+      setError("Review capture recovery before starting another capture. Choose Recover captures to retry."); return;
+    }
+    void operate(async () => { captureOpenRef.current = true; setCaptureMode(mode || "mixed"); });
+  };
   useEffect(() => {
     const nativeWindow = window as Window & { texttextCapture?: (request: unknown) => boolean };
-    const capture = (request: unknown) => nativeCaptureHandoff.current.accept(request,
-      { busy, hasDraft: captureMode !== null, root: listing?.root }, launch => {
-        closeMoreActions(); setCaptureInitialText(launch.text); setCaptureMode(launch.mode);
-      });
+    const capture = (request: unknown) => {
+      if (nativeCaptureRecoveryEnabled && !captureRecoveryAdmission.current.ready(listing?.root)) return false;
+      return nativeCaptureHandoff.current.accept(request,
+        { busy, hasDraft: captureOpenRef.current, root: listing?.root }, launch => {
+          captureOpenRef.current = true;
+          closeMoreActions(); setCaptureInitialText(launch.text); setCaptureMode(launch.mode);
+        });
+    };
     nativeWindow.texttextCapture = capture;
     return () => { if (nativeWindow.texttextCapture === capture) delete nativeWindow.texttextCapture; };
-  }, [busy, captureMode, listing?.root]);
+  }, [busy, captureMode, listing?.root, nativeCaptureRecoveryEnabled]);
   const quickSaveBookmark = async (address: string) => {
     if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
     const input = captureInput(address, "");
@@ -1781,6 +1927,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   if (canManageFiles) commandActions.push({ id: "new-folder", label: "New folder", description: `Create a folder in ${commandLocation}.`, keywords: ["nest", "organize"] });
   if (canSubscribeFeed) commandActions.push({ id: "subscribe-feed", label: "Add source", description: "Follow a site in this folder.", shortcut: "F", keywords: ["rss", "atom", "news", "feed"] });
   if (allowFolderPicker && listing?.root) commandActions.push({ id: "import-file", label: "Import file", description: `Add a file to ${commandLocation}.`, shortcut: "P", keywords: ["textpack", "document"] });
+  if (nativeCaptureRecoveryEnabled && listing?.root) commandActions.push({ id: "recover-captures", label: "Recover captures", description: "Review this workspace's capture recovery copies.", keywords: ["draft", "recovery", "capture"] });
   if (!selected && canCreate) commandActions.push({ id: "folder-design", label: "Choose folder design", description: `Change how ${commandLocation} is presented.`, shortcut: "V", keywords: ["view", "layout", "gallery", "table"] });
   if (canAddIntroduction) commandActions.push({ id: "add-folder-introduction", label: "Add folder introduction", description: "Write an introduction for the current folder.", keywords: ["page", "body", "overview"] });
   if ((allowFolderPicker || webAssistant) && listing?.root && (selected ? canEditSelected : canCreate)) commandActions.push({
@@ -1842,6 +1989,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     if (id === "new-folder") { openCreateFolder(); return; }
     if (id === "save-bookmark") { openCapture("bookmark"); return; }
     if (id === "capture") { openCapture("mixed"); return; }
+    if (id === "recover-captures") { void showCaptureRecovery().catch(reason => setError(reason instanceof Error ? reason.message : "Capture recovery copies could not be read.")); return; }
     if (id === "new-from-template") { openTemplateLibrary(); return; }
     if (id === "subscribe-feed") { openFeedSubscribe(searchButton.current); return; }
     if (id === "import-images") { setImageCaptureOpen(true); return; }
@@ -2216,12 +2364,44 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onSaveStoryDetails={selectedStory ? details => saveStoryDetailsRef.current(details) : undefined}
         onClose={() => setPublishing(null)} />}
       {movingFolder && <FolderMoveDialog source={movingFolder} native={allowFolderPicker} onClose={() => setMovingFolder(null)} />}
-      {captureMode && <CaptureDialog initialText={captureInitialText} onDirtyChange={dirty => nativeCaptureHandoff.current.setDirty(dirty)} bookmarkOnly={captureMode === "bookmark"} onClose={() => { nativeCaptureHandoff.current.release(); setCaptureInitialText(""); setCaptureMode(null); setPendingCreationLook(null); }} onSave={async (input) => {
+      {captureRecoveryRecords && <CaptureRecoveryPicker records={captureRecoveryRecords} onClose={() => setCaptureRecoveryRecords(null)} onRestore={record => restoreCapture(record, true)} />}
+      {captureMode && <CaptureDialog initialText={captureInitialText} initialTitle={captureInitialTitle}
+        onRawChange={updateRawCapture} recoveryStatus={captureRecoveryStatus}
+        beforeSave={async raw => {
+          updateRawCapture(raw);
+          const context = captureContext.current;
+          if (nativeCaptureRecoveryEnabled && listing?.root && !context) throw new Error("The capture recovery copy is not ready. Your input is still here.");
+          if (context) { captureScopeCurrent(context.root, context.accountId); await context.owner.flushRaw(); }
+        }}
+        onDirtyChange={dirty => nativeCaptureHandoff.current.setDirty(dirty)} bookmarkOnly={captureMode === "bookmark"}
+        onClose={closeCapture} onCancel={async () => {
+          const context = captureContext.current;
+          if (context) { captureScopeCurrent(context.root, context.accountId); await context.owner.discard(); }
+          closeCapture();
+        }} onSave={async (submittedInput) => {
         if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
-        const folder = destinationFolder.trim();
+        const context = captureContext.current;
+        if (context) captureScopeCurrent(context.root, context.accountId);
+        const record = context ? await context.owner.flushRaw() : null;
+        const input = record ? captureInput(record.snapshot.text, record.snapshot.title) : submittedInput;
+        if (record?.snapshot.mode === "bookmark" && !input.sourceURL) throw new Error("Enter the web address of the page to save.");
+        const folder = record?.snapshot.folder ?? destinationFolder.trim();
+        validatePortableFolderPath(folder);
+        if (record && folder && !listingRef.current?.folders?.includes(folder))
+          throw new Error("The capture's destination folder is unavailable. Restore that folder before saving. Your input is still here.");
         const look = pendingCreationLook?.kind === "bookmark" ? pendingCreationLook : undefined;
+        if (record?.snapshot.look && (!look || look.source.path !== record.snapshot.look.path || look.source.hash !== record.snapshot.look.hash))
+          throw new Error("The capture's saved template is unavailable. Its recovery copy is kept.");
+        const captureRecovery = record ? { id: record.id, sequence: record.sequence, hash: record.hash } : undefined;
         const created = input.sourceURL && look
-          ? await importFromTemplate(folder, look.source, JSON.stringify(input), () => {
+          ? nativeCaptureRecoveryEnabled ? await (() => {
+            const document = emptyDocumentSnapshot({ id: look.template.id, version: look.template.version });
+            document.content.title = input.title; document.content.body = input.body;
+            document.content.fields = { sourceUrl: input.sourceURL!, captureStatus: "pending" };
+            return vaultRequest<VaultFile>("create", { ...input, folder, sourcePath: look.source.path, sourceHash: look.source.hash,
+              documentJSON: JSON.stringify(document), templateJSON: JSON.stringify(look.template),
+              templateAuthoringSourceJSON: look.source.templateAuthoringSourceJSON ?? null, captureRecovery });
+          })() : await importFromTemplate(folder, look.source, JSON.stringify(input), () => {
             const document = emptyDocumentSnapshot({ id: look.template.id, version: look.template.version });
             document.content.title = input.title;
             document.content.body = input.body;
@@ -2229,7 +2409,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             return { title: input.title, bytes: newItemPack(document,
               { template: look.template, sourceJSON: look.source.templateAuthoringSourceJSON }) };
           })
-          : await vaultRequest<VaultFile>("create", { ...input, folder });
+          : await vaultRequest<VaultFile>("create", { ...input, folder, ...(captureRecovery ? { captureRecovery } : {}) });
+        if (context) {
+          captureScopeCurrent(context.root, context.accountId);
+          if (!packIdentity(created.markdown) || !created.hash) throw new Error("The captured item needs verification. Its recovery copy is kept.");
+          // Native create has recorded its exact item receipt before replying.
+          // Discard is safe only after that successful creation response.
+          await context.owner.discard();
+          captureScopeCurrent(context.root, context.accountId);
+        }
         if (input.sourceURL && listing?.root) queueArticleEnrichment(listing.root, created.path);
         rememberCreated(created, listing?.root);
         if (input.sourceURL) setPreferredBookmarkPath(created.path);
@@ -2254,7 +2442,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       } : undefined} onCreateFromBuiltIn={(template) => {
         setTemplatePicker(false);
         setPendingCreationLook(null);
-        if (template.id === "texttext.bookmark") { setCaptureMode("bookmark"); return; }
+        if (template.id === "texttext.bookmark") { openCapture("bookmark"); return; }
         if (template.id === "texttext.gallery") { setImageCaptureOpen(true); return; }
         void createForFolder(currentFolder, undefined, template);
       }} onCreateFromFile={(path, revision) => void operate(async () => {
@@ -2263,7 +2451,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         const sourceDocument = readDocument(source);
         const selectedTemplate = source.templateJSON ? validateTemplateDefinition(JSON.parse(source.templateJSON)) : readTemplate(source, sourceDocument);
         const experience = templateExperience(selectedTemplate);
-        if (experience === "bookmark") { setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, source }); setTemplatePicker(false); setCaptureMode("bookmark"); return; }
+        if (experience === "bookmark") {
+          if (nativeCaptureRecoveryEnabled && !captureRecoveryAdmission.current.ready(listing?.root))
+            throw new Error("Review capture recovery before starting another capture. Choose Recover captures to retry.");
+          captureOpenRef.current = true;
+          setPendingCreationLook({ kind: "bookmark", template: selectedTemplate, source }); setTemplatePicker(false); setCaptureMode("bookmark"); return;
+        }
         if (experience === "gallery") { setPendingCreationLook({ kind: "gallery", template: selectedTemplate, source }); setTemplatePicker(false); setImageCaptureOpen(true); return; }
         const folder = destinationFolder.trim();
         const created = await importFromTemplate(folder, source, "starter", () => customTemplateStarterPack(source, selectedTemplate));
