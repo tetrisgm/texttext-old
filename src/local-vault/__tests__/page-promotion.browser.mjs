@@ -223,7 +223,7 @@ try {
 
   const nested = await browser.newPage();
   await nested.goto("file://" + path.join(directory, "index.html") + "?item=item-page");
-  await nested.getByRole("heading", { name: "Original page", exact: true }).waitFor();
+  await nested.getByRole("heading", { name: "Original page", exact: true, level: 1 }).waitFor();
   await nested.locator('summary[aria-label="File actions"]').click();
   await nested.getByRole("button", { name: "Add subpage", exact: true }).click();
   const nesting = nested.getByRole("form", { name: "Add subpage" });

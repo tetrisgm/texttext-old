@@ -380,6 +380,10 @@ try {
       markdown: '---\ntextTextId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"\ntitle: "Summary conflict fixture"\nkind: "bookmark"\nsourceUrl: "https://example.com/article"\n---\n\nSaved article text.' });
     await page.reload();
     await chooseFolder("Bookmarks");
+    await chooseMoreAction("Choose folder design");
+    await page.getByLabel("Folder design", { exact: true }).selectOption({ label: "Bookmark library" });
+    await page.getByRole("button", { name: "Keep folder design", exact: true }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.getByRole("option", { name: /Summary conflict fixture/ }).click();
     const reader = page.locator(".vault-bookmark-reader");
     await reader.getByLabel("Bookmark details", { exact: true }).click();
