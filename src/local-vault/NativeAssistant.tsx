@@ -5,6 +5,7 @@ import { AgentPresenceClient } from "./agent-presence-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile } from "./bridge";
 import { galleryAgentImage } from "./gallery-agent-image";
+import { AssistantMarkdown } from "@/components/workspace/assistant/AssistantMarkdown";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { TemplatePreview } from "./TemplatePreview";
@@ -402,7 +403,12 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       {diagnosticReference && <><br /><small>Diagnostic reference: {diagnosticReference}</small></>}
     </p>}
     <div ref={log} className="vault-assistant-messages" aria-live="polite">
-      {messages.map((message) => <div className={`vault-assistant-message is-${message.role}`} key={message.id}><strong>{message.role === "user" ? "You" : webAssistant ? "Assistant" : "Codex"}</strong><p>{message.text}</p></div>)}
+      {messages.map((message) => (
+        <div className={`vault-assistant-message is-${message.role}`} key={message.id}>
+          <strong>{message.role === "user" ? "You" : webAssistant ? "Assistant" : "Codex"}</strong>
+          {message.role === "assistant" ? <AssistantMarkdown text={message.text} externalLinksOnly /> : <p>{message.text}</p>}
+        </div>
+      ))}
       {working && <p className="vault-assistant-action">{action || "Working…"}</p>}
     </div>
     {webAssistant && proposalTarget !== undefined && <AssistantWriteProposals key={`${root}:${itemTask?.scope ?? "item"}:${proposalTarget}`} root={root} path={proposalTarget} proposals={writeProposals.path === proposalTarget ? writeProposals.items : []} beforeApprove={beforeSend} />}

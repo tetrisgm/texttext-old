@@ -22,11 +22,11 @@ import styles from "./AssistantConversation.module.css";
 // on every render, which unmounts and remounts their DOM (see the same fix in
 // DocumentRenderer's Markdown).
 const assistantMarkdownComponents = {
-  a: ({ href, children }: { href?: string; children?: ReactNode }) => (
+  a: ({ href, children }: { href?: string; children?: ReactNode }) => href ? (
     <a href={href} target="_blank" rel="noreferrer noopener">
       {children}
     </a>
-  ),
+  ) : <>{children}</>,
   h1: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
   h2: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
   img: ({ alt }: { alt?: string }) => (
@@ -37,12 +37,24 @@ const assistantMarkdownComponents = {
 };
 const assistantMarkdownPlugins = [remarkGfm];
 
-export function AssistantMarkdown({ text }: { text: string }) {
+// File workspace replies can reference local paths. Keep their labels without
+// asking the browser or desktop WebView to navigate to those paths.
+function externalWebUrl(value: string): string | undefined {
+  if (!/^https?:\/\//i.test(value)) return;
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password) return url.href;
+  } catch { /* An invalid destination has no link. */ }
+}
+
+export function AssistantMarkdown({ text, externalLinksOnly = false }: { text: string; externalLinksOnly?: boolean }) {
   return (
     <div className={styles.assistantMarkdown}>
       <ReactMarkdown
         remarkPlugins={assistantMarkdownPlugins}
         components={assistantMarkdownComponents}
+        skipHtml={externalLinksOnly}
+        urlTransform={externalLinksOnly ? externalWebUrl : undefined}
       >
         {text}
       </ReactMarkdown>
