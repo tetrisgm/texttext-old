@@ -21,8 +21,9 @@ struct LegacyCaptureRecovery: Encodable {
         for base in baseDirectories {
             let root = base.standardizedFileURL.resolvingSymlinksInPath()
             guard visited.insert(root.path).inserted else { continue }
-            for state in ["pending", "rejected"] {
-                let directory = root.appendingPathComponent("quick-capture-outbox/" + state, isDirectory: true)
+            for state in ["pending", "rejected", "receipts"] {
+                let relative = state == "receipts" ? "quick-capture-outbox" : "quick-capture-outbox/" + state
+                let directory = root.appendingPathComponent(relative, isDirectory: true)
                 guard fileManager.fileExists(atPath: directory.path) else { continue }
                 guard directory.resolvingSymlinksInPath().path == directory.path else {
                     result.warnings.append("A saved capture location could not be safely read. Its originals remain on this Mac.")
@@ -31,7 +32,7 @@ struct LegacyCaptureRecovery: Encodable {
                 do {
                     let files = try fileManager.contentsOfDirectory(at: directory,
                         includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]).sorted { $0.lastPathComponent < $1.lastPathComponent }
-                    for file in files where file.pathExtension.lowercased() == "json" {
+                    for file in files where file.pathExtension.lowercased() == "json" && (state != "receipts" || file.lastPathComponent == "recent-receipts.json") {
                         inspected += 1
                         guard inspected <= 512 else {
                             result.warnings.append("More saved captures remain on this Mac than this recovery window can show.")

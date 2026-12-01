@@ -76,4 +76,30 @@ final class LegacyCaptureRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: future), futureData)
         XCTAssertEqual(try large.resourceValues(forKeys: [.fileSizeKey]).fileSize, 8 * 1024 * 1024 + 1)
     }
+    func testFrozenHistoricalRecordsAndReceiptsRemainExactWithoutTheirWriter() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outbox = root.appendingPathComponent("quick-capture-outbox")
+        let originals: [(String, String)] = [
+            ("pending/one.json", #"{"id":"one","title":"café","body":"Original note","raw":"café\n\nOriginal note","createdAt":1700000000123,"target":"notes","workspaceHandle":"original-workspace","attempts":0}"# + "\n"),
+            ("rejected/two.json", #"{"id":"two","title":"example.test","body":"https://example.test/","raw":"https://example.test/","createdAt":1700000000123,"target":"bookmarks","workspaceHandle":"original-workspace","attempts":3,"lastError":"Denied"}"# + "\n"),
+            ("recent-receipts.json", #"[{"itemId":"saved-id","title":"Saved note","folderPath":"Notes","slug":"saved-note","kind":"note","savedAt":1700000000456,"workspaceHandle":"original-workspace","hash":"original-revision"}]"# + "\n")
+        ]
+        for (path, raw) in originals {
+            let file = outbox.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(raw.utf8).write(to: file)
+        }
+        try Data("unrelated private bytes".utf8).write(to: outbox.appendingPathComponent("unrelated.json"))
+        let before = try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted()
+        let result = LegacyCaptureRecovery.read(baseDirectories: [root])
+        XCTAssertEqual(result.records.count, 3)
+        XCTAssertEqual(Set(result.records.map(\.store)), ["pending", "rejected", "receipts"])
+        XCTAssertEqual(Set(result.records.map(\.raw)), Set(originals.map { $0.1 }))
+        XCTAssertFalse(result.records.contains { $0.raw.contains("unrelated private bytes") })
+        for (path, raw) in originals { XCTAssertEqual(try Data(contentsOf: outbox.appendingPathComponent(path)), Data(raw.utf8)) }
+        XCTAssertEqual(try FileManager.default.subpathsOfDirectory(atPath: root.path).sorted(), before)
+        XCTAssertTrue(result.warnings.isEmpty)
+    }
+
 }

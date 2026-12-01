@@ -4,6 +4,14 @@ const empty = (): LegacyRecoveryBundle => ({ version: 1, createdAt: "fixture", r
 const capture = (raw: string): LegacyRecoveryRecord => ({ storage: "captureOutbox", database: "Saved captures 1", store: "rejected", key: "same.json", raw });
 
 describe("read-only native capture recovery", () => {
+  it("exports historical receipt arrays exactly without replaying or inventing a draft", () => {
+    const raw = '[{"itemId":"saved-id","workspaceHandle":"original-workspace","hash":"revision","savedAt":1700000000456}]\n';
+    const record: LegacyRecoveryRecord = { ...capture(raw), store: "receipts", key: "recent-receipts.json" };
+    const result = withCapturedDrafts(empty(), { records: [record] });
+    expect(result.records).toEqual([record]);
+    expect(JSON.parse(JSON.stringify(result)).records[0].raw).toBe(raw);
+    expect(legacyRecoveryText(record)).toBeNull();
+  });
   it("retains divergent raw copies and unfamiliar fields in the same download", () => {
     const browser: LegacyRecoveryRecord = { storage: "localStorage", key: "retained", raw: '{"draft":{"title":"Browser","body":"kept"}}' };
     const bundle = { ...empty(), records: [browser] };

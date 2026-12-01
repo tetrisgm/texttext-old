@@ -57,17 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private(set) var accountGateWindow: AccountGateWindowController?
     private(set) var workspaceRepairWindow: WorkspaceRepairWindowController?
     private var sharingServicePicker: NSSharingServicePicker?
-    private var quickCaptureController: QuickCaptureController?
-    private var quickCaptureRecoveryController: QuickCaptureRecoveryController?
-    private var quickCaptureFeedback: QuickCaptureFeedback = .ready
-    private var quickCaptureHotKey: GlobalHotKey?
-    private var quickBookmarkHotKey: GlobalHotKey?
+    private var captureHotKey: GlobalHotKey?
+    private var bookmarkCaptureHotKey: GlobalHotKey?
     private var toggleWindowHotKey: GlobalHotKey?
     private var clipboardCaptureHotKey: GlobalHotKey?
-    private var quickCaptureOutbox: QuickCaptureOutbox?
-    private var quickCaptureRetry: DispatchWorkItem?
-    private let quickCaptureQueue = DispatchQueue(
-        label: "app.texttext.quick-capture", qos: .userInitiated)
     private let openFileQueue = DispatchQueue(
         label: "com.example.texttext.mac.open-files", qos: .userInitiated)
     private var pendingExternalImports: [PendingExternalImport] = []
@@ -446,9 +439,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         cancelSignInForTermination()
         guard !needsWorkspaceRepair else { return }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        quickCaptureRetry?.cancel()
-        quickCaptureHotKey?.unregister()
-        quickBookmarkHotKey?.unregister()
+        captureHotKey?.unregister()
+        bookmarkCaptureHotKey?.unregister()
         toggleWindowHotKey?.unregister()
         clipboardCaptureHotKey?.unregister()
     }
@@ -582,11 +574,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     @objc private func canonicalCaptureAction() { presentCanonicalCapture(.mixed) }
 
     private func configureCanonicalHotKeys() {
-        guard quickCaptureHotKey == nil, toggleWindowHotKey == nil else { return }
-        quickCaptureHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_C)) { [weak self] in self?.presentCanonicalCapture(.mixed) }
-        quickBookmarkHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_B)) { [weak self] in self?.presentCanonicalCapture(.bookmark, clipboard: true) }
-        clipboardCaptureHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_V)) { [weak self] in self?.presentCanonicalCapture(.mixed, clipboard: true) }
-        toggleWindowHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_Space)) { [weak self] in self?.toggleMainWindowAction() }
+        guard captureHotKey == nil, toggleWindowHotKey == nil else { return }
+        captureHotKey = registerWorkspaceHotKey(keyCode: UInt32(kVK_ANSI_C)) { [weak self] in self?.presentCanonicalCapture(.mixed) }
+        bookmarkCaptureHotKey = registerWorkspaceHotKey(keyCode: UInt32(kVK_ANSI_B)) { [weak self] in self?.presentCanonicalCapture(.bookmark, clipboard: true) }
+        clipboardCaptureHotKey = registerWorkspaceHotKey(keyCode: UInt32(kVK_ANSI_V)) { [weak self] in self?.presentCanonicalCapture(.mixed, clipboard: true) }
+        toggleWindowHotKey = registerWorkspaceHotKey(keyCode: UInt32(kVK_Space)) { [weak self] in self?.toggleMainWindowAction() }
     }
     private func presentCanonicalCapture(_ mode: NativeCaptureMode, clipboard: Bool = false) {
         showMainWindow()
@@ -599,11 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         window.requestCapture(launch)
     }
 
-    @objc private func quickCaptureAction() {
-        presentQuickCapture()
-    }
-
-    private func registerQuickCaptureHotKey(
+    private func registerWorkspaceHotKey(
         keyCode: UInt32,
         action: @escaping () -> Void
     ) -> GlobalHotKey? {
@@ -615,306 +603,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             appendActivity(error.localizedDescription)
             return nil
         }
-    }
-
-    @objc private func newBookmarkAction() {
-        guard let text = NSPasteboard.general.string(forType: .string),
-            let capture = QuickCaptureIntent(text), capture.target == .bookmarks
-        else {
-            presentQuickCapture()
-            return
-        }
-        enqueueQuickCapture(capture)
-    }
-
-    @objc private func captureClipboardAction() {
-        guard let text = NSPasteboard.general.string(forType: .string),
-            let capture = QuickCaptureIntent(text)
-        else {
-            presentQuickCapture()
-            return
-        }
-        enqueueQuickCapture(capture)
-    }
-
-    private func enqueueQuickCapture(_ capture: QuickCaptureIntent) {
-        guard let outbox = quickCaptureOutbox else {
-            appendActivity("The capture outbox is unavailable")
-            return
-        }
-        do {
-            try outbox.enqueue(
-                capture,
-                workspaceHandle: store.cachedWorkspace()?.blog.handle)
-            refreshQuickCaptureFeedback()
-            retryQuickCaptureDrain()
-        } catch {
-            updateQuickCaptureFeedback(.failed(1))
-            appendActivity(error.localizedDescription)
-        }
-    }
-
-    private func presentQuickCapture() {
-        if quickCaptureController == nil {
-            quickCaptureController = QuickCaptureController { [weak self] capture in
-                guard let self, let outbox = self.quickCaptureOutbox else {
-                    throw QuickCaptureOutboxError.couldNotPersist(
-                        "The capture outbox is unavailable")
-                }
-                try outbox.enqueue(
-                    capture,
-                    workspaceHandle: self.store.cachedWorkspace()?.blog.handle)
-                self.refreshQuickCaptureFeedback()
-                self.retryQuickCaptureDrain()
-            }
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        quickCaptureController?.present()
-    }
-
-    private func retryQuickCaptureDrain(delay: TimeInterval = 0) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.retryQuickCaptureDrain(delay: delay)
-            }
-            return
-        }
-        guard quickCaptureOutbox != nil else { return }
-        quickCaptureRetry?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.quickCaptureQueue.async { [weak self] in
-                self?.drainQuickCaptureOutbox()
-            }
-        }
-        quickCaptureRetry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    /// Runs away from the main thread because ServerClient is synchronous. The
-    /// outbox record remains untouched on every transient failure and is retried
-    /// with the same key, including after a later device link.
-    private func drainQuickCaptureOutbox() {
-        guard let outbox = quickCaptureOutbox,
-              !outbox.pendingRecords().isEmpty else { return }
-        guard let credentials = store.loadCredentials() else { return }
-
-        let client = ServerClient(
-            origin: resolveServerOrigin(credentials: credentials),
-            token: credentials.token)
-        let workspace: Workspace
-        let usedCachedWorkspace: Bool
-        if let cached = store.cachedWorkspace() {
-            workspace = cached
-            usedCachedWorkspace = true
-        } else {
-            switch client.workspace() {
-            case .success(let (fetched, data)):
-                workspace = fetched
-                usedCachedWorkspace = false
-                store.cacheWorkspace(data)
-            case .failure(let error):
-                appendActivity("Could not file capture: \(error.description)")
-                refreshQuickCaptureFeedback()
-                retryQuickCaptureDrain(delay: 15)
-                return
-            }
-        }
-
-        let drainer = QuickCaptureOutboxDrainer(outbox: outbox)
-        var summary = drainer.drain(
-            workspace: workspace,
-            client: client,
-            deferRejections: usedCachedWorkspace
-        )
-        if usedCachedWorkspace
-            && (summary.shouldRetry || !summary.deferredMessages.isEmpty)
-        {
-            switch client.workspace() {
-            case .success(let (freshWorkspace, data)):
-                store.cacheWorkspace(data)
-                let refreshed = drainer.drain(
-                    workspace: freshWorkspace,
-                    client: client)
-                summary.savedItems.append(contentsOf: refreshed.savedItems)
-                summary.savedReceipts.append(contentsOf: refreshed.savedReceipts)
-                summary.rejectedMessages.append(
-                    contentsOf: refreshed.rejectedMessages)
-                summary.deferredMessages = refreshed.deferredMessages
-                summary.retryMessages = refreshed.retryMessages
-            case .failure:
-                break
-            }
-        }
-        if !summary.savedItems.isEmpty {
-            appendActivity(
-                "Filed \(summary.savedItems.count) capture\(summary.savedItems.count == 1 ? "" : "s")")
-            DispatchQueue.main.async { [weak self] in
-                self?.signalCanonicalFinderDomain()
-            }
-        }
-        for message in summary.rejectedMessages {
-            appendActivity("Capture failed: \(message); kept for recovery")
-        }
-        for message in summary.deferredMessages {
-            appendActivity("Capture waiting: \(message)")
-        }
-        if summary.shouldRetry {
-            if let message = summary.retryMessages.first {
-                appendActivity("Could not file capture: \(message); will retry")
-            }
-            retryQuickCaptureDrain(delay: 15)
-        }
-        refreshQuickCaptureFeedback()
-    }
-
-    private func refreshQuickCaptureFeedback() {
-        guard let outbox = quickCaptureOutbox else {
-            updateQuickCaptureFeedback(.failed(1))
-            return
-        }
-        let failed = outbox.rejectedRecordCount()
-        let queued = outbox.pendingRecords().count
-        let handle = store.cachedWorkspace()?.blog.handle
-        let receipts = handle.map {
-            outbox.recentSavedReceipts(workspaceHandle: $0)
-        } ?? []
-        if failed > 0 {
-            updateQuickCaptureFeedback(.failed(failed))
-        } else if queued > 0 {
-            updateQuickCaptureFeedback(.queued(queued))
-        } else if !receipts.isEmpty {
-            updateQuickCaptureFeedback(.saved(receipts))
-        } else {
-            updateQuickCaptureFeedback(.ready)
-        }
-    }
-
-    private func updateQuickCaptureFeedback(_ feedback: QuickCaptureFeedback) {
-        if !Thread.isMainThread {
-            DispatchQueue.main.async { [weak self] in
-                self?.updateQuickCaptureFeedback(feedback)
-            }
-            return
-        }
-        quickCaptureFeedback = feedback
-        statusItem?.button?.toolTip = "\(appName): \(feedback.title)"
-    }
-
-    @objc private func openLastQuickCaptureAction() {
-        guard let handle = store.cachedWorkspace()?.blog.handle,
-            let receipt = quickCaptureOutbox?.recentSavedReceipts(
-                workspaceHandle: handle).first
-        else { return }
-        openInMainWindow(
-            TextTextItemOpenTarget(
-                handle: handle,
-                itemId: receipt.itemId,
-                slug: receipt.slug,
-                kind: receipt.kind))
-    }
-
-    @objc private func undoLastQuickCaptureAction() {
-        guard let handle = store.cachedWorkspace()?.blog.handle,
-            let receipt = quickCaptureOutbox?.recentSavedReceipts(
-                workspaceHandle: handle).first,
-            receipt.canUndo
-        else { return }
-
-        let confirmation = NSAlert()
-        confirmation.messageText = "Undo this capture?"
-        confirmation.informativeText =
-            "\(receipt.title) will be removed from \(receipt.folderPath)."
-        confirmation.alertStyle = .warning
-        confirmation.addButton(withTitle: "Undo capture")
-        confirmation.addButton(withTitle: "Cancel")
-        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
-
-        quickCaptureQueue.async { [weak self] in
-            guard let self, let outbox = self.quickCaptureOutbox,
-                let credentials = self.store.loadCredentials()
-            else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.presentQuickCaptureUndoError(
-                        "Sign in again, then retry Undo. Nothing changed.")
-                }
-                return
-            }
-            let client = ServerClient(
-                origin: resolveServerOrigin(credentials: credentials),
-                token: credentials.token)
-            let result = QuickCaptureUndoer(outbox: outbox).undo(
-                receipt, workspaceHandle: handle, client: client)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                switch result {
-                case .success:
-                    self.updateQuickCaptureFeedback(.undone(receipt.title))
-                    self.appendActivity("Undid capture \(receipt.title)")
-                    self.signalCanonicalFinderDomain()
-                case .failure(.workspaceMismatch):
-                    self.presentQuickCaptureUndoError(
-                        "Switch back to \(handle), then retry Undo. Nothing changed.")
-                case .failure(.unavailable):
-                    self.presentQuickCaptureUndoError(
-                        "This older receipt cannot be undone safely. Open the item to review it.")
-                case .failure(.couldNotPersist):
-                    self.presentQuickCaptureUndoError(
-                        "The item was removed, but TextText could not clear its receipt. Retry Undo to reconcile it.")
-                case .failure(.server):
-                    self.presentQuickCaptureUndoError(
-                        "The server did not confirm Undo. Nothing changed.")
-                }
-            }
-        }
-    }
-
-    private func presentQuickCaptureUndoError(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = "Could not undo the capture"
-        alert.informativeText = message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-
-    @objc private func reviewFailedCapturesAction() {
-        if quickCaptureRecoveryController == nil {
-            quickCaptureRecoveryController = QuickCaptureRecoveryController(
-                loadRecords: { [weak self] in
-                    self?.quickCaptureOutbox?.rejectedRecords() ?? []
-                },
-                retryOne: { [weak self] id in
-                    guard let self, let outbox = self.quickCaptureOutbox else {
-                        throw QuickCaptureOutboxError.couldNotPersist(
-                            "The capture outbox is unavailable")
-                    }
-                    let restored = try outbox.retryRejectedRecord(id: id)
-                    self.refreshQuickCaptureFeedback()
-                    self.retryQuickCaptureDrain()
-                    return restored
-                },
-                discardOne: { [weak self] id in
-                    guard let self, let outbox = self.quickCaptureOutbox else {
-                        throw QuickCaptureOutboxError.couldNotPersist(
-                            "The capture outbox is unavailable")
-                    }
-                    let discarded = try outbox.discardRejectedRecord(id: id)
-                    self.refreshQuickCaptureFeedback()
-                    return discarded
-                },
-                retryAll: { [weak self] in
-                    guard let self, let outbox = self.quickCaptureOutbox else {
-                        throw QuickCaptureOutboxError.couldNotPersist(
-                            "The capture outbox is unavailable")
-                    }
-                    let count = try outbox.retryRejectedRecords()
-                    self.refreshQuickCaptureFeedback()
-                    self.retryQuickCaptureDrain()
-                    return count
-                }
-            )
-        }
-        quickCaptureRecoveryController?.present()
     }
 
     // MARK: Share inbox
@@ -1094,20 +782,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
              #selector(undoAction), #selector(redoAction):
             return localVaultWindow != nil
         default: break
-        }
-        guard menuItem.action == #selector(openLastQuickCaptureAction)
-            || menuItem.action == #selector(undoLastQuickCaptureAction)
-        else {
-            return true
-        }
-        guard let handle = store.cachedWorkspace()?.blog.handle else {
-            return false
-        }
-        guard let receipt = quickCaptureOutbox?.recentSavedReceipts(
-            workspaceHandle: handle).first
-        else { return false }
-        if menuItem.action == #selector(undoLastQuickCaptureAction) {
-            return receipt.canUndo
         }
         return true
     }
@@ -1475,7 +1149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         controller.onSelectedFolder = { [weak self, weak controller] in
             guard let self, let controller else { return }
             self.localVaultWindow = controller
-            self.quickCaptureRetry?.cancel()
             self.healthReporter = nil
             self.retryShareInboxDrain()
             self.drainPendingExternalImports()
