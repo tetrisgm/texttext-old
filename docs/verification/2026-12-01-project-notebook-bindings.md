@@ -1,0 +1,9 @@
+# Project notebook bindings
+
+December 1, 2026. Source `dda8be86`. The project owner can bind a private folder by its stable ID, then use the returned UUID in a checkout marker. Verified GitHub IDs and normalized non-GitHub remotes also resolve to a stable notebook. First saves can use a readable name. A fork with a copied GitHub marker cannot use the original repository's binding.
+
+The isolated PostgreSQL and file workspace fixture exercised the actual HTTP handlers in 89 calls. A CLI command bound an existing folder to a normalized remote locator. MCP saved a typed decision using the returned UUID. The fixture moved and renamed the folder, then created a replacement at the old path. The original folder retained its pause setting. After resume, both locators returned the same decision, and a guarded update revised that item in place. Another account saw no decisions under the same UUID. The native owner request returned the current project folder, while the other account's request was denied. [Fixture](../../scripts/verify-project-memory-mcp.sh)
+
+The installed TextText command also ran the production SessionStart script with a fixture-only device credential. A non-Git directory containing only the UUID marker received the renamed notebook’s original decision ID and content. This exercised the helper and server without a model session or the owner’s workspace.
+
+Focused checks covered adoption of an old hashed binding, readable name collisions, fork and account isolation, non-Git markers, credential-free remote normalization and the owner-only project label. TypeScript, 92 focused Vitest cases, 14 hook tests, 36 Swift tests, and the isolated VaultApp browser fixture passed. Hosted deployment, installed Mac badge rendering, and real-model recall and capture rates require separate acceptance.
