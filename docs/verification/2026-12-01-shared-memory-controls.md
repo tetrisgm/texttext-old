@@ -23,3 +23,8 @@ The Share panel names who can read saved records and warns when ordinary folder 
 Headless Chromium exercised the rendered Share and Connect controls with a simulated API. It verified the default-off panel made zero requests, viewers and read-only connections could only choose recall or off, and setting changes targeted the requested folder and account. Revoking the grant while the controls were open removed the stale controls after a refused mutation. Pausing during Undo showed refusal, removed Undo and displayed the owner's paused state. A changed creation and someone else's save both lacked an actionable Undo. The scratch database fixture separately verified that an author's Undo restored the previous decision statement while keeping another person's later wording in the same file and retaining the viewer's grant.
 
 The production offering remains off. The owner decision, a retained second account's real agent trial, and the installed Mac click-through with the matching browser account remain open.
+
+
+## Delivery follow-up
+
+Web `texttext-oracle-20261201T170024Z-b2b61fd` includes the backend follow-up, and private 1352 includes the controls. Production offering remains default-off pending the owner decision. No shared-memory agent acceptance is claimed.
