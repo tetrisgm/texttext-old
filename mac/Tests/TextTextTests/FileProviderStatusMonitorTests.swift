@@ -1,3 +1,4 @@
+import AppKit
 import FileProvider
 import XCTest
 @testable import TextTextApp
@@ -43,6 +44,29 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: entry, hasLocalVaultWindow: true))
         XCTAssertTrue(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: false))
         XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: true))
+    }
+
+    @MainActor
+    func testColdCanonicalMenuOffersWorkspaceActionsAndKeepsUnavailableActionsDisabled() throws {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: temporary),
+                               groupContainer: temporary, cliCredentialsURL: nil)
+        let app = AppDelegate(store: store)
+        let canonical = app.buildMainMenu(legacy: false)
+        let file = try XCTUnwrap(canonical.item(withTitle: "File")?.submenu)
+        let edit = try XCTUnwrap(canonical.item(withTitle: "Edit")?.submenu)
+        let view = try XCTUnwrap(canonical.item(withTitle: "View")?.submenu)
+        for title in ["New note", "Review saved work…", "Recover older drafts…", "Show in Finder"] {
+            XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(file.item(withTitle: title))))
+        }
+        XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(edit.item(withTitle: "Undo"))))
+        XCTAssertNil(file.item(withTitle: "Quick capture"))
+        XCTAssertNil(view.item(withTitle: "Reload"))
+        let legacy = app.buildMainMenu(legacy: true)
+        XCTAssertNotNil(legacy.item(withTitle: "File")?.submenu?.item(withTitle: "Quick capture"))
+        XCTAssertNotNil(legacy.item(withTitle: "View")?.submenu?.item(withTitle: "Reload"))
     }
 
     func testWakeAndFocusNotificationsCoalesceIntoOneRecovery() {

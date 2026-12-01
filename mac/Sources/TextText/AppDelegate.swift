@@ -193,7 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             updater = Updater(isBusy: { [weak self] in
                 self?.fileProviderStatusMonitor.snapshot.severity == .working })
         }
-        NSApp.mainMenu = buildMainMenu()
+        let mainMenu = buildMainMenu(legacy: usesLegacyWorkspace)
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = mainMenu.item(withTitle: "Window")?.submenu
         if localVaultWindow == nil && accountGateWindow == nil { nativeMenu.install(on: NSApp.mainMenu!) }
         nativeMenu.requestState = { [weak self] in self?.webWindow?.requestNativeMenuState() }
         nativeMenu.invoke = { [weak self] id in self?.webWindow?.runNativeMenuCommand(id) }
@@ -264,12 +266,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             syncFileProviderDomain()
         }
 
-        if usesLegacyBackgroundSync {
+        if usesLegacyWorkspace {
             let agent = CaptureAgent(store: store)
             agent.onActivity = { [weak self] message in self?.appendActivity(message) }
             let listener = ChangeListener(store: store)
             listener.onRemoteChange = { [weak self] in
-                guard let self, self.usesLegacyBackgroundSync else { return }
+                guard let self, self.usesLegacyWorkspace else { return }
                 self.captureAgent?.poke()
                 self.refreshWorkspaceMetadataAfterRemoteChange()
             }
@@ -612,7 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             nowUptime: uptime
         ) else { return }
         lastBackgroundRecoveryUptime = uptime
-        guard usesLegacyBackgroundSync else {
+        guard usesLegacyWorkspace else {
             if localVaultWindow != nil {
                 refreshLegacyAccountIdentityIfNeeded()
                 refreshCanonicalFinderDomain()
@@ -629,7 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         fileProviderStatusMonitor.refresh()
     }
 
-    private var usesLegacyBackgroundSync: Bool {
+    private var usesLegacyWorkspace: Bool {
         Self.usesLegacyBackgroundSync(
             bundledVaultEntry: LocalVaultWindowController.entryURL,
             hasLocalVaultWindow: localVaultWindow != nil
@@ -1107,7 +1109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             appendActivity("Sign in to file shared items")
             return
         }
-        if DispatchQueue.main.sync(execute: { !self.usesLegacyBackgroundSync }) {
+        if DispatchQueue.main.sync(execute: { !self.usesLegacyWorkspace }) {
             guard let accountId = credentials.accountId else { return }
             let account = LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
                 token: credentials.token, accountId: accountId)
@@ -1614,6 +1616,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(showInFinderAction) {
             return localVaultWindow?.finderSelectionURL != nil
+        }
+        switch menuItem.action {
+        case #selector(newNoteAction), #selector(reviewSavedWorkAction), #selector(recoverOlderDraftsAction),
+             #selector(undoAction), #selector(redoAction):
+            return localVaultWindow != nil
+        default: break
         }
         guard menuItem.action == #selector(openLastQuickCaptureAction)
             || menuItem.action == #selector(undoLastQuickCaptureAction)
@@ -3065,7 +3073,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     @objc private func newWorkspaceWindowAction() {
-        if let localVaultWindow { localVaultWindow.present(); return }
+        guard usesLegacyWorkspace else { showMainWindow(); return }
         let credentials = store.loadCredentials()
         let origin = resolveServerOrigin(credentials: credentials)
         let home = store.cachedWorkspace().map { "/@" + $0.blog.handle }
@@ -3380,7 +3388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Main menu (Cmd+W / Cmd+Q / copy-paste for the window)
 
-    private func buildMainMenu() -> NSMenu {
+    func buildMainMenu(legacy: Bool) -> NSMenu {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
@@ -3404,7 +3412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         let openVault = file.addItem(withTitle: "Open workspace folder…", action: #selector(openLocalVaultAction), keyEquivalent: "o")
         openVault.keyEquivalentModifierMask = [.command, .shift]
         openVault.target = self
-        if localVaultWindow != nil {
+        if !legacy {
             let reveal = file.addItem(withTitle: "Show in Finder", action: #selector(showInFinderAction), keyEquivalent: "")
             reveal.target = self
             let review = file.addItem(withTitle: "Review saved work…", action: #selector(reviewSavedWorkAction), keyEquivalent: "")
@@ -3414,27 +3422,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             let newNote = file.addItem(withTitle: "New note", action: #selector(newNoteAction), keyEquivalent: "n")
             newNote.target = self
         } else {
-        let quickCapture = file.addItem(
-            withTitle: "Quick capture",
-            action: #selector(quickCaptureAction),
-            keyEquivalent: " ")
-        quickCapture.keyEquivalentModifierMask = [.command, .shift]
-        quickCapture.target = self
-        let openCapture = file.addItem(
-            withTitle: "Open last capture",
-            action: #selector(openLastQuickCaptureAction),
-            keyEquivalent: "")
-        openCapture.target = self
-        let undoCapture = file.addItem(
-            withTitle: "Undo last capture",
-            action: #selector(undoLastQuickCaptureAction),
-            keyEquivalent: "")
-        undoCapture.target = self
-        let failedCaptures = file.addItem(
-            withTitle: "Review failed captures…",
-            action: #selector(reviewFailedCapturesAction),
-            keyEquivalent: "")
-        failedCaptures.target = self
+            let quickCapture = file.addItem(
+                withTitle: "Quick capture",
+                action: #selector(quickCaptureAction),
+                keyEquivalent: " ")
+            quickCapture.keyEquivalentModifierMask = [.command, .shift]
+            quickCapture.target = self
+            let openCapture = file.addItem(
+                withTitle: "Open last capture",
+                action: #selector(openLastQuickCaptureAction),
+                keyEquivalent: "")
+            openCapture.target = self
+            let undoCapture = file.addItem(
+                withTitle: "Undo last capture",
+                action: #selector(undoLastQuickCaptureAction),
+                keyEquivalent: "")
+            undoCapture.target = self
+            let failedCaptures = file.addItem(
+                withTitle: "Review failed captures…",
+                action: #selector(reviewFailedCapturesAction),
+                keyEquivalent: "")
+            failedCaptures.target = self
         }
         file.addItem(.separator())
 
@@ -3443,7 +3451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         main.addItem(editItem)
         let edit = NSMenu(title: "Edit")
         editItem.submenu = edit
-        if localVaultWindow != nil {
+        if !legacy {
             let undo = edit.addItem(withTitle: "Undo", action: #selector(undoAction), keyEquivalent: "z")
             undo.target = self
             let redo = edit.addItem(withTitle: "Redo", action: #selector(redoAction), keyEquivalent: "z")
@@ -3459,7 +3467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         main.addItem(viewItem)
         let view = NSMenu(title: "View")
         viewItem.submenu = view
-        if localVaultWindow == nil {
+        if legacy {
             let reload = view.addItem(withTitle: "Reload", action: #selector(reloadWebWindowAction), keyEquivalent: "r")
             reload.target = self
         }
@@ -3475,7 +3483,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         _ = window.addItem(withTitle: "Bring all to front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         let close = file.addItem(withTitle: "Close", action: #selector(closeTabAction), keyEquivalent: "w")
         close.target = self
-        NSApp.windowsMenu = window
 
         return main
     }
