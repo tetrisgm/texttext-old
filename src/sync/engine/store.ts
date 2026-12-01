@@ -2677,6 +2677,14 @@ async function recoverPassageChunk(layout: Layout, file: string, stream: Passage
   return next;
 }
 
+function nativePassageKeyItem(key: string) {
+  return /^native-passage:([A-Za-z0-9][A-Za-z0-9_-]{0,127}):[a-f0-9]{64}$/.exec(key)?.[1];
+}
+
+function passageStreamId(actorUserId: string, idempotencyKey: string) {
+  return hash(json(["external-passage", actorUserId, idempotencyKey]));
+}
+
 async function authorizePassage(layout: Layout, input: PassageStreamLocation & { expectedPath?: string }) {
   input.signal?.throwIfAborted();
   const relativePath = await collaborationPath(layout, input.itemId);
@@ -2701,7 +2709,9 @@ export async function advanceVaultPassage(input: PassageStreamLocation & Externa
       idempotencyKey.length > 500 || expectedText.length > 12_000 || replacement.length > 12_000 ||
       !/^[a-f0-9]{64}$/.test(baseRevision) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
       start < 0 || end - start !== expectedText.length) throw new Error("Invalid passage edit.");
-  const streamId = hash(json(["external-passage", actorUserId, idempotencyKey]));
+  const nativeItem = nativePassageKeyItem(idempotencyKey);
+  if (nativeItem !== undefined && nativeItem !== itemId) throw new Error("The passage is unavailable.");
+  const streamId = passageStreamId(actorUserId, idempotencyKey);
   const requestHash = hash(json([itemId, start, end, expectedText, replacement, baseRevision,
     ...(expectedPath === undefined ? [] : [expectedPath])]));
   const layout = await setup(input);
@@ -2709,7 +2719,12 @@ export async function advanceVaultPassage(input: PassageStreamLocation & Externa
     await authorizePassage(layout, input);
     await recover(layout);
     const relativePath = await authorizePassage(layout, input);
-    const file = path.join(await directory(layout.control, "passage-streams"), `${streamId}.json`);
+    const streams = await directory(layout.control, "passage-streams");
+    const file = path.join(streams, `${streamId}.json`);
+    if (nativeItem && await maybeRead(path.join(streams, `${streamId}.stop`))) {
+      return { streamId, state: "stopped" as const, reason: "stopped_by_person" as const,
+        appliedChars: 0, totalChars: replacement.length, revision: baseRevision, originalRevision: baseRevision, caret: undefined };
+    }
     let stream = await readPassageStream(file);
     if (stream) {
       if (stream.connectionId !== connectionId || stream.itemId !== itemId || stream.requestHash !== requestHash) {
@@ -2784,16 +2799,27 @@ export async function advanceVaultPassage(input: PassageStreamLocation & Externa
 
 /** The human and the writer serialize on the document workspace lock. When
  * Stop wins, an already authorized durable chunk stays and nothing follows it. */
-export async function stopVaultPassage(input: PassageStreamLocation & { streamId: string }) {
+export async function stopVaultPassage(input: PassageStreamLocation & {
+  streamId: string; native?: { actorUserId: string; key: string };
+}) {
   if (!/^[a-f0-9]{64}$/.test(input.streamId) || !input.onReceipt || input.receiptOnly) throw new Error("The passage is unavailable.");
+  const native = input.native;
+  if (native && (!native.actorUserId || nativePassageKeyItem(native.key) !== input.itemId ||
+      passageStreamId(native.actorUserId, native.key) !== input.streamId)) throw new Error("The passage is unavailable.");
   const layout = await setup(input);
   return locked(layout, async () => {
     await authorizePassage(layout, input);
     await recover(layout);
     await authorizePassage(layout, input);
-    const directory = path.join(layout.control, "passage-streams");
-    const file = path.join(directory, `${input.streamId}.json`);
+    const streams = path.join(layout.control, "passage-streams");
+    const file = path.join(streams, `${input.streamId}.json`);
     let stream = await readPassageStream(file);
+    if (!stream && native) {
+      const fence = path.join(await directory(layout.control, "passage-streams"), `${input.streamId}.stop`);
+      await authorizePassage(layout, input);
+      if (!await maybeRead(fence)) await atomicWrite(fence, "stopped");
+      return { streamId: input.streamId, state: "stopped" as const, reason: "stopped_by_person" as const, appliedChars: 0 };
+    }
     if (!stream || stream.itemId !== input.itemId) throw new Error("The passage is unavailable.");
     stream = await recoverPassageChunk(layout, file, stream);
     if (stream.state === "in_progress") {

@@ -157,6 +157,35 @@ it("preserves ID-following behavior for callers without a path fence", async () 
   expect((await advanceVaultPassage(input)).appliedChars).toBeGreaterThan(first.appliedChars);
 });
 
+it("durably stops an exact native request held before first dispatch, with a separate live signal", async () => {
+  const seedInput = await seed();
+  const key = `native-passage:${itemId}:${"a".repeat(64)}`;
+  const streamId = createHash("sha256").update(JSON.stringify(["external-passage", seedInput.actorUserId, key])).digest("hex");
+  const native = { actorUserId: seedInput.actorUserId, key };
+  const signal = new AbortController().signal;
+  let dispatch!: () => void;
+  const held = new Promise<void>(resolve => { dispatch = resolve; });
+  const writing = held.then(() => advanceVaultPassage({ ...seedInput, signal, idempotencyKey: key }));
+  try {
+    const stop = { ...location(), streamId, authorize, native };
+    await expect(stopVaultPassage({ ...stop, native: { ...native, actorUserId: "wrong-actor" } })).rejects.toThrow("unavailable");
+    await expect(stopVaultPassage({ ...stop, native: { ...native, key: key + "b" } })).rejects.toThrow("unavailable");
+    await expect(stopVaultPassage({ ...stop, itemId: "wrong-item" })).rejects.toThrow("unavailable");
+    await expect(stopVaultPassage({ ...stop, streamId: "f".repeat(64) })).rejects.toThrow("unavailable");
+    await expect(stopVaultPassage({ ...stop, native: undefined })).rejects.toThrow("unavailable");
+    await expect(stopVaultPassage({ ...stop, authorize: async () => { throw new Error("Editing denied"); } })).rejects.toThrow("Editing denied");
+    const acceptedStop = await stopVaultPassage(stop);
+    expect(acceptedStop).toMatchObject({ state: "stopped", appliedChars: 0 });
+    expect(await stopVaultPassage(stop)).toEqual(acceptedStop);
+    dispatch();
+    expect(signal.aborted).toBe(false);
+    expect(await writing).toMatchObject({ ...acceptedStop, originalRevision: seedInput.baseRevision });
+    expect(await advanceVaultPassage({ ...seedInput, signal, idempotencyKey: key })).toMatchObject(acceptedStop);
+    expect((await current()).text).toBe(original);
+    expect(agentReceipts()).toHaveLength(0);
+  } finally { dispatch(); await writing.catch(() => {}); }
+});
+
 it("fences deletion and restoration that change the collaboration epoch", async () => {
   const input = await seed();
   const first = await advanceVaultPassage(input);

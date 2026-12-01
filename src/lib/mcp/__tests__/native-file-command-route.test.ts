@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 const mocks = vi.hoisted(() => ({ audit: vi.fn(async () => {}), presence: vi.fn(), itemScope: "", humanEditor: true }));
@@ -17,12 +18,15 @@ vi.mock("../vault-agent-presence", async original => ({
   ...await original<typeof import("../vault-agent-presence")>(), withVaultAgentPresence: mocks.presence,
 }));
 vi.mock("@/app/api/vault/scoped-auth", () => ({
-  authorizeVaultItemUsingMetadata: async () => ({ root, actorUserId: "owner", canUseHumanPresence: mocks.humanEditor }),
-  authorizeVaultItemAtPath: async () => ({ actorUserId: "owner", canUseHumanPresence: mocks.humanEditor }),
+  authorizeVaultItemUsingMetadata: async (request: Request) => ({ root, actorUserId: "owner", canUseHumanPresence: mocks.humanEditor,
+    canAttributeNativeEditor: request.headers.get("authorization") === "Bearer fixture" }),
+  authorizeVaultItemAtPath: async (request: Request) => ({ actorUserId: request.headers.get("x-test-changed-actor") ?? "owner",
+    canUseHumanPresence: mocks.humanEditor, canAttributeNativeEditor: request.headers.get("authorization") === "Bearer fixture" }),
 }));
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
   return {
+    VaultBusyError: engine.VaultBusyError,
     getUserIdBySub: async () => "owner", getOwnedBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlog: async () => ({ handle: "fixture", name: "Fixture" }), getBlogEditRecord: async () => ({ id: "workspace", ownerId: "owner" }),
     listVaultTextpacks: engine.listVaultTextpacks,
     createVaultFolder: (input: Parameters<typeof engine.createVaultFolder>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.createVaultFolder({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: mocks.audit }),
@@ -231,6 +235,28 @@ describe("native file command response and human attribution", () => {
       expect(final.markdown).toContain(`Opening. ${args.replacement_text.slice(0, receipt.appliedChars)} Ending.`);
       expect((await readVaultPresence({ root, workspaceId: "workspace", itemId }))?.presence).toEqual([]);
     } finally { await mcp; }
+  });
+
+  it("reserves an empty stopped cursor only for the native app's revalidated actor and exact item", async () => {
+    const created = await command("create_item", { title: "Early stop", body: "Opening. Replace this. Ending.", kind: "note" });
+    const itemId = created.item.id as string;
+    const nativeKey = `native-passage:${itemId}:${"a".repeat(64)}`;
+    const streamId = createHash("sha256").update(JSON.stringify(["external-passage", "owner", nativeKey])).digest("hex");
+    const stop = (headers: Record<string, string>, id = itemId) => stopPassage(new Request("https://texttext.app/passage", {
+      method: "POST", headers, body: JSON.stringify({ streamId, nativeKey }),
+    }), { params: Promise.resolve({ workspaceId: "workspace", itemId: id }) });
+    const native = { authorization: "Bearer fixture" };
+    expect((await stop({})).status).toBe(403);
+    expect((await stop({ ...native, "x-test-changed-actor": "other" })).status).toBe(403);
+    expect((await stop(native, "another-item")).status).toBe(404);
+    expect(await (await stop(native)).json()).toMatchObject({ state: "stopped", appliedChars: 0 });
+    const write = await runCLICommand(new Request("https://texttext.app/api/agent/commands", {
+      method: "POST", headers: { ...native, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "write_passage", arguments: { id: itemId, start: 9, end: 22, expected_text: "Replace this.",
+        replacement_text: "Late write", if_match_hash: created.item.hash, idempotency_key: nativeKey } }),
+    }));
+    expect((await write.json()).structuredContent).toMatchObject({ state: "stopped", appliedChars: 0 });
+    expect((await command("read_item", { id: itemId })).markdown).toContain("Opening. Replace this. Ending.");
   });
 
   it("allows a current item-edit token and refuses a read token", async () => {
