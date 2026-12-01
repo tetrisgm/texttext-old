@@ -117,6 +117,22 @@ public actor LocalVaultSync {
         var paths: [String]
         var remotePath: String? = nil
     }
+    private struct ArchivedConflict: Codable, Equatable {
+        let id: String
+        let path: String
+        let hash: String
+        let baselineHash: String
+        let remoteRevision: String
+        let remoteLifecycle: String?
+        let location: String
+        let fingerprints: [StableFileSnapshot.Fingerprint]
+    }
+    public struct ConflictArchiveReview: Codable, Sendable {
+        public let revision: String
+        public let paths: [String]
+        public let ineligible: Int
+        public let individualPaths: [String]
+    }
     private struct BinaryPending: Codable, Equatable {
         var itemId: String
         var path: String
@@ -134,6 +150,7 @@ public actor LocalVaultSync {
         var baselines: [String: Baseline] = [:]
         var outbox: [String: Pending] = [:]
         var conflicts: [String: Conflict] = [:]
+        var archivedConflicts: [String: ArchivedConflict]? = nil
         var cursor = 0
         var identities: [String: String]? = nil
         var sharedDownloads: [String: Bool]? = nil
@@ -1861,6 +1878,116 @@ public actor LocalVaultSync {
         return pending
     }
 
+    public func retainedConflictCopies(path: String) throws -> [LocalVaultDocumentStore.RecoveryEntry] {
+        try LocalVaultAccountRootOwnership.requireNoAdoption(root: root)
+        guard let accountId else { throw LocalVaultSharedFailure.account }
+        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId)
+        let store = LocalVaultDocumentStore(root: root)
+        var entries: [LocalVaultDocumentStore.RecoveryEntry] = []
+        for (itemId, conflict) in state.conflicts where state.baselines[itemId]?.path == path || conflict.remotePath == path {
+            for location in conflict.paths.prefix(2) {
+                let name = (location as NSString).lastPathComponent
+                let hash = name.hasPrefix("local-") ? conflict.localHash : conflict.remoteRevision
+                if let copy = try? store.verifiedConflictCopy(location: location, path: path, itemId: itemId, hash: hash) {
+                    entries.append(copy)
+                }
+            }
+        }
+        return entries
+    }
+
+    private func conflictCanRemainArchived(_ entry: ArchivedConflict, remote: LocalVaultRemoteItem?) throws -> Bool {
+        let id = entry.id
+        guard let remote, remote.isDeleted, remote.relativePath == entry.path,
+              remote.revision == entry.remoteRevision, remote.lifecycle == entry.remoteLifecycle,
+              let conflict = state.conflicts[id], conflict.localHash == entry.hash,
+              conflict.remoteRevision == entry.remoteRevision, conflict.remotePath == entry.path,
+              conflict.paths.contains(entry.location),
+              state.baselines[id]?.path == entry.path, state.baselines[id]?.localHash == entry.baselineHash,
+              state.outbox[id] == nil, state.binaryOutbox?[id] == nil, state.sharedRenames?[id] == nil,
+              state.sharedDownloads?[id] != true, state.folderCaseCommand == nil, sharedSessions[id] == nil,
+              try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: id) == nil,
+              try !namingProtection(id).protected,
+              try !FileManager.default.fileExists(atPath: LocalVaultDocumentStore(root: root).url(for: entry.path).path) else { return false }
+        return try LocalVaultDocumentStore(root: root).conflictArtifactFingerprints(location: entry.location) == entry.fingerprints
+    }
+
+    private func conflictArchiveSnapshot(_ manifest: [LocalVaultRemoteItem], accountId: String, path: String?, copyId: String?) throws
+        -> ([ArchivedConflict], ConflictArchiveReview) {
+        let store = LocalVaultDocumentStore(root: root)
+        let liveIds = try Set(store.generationPaths().map { path in
+            guard let id = MarkdownIdentityCodec.extract(from: try store.generationMetadata(path: path).contents.markdown)?.itemId else {
+                throw LocalVaultSyncFailure.invalidResponse
+            }
+            return id
+        })
+        var byId: [String: LocalVaultRemoteItem] = [:]
+        for item in manifest {
+            guard byId.updateValue(item, forKey: item.itemId) == nil else { throw LocalVaultSyncFailure.invalidResponse }
+        }
+        var eligible: [ArchivedConflict] = [], ineligible = 0
+        var individualPaths: Set<String> = []
+        for (id, conflict) in state.conflicts.sorted(by: { $0.key < $1.key }) {
+            if let path, conflict.remotePath != path && state.baselines[id]?.path != path { continue }
+            guard !liveIds.contains(id) else { ineligible += 1; continue }
+            guard let baseline = state.baselines[id], let remote = byId[id], remote.isDeleted,
+                  let location = conflict.paths.first(where: { ($0 as NSString).lastPathComponent.hasPrefix("local-") }),
+                  let fingerprints = try? store.conflictArtifactFingerprints(location: location) else { ineligible += 1; continue }
+            let entry = ArchivedConflict(id: id, path: remote.relativePath, hash: conflict.localHash, baselineHash: baseline.localHash,
+                                         remoteRevision: remote.revision, remoteLifecycle: remote.lifecycle, location: location, fingerprints: fingerprints)
+            guard (try? conflictCanRemainArchived(entry, remote: remote)) == true else { ineligible += 1; continue }
+            if state.archivedConflicts?[id] == entry { continue }
+            guard let tombstone = try? store.verifiedConflictTombstone(location: location), tombstone.isDeleted,
+                  tombstone.itemId == id, tombstone.relativePath == entry.path, tombstone.revision == entry.remoteRevision,
+                  tombstone.lifecycle == entry.remoteLifecycle,
+                  let copy = try? store.verifiedConflictCopy(location: location, path: entry.path, itemId: id, hash: entry.hash),
+                  (try? store.conflictArtifactFingerprints(location: location)) == fingerprints else {
+                ineligible += 1; continue
+            }
+            if let copyId {
+                if copy.id == copyId { eligible.append(entry) }
+            } else if entry.hash != entry.baselineHash {
+                individualPaths.insert(entry.path)
+            } else {
+                eligible.append(entry)
+            }
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let scope = [accountId, state.binding.origin.absoluteString, state.binding.workspaceId, path ?? "", copyId ?? ""]
+        let revision = TextTextStableDigest.sha256Hex(try encoder.encode(scope) + encoder.encode(eligible))
+        return (eligible, ConflictArchiveReview(revision: revision, paths: eligible.map(\.path).sorted(), ineligible: ineligible, individualPaths: individualPaths.sorted()))
+    }
+
+    public func reviewConflictArchive(expectedRevision: String? = nil, path: String? = nil, copyId: String? = nil, beforeAcknowledge: @Sendable () async throws -> Void)
+        async throws -> ConflictArchiveReview {
+        guard !running else { throw LocalVaultSyncFailure.busy }
+        guard (path == nil) == (copyId == nil), (copyId?.utf8.count ?? 0) <= 8192 else {
+            throw LocalVaultSyncFailure.invalidResponse
+        }
+        if let path { _ = try LocalVaultDocumentStore(root: root).url(for: path) }
+        guard let accountId else { throw LocalVaultSharedFailure.account }
+        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId)
+        let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
+        running = true
+        defer { running = false }
+        try await beforeAcknowledge()
+        let catalog = try await transport.finderCatalog()
+        guard catalog.structureRevision != nil else { throw LocalVaultSharedFailure.account }
+        try await beforeAcknowledge()
+        try Task.checkCancellation()
+        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId)
+        let (entries, review) = try conflictArchiveSnapshot(catalog.items, accountId: accountId, path: path, copyId: copyId)
+        if let expectedRevision {
+            guard review.revision == expectedRevision, !entries.isEmpty else { throw LocalVaultSyncFailure.changed }
+            let original = state.archivedConflicts
+            if state.archivedConflicts == nil { state.archivedConflicts = [:] }
+            for entry in entries { state.archivedConflicts?[entry.id] = entry }
+            do { try persist() }
+            catch { state.archivedConflicts = original; throw error }
+        }
+        return review
+    }
+
     public func knownLocalPaths() -> Set<String> { Set(state.baselines.values.map(\.path)).union(state.outbox.values.filter { $0.baseRevision != nil }.map(\.path)) }
 
     /// Resolve the hosted revision of the exact local pack the person opened.
@@ -2644,7 +2771,7 @@ public actor LocalVaultSync {
         state.identities = identities
         var localByID: [String: [String]] = [:]
         for (path, id) in identities { localByID[id, default: []].append(path) }
-        let ids = Array(Set(localByID.keys).union(remoteByID.keys).union(state.baselines.keys).union(state.sharedRenames?.keys ?? Dictionary<String, LocalVaultSharedRename.Record>().keys)).sorted()
+        let ids = Array(Set(localByID.keys).union(remoteByID.keys).union(state.baselines.keys).union(state.conflicts.keys).union(state.sharedRenames?.keys ?? Dictionary<String, LocalVaultSharedRename.Record>().keys)).sorted()
         guard !ids.isEmpty else { if generationHeldIDs.isEmpty && catalogHeldPrefixes.isEmpty { try await reconcileManagedFolders() }; return report }
         let start = min(state.cursor, ids.count - 1)
         let count = min(budget, ids.count - start)
@@ -2731,11 +2858,8 @@ public actor LocalVaultSync {
                     throw LocalVaultSyncFailure.changed
                 }
                 if let conflict = state.conflicts[id],
-                   conflict.localHash == (document?.hash ?? baseline?.localHash),
-                   conflict.remoteRevision == remote?.revision,
-                   conflict.remotePath == nil || conflict.remotePath == remote?.relativePath {
-                    report.conflicts += conflict.paths
-                    if let affectedPath = localPath ?? remote?.relativePath ?? baseline?.path { report.attentionPaths.insert(affectedPath) }
+                   document == nil || (conflict.localHash == document?.hash && conflict.remoteRevision == remote?.revision &&
+                    (conflict.remotePath == nil || conflict.remotePath == remote?.relativePath)) {
                     continue
                 }
                 if let remote, remote.isDeleted {
@@ -2897,6 +3021,20 @@ public actor LocalVaultSync {
             if state.baselines[remote.itemId]?.revision == remote.revision, let lifecycle = remote.lifecycle {
                 if state.lifecycles == nil { state.lifecycles = [:] }
                 state.lifecycles?[remote.itemId] = lifecycle
+            }
+        }
+        // The cursor bounds file reconciliation, not which unresolved
+        // conflicts the workspace is allowed to report as needing attention.
+        var reportedCopies = Set(report.conflicts)
+        for (id, conflict) in state.conflicts.sorted(by: { $0.key < $1.key }) {
+            if let entry = state.archivedConflicts?[id] {
+                if indexComplete && (localByID[id]?.isEmpty ?? true),
+                   (try? conflictCanRemainArchived(entry, remote: remoteByID[id])) == true { continue }
+                if indexComplete { state.archivedConflicts?.removeValue(forKey: id) }
+            }
+            report.conflicts.append(contentsOf: conflict.paths.filter { reportedCopies.insert($0).inserted })
+            if let path = localByID[id]?.first ?? conflict.remotePath ?? state.baselines[id]?.path {
+                report.attentionPaths.insert(path)
             }
         }
         state.cursor = (start + count) % ids.count

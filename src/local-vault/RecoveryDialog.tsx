@@ -16,11 +16,12 @@ type TrashPage = { items: TrashItem[]; folders?: TrashFolder[]; truncated: boole
 type TrashFolderRestore = TrashFolder & { operationId: string };
 type RecoveryEntry = { id: string; path: string; kind: "deleted" | "revision" | "conflict"; savedAt: string; hash: string };
 type RecoveryPage = { entries: RecoveryEntry[]; truncated: boolean; replacements?: ReplacementRecoveryEntry[]; folderRenames?: FolderRenameRecoveryEntry[]; folderSyncMoves?: FolderSyncMoveRecoveryEntry[]; savedFileMoves?: SavedFileMoveRecoveryEntry[]; savedFileMovesTruncated?: boolean; pathCollisions?: PathCollisionEntry[]; warning?: string; assets?: RecoveryAssetEntry[]; assetsTruncated?: boolean };
+type ArchiveReview = { revision: string; paths: string[]; ineligible: number; individualPaths: string[] };
 type RecoveryFile = VaultFile & { data: string };
 const labels = { deleted: "Deleted file", revision: "Saved revision", conflict: "Conflict copy" };
 
-export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, onClose, onRestore, onRestoreDeleted, onRestoreFolder }: {
-  path?: string; workspaceRoot?: string; localOnly?: boolean; onClose: () => void;
+export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, canArchiveConflicts = false, onOpenConflict, onClose, onRestore, onRestoreDeleted, onRestoreFolder }: {
+  path?: string; workspaceRoot?: string; localOnly?: boolean; canArchiveConflicts?: boolean; onOpenConflict?: (path: string) => void; onClose: () => void;
   onRestoreDeleted: (request: TrashRestore) => Promise<void>;
   onRestoreFolder: (request: TrashFolderRestore) => Promise<void>;
   onRestore: (file: RecoveryFile, folder: string) => Promise<void>;
@@ -37,6 +38,9 @@ export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, on
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [archive, setArchive] = useState<ArchiveReview>();
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [archiveMessage, setArchiveMessage] = useState("");
   const [folder, setFolder] = useState(path ? folderForItem(path) : "");
   const active = useRef(true);
   const sequence = useRef(0);
@@ -60,8 +64,30 @@ export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, on
     element?.addEventListener("close", onClose);
     return () => { element?.removeEventListener("cancel", cancel); element?.removeEventListener("close", onClose); };
   }, [onClose, restoring]);
+  const reviewArchive = async (confirm = false) => {
+    const generation = lifetime.current;
+    if (archiveBusy || confirm && !archive) return;
+    const selectedCopy = path && chosen?.kind === "conflict" && file?.hash === chosen.hash ? chosen.id : undefined;
+    if (path && !selectedCopy) return;
+    setArchiveBusy(true); setArchiveMessage("");
+    try {
+      const next = await request<NonNullable<typeof archive>>(confirm ? "acknowledgeConflictArchive" : "reviewConflictArchive", {
+        workspaceRoot, ...(selectedCopy ? { path, copyId: selectedCopy } : {}), ...(confirm && archive ? { revision: archive.revision, consent: true } : {}),
+      });
+      if (!active.current || lifetime.current !== generation) return;
+      setArchive(confirm ? undefined : next);
+      if (confirm) setArchiveMessage(`Kept ${next.paths.length} ${next.paths.length === 1 ? "item" : "items"} in recovery.`);
+    } catch (cause) {
+      if (!active.current || lifetime.current !== generation) return;
+      setArchive(undefined);
+      setArchiveMessage(cause instanceof Error ? cause.message : "The retained conflicts could not be reviewed.");
+    } finally {
+      if (active.current && lifetime.current === generation) setArchiveBusy(false);
+    }
+  };
   const dismiss = () => { dialog.current?.close(); onClose(); };
   const preview = async (entry: RecoveryEntry) => {
+    setArchive(undefined); setArchiveMessage("");
     const captured = ++sequence.current;
     setDeleted(null); setDeletedFolder(null); setFolder(folderForItem(entry.path)); setChosen(entry); setFile(null); setLoading(true); setError("");
     try {
@@ -131,6 +157,23 @@ export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, on
     }} />}
     {!!page?.replacements?.length && <ReplacementRecovery entries={page.replacements} workspaceRoot={workspaceRoot} disabled={restoring} onRestore={async file => { await onRestore(file, folderForItem(file.path)); dismiss(); }} />}
     {(!!page?.assets?.length || page?.assetsTruncated) && <RecoveryAssets entries={page.assets ?? []} truncated={page.assetsTruncated} workspaceRoot={workspaceRoot} />}
+    {canArchiveConflicts && (!path || chosen?.kind === "conflict" && file?.hash === chosen.hash) && <section aria-label="Removed items in recovery">
+      <button type="button" disabled={archiveBusy || restoring} onClick={() => void reviewArchive()}>{path ? "Review this retained conflict" : "Review removed items"}</button>
+      {archive && <>
+        <p>{archive.paths.length} removed {archive.paths.length === 1 ? "item" : "items"} can stay in recovery without a sync warning. Their files will remain available here.</p>
+        {archive.individualPaths?.length > 0 && <>
+          <p>These copies differ from their last synced versions. Open each copy to review its retained edits.</p>
+          <ul>{archive.individualPaths.map(item => <li key={item}>
+            <button type="button" disabled={archiveBusy || restoring} onClick={() => onOpenConflict?.(item)}>Review {item}</button>
+          </li>)}</ul>
+        </>}
+        {archive.ineligible > 0 && <p>{archive.ineligible} {archive.ineligible === 1 ? "conflict still needs" : "conflicts still need"} individual review.</p>}
+        {archive.paths.length > 0 && <><details><summary>Review {archive.paths.length} {archive.paths.length === 1 ? "item path" : "item paths"}</summary>
+          <ul>{archive.paths.map((item, index) => <li key={index}>{item}</li>)}</ul></details>
+          <button type="button" disabled={archiveBusy || restoring} onClick={() => void reviewArchive(true)}>Keep {archive.paths.length} {archive.paths.length === 1 ? "item" : "items"} in recovery</button></>}
+      </>}
+      {archiveMessage && <p role="status">{archiveMessage}</p>}
+    </section>}
     <div className="vault-recovery-columns">
       <nav aria-label="Recovery files">{trash?.folders?.map(entry => <button key={`folder-trash:${entry.trashId}`} disabled={restoring} aria-pressed={deletedFolder?.trashId === entry.trashId} onClick={() => {
         ++sequence.current; setFile(null); setChosen(null); setDeleted(null); setLoading(false); setError("");

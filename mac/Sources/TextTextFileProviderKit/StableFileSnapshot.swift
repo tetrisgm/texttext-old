@@ -4,7 +4,7 @@ import Darwin
 /// Captures one bounded regular-file version even when a noncoordinating tool
 /// writes in place or atomically replaces its path. A later save still needs CAS.
 enum StableFileSnapshot {
-    private struct Fingerprint: Equatable {
+    struct Fingerprint: Codable, Equatable {
         let device: Int32, inode: UInt64, size: Int64
         let modifiedSeconds: Int, modifiedNanos: Int, changedSeconds: Int, changedNanos: Int
         init(_ value: stat) {
@@ -12,6 +12,13 @@ enum StableFileSnapshot {
             modifiedSeconds = value.st_mtimespec.tv_sec; modifiedNanos = value.st_mtimespec.tv_nsec
             changedSeconds = value.st_ctimespec.tv_sec; changedNanos = value.st_ctimespec.tv_nsec
         }
+    }
+
+    static func fingerprint(_ url: URL) throws -> Fingerprint {
+        var info = stat()
+        let status = url.withUnsafeFileSystemRepresentation { path in path.map { Darwin.lstat($0, &info) } ?? -1 }
+        guard status == 0, info.st_mode & S_IFMT == S_IFREG else { throw LocalVaultDocumentStore.Failure.invalidPath }
+        return Fingerprint(info)
     }
 
     static func read(_ url: URL, maximumBytes: Int = 64 * 1024 * 1024, attempts: Int = 3,

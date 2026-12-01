@@ -2129,7 +2129,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         key={`${sharingWorkspaceId}:${selectedItemId}`} itemId={selectedItemId} path={selected.path}
         canComment={commentCapabilities.canComment} canResolve={commentCapabilities.canResolve}
         onClose={() => { setCommentsOpen(false); commentsButton.current?.focus(); }} /></div>}
-      {recovery && recovery.scope === recoveryScope && <RecoveryDialog key={`recovery:${recoveryScope}:${recovery.path ?? "trash"}`} workspaceRoot={listing?.root ?? ""} path={recovery.path} localOnly={listing?.localOnly} onClose={() => setRecovery(null)} onRestoreDeleted={async (request) => {
+      {recovery && recovery.scope === recoveryScope && <RecoveryDialog key={`recovery:${recoveryScope}:${recovery.path ?? "trash"}`} workspaceRoot={listing?.root ?? ""} path={recovery.path} localOnly={listing?.localOnly} canArchiveConflicts={Boolean(allowFolderPicker && access?.isOwner && nativeConnection?.accountId)} onOpenConflict={openRecovery} onClose={() => setRecovery(null)} onRestoreDeleted={async (request) => {
         if (!await flushRef.current()) throw new Error("Save the current document before restoring an item.");
         const assertScope = () => { if (recovery.scope !== recoveryScopeRef.current) throw new Error("The workspace changed. Reopen recovery to continue."); };
         assertScope();

@@ -93,18 +93,53 @@ extension LocalVaultDocumentStore {
         return (markdown, title)
     }
 
+    func verifiedConflictCopy(location: String, path: String, itemId: String, hash: String) throws -> RecoveryEntry {
+        _ = try url(for: path)
+        guard location.hasPrefix(".texttext/conflicts/") else { throw Failure.invalidPath }
+        let source = try recoveryURL(location)
+        let bytes = try StableFileSnapshot.read(source, maximumBytes: 32 * 1024 * 1024)
+        guard TextTextStableDigest.sha256Hex(bytes) == hash,
+              MarkdownIdentityCodec.extract(from: try recoveryMetadata(bytes).markdown)?.itemId == itemId else {
+            throw Failure.changed
+        }
+        let date = try source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let id = try encoder.encode(RecoveryID(location: location, path: path, hash: hash)).base64EncodedString()
+        return RecoveryEntry(id: id, path: path, kind: "conflict", savedAt: ISO8601DateFormatter().string(from: date), hash: hash)
+    }
+
+    private func conflictTombstoneURL(location: String) throws -> URL {
+        let copy = try recoveryURL(location)
+        guard location.hasPrefix(".texttext/conflicts/") else { throw Failure.invalidPath }
+        let tombstone = copy.deletingLastPathComponent().appendingPathComponent("remote-deletion.json")
+        guard tombstone.resolvingSymlinksInPath().path == tombstone.path else { throw Failure.invalidPath }
+        return tombstone
+    }
+
+    func verifiedConflictTombstone(location: String) throws -> LocalVaultRemoteItem {
+        try JSONDecoder().decode(LocalVaultRemoteItem.self,
+            from: StableFileSnapshot.read(conflictTombstoneURL(location: location), maximumBytes: 8192))
+    }
+
+    func conflictArtifactFingerprints(location: String) throws -> [StableFileSnapshot.Fingerprint] {
+        try [StableFileSnapshot.fingerprint(recoveryURL(location)),
+             StableFileSnapshot.fingerprint(conflictTombstoneURL(location: location))]
+    }
+
     /// Retained bytes remain untouched. Legacy trash has no original-path metadata;
     /// use the embedded title as a recoverable copy name in that case.
-    public func recoveryList(path: String? = nil) throws -> RecoveryPage {
+    public func recoveryList(path: String? = nil, retainedConflicts: [RecoveryEntry] = []) throws -> RecoveryPage {
         var identity: String?
         if let path {
             _ = try url(for: path)
             if try hasPathBoundReplacementRecovery(path: path) { identity = nil }
             else if let retainedIdentity = try replacementRecoveryItemId(path: path) { identity = retainedIdentity }
-            else { identity = MarkdownIdentityCodec.extract(from: try readMetadata(path: path).contents.markdown)?.itemId }
+            else if try retainedConflicts.isEmpty || FileManager.default.fileExists(atPath: url(for: path).path) {
+                identity = MarkdownIdentityCodec.extract(from: try readMetadata(path: path).contents.markdown)?.itemId
+            }
         }
         let kinds = path == nil ? ["trash", "conflicts"] : ["history"]
-        var entries: [RecoveryEntry] = [], scanned = 0, totalBytes = 0, truncated = false
+        var entries = retainedConflicts, scanned = 0, totalBytes = 0, truncated = false
         let formatter = ISO8601DateFormatter()
         outer: for kind in kinds {
             let directory = root.resolvingSymlinksInPath().appendingPathComponent(".texttext/\(kind)")

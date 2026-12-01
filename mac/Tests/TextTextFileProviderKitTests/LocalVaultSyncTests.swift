@@ -714,6 +714,160 @@ final class LocalVaultSyncTests: XCTestCase {
         XCTAssertEqual(prior.upload, after.upload)
     }
 
+    func testReviewRemovedConflictPreservesBytesAndRejectsChangedScope() async throws {
+        let (previous, device) = try prepareQueuedOwnedFixture()
+        defer { queuedFixtureAccount = nil; _ = LocalVaultDeviceState.exchangeConfiguredBase(previous); try? FileManager.default.removeItem(at: device) }
+        let bytes = try pack("Keep the historical body")
+        try putLocal(bytes)
+        let transport = FakeVaultTransport()
+        await transport.setArchiveOwner(true)
+        let sync = try engine(transport)
+        _ = try await sync.sync()
+        let hash = TextTextStableDigest.sha256Hex(bytes)
+        try await transport.delete(itemId: itemId, path: path, baseRevision: hash, operationId: "server-trash")
+        let conflict = try await sync.sync()
+        XCTAssertEqual(conflict.attentionPaths, [path])
+        let location = try XCTUnwrap(conflict.conflicts.first)
+        let preserved = root.appendingPathComponent(location)
+        XCTAssertEqual(try Data(contentsOf: preserved), bytes)
+        let archivedOriginal = device.appendingPathComponent("historical.textpack")
+        try FileManager.default.moveItem(at: root.appendingPathComponent(path), to: archivedOriginal)
+        let copies = try await sync.retainedConflictCopies(path: path)
+        XCTAssertEqual(copies.map(\.hash), [hash])
+        let store = LocalVaultDocumentStore(root: root)
+        XCTAssertEqual(try store.recoveryList(path: path, retainedConflicts: copies).entries.count, 1)
+        XCTAssertEqual(try store.recoveryRead(id: XCTUnwrap(copies.first?.id)).data, bytes)
+
+        let review = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertEqual(review.paths, [path])
+        try LocalVaultDeviceState.recordDeletion(root: root, itemId: itemId, path: path, hash: hash)
+        let pendingDelete = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertEqual(pendingDelete.paths, [])
+        XCTAssertEqual(pendingDelete.ineligible, 1)
+        try LocalVaultDeviceState.clearDeletion(root: root, itemId: itemId)
+        try putLocal(bytes)
+        do {
+            _ = try await sync.reviewConflictArchive(expectedRevision: review.revision, beforeAcknowledge: {})
+            XCTFail("A live file must invalidate an archive review")
+        } catch LocalVaultSyncFailure.changed {}
+        try FileManager.default.removeItem(at: root.appendingPathComponent(path))
+        try pack("Wrong recovery bytes").write(to: preserved, options: .atomic)
+        let mismatch = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertTrue(mismatch.paths.isEmpty)
+        XCTAssertEqual(mismatch.ineligible, 1)
+        try bytes.write(to: preserved, options: .atomic)
+
+        await transport.setArchiveOwner(false)
+        do {
+            _ = try await sync.reviewConflictArchive(expectedRevision: review.revision, beforeAcknowledge: {})
+            XCTFail("Owner authority is required")
+        } catch LocalVaultSharedFailure.account {}
+        await transport.setArchiveOwner(true)
+        let newReview = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        let completed = try await sync.reviewConflictArchive(expectedRevision: newReview.revision, beforeAcknowledge: {})
+        XCTAssertEqual(completed.paths, [path])
+        let settled = try await sync.sync()
+        XCTAssertTrue(settled.attentionPaths.isEmpty)
+        XCTAssertTrue(settled.conflicts.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: preserved), bytes)
+        XCTAssertEqual(try Data(contentsOf: archivedOriginal), bytes)
+
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: String(repeating: "a", count: 64))
+        let changed = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertEqual(changed.ineligible, 1)
+        XCTAssertEqual(changed.paths, [])
+        let response = try await sync.sync()
+        XCTAssertEqual(try Data(contentsOf: preserved), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        XCTAssertEqual(response.uploaded, 0)
+        XCTAssertEqual(response.attentionPaths, [path])
+        await transport.restore(itemId: itemId, path: path, data: bytes, lifecycle: "restored-generation")
+        let restored = try await sync.sync()
+        XCTAssertEqual(restored.attentionPaths, [path])
+        XCTAssertEqual(restored.uploaded, 0)
+        let manifest = await transport.manifest()
+        XCTAssertEqual(manifest.first?.isDeleted, false)
+        XCTAssertEqual(try Data(contentsOf: preserved), bytes)
+    }
+
+    func testDivergentRemovedConflictRequiresExactIndividualReview() async throws {
+        let (previous, device) = try prepareQueuedOwnedFixture()
+        defer { queuedFixtureAccount = nil; _ = LocalVaultDeviceState.exchangeConfiguredBase(previous); try? FileManager.default.removeItem(at: device) }
+        let original = try pack("Uploaded baseline")
+        let edited = try pack("Unique retained change")
+        try putLocal(original)
+        let transport = FakeVaultTransport()
+        await transport.setArchiveOwner(true)
+        let sync = try engine(transport)
+        _ = try await sync.sync()
+        try putLocal(edited)
+        try await transport.delete(itemId: itemId, path: path, baseRevision: TextTextStableDigest.sha256Hex(original), operationId: "server-trash")
+        let conflict = try await sync.sync()
+        XCTAssertEqual(conflict.attentionPaths, [path])
+        let preserved = root.appendingPathComponent(try XCTUnwrap(conflict.conflicts.first))
+        let savedOriginal = device.appendingPathComponent("removed.textpack")
+        try FileManager.default.moveItem(at: root.appendingPathComponent(path), to: savedOriginal)
+        let bulk = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertEqual(bulk.paths, [])
+        XCTAssertEqual(bulk.individualPaths, [path])
+        let wrong = try await sync.reviewConflictArchive(path: path, copyId: "wrong-copy", beforeAcknowledge: {})
+        XCTAssertEqual(wrong.paths, [])
+        let copies = try await sync.retainedConflictCopies(path: path)
+        let copy = try XCTUnwrap(copies.first)
+        XCTAssertEqual(copy.hash, TextTextStableDigest.sha256Hex(edited))
+        let exact = try await sync.reviewConflictArchive(path: path, copyId: copy.id, beforeAcknowledge: {})
+        XCTAssertEqual(exact.paths, [path])
+        _ = try await sync.reviewConflictArchive(expectedRevision: exact.revision, path: path, copyId: copy.id, beforeAcknowledge: {})
+        let settled = try await sync.sync()
+        XCTAssertTrue(settled.attentionPaths.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: preserved), edited)
+        XCTAssertEqual(try Data(contentsOf: savedOriginal), edited)
+
+        try original.write(to: preserved, options: .atomic)
+        let changed = try await sync.sync()
+        XCTAssertEqual(changed.attentionPaths, [path])
+        XCTAssertEqual(changed.uploaded, 0)
+        XCTAssertEqual(try Data(contentsOf: savedOriginal), edited)
+    }
+
+    func testRemovedConflictReviewRefusesPendingDocumentAndBinaryWork() async throws {
+        let (previous, device) = try prepareQueuedOwnedFixture()
+        defer { queuedFixtureAccount = nil; _ = LocalVaultDeviceState.exchangeConfiguredBase(previous); try? FileManager.default.removeItem(at: device) }
+        let bytes = try pack("Retained baseline")
+        let hash = TextTextStableDigest.sha256Hex(bytes)
+        try putLocal(bytes)
+        let transport = FakeVaultTransport()
+        await transport.setArchiveOwner(true)
+        let preview: LocalVaultSync.ConflictArchiveReview
+        do {
+            let sync = try engine(transport)
+            _ = try await sync.sync()
+            try await transport.delete(itemId: itemId, path: path, baseRevision: hash, operationId: "server-trash")
+            _ = try await sync.sync()
+            try FileManager.default.moveItem(at: root.appendingPathComponent(path), to: device.appendingPathComponent("removed.textpack"))
+            preview = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+            XCTAssertEqual(preview.paths, [path])
+        }
+        let journal = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
+        let original = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: journal)) as? [String: Any])
+        let document = ["itemId": itemId, "path": path, "hash": hash, "baseRevision": hash, "operationId": UUID().uuidString]
+        let binary: [String: Any] = ["itemId": itemId, "path": path, "entryPath": "assets/pending.png", "payloadHash": hash, "operationId": UUID().uuidString, "conflicted": false]
+        for (queue, operation) in [("outbox", document), ("binaryOutbox", binary)] {
+            var fixture = original
+            fixture[queue] = [itemId: operation]
+            let before = try JSONSerialization.data(withJSONObject: fixture, options: [.sortedKeys])
+            try before.write(to: journal, options: .atomic)
+            let sync = try engine(transport)
+            let blocked = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+            XCTAssertEqual(blocked.ineligible, 1, queue)
+            do {
+                _ = try await sync.reviewConflictArchive(expectedRevision: preview.revision, beforeAcknowledge: {})
+                XCTFail("Archive confirmation must refuse pending work in " + queue)
+            } catch LocalVaultSyncFailure.changed {}
+            XCTAssertEqual(try Data(contentsOf: journal), before, queue)
+        }
+    }
+
     func testCoherentSaveAfterConflictIsOfferedAgainstAttestedBase() async throws {
         let initial = try pack("Initial")
         let local = try pack("Local branch")
@@ -1570,6 +1724,14 @@ actor FakeVaultTransport: LocalVaultSyncTransport {
     nonisolated let protectedRenameBinding: LocalVaultProtectedRenameScope?
     init(scope: LocalVaultProtectedRenameScope? = nil) { protectedRenameBinding = scope }
     private var writable = true
+    private var archiveOwner = false
+    func setArchiveOwner(_ value: Bool) { archiveOwner = value }
+    func finderCatalog() -> LocalVaultFinderCatalog {
+        .init(items: manifest(), folders: [], identities: [], structureRevision: archiveOwner ? String(repeating: "a", count: 64) : nil)
+    }
+    func replaceArchiveTombstone(id: String, path: String, revision: String) {
+        tombstones[id] = .init(itemId: id, relativePath: path, revision: revision, deleted: true)
+    }
     func setWritable(_ value: Bool) { writable = value }
     func canWrite(itemId: String, path: String, existing: Bool) async -> Bool { writable }
     func canOrganize() async -> Bool { writable }

@@ -906,7 +906,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             if method == "list", openError == nil { reply(id, result: .success(["root": "", "items": []])); return }
             reply(id, result: .failure(VaultBridgeError(openError ?? "Open a workspace folder first."))); return
         }
-        if method == "folderSyncMoveRead" || method == "resolveFolderSyncMove" || method == "savedFileMoveRead" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" || (method == "recoveryList" && connection?.collaborationEngine != nil) {
+        if method == "reviewConflictArchive" || method == "acknowledgeConflictArchive" || method == "folderSyncMoveRead" || method == "resolveFolderSyncMove" || method == "savedFileMoveRead" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" || (method == "recoveryList" && connection?.collaborationEngine != nil) {
             handleFolderSyncRecovery(id: id, method: method, params: params, root: root)
             return
         }
@@ -1363,7 +1363,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return value
     }
 
-    private static func recoveryPayload(root: URL, params: [String: Any], folderSyncMoves: [[String: Any]]) throws -> [String: Any] {
+    private static func recoveryPayload(root: URL, params: [String: Any], folderSyncMoves: [[String: Any]], retainedConflicts: [LocalVaultDocumentStore.RecoveryEntry] = []) throws -> [String: Any] {
         let store = LocalVaultDocumentStore(root: root)
         let folderRenames = try store.folderRenameRecoveryList()
         if folderRenames.contains(where: { !$0.resolved }) {
@@ -1371,7 +1371,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 "warning": "Inspect the retained folder details before continuing recovery."]
         }
         let replacements = try store.replacementRecoveryList().filter { params["path"] == nil || $0.path == params["path"] as? String }
-        let page = try store.recoveryList(path: params["path"] as? String)
+        let page = try store.recoveryList(path: params["path"] as? String, retainedConflicts: retainedConflicts)
         let assets = try store.recoveryAssets()
         return ["folderSyncMoves": folderSyncMoves, "folderRenames": folderRenames.map(folderRenamePayload), "entries": page.entries.map { ["id": $0.id, "path": $0.path, "kind": $0.kind, "savedAt": $0.savedAt, "hash": $0.hash] }, "truncated": page.truncated,
             "replacements": replacements.map { ["id": $0.id, "path": $0.path, "itemId": $0.itemId, "identityMode": $0.identityMode, "kind": $0.kind, "captured": $0.captured, "resolutionBlocked": ($0.resolutionBlocked as Any?) ?? NSNull(), "sourcePath": ($0.sourcePath as Any?) ?? NSNull(), "sourcePresent": ($0.sourcePresent as Any?) ?? NSNull(), "sourceHash": ($0.sourceHash as Any?) ?? NSNull(), "currentPresent": $0.currentPresent, "currentHash": ($0.currentHash as Any?) ?? NSNull(), "preparedHash": $0.preparedHash, "displacedHash": ($0.displacedHash as Any?) ?? NSNull(), "savedAt": $0.savedAt, "resolved": $0.resolved] as [String: Any] },
@@ -1400,6 +1400,19 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 try check(); guard let engine else { throw VaultBridgeError("The workspace connection is unavailable. Reconnect and inspect again.") }
                 let result: [String: Any]
                 switch method {
+                case "reviewConflictArchive", "acknowledgeConflictArchive":
+                    var revision: String?
+                    if method == "acknowledgeConflictArchive" {
+                        guard params["consent"] as? Bool == true else { throw VaultBridgeError("Review the listed recovery copies and confirm this action.") }
+                        let expected = try Self.string(params, "revision")
+                        guard expected.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+                            throw VaultBridgeError("Review the latest recovery copies before continuing.")
+                        }
+                        revision = expected
+                    }
+                    let snapshot = try await engine.reviewConflictArchive(expectedRevision: revision, path: params["path"] as? String, copyId: params["copyId"] as? String, beforeAcknowledge: { try await check() })
+                    guard let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any] else { throw CancellationError() }
+                    result = payload
                 case "savedFileMoveRead":
                     let row = try await engine.savedFileMoveRead(id: Self.string(params, "id"))
                     guard let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any] else { throw CancellationError() }
@@ -1423,6 +1436,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let rows = try await engine.folderSyncMoveList().map { try Self.folderSyncPayload($0) }
                     let rowBytes = try JSONSerialization.data(withJSONObject: rows)
                     let path = params["path"] as? String
+                    let retainedConflicts: [LocalVaultDocumentStore.RecoveryEntry]
+                    if let path { retainedConflicts = try await engine.retainedConflictCopies(path: path) }
+                    else { retainedConflicts = [] }
                     let savedMoves = try await engine.savedFileMoveList(path: path)
                     let savedMoveBytes = try JSONEncoder().encode(savedMoves.entries)
                     guard let self else { throw CancellationError() }
@@ -1430,7 +1446,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         self.io.async {
                             do {
                                 guard let rows = try JSONSerialization.jsonObject(with: rowBytes) as? [[String: Any]] else { throw CancellationError() }
-                                let payload = try Self.recoveryPayload(root: root, params: path.map { ["path": $0] } ?? [:], folderSyncMoves: rows)
+                                let payload = try Self.recoveryPayload(root: root, params: path.map { ["path": $0] } ?? [:], folderSyncMoves: rows, retainedConflicts: retainedConflicts)
                                 continuation.resume(returning: try JSONSerialization.data(withJSONObject: payload))
                             } catch { continuation.resume(throwing: error) }
                         }
@@ -1442,7 +1458,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     result = payload
                 }
                 try check()
-                if method == "resolveFolderSyncMove" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" { self?.connection?.schedule() }
+                if method == "resolveFolderSyncMove" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" || method == "acknowledgeConflictArchive" { self?.connection?.schedule() }
                 self?.reply(id, result: .success(result))
             } catch { self?.reply(id, result: .failure(error)) }
         }
