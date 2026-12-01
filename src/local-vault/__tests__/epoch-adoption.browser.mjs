@@ -74,7 +74,8 @@ var state=()=>page.evaluate(()=>{const el=document.querySelector('[aria-label="D
  return{marked:el?.__adoption??null,focused:document.activeElement===el,text:el?.innerText.replace(/\\n$/,'')??null,caret,status:document.querySelector('[data-collaboration-item="item-1"]')?.getAttribute('data-collaboration-state'),notice:document.querySelector('.vault-notice')?.innerText??''};});
 // Hold the normal upload, so " local" is pending when the file is replaced outside TextText.
 let releaseNormal;holdNormalPush=new Promise(r=>{releaseNormal=r;});
-await page.keyboard.type(' local');
+// Each fixture edit is one input, independent of scheduling between key events.
+await page.keyboard.insertText(' local');
 await page.waitForFunction(()=>window.calls.filter(c=>c==='collaborationPush').length>=1,null,{timeout:10000});
 // Arm the recovery hold before the outside replacement: the long poll may notice the new epoch before the held upload fails.
 let releaseRecovery;holdRecoveryPush=new Promise(r=>{releaseRecovery=r;});const recoveryStarted=new Promise(r=>{recoveryPushSeen=r;});
@@ -85,7 +86,7 @@ assert.equal(await serverEpoch(),epochBefore+1,'outside replacement starts a new
 releaseNormal();holdNormalPush=null;
 await Promise.race([recoveryStarted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('recovery push never arrived')),15000))]).catch(async e=>{await dump();throw e;});
 await page.waitForTimeout(500);// past the 400 ms undo coalescing window: " late" is its own step
-await page.keyboard.type(' late');for(let i=0;i<5;i+=1)await page.keyboard.press('ArrowLeft');
+await page.keyboard.insertText(' late');for(let i=0;i<5;i+=1)await page.keyboard.press('ArrowLeft');
 let s=await state();assert.equal(s.text,'Hello local late');assert.equal(s.caret,11,'caret before adoption: '+JSON.stringify(s));
 // The relay drops the first recovery push: the client backs off and replays the same persisted intent.
 native.failRecoveryPushes=1;
