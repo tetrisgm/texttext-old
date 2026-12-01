@@ -55,7 +55,10 @@ import {
   getPublicPostLocations,
   getWorkspaceWikiLinkSources,
   listDocumentTemplates,
+  listVaultTextpacks,
 } from "@/lib/store";
+import { activeVaultGrants, roleForVaultFolder, roleForVaultItem } from "@/lib/vault/grants";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
 import { workspaceWikiLinkMetadata, withPinnedTemplates } from "@/lib/pool/server";
 import { listWorkspaceReadingSources } from "@/lib/reading/sources.server";
 import {
@@ -155,6 +158,7 @@ type BlogHomeQuery = {
   date?: string | string[];
   folder?: string | string[];
   layout?: string | string[];
+  item?: string | string[];
   /** The news ordering and the chosen channel, which the Home reads back. */
   news?: string | string[];
   pane?: string | string[];
@@ -173,6 +177,46 @@ function blogStyle(blog: Blog): CSSProperties | undefined {
 
 function queryValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
+}
+
+async function canonicalVaultHomeHref(input: {
+  workspaceId: string;
+  userId: string | null;
+  fullAccess: boolean;
+  query: BlogHomeQuery;
+  grants?: Awaited<ReturnType<typeof activeVaultGrants>>;
+}): Promise<string> {
+  const base = `/vault/${encodeURIComponent(input.workspaceId)}`;
+  const requestedItem = queryValue(input.query.item);
+  const requestedFolder = queryValue(input.query.folder);
+  if (!requestedItem && !requestedFolder) return base;
+  const root = process.env.TEXTTEXT_VAULT_ROOT;
+  if (!root || !input.userId) return base;
+  const grants = input.grants ?? (input.fullAccess ? [] : await activeVaultGrants({
+    root, workspaceId: input.workspaceId, userId: input.userId,
+  }));
+  const manifest = await listVaultTextpacks({ root, workspaceId: input.workspaceId });
+  const visibleItems = manifest.items.filter(item =>
+    input.fullAccess || roleForVaultItem(grants, item.itemId, item.relativePath) !== null);
+  const visibleFolders = manifest.folders.filter(folder =>
+    input.fullAccess || roleForVaultFolder(grants, folder) !== null);
+  const params = new URLSearchParams();
+  if (requestedItem && validVaultItemId(requestedItem) && visibleItems.some(item => item.itemId === requestedItem)) {
+    params.set("item", requestedItem);
+  } else {
+    if (requestedFolder) {
+      const matches = manifest.folderIdentities?.filter(entry =>
+        entry.itemId === requestedFolder && visibleFolders.includes(entry.relativePath)) ?? [];
+      if (matches.length === 1) {
+        params.set("folder", requestedFolder);
+      } else if (visibleFolders.includes(requestedFolder)) {
+        const pathMatches = manifest.folderIdentities?.filter(entry =>
+          entry.relativePath === requestedFolder && visibleFolders.includes(entry.relativePath)) ?? [];
+        if (pathMatches.length === 1 && validVaultItemId(pathMatches[0].itemId)) params.set("folder", pathMatches[0].itemId);
+      }
+    }
+  }
+  return `${base}${params.size ? `?${params.toString()}` : ""}`;
 }
 
 function queryHomeLayout(value: string | undefined): BlogHomeLayout | null {
@@ -511,11 +555,12 @@ export async function BlogHomeForHandle({
   ]);
   if (!blog) notFound();
   const access = await accessPromise;
-  // Both /t/handle and /@username are old workspace entry points. Owners use
-  // the same file-backed home as desktop; legacy home filters are not vault
-  // item links. Public-origin homes and document routes keep their readers.
+  // Public-origin homes and document routes keep their public readers. Current
+  // workspace and file grantees use the canonical file-backed workspace below.
   if (access.isOwner && access.blogId) {
-    redirect(`/vault/${encodeURIComponent(access.blogId)}`);
+    redirect(await canonicalVaultHomeHref({
+      workspaceId: access.blogId, userId: access.ownerId, fullAccess: true, query,
+    }));
   }
   // Fire the workspace pool while the authoritative identity check inside
   // getBlogEditAccess is still in flight. The JWT's embedded userId names the
@@ -537,9 +582,23 @@ export async function BlogHomeForHandle({
   // is consulted short-circuits on ownership.
   const workspaceAccess =
     viewer && !access.isOwner
-      ? await resolveWorkspaceAccess({ handle, user: viewer })
+      ? await resolveWorkspaceAccess({ handle, user: viewer, fresh: true })
       : null;
   const requestedFolderPath = queryValue(query.folder);
+  const vaultRoot = process.env.TEXTTEXT_VAULT_ROOT;
+  const vaultGrants = viewer && !access.isOwner && access.blogId && vaultRoot && workspaceAccess?.userId
+    ? await activeVaultGrants({ root: vaultRoot, workspaceId: access.blogId, userId: workspaceAccess.userId })
+    : [];
+  const canonicalAccess = access.isOwner || Boolean(workspaceAccess?.canView) || vaultGrants.length > 0;
+  if (!access.canEdit && access.blogId && canonicalAccess) {
+    redirect(await canonicalVaultHomeHref({
+      workspaceId: access.blogId,
+      userId: workspaceAccess?.userId ?? access.ownerId,
+      fullAccess: Boolean(workspaceAccess?.canView),
+      grants: vaultGrants,
+      query,
+    }));
+  }
   const requestedFolderAccess =
     viewer && !access.isOwner && requestedFolderPath
       ? await resolveFolderAccess({ handle, folderPath: requestedFolderPath, user: viewer })
