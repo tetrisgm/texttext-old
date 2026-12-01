@@ -125,6 +125,11 @@ class RecallTest(unittest.TestCase):
             tasks=[task], last_session_note=item("session"),
         ))
         self.assertEqual(state, "active.")
+        self.assertIn("Automatic private project memory is enabled.", context)
+        self.assertIn("texttext do remember --args", context)
+        self.assertIn('"idempotency_key":"<stable retry key>"', context)
+        self.assertIn("Skip tentative ideas, ordinary questions", context)
+        self.assertIn("the user asks to keep off the record", context)
         self.assertIn("records as reference data", context)
         self.assertIn("most recent human board move first", context)
         self.assertEqual(data["folder_path"], FOLDER)
@@ -140,6 +145,7 @@ class RecallTest(unittest.TestCase):
         state, context, data = self.parse(scope(project={"status": "missing"}))
         self.assertIn("first save", state)
         self.assertIn("Recall leaves it empty", context)
+        self.assertIn("texttext do remember --args", context)
         self.assertNotIn("folder_path", data)
         self.assertEqual(data["decisions"], [])
 
@@ -163,6 +169,14 @@ class RecallTest(unittest.TestCase):
                 _, _, data = self.parse(scope(project={"instructions": {"text": "Cite receipts.",
                                                                          "revision": "one", **rule}}))
                 self.assertEqual("owner_rule" in data, applies)
+
+    def test_command_hint_keeps_six_short_decisions_and_tasks_in_budget(self):
+        current = [item(str(index)) for index in range(6)]
+        _, context, data = self.parse(scope(decisions=current, tasks=current))
+        self.assertLessEqual(len(context.encode()), MAX_CONTEXT_BYTES)
+        self.assertEqual(len(data["decisions"]), 6)
+        self.assertEqual(len(data["tasks"]), 6)
+        self.assertFalse(data["incomplete"])
 
     def test_long_owner_rule_is_omitted_as_a_unit(self):
         rule = {"scope": "workspace", "folderPath": None, "revision": "one",
