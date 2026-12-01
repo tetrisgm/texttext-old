@@ -51,4 +51,39 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(try Data(contentsOf: entry), Data("<html><body>Isolated editor</body></html>".utf8))
     }
+    func testFailedPageCannotStartQueuedSignIn() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = directory.appendingPathComponent("index.html")
+        try Data("<html><script>window.replies={};addEventListener('texttext:vault-reply',e=>replies[e.detail.id]=e.detail);window.ready=true;</script></html>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: directory,
+            websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false))
+        defer { controller.shutdown() }
+        let editor = try XCTUnwrap(controller.window?.contentView as? WKWebView)
+        var ready = false
+        for _ in 0..<250 {
+            if (try? await editor.evaluateJavaScript("window.ready===true")) as? Bool == true { ready = true; break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(ready)
+        var signIns = 0
+        controller.onSignIn = { signIns += 1 }
+        // The offscreen page is intentionally left alive while invoking the
+        // real delegate: this exercises messages queued behind termination.
+        controller.webViewWebContentProcessDidTerminate(editor)
+        _ = try await editor.evaluateJavaScript("webkit.messageHandlers.localVault.postMessage({id:'late-auth',method:'signIn',params:{}});true")
+        var response: [String: Any]?
+        for _ in 0..<250 {
+            response = try await editor.evaluateJavaScript("replies['late-auth']||null") as? [String: Any]
+            if response != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(response)
+        XCTAssertEqual(signIns, 0)
+        XCTAssertNotNil(response?["error"])
+        XCTAssertFalse(controller.window?.isVisible ?? true)
+    }
+
 }

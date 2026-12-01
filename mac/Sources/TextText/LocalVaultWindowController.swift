@@ -899,6 +899,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
               message.frameInfo.request.url?.standardizedFileURL == entry.standardizedFileURL,
               let body = message.body as? [String: Any], let id = body["id"] as? String, id.count <= 100,
               let method = body["method"] as? String else { return }
+        // A terminated page may already have posted messages to WebKit's
+        // native queue. Reject new work before routing or initializing an
+        // agent, showing a picker, or beginning account authorization.
+        guard !rendererUnavailable else {
+            reply(id, result: .failure(VaultBridgeError("Reopen the editor before continuing.")))
+            return
+        }
         guard let operation = LocalVaultBridgeOperation(rawValue: method) else {
             reply(id, result: .failure(VaultBridgeError("Unknown workspace operation.")))
             return
