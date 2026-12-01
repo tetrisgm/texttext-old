@@ -6,6 +6,8 @@ Finish the [agent notebook blueprint](plans/agent-notebook-blueprint-execution.m
 
 The immediate work is caller-proven retirement of the obsolete Mac architecture following the [Claude crash review](reviews/2026-12-01-claude-crash-refactoring.md). Remove unused implementations while retaining canonical Finder, Share/import, pending bytes and every recovery format. Next architectural work includes account/session ownership, typed bridge dispatch and renderer-independent durability. The review’s stress-actor binary-bloat claim is unproven: those sources are compile-gated.
 
+Current parallel source checkpoint: [bounded query repeat ordering](verification/2026-12-01-query-repeat-order.md) (`0c54ea50`), [query design/asset ownership](verification/2026-12-01-query-design-ownership.md) (`0bcf0b89`), [canonical drag export](verification/2026-12-01-canonical-drag-export.md) (`c91a3933`) and [window-session/save ownership groundwork](verification/2026-12-01-mac-window-session-ownership.md) (`032faf70`). Final integration passed 34 Store Swift tests, 29 Developer ID Swift tests, 19 combined TypeScript tests, fresh source types and the local UI bundle. All are newer than staged 1359. **Next: implement the [shared per-root session owner](plans/mac-shared-root-session-owner.md)** before enabling multiple windows; separate engines contend for the same workspace writer lease. The existing live record includes this checkpoint. Mac UI approval remains pending; do not reopen apps or real authorization.
+
 ## Installed and deployed
 
 - Oracle: `texttext-oracle-20261201T190301Z-960b43e`. Fresh route types and 5,611 unit tests passed for that web delivery; unchanged browser surfaces retain their prior qualification. This is not evidence for newer Mac changes.
