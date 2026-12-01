@@ -63,6 +63,32 @@ restarts TextText. Database schema changes are not automatically reversed;
 migrations must retain compatibility with the previous application. Archives,
 incoming files, and old releases remain for inspection and manual cleanup.
 
+## Prune duplicate incoming archives
+
+Use the manual pruner in a quiet deployment window if incoming archives take
+space needed for a release. It keeps the current target's archive, the newest
+three incoming deployments (including timestamp ties), and anything it cannot
+verify. For each candidate it checks the expected files, archive checksum and
+metadata of the same-name unpacked release. Unpacked releases, backups, state
+and rollback targets stay in place.
+
+From the Mac, print and inspect the dry-run count, bytes, candidate names and
+plan hash using the existing SSH configuration.
+
+```sh
+host=$(cat "$HOME/.config/texttext/oracle-host")
+ssh -i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes "$host" \
+  '/usr/bin/node --input-type=module - --root /home/ubuntu/texttext' \
+  < release/oracle/prune-incoming.mjs
+```
+
+To apply the reviewed plan, repeat the command with `--apply <planHash>` added
+to the quoted remote command. Apply recomputes the plan and refuses a changed
+hash before removing any file. If it stops after a concurrent change or an
+interruption, inspect the new dry-run plan before continuing. Verify available
+space separately before retrying the release. Do not run pruning from a job or
+release hook.
+
 ## Runtime
 
 For a clean Ubuntu 24.04 ARM64 replacement, copy `provision-runtime.sh` and
