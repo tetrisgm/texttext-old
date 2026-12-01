@@ -62,7 +62,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         configureSignInControllers()
     }
     private var changeListener: ChangeListener?
-    private var captureAgent: CaptureAgent?
     private let linkController: LinkController
     private let authSession: AuthSessionController
     #if TEXTTEXT_STORE
@@ -289,18 +288,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             configureSpotlightIndexing()
             syncFileProviderDomain()
 
-            let agent = CaptureAgent(store: store)
-            agent.onActivity = { [weak self] message in self?.appendActivity(message) }
             let listener = ChangeListener(store: store)
             listener.onRemoteChange = { [weak self] in
                 guard let self, self.usesLegacyWorkspace else { return }
-                self.captureAgent?.poke()
                 self.refreshWorkspaceMetadataAfterRemoteChange()
             }
-            captureAgent = agent
             changeListener = listener
             listener.start()
-            agent.start()
         }
 
         fileProviderStatusMonitor.onChange = { [weak self] snapshot in
@@ -679,7 +673,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         seedCachedWorkspaceIfNeeded()
         changeListener?.nudge()
         signalFileProviderChange(serverReachable: true)
-        captureAgent?.poke()
         retryQuickCaptureDrain()
         fileProviderStatusMonitor.refresh()
     }
@@ -3291,7 +3284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // Fetch+cache the workspace, then register the File Provider domain
         // (the sole writer); no legacy mirror pass.
         seedCachedWorkspaceIfNeeded()
-        captureAgent?.poke()
         // Drain anything shared before this Mac was linked.
         retryShareInboxDrain()
         retryQuickCaptureDrain()

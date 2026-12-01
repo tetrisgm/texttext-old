@@ -46,7 +46,6 @@ let package = Package(
     ],
     dependencies: [
         // Sparkle is appended below, and only for the non-Store edition.
-        .package(url: "https://github.com/SDWebImage/libwebp-Xcode", from: "1.3.2"),
         .package(url: "https://github.com/weichsel/ZIPFoundation", from: "0.9.19")
     ] + updaterPackages,
     targets: [
@@ -128,8 +127,7 @@ let package = Package(
                 "TextTextWorkspaceCore",
                 "TextTextAppIntents",
                 "TextTextSpotlight",
-                "TextTextFileProviderKit",
-                .product(name: "libwebp", package: "libwebp-Xcode")
+                "TextTextFileProviderKit"
             ] + updaterDependencies,
             path: "Sources/TextText",
             swiftSettings: editionSwiftSettings
