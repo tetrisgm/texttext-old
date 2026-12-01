@@ -9,6 +9,7 @@ import TextTextWorkspaceCore
 
 /// Opens the bundled file workspace and coordinates native app lifecycle,
 /// account sign-in, Finder integration, and incoming files.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     NSMenuItemValidation
 {
@@ -27,14 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let store: StateStore
     // Window and account transitions keep the runtime chosen for this launch.
     private let workspaceRuntime: WorkspaceRuntime
-    private let revealCodexSetup: (AppDelegate) -> Void
+    private let revealCodexSetup: @MainActor (AppDelegate) -> Void
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     private var canonicalSpotlight: CanonicalWorkspaceSpotlight?
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
          bundledVaultEntry: URL? = LocalVaultWindowController.entryURL,
          signInSession: AppSignInSession? = nil,
-         revealCodexSetup: @escaping (AppDelegate) -> Void = { $0.showMainWindow() }) {
+         revealCodexSetup: @escaping @MainActor (AppDelegate) -> Void = { $0.showMainWindow() }) {
         self.store = store
         self.revealCodexSetup = revealCodexSetup
         if let entry = localVaultWindow?.entry ?? bundledVaultEntry {
@@ -43,8 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             workspaceRuntime = .repair
         }
         self.signInSession = signInSession ?? AppSignInSession(store: store)
-        self.localVaultWindow = localVaultWindow
         super.init()
+        workspaceWindows.onActiveChange = { [weak self] controller in
+            guard let self else { return }
+            if let controller { controller.refreshSpotlight() }
+            else { self.canonicalSpotlight?.update(nil) }
+        }
+        if let localVaultWindow { workspaceWindows.add(localVaultWindow) }
         configureSignInControllers()
     }
     private let signInSession: AppSignInSession
@@ -52,7 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                                            // never download into a translocated/Downloads copy
     private var statusItem: NSStatusItem?
     private var statusWindow: StatusWindowController?
-    private var localVaultWindow: LocalVaultWindowController?
+    private let workspaceWindows = WorkspaceWindowRegistry<LocalVaultWindowController>()
+    private var localVaultWindow: LocalVaultWindowController? { workspaceWindows.active }
+    private var accountTransitionPending = false
+    private var acceptsWorkspaceCommands: Bool { !terminationPending && !accountTransitionPending }
     private var terminationPending = false
     private(set) var accountGateWindow: AccountGateWindowController?
     private(set) var workspaceRepairWindow: WorkspaceRepairWindowController?
@@ -244,6 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func handleOpenURLs(_ urls: [URL]) {
         guard !needsWorkspaceRepair else { return }
+        guard acceptsWorkspaceCommands else {
+            appendActivity("Finish the current save or account action, then open the original file or link again.")
+            return
+        }
         for url in urls where url.scheme == "texttext-app" {
 #if !TEXTTEXT_STORE
             if AuthSessionController.isCodexSetupURL(url) {
@@ -289,6 +302,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         NSFileProviderManager.getIdentifierForUserVisibleFile(at: url) { [weak self] identifier, domain, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
+                guard self.acceptsWorkspaceCommands else {
+                    self.appendActivity("Finish the current save or account action, then open the original file again.")
+                    return
+                }
                 if let scope = domain?.rawValue, scope.hasPrefix(CanonicalFinderWorkspace.domainPrefix) {
                     guard let identifier, case let .file(handle, itemId)? = TextTextItemIdentifier(rawValue: identifier.rawValue),
                           handle == scope, let workspaceId = self.canonicalFinderDomain.workspaceId(for: scope),
@@ -374,6 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func enqueueExternalImport(_ item: ExternalNoteImport, account: LocalVaultAccountCredential?, root: URL?) {
         retainExternalImport(item, account: account, root: root)
+        guard acceptsWorkspaceCommands else { return }
         showMainWindow()
         if localVaultWindow?.externalImportRoot == nil {
             appendActivity("Open a workspace folder to file the pending import.")
@@ -390,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         openTextTextItem(link)
     }
 
-    static func storedItemLink(id: String, mode: TextTextItemOpenMode? = nil) -> TextTextItemLink? {
+    nonisolated static func storedItemLink(id: String, mode: TextTextItemOpenMode? = nil) -> TextTextItemLink? {
         guard TextTextItemLink.isValidItemId(id) else { return nil }
         var parts = URLComponents()
         parts.scheme = "texttext-app"
@@ -416,18 +434,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         cancelSignInForTermination()
-        guard let localVaultWindow else { return .terminateNow }
+        guard !workspaceWindows.sessions.isEmpty else { return .terminateNow }
+        if accountTransitionPending { return .terminateCancel }
         if terminationPending { return .terminateLater }
         terminationPending = true
-        Task { @MainActor [weak self, weak localVaultWindow] in
-            guard let self, let localVaultWindow else {
-                sender.reply(toApplicationShouldTerminate: false)
-                return
-            }
-            localVaultWindow.flushForTermination { [weak self, weak localVaultWindow] saved in
+        Task { @MainActor [weak self] in
+            guard let self else { sender.reply(toApplicationShouldTerminate: false); return }
+            self.workspaceWindows.flushAll { [weak self] saved, failedWindow in
                 self?.terminationPending = false
                 sender.reply(toApplicationShouldTerminate: saved)
-                if !saved { localVaultWindow?.presentSaveFailure() }
+                if !saved {
+                    failedWindow?.presentSaveFailure()
+                    self?.resumeDeferredFilings()
+                }
             }
         }
         return .terminateLater
@@ -560,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         return false
     }
 
-    static func shouldRunBackgroundRecovery(
+    nonisolated static func shouldRunBackgroundRecovery(
         lastRunUptime: TimeInterval?,
         nowUptime: TimeInterval,
         coalescingWindow: TimeInterval = 1
@@ -581,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         toggleWindowHotKey = registerWorkspaceHotKey(keyCode: UInt32(kVK_Space)) { [weak self] in self?.toggleMainWindowAction() }
     }
     private func presentCanonicalCapture(_ mode: NativeCaptureMode, clipboard: Bool = false) {
+        guard acceptsWorkspaceCommands else { return }
         showMainWindow()
         guard let window = localVaultWindow else { return }
         let text = clipboard ? NSPasteboard.general.string(forType: .string) ?? "" : ""
@@ -593,11 +613,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func registerWorkspaceHotKey(
         keyCode: UInt32,
-        action: @escaping () -> Void
+        action: @escaping @MainActor @Sendable () -> Void
     ) -> GlobalHotKey? {
         do {
             return try GlobalHotKey(keyCode: keyCode) {
-                DispatchQueue.main.async(execute: action)
+                DispatchQueue.main.async { action() }
             }
         } catch {
             appendActivity(error.localizedDescription)
@@ -625,7 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             path: inboxURL.path,
             queue: shareInboxQueue
         ) { [weak self] in
-            self?.scheduleShareInboxDrain(containerURL: container)
+            DispatchQueue.main.async { self?.scheduleShareInboxDrain(containerURL: container) }
         }
         scheduleShareInboxDrain(containerURL: container, delay: 0)
     }
@@ -646,8 +666,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             path: ours.path,
             queue: shareInboxQueue
         ) { [weak self] in
-            guard let self, self.shareInboxContainerURL() != nil else { return }
             DispatchQueue.main.async {
+                guard let self, self.shareInboxContainerURL() != nil else { return }
                 self.configureShareInbox()
                 // The container now exists: (re)publish the matching handoff.
                 self.refreshCanonicalFinderDomain()
@@ -668,13 +688,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func scheduleShareInboxDrain(containerURL: URL, delay: TimeInterval = 0.5) {
-        shareInboxQueue.async { [weak self] in
-            guard let self else { return }
-            self.shareInboxDebounce?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.drainShareInbox(containerURL: containerURL) }
-            self.shareInboxDebounce = work
-            self.shareInboxQueue.asyncAfter(deadline: .now() + delay, execute: work)
-        }
+        shareInboxDebounce?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.drainShareInbox(containerURL: containerURL) }
+        shareInboxDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Re-drive the share inbox after credentials arrive (called from sign-in).
@@ -683,32 +700,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         scheduleShareInboxDrain(containerURL: container, delay: 0)
     }
 
-    /// Drain shared items straight to the server (the sole writer now creates
-    /// nothing in the legacy mirror). Runs on shareInboxQueue, so the
-    /// synchronous ServerClient calls are safe here.
+    /// Read Share payloads off the UI thread, then bind filing to the account
+    /// and active editor that still exist when the read completes.
     private func drainShareInbox(containerURL: URL) {
-        let reader = InboxReader(containerURL: containerURL)
-        let records: [InboxRecord]
-        do {
-            records = try reader.completeItems()
-        } catch {
-            appendActivity("Share inbox read failed: \(error.localizedDescription)")
-            return
-        }
-        guard !records.isEmpty else { return }
-
-        // Signed out: keep the items (do NOT deleteConsumed) so they drain after
-        // the next sign-in via retryShareInboxDrain().
-        guard let credentials = store.loadCredentials() else {
-            appendActivity("Sign in to file shared items")
-            return
-        }
-        guard let accountId = credentials.accountId else { return }
-        let account = LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
-            token: credentials.token, accountId: accountId)
-        DispatchQueue.main.async { [weak self] in
-            self?.localVaultWindow?.fileShareInbox(records, reader: reader, account: account) { [weak self] failures in
-                for failure in failures { self?.appendActivity("Share inbox: \(failure)") }
+        shareInboxQueue.async { [weak self] in
+            let result = Result { try InboxReader(containerURL: containerURL).completeItems() }
+            DispatchQueue.main.async {
+                guard let self, self.acceptsWorkspaceCommands else { return }
+                let records: [InboxRecord]
+                switch result {
+                case .success(let value): records = value
+                case .failure(let error): self.appendActivity("Share inbox read failed: \(error.localizedDescription)"); return
+                }
+                guard !records.isEmpty else { return }
+                // A signed-out or fenced editor leaves originals unconsumed.
+                guard let credentials = self.store.loadCredentials() else {
+                    self.appendActivity("Sign in to file shared items"); return
+                }
+                guard let accountId = credentials.accountId else { return }
+                let account = LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
+                    token: credentials.token, accountId: accountId)
+                self.localVaultWindow?.fileShareInbox(records, reader: InboxReader(containerURL: containerURL), account: account) { [weak self] failures in
+                    for failure in failures { self?.appendActivity("Share inbox: \(failure)") }
+                }
             }
         }
     }
@@ -768,12 +782,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     /// Resolve stable IDs only through the active, verified workspace mirror.
     private func openTextTextItem(_ link: TextTextItemLink, manageAccess: Bool = false) {
+        guard acceptsWorkspaceCommands else { return }
         warmMainWindow()
         localVaultWindow?.openItemLink(link, manageAccess: manageAccess)
         showMainWindow()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if !acceptsWorkspaceCommands {
+            switch menuItem.action {
+            case #selector(newNoteAction), #selector(newWorkspaceWindowAction), #selector(openLocalVaultAction),
+                 #selector(canonicalCaptureAction), #selector(undoAction), #selector(redoAction): return false
+            default: break
+            }
+        }
         if menuItem.action == #selector(showInFinderAction) {
             return localVaultWindow?.finderSelectionURL != nil
         }
@@ -797,7 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         guard let localVaultWindow else { return }
         refreshLegacyAccountIdentityIfNeeded()
         refreshCanonicalFinderDomain()
-        localVaultWindow.credentialsChanged()
+        workspaceWindows.sessions.forEach { $0.credentialsChanged() }
         retryShareInboxDrain()
         drainPendingExternalImports()
         localVaultWindow.present()
@@ -805,7 +827,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
-        guard !needsWorkspaceRepair, !signInSession.isPresenting else { return }
+        guard !needsWorkspaceRepair, !signInSession.isPresenting,
+              !terminationPending, !accountTransitionPending else { return }
         accountActionFailure = nil
         showMainWindow()
         signInSession.begin(origin: resolveServerOrigin(credentials: nil),
@@ -815,21 +838,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     func signOut(completion: @escaping (Result<Void, Error>) -> Void = { _ in }) {
         guard !needsWorkspaceRepair else { completion(.failure(CancellationError())); return }
+        guard !accountTransitionPending, !terminationPending else { completion(.failure(CancellationError())); return }
+        accountTransitionPending = true
         let expected = store.loadCredentials()
-        if let localVaultWindow {
-            localVaultWindow.flushForSignOut { [weak self, weak localVaultWindow] saved in
-                guard let self, let localVaultWindow, self.localVaultWindow === localVaultWindow else {
-                    completion(.failure(CancellationError())); return
-                }
-                guard saved else {
-                    self.failSignOut("TextText could not finish saving the open document. Resolve its save warning and try again.", completion: completion)
-                    return
-                }
-                self.finishSignOut(expected: expected, completion: completion)
+        workspaceWindows.flushAll { [weak self] saved, _ in
+            guard let self else { completion(.failure(CancellationError())); return }
+            defer { self.accountTransitionPending = false }
+            guard saved else {
+                self.failSignOut("TextText could not finish saving an open document. Resolve its save warning and try again.", completion: completion)
+                self.resumeDeferredFilings()
+                return
             }
-            return
+            self.finishSignOut(expected: expected, completion: completion)
         }
-        finishSignOut(expected: expected, completion: completion)
     }
 
     private func failSignOut(_ message: String, completion: (Result<Void, Error>) -> Void) {
@@ -843,23 +864,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         guard store.deleteCredentials(ifMatches: expected) else {
             // A concurrent account change or partial filesystem failure must
             // fence this window against the credential that actually remains.
-            localVaultWindow?.credentialsChanged()
+            workspaceWindows.sessions.forEach { $0.credentialsChanged() }
             failSignOut("TextText could not remove this Mac's saved session. Your local files are kept. Resolve the session storage problem and try signing out again.", completion: completion)
+            resumeDeferredFilings()
             return
         }
         accountActionFailure = nil
         completion(.success(()))
         if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
         appendActivity("Signed out; local files kept")
-        if let localVaultWindow {
-            localVaultWindow.shutdown()
-            localVaultWindow.close()
-            self.localVaultWindow = nil
-            warmMainWindow()
-            showMainWindow()
-            refreshUI()
-            return
-        }
+        let previousWindows = workspaceWindows.sessions
+        workspaceWindows.removeAll()
+        previousWindows.forEach { $0.close() }
+        warmMainWindow()
+        showMainWindow()
         refreshUI()
     }
 
@@ -897,15 +915,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 self.workspaceMetadataAppliedGeneration = generation
                 if current.accountId == nil, let verifiedAccountId = result.0 {
                     guard self.store.cacheVerifiedAccountId(verifiedAccountId, for: credentials) else { return }
-                    self.localVaultWindow?.credentialsChanged()
-                    self.localVaultWindow?.accountIdentityVerificationStatus(verified: true)
+                    self.workspaceWindows.sessions.forEach { $0.credentialsChanged(); $0.accountIdentityVerificationStatus(verified: true) }
                     if self.localVaultWindow != nil {
                         self.retryShareInboxDrain()
                         self.drainPendingExternalImports()
                     }
                     self.refreshCanonicalFinderDomain()
                 } else if current.accountId == nil {
-                    self.localVaultWindow?.accountIdentityVerificationStatus(verified: false)
+                    self.workspaceWindows.sessions.forEach { $0.accountIdentityVerificationStatus(verified: false) }
                 }
                 // A failed workspace read cannot discard an independently
                 // authenticated principal or authorize account-state adoption.
@@ -1121,6 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // MARK: Menu actions
 
     @objc private func newNoteAction() {
+        guard acceptsWorkspaceCommands else { return }
         localVaultWindow?.newDocument()
     }
 
@@ -1132,28 +1150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             alert.informativeText = "Rebuild TextText with its bundled workspace resources."
             alert.runModal(); return
         }
-        let controller = localVaultWindow ?? LocalVaultWindowController(entry: entry, verifiedCredentials: { [weak self] in
-            guard let account = self?.store.loadCredentials() else { return nil }
-            return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
-        })
-        controller.onVerifyAccount = { [weak self] in
-            self?.refreshLegacyAccountIdentityIfNeeded()
-            return self?.store.loadCredentials()?.accountId != nil
-        }
-        controller.onSignIn = { [weak self] in self?.signIn() }
-        controller.onSignOut = { [weak self] completion in
-            guard let self else { completion(.failure(CancellationError())); return }
-            self.signOut(completion: completion)
-        }
-        controller.onSettings = { [weak self] in self?.showStatusWindow() }
-        controller.onSelectedFolder = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            self.localVaultWindow = controller
-            self.healthReporter = nil
-            self.retryShareInboxDrain()
-            self.drainPendingExternalImports()
-            controller.present()
-        }
+        guard !terminationPending, !accountTransitionPending else { return }
+        let controller = localVaultWindow ?? makeWorkspaceWindow(entry: entry)
         // Hold the picker/controller until completion, including on first use.
         controller.chooseFolder { [weak self, controller] result in
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
@@ -1196,9 +1194,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func closeTabAction() { NSApp.keyWindow?.performClose(nil) }
 
-    @objc private func undoAction() { localVaultWindow?.editHistory("undo") }
+    @objc private func undoAction() { if acceptsWorkspaceCommands { localVaultWindow?.editHistory("undo") } }
 
-    @objc private func redoAction() { localVaultWindow?.editHistory("redo") }
+    @objc private func redoAction() { if acceptsWorkspaceCommands { localVaultWindow?.editHistory("redo") } }
 
     @objc private func checkUpdates() {
         guard let updater else { return } // dev build: the menu item is hidden anyway
@@ -1229,7 +1227,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         #endif
     }
 
-    @objc private func newWorkspaceWindowAction() { showMainWindow() }
+    @objc private func newWorkspaceWindowAction() {
+        guard acceptsWorkspaceCommands else { return }
+        // The registry and aggregate save barrier are ready for independent
+        // sessions. Do not duplicate a root's sync engine until it has one
+        // shared native owner for all of that root's document windows.
+        showMainWindow()
+    }
+
+    @discardableResult
+    private func makeWorkspaceWindow(entry: URL, restoreLocation: Bool = true) -> LocalVaultWindowController {
+        let controller = LocalVaultWindowController(entry: entry, restoreLocation: restoreLocation, verifiedCredentials: { [weak self] in
+            guard let account = self?.store.loadCredentials() else { return nil }
+            return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
+        })
+        controller.onVerifyAccount = { [weak self] in
+            self?.refreshLegacyAccountIdentityIfNeeded()
+            return self?.store.loadCredentials()?.accountId != nil
+        }
+        controller.onSpotlightChange = { [weak self, weak controller] scope in
+            DispatchQueue.main.async {
+                guard let self, let controller, self.localVaultWindow === controller else { return }
+                self.canonicalSpotlight?.update(scope)
+            }
+        }
+        controller.onRemoteFilesChanged = { [weak self] in
+            DispatchQueue.main.async { self?.signalCanonicalFinderDomain() }
+        }
+        controller.onSelectedFolder = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.workspaceWindows.activate(controller)
+            self.healthReporter = nil
+            self.retryShareInboxDrain()
+            DispatchQueue.main.async { self.drainPendingExternalImports() }
+        }
+        controller.onSignIn = { [weak self] in self?.signIn() }
+        controller.onSignOut = { [weak self] completion in
+            guard let self else { completion(.failure(CancellationError())); return }
+            self.signOut(completion: completion)
+        }
+        controller.onSettings = { [weak self] in self?.showStatusWindow() }
+        workspaceWindows.add(controller)
+        return controller
+    }
 
     func makeAccountGateWindow() -> AccountGateWindowController {
         let controller = AccountGateWindowController()
@@ -1247,39 +1287,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 accountGateWindow = makeAccountGateWindow()
                 return
             }
-            localVaultWindow = LocalVaultWindowController(entry: entry, verifiedCredentials: { [weak self] in
-                guard let account = self?.store.loadCredentials() else { return nil }
-                return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
-            })
-            localVaultWindow?.onVerifyAccount = { [weak self] in
-                self?.refreshLegacyAccountIdentityIfNeeded()
-                return self?.store.loadCredentials()?.accountId != nil
-            }
-            localVaultWindow?.onSpotlightChange = { [weak self] scope in
-                DispatchQueue.main.async { self?.canonicalSpotlight?.update(scope) }
-            }
-            localVaultWindow?.onRemoteFilesChanged = { [weak self] in
-                DispatchQueue.main.async {
-                    self?.signalCanonicalFinderDomain()
-                }
-            }
-            localVaultWindow?.onSelectedFolder = { [weak self] in
-                self?.retryShareInboxDrain()
-                DispatchQueue.main.async { self?.drainPendingExternalImports() }
-            }
-            localVaultWindow?.onSignIn = { [weak self] in self?.signIn() }
-            localVaultWindow?.onSignOut = { [weak self] completion in
-                guard let self else { completion(.failure(CancellationError())); return }
-                self.signOut(completion: completion)
-            }
-            localVaultWindow?.onSettings = { [weak self] in self?.showStatusWindow() }
+            makeWorkspaceWindow(entry: entry)
             return
         }
         workspaceRepairWindow = WorkspaceRepairWindowController()
     }
 
     private func drainPendingExternalImports() {
-        guard !pendingExternalImports.isEmpty, let window = localVaultWindow,
+        guard acceptsWorkspaceCommands, !pendingExternalImports.isEmpty, let window = localVaultWindow,
               let account = externalImportAccount else { return }
         for index in pendingExternalImports.indices where !pendingExternalImports[index].filing {
             let destination = pendingExternalImports[index].destination(account: account, root: window.externalImportRoot)
@@ -1296,6 +1311,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     self.appendActivity("Could not file the pending import: \(error.localizedDescription)")
                 }
             }
+        }
+    }
+
+    private func resumeDeferredFilings() {
+        // Run after the registry has released every editor's input fence.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.acceptsWorkspaceCommands else { return }
+            self.retryShareInboxDrain()
+            self.drainPendingExternalImports()
         }
     }
 
