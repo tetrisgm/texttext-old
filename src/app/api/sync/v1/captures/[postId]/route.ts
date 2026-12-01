@@ -1,3 +1,4 @@
+import { withWorkspaceMediaWrite, WorkspaceClosedForMediaError } from "@/lib/workspace-media-write";
 import { isMediaStorageConfigured, mediaKeyFromUrl } from "@/lib/media-storage";
 // Capture result upload (multipart/form-data):
 //
@@ -467,19 +468,17 @@ export async function PUT(
   if (error) capture.error = error;
 
   // Artifacts only for successful captures; a failure report is metadata-only.
-  if (!error && storageConfigured) {
-    if (
-      screenshot ||
-      assetFiles.length > 0 ||
-      readableAssetUrls.length > 0
-    ) {
+  if (!error && storageConfigured && (screenshot || assetFiles.length || readableAssetUrls.length)) {
+    try {
       const { put } = await import("@/lib/media-storage");
+      const putInWorkspace = (...args: Parameters<typeof put>) =>
+        withWorkspaceMediaWrite(access.blogId, blog.handle, () => put(...args));
       for (const { entry, file } of assetFiles) {
         if (!file) continue;
         const contentType = assetContentType(file, entry.contentType);
         const sourceName = entry.filename || file.name || entry.field;
         const stem = safeAssetStem(sourceName, entry.field);
-        const blob = await put(
+        const blob = await putInWorkspace(
           `captures/${blog.handle}/${postId}/generations/${generationId}/assets/${stem}.${assetExtension(contentType)}`,
           file,
           {
@@ -516,7 +515,7 @@ export async function PUT(
         );
         for (const { originalUrl, asset, index } of downloaded) {
           if (!asset) continue;
-          const blob = await put(
+          const blob = await putInWorkspace(
             `captures/${blog.handle}/${postId}/generations/${generationId}/assets/${safeAssetStem(
               asset.filename,
               `image-${index + 1}`,
@@ -561,7 +560,7 @@ export async function PUT(
           /(?=\.[^.]+$)/,
           tileSuffix,
         );
-        const blob = await put(
+        const blob = await putInWorkspace(
           `captures/${blog.handle}/${postId}/generations/${generationId}/${filename}`,
           screenshot,
           {
@@ -578,6 +577,9 @@ export async function PUT(
           if (screenshotIndex === 0) capture.screenshotUrl = blob.url;
         }
       }
+    } catch (cause) {
+      if (cause instanceof WorkspaceClosedForMediaError) return syncError(404, "Bookmark not found");
+      throw cause;
     }
   }
 

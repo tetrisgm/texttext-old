@@ -44,6 +44,7 @@ export async function createAppSessionCookie(
     token: {
       sub: identity.sub,
       userId: identity.userId,
+      authenticatedAt: Date.now(),
     },
   });
   return {

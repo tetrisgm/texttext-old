@@ -5,6 +5,7 @@ import { getBlogEditAccess } from "@/lib/blog-edit-auth";
 import { getCurrentUser } from "@/lib/session";
 import { ensureOwnerBlog } from "@/lib/store";
 import { TENANT_HANDLE_RE } from "@/lib/tenants";
+import { withWorkspaceMediaWrite, WorkspaceClosedForMediaError } from "@/lib/workspace-media-write";
 
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
 const MAX_REQUEST_SIZE_BYTES = MAX_FILE_SIZE_BYTES + 1024 * 1024;
@@ -60,8 +61,6 @@ export async function POST(request: Request) {
   if (requestedHandle) {
     const handle = requestedHandle.trim().toLowerCase();
     if (!TENANT_HANDLE_RE.test(handle)) return jsonError("Blog not found.", 404);
-    const access = await getBlogEditAccess(handle);
-    if (!access.canEdit) return jsonError("You cannot upload to this blog.", 403);
     uploadHandle = handle;
   } else {
     // The legacy /editor upload path resolves the claimed owner's blog from the
@@ -75,6 +74,8 @@ export async function POST(request: Request) {
     }
     uploadHandle = (await ensureOwnerBlog(user)).handle;
   }
+  const access = await getBlogEditAccess(uploadHandle, true);
+  if (!access.canEdit || !access.blogId) return jsonError("You cannot upload to this blog.", 403);
 
   const postId = new URL(request.url).searchParams.get("postId");
   if (postId && (!isUuid(postId) || !(await resolveItemAccess({ handle: uploadHandle, postId, user: await getCurrentUser() })).canEditContent)) {
@@ -117,12 +118,12 @@ export async function POST(request: Request) {
 
   try {
     const { put } = await import("@/lib/media-storage");
-    const blob = await put(postId ? `documents/${uploadHandle}/${postId}/assets/${safePathSegment(file.name)}` : uploadPathname(uploadHandle, file), file, {
-      contentType: file.type,
-    });
+    const pathname = postId ? `documents/${uploadHandle}/${postId}/assets/${safePathSegment(file.name)}` : uploadPathname(uploadHandle, file);
+    const blob = await withWorkspaceMediaWrite(access.blogId, uploadHandle, () => put(pathname, file, { contentType: file.type }));
 
     return Response.json({ url: blob.url });
   } catch (error) {
+    if (error instanceof WorkspaceClosedForMediaError) return jsonError("Blog not found.", 404);
     console.error("Media upload failed", error instanceof Error ? error.name : "unknown error");
     return jsonError("Media upload failed.", 502);
   }

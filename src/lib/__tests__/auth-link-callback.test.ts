@@ -1,11 +1,12 @@
-import { encode } from "@auth/core/jwt";
+import { decode, encode } from "@auth/core/jwt";
 import { afterEach, expect, it, vi } from "vitest";
+import { createAppSessionCookie } from "@/lib/app-session";
 import { LINK_INTENT_COOKIE, mintLinkIntent } from "../link-intent";
-const mocks=vi.hoisted(()=>({init:vi.fn(),cookies:vi.fn(),link:vi.fn(),tombstone:vi.fn()}));
+const mocks=vi.hoisted(()=>({init:vi.fn(),cookies:vi.fn(),link:vi.fn(),tombstone:vi.fn(),userId:vi.fn()}));
 vi.mock("next-auth",()=>({default:mocks.init}));
 vi.mock("next/headers",()=>({cookies:mocks.cookies}));
 vi.mock("@/lib/db/client",()=>({db:null}));
-vi.mock("@/lib/store",()=>({linkIdentityToUser:mocks.link,findAccountTombstone:mocks.tombstone}));
+vi.mock("@/lib/store",()=>({linkIdentityToUser:mocks.link,findAccountTombstone:mocks.tombstone,getUserIdBySub:mocks.userId}));
 vi.mock("@/lib/auth-email",()=>({createAuthAdapter:vi.fn(),sendTextTextVerificationRequest:vi.fn()}));
 afterEach(()=>vi.unstubAllEnvs());
 it("actual jwt callback links using incoming cookie despite fresh Auth.js token and fails closed",async()=>{
@@ -37,4 +38,22 @@ it("rejects old linked sessions after a deliberate sign-in reopens the identity"
   mocks.tombstone.mockResolvedValue({ reopenedAt: new Date(2000) });
   expect(await jwt({ token: { ...old, iat: 30 } })).toBeNull();
   expect(await jwt({ token: { sub, authenticatedAt: 3000 } })).toMatchObject({ sub });
+});
+
+it("accepts a newly minted Mac cookie in the same second and rejects one tied to the deleted user", async () => {
+  mocks.init.mockReturnValue({ handlers: {}, auth: vi.fn(), signIn: vi.fn(), signOut: vi.fn() });
+  await import("@/auth");
+  const jwt = mocks.init.mock.calls[0][0]().callbacks.jwt;
+  const secret = "callback-link-fixture", sub = "returning-account";
+  const issuance = Math.floor(Date.now() / 1000) * 1000 + 900;
+  const now = vi.spyOn(Date, "now").mockReturnValue(issuance);
+  try {
+    const cookie = await createAppSessionCookie({ sub, userId: "new-account" }, { secure: true, secret });
+    const token = await decode({ token: cookie.value, secret, salt: cookie.name });
+    expect(token?.iat).toBe(Math.floor(issuance / 1000));
+    mocks.tombstone.mockResolvedValue({ reopenedAt: new Date(issuance - 100) });
+    mocks.userId.mockResolvedValue("new-account");
+    expect(await jwt({ token })).toMatchObject({ sub, userId: "new-account", authenticatedAt: issuance });
+    expect(await jwt({ token: { ...token, userId: "old-account" } })).toBeNull();
+  } finally { now.mockRestore(); }
 });

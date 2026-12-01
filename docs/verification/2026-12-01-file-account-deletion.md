@@ -10,3 +10,11 @@ On the Mac, `bash scripts/verify-file-account-deletion.sh` generated the release
 The hosted purge leaves an empty workspace control directory with a closure marker and writer lock. Hosted TextPacks, embedded assets, Trash, recovery data and database projections were removed from the fixture.
 
 Fresh Next route type generation and TypeScript, 83 focused tests, the release migration inventory, shell syntax and scoped ESLint passed. ESLint reported two existing unused declarations in `src/lib/store.ts`.
+
+## Review follow-up
+
+- Real editor and legacy sync asset requests paused after authorization and returned 404 when their bodies were released after the purge. A media write already holding the workspace lock completed before closure, and the sweep removed its bytes. The separate media regression erased payload-only files, metadata-only files and interrupted staging files with the neighboring workspace and backup bytes intact.
+- A pending tombstone from the earlier single-workspace implementation fenced both owned workspaces and the linked identity before a staged filesystem failure. The two targets remained recorded after the failure. The linked identity completed the retry after the fixture directory returned.
+- Auth accepted a newly minted Mac session after reopening in the same second. An equally recent cookie carrying the previous account ID was refused.
+
+The disposable PostgreSQL and vault fixture, 63 focused tests, fresh Next type generation, TypeScript and scoped lint passed for the follow-up.

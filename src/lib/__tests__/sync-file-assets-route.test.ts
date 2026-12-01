@@ -9,10 +9,12 @@ const mocks = vi.hoisted(() => ({
   recordAction: vi.fn(),
   resolveItemAccess: vi.fn(),
   resolveSyncWorkspace: vi.fn(),
+  workspaceWrite: vi.fn(),
 }));
 
 vi.mock("@/lib/media-storage", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/media-storage")>(), put: mocks.put, isMediaStorageConfigured: () => true }));
 vi.mock("@/lib/audit", () => ({ recordAction: mocks.recordAction }));
+vi.mock("@/lib/workspace-media-write", async original => ({ ...await original<typeof import("@/lib/workspace-media-write")>(), withWorkspaceMediaWrite: mocks.workspaceWrite }));
 vi.mock("@/lib/permissions", () => ({
   resolveItemAccess: mocks.resolveItemAccess,
 }));
@@ -37,6 +39,7 @@ import { documentFromLegacyPost } from "@/lib/documents/legacy";
 import { compileItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
 
 const postId = "0b4f6a52-8c1d-4e3a-9b7f-2d5e8a1c3f60";
+const workspaceId = "4def6a52-8c1d-4e3a-9b7f-2d5e8a1c3f60";
 const folderId = "beec8d18-b602-4cd3-bc2b-640e067c01c8";
 const blobHost = "texttext.example/api/media";
 const blog: Blog = {
@@ -73,10 +76,12 @@ beforeEach(() => {
   mocks.resolveItemAccess.mockResolvedValue({
     canView: true,
     canEditContent: true,
+    blogId: workspaceId,
   });
   mocks.getPostById.mockResolvedValue(basePost);
   mocks.getFolderById.mockResolvedValue({ id: folderId, path: "blog" });
   mocks.recordAction.mockResolvedValue(undefined);
+  mocks.workspaceWrite.mockImplementation(async (_id, _handle, write) => write());
 });
 
 afterAll(() => {
@@ -316,6 +321,7 @@ describe("sync file asset POST", () => {
         contentType: "image/png",
       },
     );
+    expect(mocks.workspaceWrite).toHaveBeenCalledWith(workspaceId, blog.handle, expect.any(Function));
     expect(mocks.recordAction).toHaveBeenCalledWith(
       expect.objectContaining({
         actorUserId: "user-1",

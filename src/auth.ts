@@ -8,11 +8,8 @@ import Credentials from "next-auth/providers/credentials";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 import Nodemailer from "next-auth/providers/nodemailer";
-import { eq } from "drizzle-orm";
 import { createAuthAdapter, sendTextTextVerificationRequest } from "@/lib/auth-email";
-import { db } from "@/lib/db/client";
 import { isLoopbackHost } from "@/lib/loopback-host";
-import { userIdentities, users } from "@/lib/db/schema";
 
 import { resolveAppleClientSecret } from "@/lib/apple-secret";
 import { githubSignInConfig } from "@/lib/github/app.server";
@@ -161,26 +158,6 @@ function profileDisplayName(
   return undefined;
 }
 
-async function userIdForSessionSub(sub: string): Promise<string | null> {
-  if (!db) return null;
-  // Identities first: a subject linked to an account resolves through
-  // user_identities, and for any identity other than the original one there is
-  // no users.appleSub row at all. The fallback keeps sessions minted before
-  // the identities backfill working.
-  const linked = await db
-    .select({ id: userIdentities.userId })
-    .from(userIdentities)
-    .where(eq(userIdentities.subject, sub))
-    .limit(1);
-  if (linked[0]) return linked[0].id;
-  const rows = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.appleSub, sub))
-    .limit(1);
-  return rows[0]?.id ?? null;
-}
-
 export function lastUsedProviderLabel(provider: string | undefined): string | null {
   switch (provider) {
     case "apple":
@@ -240,9 +217,12 @@ const authConfig = {
     async jwt({ token, user, account, profile }) {
       if (!account && token.sub) {
         token.authenticatedAt ??= (token.iat ?? 0) * 1000;
-        const { findAccountTombstone } = await import("@/lib/store");
+        const { findAccountTombstone, getUserIdBySub } = await import("@/lib/store");
         const tombstone = await findAccountTombstone(token.sub);
-        if (tombstone && (!tombstone.reopenedAt || token.authenticatedAt < tombstone.reopenedAt.getTime())) return null;
+        if (tombstone) {
+          if (!tombstone.reopenedAt || token.authenticatedAt < tombstone.reopenedAt.getTime()) return null;
+          if (token.userId && token.userId !== await getUserIdBySub(token.sub)) return null;
+        }
       }
       // Connecting a second provider, not signing in as somebody else. The two
       // are byte-identical on the wire, so the difference is established by
@@ -326,7 +306,8 @@ const authConfig = {
       }
       if (account && token.sub) {
         token.authenticatedAt = Date.now();
-        const userId = await userIdForSessionSub(token.sub);
+        const { getUserIdBySub } = await import("@/lib/store");
+        const userId = await getUserIdBySub(token.sub);
         if (userId) {
           token.userId = userId;
         } else {

@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 
 const fixture = process.env.TEXTTEXT_ACCOUNT_DELETION_FIXTURE;
 const session = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/session", () => ({ getCurrentUser: session }));
+vi.mock("@/auth", () => ({ isAuthConfigured: true }));
 
 afterAll(async () => {
   if (fixture) {
@@ -35,6 +36,8 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
   const engine = await import("@/lib/vault/server-store");
   const deletion = await import("@/lib/account-deletion");
   const tokens = await import("@/lib/api-tokens");
+  const { put } = await import("@/lib/media-storage");
+  const { withWorkspaceMediaWrite } = await import("@/lib/workspace-media-write");
   const { databaseAuthorizationCodeStore, databaseOAuthTokenStore } = await import("@/lib/oauth");
   const { authorizeVaultWorkspaceOrScoped } = await import("@/app/api/vault/scoped-auth");
 
@@ -54,7 +57,7 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
     { id: unrelated, ownerId: otherOwner, handle: "unrelated-vault", name: "Unrelated" },
   ]);
 
-  async function seed(workspaceId: string, itemId: string, relativePath: string, actorUserId = owner, beforeCommit?: () => Promise<void>) {
+  async function seed(workspaceId: string, itemId: string, relativePath: string, actorUserId: string = owner, beforeCommit?: () => Promise<void>) {
     const document = emptyDocumentSnapshot();
     document.content.title = "Fixture note";
     document.content.body = "Fixture body with an ![asset](assets/photo.png)";
@@ -87,10 +90,10 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
 
   const [legacyFolder] = await db.insert(schema.folders).values({ blogId: first, name: "Blog", path: "blog" }).returning();
   const legacy = { blogId: first, folderId: legacyFolder.id, document: emptyDocumentSnapshot(), title: "Legacy" };
-  await db.insert(schema.posts).values([
+  const [, legacyPost] = await db.insert(schema.posts).values([
     { ...legacy, id: trash.itemId, slug: "also-retained-in-vault" },
     { ...legacy, slug: "legacy-only" },
-  ]);
+  ]).returning();
   await db.insert(schema.vaultGrants).values([
     { workspaceId: first, scopeType: "item", scopeKey: published.itemId, invitedEmail: "other@example.test", userId: otherOwner, role: "viewer" },
     { workspaceId: unrelated, scopeType: "item", scopeKey: untouched.itemId, invitedEmail: email, userId: owner, role: "editor" },
@@ -122,6 +125,49 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
   const [ownedIndex] = await db.select().from(schema.vaultItemIndex).where(eq(schema.vaultItemIndex.workspaceId, first));
   expect(ownedIndex).toBeDefined();
 
+  const mediaRoot = path.join(fixture!, "media");
+  vi.stubEnv("TEXTTEXT_MEDIA_ROOT", mediaRoot);
+  vi.stubEnv("MEDIA_ORIGIN", "https://test.invalid");
+  const { POST: editorUpload } = await import("@/app/editor/upload/route");
+  const { POST: syncUpload } = await import("@/app/api/sync/v1/files/[postId]/assets/route");
+
+  function manualGate() {
+    let open!: () => void;
+    const wait = new Promise<void>(resolve => { open = resolve; });
+    return { open, wait };
+  }
+  function stalledUpload(url: string, authorization?: string) {
+    const form = new FormData();
+    form.append("file", new File(["late upload"], "late.png", { type: "image/png" }));
+    const request = new Request(url, { method: "POST", body: form, headers: authorization ? { authorization } : {} });
+    const entered = manualGate(), release = manualGate();
+    request.formData = async () => {
+      entered.open();
+      await release.wait;
+      return form;
+    };
+    return { request, entered, release };
+  }
+  const editor = stalledUpload("https://test.invalid/editor/upload?handle=deletion-first");
+  const sync = stalledUpload(`https://test.invalid/api/sync/v1/files/${legacyPost.id}/assets`, `Bearer ${token.raw}`);
+  // The compatibility sync upload is available only in SQL mode. Pause it
+  // after authorization, then restore the fixture's canonical file setting.
+  vi.stubEnv("TEXTTEXT_VAULT_ROOT", undefined);
+  const pendingSync = syncUpload(sync.request, { params: Promise.resolve({ postId: legacyPost.id }) });
+  onTestFinished(async () => { sync.release.open(); await Promise.allSettled([pendingSync]); });
+  await Promise.race([sync.entered.wait, pendingSync.then(reply => { throw new Error(`Sync upload stopped at ${reply.status}`); })]);
+  vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+  const pendingEditor = editorUpload(editor.request);
+  onTestFinished(async () => { editor.release.open(); await Promise.allSettled([pendingEditor]); });
+  await Promise.race([editor.entered.wait, pendingEditor.then(reply => { throw new Error(`Editor upload stopped at ${reply.status}`); })]);
+  const mediaEntered = manualGate(), mediaRelease = manualGate();
+  const activeMedia = withWorkspaceMediaWrite(first, "deletion-first", async () => {
+    mediaEntered.open();
+    await mediaRelease.wait;
+    return put("documents/deletion-first/item/before-close.png", new Uint8Array([1]), { contentType: "image/png" });
+  });
+  await Promise.race([mediaEntered.wait, activeMedia]);
+
   const parked = path.join(fixture!, "displaced-second");
   const secondDirectory = path.join(root, second);
   await fs.rename(secondDirectory, parked);
@@ -136,9 +182,23 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
     await writerCanFinish;
   });
   let interruptedPurge: Promise<boolean> | undefined;
+  let closing: ReturnType<typeof deletion.closeAccount> | undefined;
   try {
     await Promise.race([writerEntered, pendingWriter]);
-    await deletion.closeAccount(summary!);
+    closing = deletion.closeAccount(summary!);
+    async function closeIsWaitingForMedia() {
+      const probe = await db!.execute<{ waiting: boolean }>(sql`
+        select exists (select 1 from pg_stat_activity
+          where wait_event_type = 'Lock' and query like '%"blogs"%' and query ilike '%for no key update%') as waiting`);
+      return probe.rows[0]?.waiting;
+    }
+    for (let attempt = 0; attempt < 100 && !await closeIsWaitingForMedia(); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(await closeIsWaitingForMedia()).toBe(true);
+    mediaRelease.open();
+    expect((await activeMedia).pathname).toMatch(/^documents\/deletion-first\//);
+    await closing;
     const locks = path.join(root, first, ".texttext", "locks");
     vi.spyOn(console, "error").mockImplementation(() => {});
     interruptedPurge = deletion.resumeAccountDeletion(linked);
@@ -151,8 +211,11 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
     expect(await store.readPublicVaultItem({ workspaceId: first, itemId: published.itemId })).toBeNull();
   } finally {
     releaseWriter();
+    mediaRelease.open();
     try {
       await pendingWriter;
+      await activeMedia;
+      await closing;
       if (interruptedPurge) expect(await interruptedPurge).toBe(false);
     } finally { vi.restoreAllMocks(); }
   }
@@ -189,6 +252,12 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
   expect(await deletion.resumeAccountDeletion(linked)).toBe(true);
   expect(await deletion.resumeAccountDeletion(subject)).toBe(true);
   expect(await deletion.executeAccountDeletion(summary!)).toEqual({ closed: true, complete: true });
+  editor.release.open();
+  sync.release.open();
+  expect((await pendingEditor).status).toBe(404);
+  expect((await pendingSync).status).toBe(404);
+  await expect(fs.lstat(path.join(mediaRoot, "objects/documents/deletion-first"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(fs.lstat(path.join(mediaRoot, "objects/editor/media/deletion-first"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await fs.readdir(secondDirectory)).toEqual([".texttext"]);
   expect(await fs.readFile(untouchedPath)).toEqual(untouchedBytes);
   expect(await fs.readFile(backupPath)).toEqual(untouchedBytes);
@@ -217,6 +286,39 @@ it.skipIf(!fixture)("closes all owned vaults and resumes scoped file cleanup aft
     expect(await deletion.executeAccountDeletion(legacySummary!)).toEqual({ closed: true, complete: true });
   } finally { vi.unstubAllEnvs(); }
   expect(await db.select().from(schema.blogs).where(eq(schema.blogs.id, legacyWorkspace.id))).toEqual([]);
+
+  const oldSubject = "legacy-pending-deletion-fixture", oldLinked = "google:legacy-pending-deletion-fixture";
+  const [oldOwner] = await db.insert(schema.users).values({ appleSub: oldSubject }).returning();
+  await db.insert(schema.userIdentities).values({ userId: oldOwner.id, subject: oldLinked, provider: "google" });
+  const [oldFirst, oldSecond] = [randomUUID(), randomUUID()].sort();
+  await db.insert(schema.blogs).values([
+    { id: oldFirst, ownerId: oldOwner.id, handle: "old-first", name: "Legacy closed primary" },
+    { id: oldSecond, ownerId: oldOwner.id, handle: "old-second", name: "Legacy open secondary" },
+  ]);
+  await seed(oldFirst, randomUUID(), "Old first.textpack", oldOwner.id);
+  const oldSecondPack = await seed(oldSecond, randomUUID(), "Old second.textpack", oldOwner.id);
+  await db.update(schema.blogs).set({ deletedAt: new Date() }).where(eq(schema.blogs.id, oldFirst));
+  await db.insert(schema.deletedAccounts).values({ subHash: store.hashAccountSub(oldSubject),
+    userId: oldOwner.id, blogId: oldFirst, handle: "old-first" });
+  const oldParked = path.join(fixture!, "old-parked");
+  const oldSecondDirectory = path.join(root, oldSecond);
+  await fs.rename(oldSecondDirectory, oldParked);
+  await fs.symlink(path.join(root, unrelated), oldSecondDirectory, "dir");
+  const oldLogger = vi.spyOn(console, "error").mockImplementation(() => {});
+  try { expect(await deletion.resumeAccountDeletion(oldSubject)).toBe(false); }
+  finally { oldLogger.mockRestore(); }
+  expect(await store.getVaultWorkspaceIdentity(oldSecond)).toBeNull();
+  expect(await store.getUserIdBySub(oldLinked)).toBeNull();
+  expect(await store.findAccountTombstone(oldLinked)).toMatchObject({ userId: oldOwner.id, completedAt: null });
+  const promoted = await db.select().from(schema.deletedAccountWorkspaces).where(eq(schema.deletedAccountWorkspaces.userId, oldOwner.id));
+  expect(promoted.map(workspace => workspace.workspaceId).sort()).toEqual([oldFirst, oldSecond]);
+  expect(await fs.readFile(path.join(oldParked, oldSecondPack.relativePath))).not.toHaveLength(0);
+  await fs.unlink(oldSecondDirectory);
+  await fs.rename(oldParked, oldSecondDirectory);
+  expect(await deletion.resumeAccountDeletion(oldLinked)).toBe(true);
+  expect(await db.select().from(schema.users).where(eq(schema.users.id, oldOwner.id))).toEqual([]);
+  expect(await fs.readdir(oldSecondDirectory)).toEqual([".texttext"]);
+  expect(await fs.readFile(untouchedPath)).toEqual(untouchedBytes);
 
   function createClosedWorkspace() {
     return db!.insert(schema.blogs).values({ ownerId: owner, handle: "late-workspace", name: "Late workspace" });

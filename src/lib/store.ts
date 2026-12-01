@@ -613,7 +613,6 @@ import {
   notificationChannels,
 } from "./db/schema";
 import { bodyOf, revisionCteFrom, revisionPruneCteFrom, type RevisionWriter, type SupersededVersion } from "./revisions";
-import { listItemAssetReferences } from "./item-assets";
 import { localizeRemoteMarkdownImages } from "./markdown-images";
 import {
   roleForTarget,
@@ -7960,26 +7959,6 @@ export async function getAccountDeletionSummary(userId: string): Promise<Account
     handle: workspaces[0]?.handle ?? userId, workspaceName: workspaces[0]?.name ?? "",
     workspaceCount: workspaces.length, documents, publishedDocuments,
     collaborators: collaboratorCount, apiTokens: tokens?.n ?? 0, hasCloudAiKey };
-}
-
-/**
- * Every blob URL reachable from a row in this workspace. Collected BEFORE any
- * row is deleted, because the rows carry the only addresses these files have.
- */
-export async function listWorkspaceAssetUrls(
-  blogId: string,
-  executor: Database,
-): Promise<string[]> {
-  const rows = await executor.select().from(posts).where(eq(posts.blogId, blogId));
-  const urls = new Set<string>();
-  for (const row of rows) {
-    for (const ref of listItemAssetReferences(row as never)) {
-      if (ref.url) urls.add(ref.url);
-      // The pre-capture original, when a bookmark rehosted what it grabbed.
-      if (ref.originalUrl) urls.add(ref.originalUrl);
-    }
-  }
-  return [...urls];
 }
 
 /**

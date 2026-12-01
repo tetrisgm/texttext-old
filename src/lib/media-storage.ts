@@ -250,6 +250,44 @@ export async function del(urls: string | string[]): Promise<void> {
   }
 }
 
+/** Deletion needs the entire workspace tree, including interrupted writes
+ * without matching metadata and temporary files. Serve/list require a valid
+ * payload and metadata, so neither represents this cleanup inventory. */
+export async function deleteMediaPrefix(prefix: string): Promise<void> {
+  if (!/^(?:(?:documents|captures)|editor\/media)\/[a-z0-9-]+\/$/.test(prefix)) {
+    throw new Error("Invalid workspace media prefix.");
+  }
+  const config = configuration();
+  await ensureStorage(config);
+  for (const root of [config.objects, config.metadata]) {
+    const device = (await lstat(root)).dev;
+    const target = containedPath(root, prefix);
+    try {
+      let current = root;
+      for (const name of relative(root, target).split(sep)) {
+        current = join(current, name);
+        const info = await lstat(current);
+        if (!info.isDirectory() || info.isSymbolicLink() || info.dev !== device) {
+          throw new Error("Unsafe workspace media directory.");
+        }
+      }
+      await removeTree(target, device);
+      await syncDirectory(dirname(target));
+    } catch (error) { ignoreMissing(error); }
+  }
+}
+
+async function removeTree(target: string, device: number): Promise<void> {
+  const info = await lstat(target);
+  if (info.dev !== device) throw new Error("Workspace media crosses a filesystem boundary.");
+  if (!info.isDirectory()) {
+    await unlink(target);
+    return;
+  }
+  for (const name of await readdir(target)) await removeTree(join(target, name), device);
+  await rmdir(target);
+}
+
 async function collectKeys(root: string, directory: string, after: string | null, output: string[]): Promise<void> {
   let entries;
   try { entries = await readdir(directory, { withFileTypes: true }); }

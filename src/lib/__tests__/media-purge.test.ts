@@ -1,15 +1,50 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ del: vi.fn(), list: vi.fn() }));
-vi.mock("@/lib/media-storage", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/media-storage")>(), isMediaStorageConfigured: () => true, del: mocks.del, list: mocks.list }));
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { purgeWorkspaceBlobs } from "@/lib/blob-purge";
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("MEDIA_ORIGIN", "https://texttext.example"); mocks.del.mockResolvedValue(undefined); mocks.list.mockResolvedValue({ blobs: [], hasMore: false }); });
-afterEach(() => vi.unstubAllEnvs());
-describe("workspace media deletion boundaries", () => {
-  it("never deletes referenced neighboring workspace assets or unrelated objects", async () => {
-    const own = "https://texttext.example/api/media/documents/demo/item/own.png";
-    mocks.list.mockResolvedValueOnce({ blobs: [{ pathname: "documents/demo/orphan.png", url: "https://texttext.example/api/media/documents/demo/orphan.png" }, { pathname: "documents/demo-two/other.png", url: "https://texttext.example/api/media/documents/demo-two/other.png" }], hasMore: false });
-    await purgeWorkspaceBlobs({ handle: "demo", urls: [own, "https://texttext.example/api/media/documents/demo-two/item/foreign.png", "https://foreign.example/image.png"] });
-    expect(mocks.del.mock.calls.flatMap(call => call[0])).toEqual([own, "https://texttext.example/api/media/documents/demo/orphan.png"]);
-    expect(mocks.list.mock.calls.map(call => call[0].prefix)).toEqual(["documents/demo/", "captures/demo/", "editor/media/demo/"]);
-  });
+
+let fixture: string;
+let media: string;
+beforeEach(async () => {
+  fixture = await mkdtemp(join(tmpdir(), "texttext-media-purge-"));
+  media = join(fixture, "media");
+  vi.stubEnv("MEDIA_ORIGIN", "https://texttext.example");
+  vi.stubEnv("TEXTTEXT_MEDIA_ROOT", media);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(fixture, { recursive: true, force: true });
+});
+
+async function seed(relativePath: string) {
+  const path = join(media, relativePath);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, "fixture bytes");
+  return path;
+}
+
+it("erases interrupted media writes, metadata and staging files only in the exact workspace", async () => {
+  const owned = await Promise.all([
+    seed("objects/documents/demo/item/payload-only.png"),
+    seed("metadata/documents/demo/item/metadata-only.png.json"),
+    seed("objects/captures/demo/item/.texttext-interrupted.tmp"),
+    seed("objects/editor/media/demo/item/unclaimed.png"),
+  ]);
+  const neighbor = await seed("objects/documents/demo-two/item/keep.png");
+  const independent = join(fixture, "backup.png");
+  await writeFile(independent, "backup bytes");
+  await symlink(independent, join(media, "objects/documents/demo/item/link.png"));
+
+  await purgeWorkspaceBlobs("demo");
+  for (const path of owned) await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(neighbor, "utf8")).toBe("fixture bytes");
+  expect(await readFile(independent, "utf8")).toBe("backup bytes");
+});
+
+it("refuses to descend through a symbolic link at the workspace boundary", async () => {
+  const neighbor = await seed("objects/documents/demo-two/item/keep.png");
+  await symlink(join(media, "objects/documents/demo-two"), join(media, "objects/documents/demo"));
+  await expect(purgeWorkspaceBlobs("demo")).rejects.toThrow("Unsafe workspace media");
+  expect(await readFile(neighbor, "utf8")).toBe("fixture bytes");
 });

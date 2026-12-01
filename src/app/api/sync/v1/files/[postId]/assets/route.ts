@@ -2,6 +2,7 @@ import { isMediaStorageConfigured } from "@/lib/media-storage";
 import { recordAction } from "@/lib/audit";
 import { resolveItemAccess } from "@/lib/permissions";
 import { getPostById } from "@/lib/store";
+import { withWorkspaceMediaWrite, WorkspaceClosedForMediaError } from "@/lib/workspace-media-write";
 import { resolveSyncWorkspace } from "../../../auth";
 import { isUuid, syncError } from "../../../sync";
 
@@ -77,10 +78,9 @@ export async function POST(request: Request, { params }: Props) {
   let blob: Awaited<ReturnType<typeof import("@/lib/media-storage")["put"]>>;
   try {
     const { put } = await import("@/lib/media-storage");
-    blob = await put(pathname, file, {
-      contentType,
-    });
+    blob = await withWorkspaceMediaWrite(access.blogId, workspace.blog.handle, () => put(pathname, file, { contentType }));
   } catch (error) {
+    if (error instanceof WorkspaceClosedForMediaError) return syncError(404, "Post not found");
     console.error("Document asset upload failed", error instanceof Error ? error.name : "unknown error");
     return syncError(502, "Document asset upload failed");
   }

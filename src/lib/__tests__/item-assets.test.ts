@@ -14,6 +14,7 @@ vi.mock("@/lib/bookmark-fetch", () => ({
   isFetchableBookmarkUrl: mocks.isFetchableBookmarkUrl,
 }));
 vi.mock("@/lib/media-storage", () => ({ put: mocks.put, isMediaStorageConfigured: () => true }));
+vi.mock("@/lib/workspace-media-write", () => ({ withWorkspaceMediaWrite: async (_id: string, _handle: string, write: () => Promise<unknown>) => write() }));
 
 import {
   attachItemAsset,
@@ -141,6 +142,7 @@ describe("remote item asset import", () => {
 
     await expect(importItemAssetFromUrl({
       handle: "demo",
+      workspaceId: "ca27c6b3-00c5-45eb-8857-cc9766c1ea1e",
       itemId: "item-1",
       sourceUrl: "https://images.example/R%C3%A9sum%C3%A9%20Final.PNG",
       media: "image",
@@ -164,6 +166,7 @@ describe("remote item asset import", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(importItemAssetFromUrl({
       handle: "demo",
+      workspaceId: "ca27c6b3-00c5-45eb-8857-cc9766c1ea1e",
       itemId: "item-1",
       sourceUrl: "https://private.example/image.png",
     })).rejects.toThrow("public address");
@@ -175,6 +178,7 @@ describe("remote item asset import", () => {
     }));
     await expect(importItemAssetFromUrl({
       handle: "demo",
+      workspaceId: "ca27c6b3-00c5-45eb-8857-cc9766c1ea1e",
       itemId: "item-1",
       sourceUrl: "https://media.example/movie.mp4",
       media: "image",

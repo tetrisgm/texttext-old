@@ -2,6 +2,7 @@ import { isMediaStorageConfigured } from "@/lib/media-storage";
 import { hostResolvesToPublicOnly, isFetchableBookmarkUrl } from "@/lib/bookmark-fetch";
 import type { Post } from "@/lib/content";
 import { isNoCoverValue } from "@/lib/cover";
+import { withWorkspaceMediaWrite } from "@/lib/workspace-media-write";
 
 const MAX_ASSET_BYTES = 50 * 1024 * 1024;
 const MAX_REDIRECT_HOPS = 5;
@@ -188,6 +189,7 @@ async function fetchPublicMedia(sourceUrl: string): Promise<{
 
 export async function importItemAssetFromUrl(input: {
   handle: string;
+  workspaceId: string;
   itemId: string;
   sourceUrl: string;
   media?: "image" | "image-or-video";
@@ -213,9 +215,8 @@ export async function importItemAssetFromUrl(input: {
   const filename = safeAssetFilename(finalUrl.pathname, contentType);
   const pathname = `documents/${input.handle}/${input.itemId}/assets/${filename}`;
   const { put } = await import("@/lib/media-storage");
-  const blob = await put(pathname, Buffer.from(bytes), {
-    contentType,
-  });
+  const blob = await withWorkspaceMediaWrite(input.workspaceId, input.handle, () =>
+    put(pathname, Buffer.from(bytes), { contentType }));
   return {
     url: blob.url,
     contentType: normalizedMediaContentType(blob.contentType) ?? contentType,

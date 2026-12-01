@@ -16,6 +16,7 @@ import {
 import { cleanPlanTier, planLimits } from "@/lib/product-limits";
 import { validateDocumentSnapshot } from "@/lib/documents/model";
 import { revalidateBlogPaths } from "@/lib/revalidate-blog";
+import { withWorkspaceMediaWrite, WorkspaceClosedForMediaError } from "@/lib/workspace-media-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -87,11 +88,10 @@ export async function POST(request: Request) {
     const title = file.name.replace(/\.[^.]+$/, "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 160) || "Image";
     const pathname = `documents/${handle}/visual/${uploadKey}`;
     const { put } = await import("@/lib/media-storage");
-    const original = await put(`${pathname}/${filename}`, prepared.original, {
-      contentType: prepared.originalContentType,
-    });
-    const still = await put(`${pathname}/preview.webp`, prepared.preview, {
-      contentType: "image/webp",
+    const [original, still] = await withWorkspaceMediaWrite(access.blogId, handle, async () => {
+      const original = await put(`${pathname}/${filename}`, prepared.original, { contentType: prepared.originalContentType });
+      const still = await put(`${pathname}/preview.webp`, prepared.preview, { contentType: "image/webp" });
+      return [original, still];
     });
     const document = validateDocumentSnapshot({
       schemaVersion: 1,
@@ -122,6 +122,7 @@ export async function POST(request: Request) {
     return Response.json({ id: created.id, slug: created.slug, title: created.title, replayed: false }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {
     await releaseIdempotencyKey(handle, key).catch(() => {});
+    if (cause instanceof WorkspaceClosedForMediaError) return error(404, "Folder not found.");
     if (cause instanceof Error && /^(Choose|Images must|This image|Use a JPEG|Image size)/.test(cause.message)) {
       return error(415, cause.message);
     }
