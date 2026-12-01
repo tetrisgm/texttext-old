@@ -1932,8 +1932,11 @@ try {
     console.log("PASS publication workflow: explicit saved design and article default, filtering, editor, assets and navigation");
     await browser.close(); process.exit(0);
   }
-  await page.getByRole("button", { name: "Add images", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await chooseMoreAction("Choose folder design");
+  await page.getByLabel("Folder design", { exact: true }).selectOption("texttext.folder-image-library");
+  await page.getByRole("button", { name: "Keep folder design", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.keyboard.press("i");
   const imageCapture = page.getByRole("dialog", { name: "Add images" });
   await imageCapture.getByText("Drop images here").waitFor();
   await imageCapture.getByRole("button", { name: "Choose images" }).waitFor();
@@ -1982,6 +1985,7 @@ try {
   const galleryRatios = await page.locator(".vault-photo-grid").evaluate(grid => [...grid.querySelectorAll("button img")].map(image => ({ display: image.clientWidth / image.clientHeight, natural: image.naturalWidth / image.naturalHeight })));
   const uncroppedGallery = galleryRatios.every(({ display, natural }) => Math.abs(display - natural) < .03);
   assert.ok(uncroppedGallery);
+  await page.screenshot({ path: "/tmp/texttext-gallery-grid-current.png" });
   assert.ok(await page.locator('.vault-photo-grid').evaluate(grid => {
     const header = document.querySelector('.vault-context-header');
     return header && grid.getBoundingClientRect().top - header.getBoundingClientRect().bottom < 55;
@@ -2243,7 +2247,13 @@ try {
   await chooseFolder("Notes");
   assert.equal(await page.locator(".vault-gallery-view").count(), 0);
   await chooseFolder("Gallery");
-  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  if (process.argv.includes("--gallery-workflow-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS gallery workflow: explicit design, compact grid, light/dark and narrow layouts, search, metadata, viewer and original assets");
+    await browser.close(); process.exit(0);
+  }
+  await page.keyboard.press("Meta+k");
+  await page.getByRole("dialog", { name: "Search and actions", exact: true }).getByRole("option", { name: "Add images", exact: true }).click();
   await page.getByRole("dialog", { name: "Add images" }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "light" });
