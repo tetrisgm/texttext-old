@@ -31,11 +31,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // in the menu is never overridden by the default on a later launch.
     private static let loginItemDefaultAppliedKey = "TextTextLoginItemDefaultApplied"
 
+    private enum WorkspaceRuntime {
+        case canonical(entry: URL)
+        case legacyWeb
+    }
+
     private let store: StateStore
+    // Window and account transitions keep the runtime chosen for this launch.
+    private let workspaceRuntime: WorkspaceRuntime
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     override convenience init() { self.init(store: StateStore()) }
-    init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) {
+    init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
+         bundledVaultEntry: URL? = LocalVaultWindowController.entryURL) {
         self.store = store
+        if let entry = localVaultWindow?.entry ?? bundledVaultEntry {
+            workspaceRuntime = .canonical(entry: entry)
+        } else {
+            workspaceRuntime = .legacyWeb
+        }
         self.authSession = AuthSessionController(store: store)
         self.linkController = LinkController(store: store)
         #if TEXTTEXT_STORE
@@ -240,10 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             updater = Updater(isBusy: { [weak self] in
                 self?.fileProviderStatusMonitor.snapshot.severity == .working })
         }
-        let mainMenu = buildMainMenu(legacy: usesLegacyWorkspace)
+        let mainMenu = buildMainMenu()
         NSApp.mainMenu = mainMenu
         NSApp.windowsMenu = mainMenu.item(withTitle: "Window")?.submenu
-        if localVaultWindow == nil && accountGateWindow == nil { nativeMenu.install(on: NSApp.mainMenu!) }
+        if usesLegacyWorkspace { nativeMenu.install(on: mainMenu) }
         nativeMenu.requestState = { [weak self] in self?.webWindow?.requestNativeMenuState() }
         nativeMenu.invoke = { [weak self] id in self?.webWindow?.runNativeMenuCommand(id) }
         nativeMenu.isWorkspaceKey = { [weak self] in self?.webWindow?.window?.isKeyWindow == true }
@@ -300,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.wasBusy = busy
             self.refreshUI()
         }
-        let canonicalFinder = LocalVaultWindowController.entryURL != nil
+        let canonicalFinder = !usesLegacyWorkspace
         healthReporter = AppHealthReporter(
             stateStore: store,
             syncRootProvider: { [weak self] in
@@ -665,18 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private var usesLegacyWorkspace: Bool {
-        Self.usesLegacyBackgroundSync(
-            bundledVaultEntry: LocalVaultWindowController.entryURL,
-            hasLocalVaultWindow: localVaultWindow != nil,
-            hasAccountGateWindow: accountGateWindow != nil
-        )
-    }
-
-    static func usesLegacyBackgroundSync(
-        bundledVaultEntry: URL?, hasLocalVaultWindow: Bool, hasAccountGateWindow: Bool = false
-    ) -> Bool {
-        // A packaged launch can remain inactive without either window.
-        bundledVaultEntry == nil && !hasLocalVaultWindow && !hasAccountGateWindow
+        if case .legacyWeb = workspaceRuntime { return true }
+        return false
     }
 
     static func shouldRunBackgroundRecovery(
@@ -1091,8 +1094,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             DispatchQueue.main.async {
                 self.configureShareInbox()
                 // The container now exists: (re)publish the matching handoff.
-                if self.localVaultWindow != nil { self.refreshCanonicalFinderDomain() }
-                else if self.accountGateWindow == nil { self.syncFileProviderDomain() }
+                if self.usesLegacyWorkspace { self.syncFileProviderDomain() }
+                else { self.refreshCanonicalFinderDomain() }
             }
         }
     }
@@ -1145,7 +1148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             appendActivity("Sign in to file shared items")
             return
         }
-        if DispatchQueue.main.sync(execute: { !self.usesLegacyWorkspace }) {
+        if !usesLegacyWorkspace {
             guard let accountId = credentials.accountId else { return }
             let account = LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
                 token: credentials.token, accountId: accountId)
@@ -1751,12 +1754,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     /// Everything that has to happen once credentials exist, whichever way they
     /// arrived: the sheet, or a device link from the CLI.
     private func handleSignedIn(_ credentials: Credentials) {
-        if accountGateWindow != nil {
+        if !usesLegacyWorkspace {
             accountGateWindow?.close()
             accountGateWindow = nil
             warmMainWindow()
-        }
-        if let localVaultWindow {
+            guard let localVaultWindow else { return }
             refreshLegacyAccountIdentityIfNeeded()
             refreshCanonicalFinderDomain()
             localVaultWindow.credentialsChanged()
@@ -1832,7 +1834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         store.deleteCredentials()
         spotlightQueue.async { [weak self] in self?.clearSpotlightIndex() }
-        if localVaultWindow != nil || accountGateWindow != nil {
+        if !usesLegacyWorkspace {
             if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
         } else {
             removeFileProviderDomain()
@@ -1874,9 +1876,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func refreshWorkspaceMetadataAfterRemoteChange(fetch: ((Credentials) -> (String?, Data?))? = nil) {
         guard let credentials = store.loadCredentials() else { return }
-        // A local window owns its own mirror. Identity verification must not
-        // start the legacy File Provider/background writer beside it.
-        if localVaultWindow == nil { signalFileProviderChange(serverReachable: true) }
+        // Identity verification in the canonical runtime never drives the legacy provider.
+        if usesLegacyWorkspace { signalFileProviderChange(serverReachable: true) }
         workspaceMetadataRefreshGeneration &+= 1
         let generation = workspaceMetadataRefreshGeneration
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1910,7 +1911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 // A failed workspace read cannot discard an independently
                 // authenticated principal or authorize account-state adoption.
                 guard let data = result.1, self.store.cacheWorkspace(data, for: credentials) else { return }
-                guard self.localVaultWindow == nil else { return }
+                guard self.usesLegacyWorkspace else { return }
                 self.syncFileProviderDomain(signalExistingDomain: true)
                 self.scheduleSpotlightReindex()
                 self.refreshUI()
@@ -2766,10 +2767,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updateStatusMenu(menu, legacy: usesLegacyWorkspace)
-    }
-
-    func updateStatusMenu(_ menu: NSMenu, legacy: Bool) {
         menu.removeAllItems()
         if accountGateWindow != nil {
             menu.addItem(item("Open TextText", #selector(showMainWindowAction)))
@@ -2778,7 +2775,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             menu.addItem(item("Quit \(appName)", #selector(quit)))
             return
         }
-        if !legacy {
+        if !usesLegacyWorkspace {
             let signedIn = store.loadCredentials() != nil
             menu.addItem(item("Open TextText", #selector(showMainWindowAction)))
             menu.addItem(item("Open workspace folder…", #selector(openLocalVaultAction)))
@@ -2916,7 +2913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func openLocalVaultAction() {
         guard store.loadCredentials() != nil else { showMainWindow(); return }
-        guard let entry = LocalVaultWindowController.entryURL else {
+        guard case let .canonical(entry) = workspaceRuntime else {
             let alert = NSAlert()
             alert.messageText = "The local editor is missing from this build"
             alert.informativeText = "Rebuild TextText with its bundled workspace resources."
@@ -3220,7 +3217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func warmMainWindow(path: String? = nil) {
         if accountGateWindow != nil || localVaultWindow != nil { return }
-        if let entry = LocalVaultWindowController.entryURL {
+        if case let .canonical(entry) = workspaceRuntime {
             guard store.loadCredentials() != nil else {
                 accountGateWindow = makeAccountGateWindow()
                 return
@@ -3456,7 +3453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Main menu (Cmd+W / Cmd+Q / copy-paste for the window)
 
-    func buildMainMenu(legacy: Bool) -> NSMenu {
+    func buildMainMenu() -> NSMenu {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
@@ -3480,7 +3477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         let openVault = file.addItem(withTitle: "Open workspace folder…", action: #selector(openLocalVaultAction), keyEquivalent: "o")
         openVault.keyEquivalentModifierMask = [.command, .shift]
         openVault.target = self
-        if !legacy {
+        if !usesLegacyWorkspace {
             let reveal = file.addItem(withTitle: "Show in Finder", action: #selector(showInFinderAction), keyEquivalent: "")
             reveal.target = self
             let review = file.addItem(withTitle: "Review saved work…", action: #selector(reviewSavedWorkAction), keyEquivalent: "")
@@ -3519,7 +3516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         main.addItem(editItem)
         let edit = NSMenu(title: "Edit")
         editItem.submenu = edit
-        if !legacy {
+        if !usesLegacyWorkspace {
             let undo = edit.addItem(withTitle: "Undo", action: #selector(undoAction), keyEquivalent: "z")
             undo.target = self
             let redo = edit.addItem(withTitle: "Redo", action: #selector(redoAction), keyEquivalent: "z")
@@ -3535,7 +3532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         main.addItem(viewItem)
         let view = NSMenu(title: "View")
         viewItem.submenu = view
-        if legacy {
+        if usesLegacyWorkspace {
             let reload = view.addItem(withTitle: "Reload", action: #selector(reloadWebWindowAction), keyEquivalent: "r")
             reload.target = self
         }

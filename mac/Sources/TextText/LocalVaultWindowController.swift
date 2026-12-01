@@ -34,7 +34,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return url
     }
     private let webView: WKWebView
-    private let entry: URL
+    let entry: URL
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
     private var root: URL?
     private var folderWindowTitle = "TextText"

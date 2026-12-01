@@ -38,29 +38,6 @@ final class FileProviderStatusMonitorTests: XCTestCase {
             .retry)
     }
 
-    func testSignedOutCanonicalBundleDoesNotEnableLegacyBackgroundSync() {
-        let entry = URL(fileURLWithPath: "/fixture/LocalVault/index.html")
-        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: entry, hasLocalVaultWindow: false))
-        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: entry, hasLocalVaultWindow: true))
-        XCTAssertTrue(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: false))
-        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: true))
-    }
-
-    func testLegacyStartupServicesRequireMissingBundleAndNoWorkspaceOrAccountGate() {
-        let entry = URL(fileURLWithPath: "/fixture/LocalVault/index.html")
-        for bundledEntry in [entry, nil] {
-            for hasWorkspace in [false, true] {
-                for hasAccountGate in [false, true] {
-                    XCTAssertEqual(AppDelegate.usesLegacyBackgroundSync(
-                        bundledVaultEntry: bundledEntry,
-                        hasLocalVaultWindow: hasWorkspace,
-                        hasAccountGateWindow: hasAccountGate
-                    ), bundledEntry == nil && !hasWorkspace && !hasAccountGate)
-                }
-            }
-        }
-    }
-
     @MainActor
     func testColdCanonicalMenuOffersWorkspaceActionsAndKeepsUnavailableActionsDisabled() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -68,8 +45,9 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let store = StateStore(fileManager: StateStoreTestFileManager(root: temporary),
                                groupContainer: temporary, cliCredentialsURL: nil)
-        let app = AppDelegate(store: store)
-        let canonical = app.buildMainMenu(legacy: false)
+        let entry = temporary.appendingPathComponent("LocalVault/index.html")
+        let app = AppDelegate(store: store, bundledVaultEntry: entry)
+        let canonical = app.buildMainMenu()
         let file = try XCTUnwrap(canonical.item(withTitle: "File")?.submenu)
         let edit = try XCTUnwrap(canonical.item(withTitle: "Edit")?.submenu)
         let view = try XCTUnwrap(canonical.item(withTitle: "View")?.submenu)
@@ -79,30 +57,44 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(edit.item(withTitle: "Undo"))))
         XCTAssertNil(file.item(withTitle: "Quick capture"))
         XCTAssertNil(view.item(withTitle: "Reload"))
-        let legacy = app.buildMainMenu(legacy: true)
+        let legacy = AppDelegate(store: store, bundledVaultEntry: nil).buildMainMenu()
         XCTAssertNotNil(legacy.item(withTitle: "File")?.submenu?.item(withTitle: "Quick capture"))
         XCTAssertNotNil(legacy.item(withTitle: "View")?.submenu?.item(withTitle: "Reload"))
     }
 
     @MainActor
-    func testColdCanonicalStatusMenuOffersWorkspaceAndNoSQLCaptureHandlers() throws {
+    func testCanonicalMenusStayCanonicalWithoutWindowsAcrossResourceAndAccountChanges() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let store = StateStore(fileManager: StateStoreTestFileManager(root: temporary),
                                groupContainer: temporary, cliCredentialsURL: nil)
-        let app = AppDelegate(store: store)
+        let entry = temporary.appendingPathComponent("index.html")
+        try Data().write(to: entry)
+        let app = AppDelegate(store: store, bundledVaultEntry: entry)
         let menu = NSMenu()
-        app.updateStatusMenu(menu, legacy: false)
 
-        for title in ["Open TextText", "Open workspace folder…", "New note", "Sign in"] {
-            XCTAssertNotNil(menu.item(withTitle: title))
+        func assertCanonicalMenus(accountAction: String, file: StaticString = #filePath, line: UInt = #line) {
+            app.menuNeedsUpdate(menu)
+            for title in ["Open TextText", "Open workspace folder…", "New note", accountAction] {
+                XCTAssertNotNil(menu.item(withTitle: title), file: file, line: line)
+            }
+            let selectors = Set(menu.items.compactMap(\.action).map(NSStringFromSelector))
+            for selector in ["quickCaptureAction", "newBookmarkAction", "captureClipboardAction",
+                             "undoLastQuickCaptureAction", "reviewFailedCapturesAction"] {
+                XCTAssertFalse(selectors.contains(selector), file: file, line: line)
+            }
+            let main = app.buildMainMenu()
+            XCTAssertNil(main.item(withTitle: "File")?.submenu?.item(withTitle: "Quick capture"), file: file, line: line)
+            XCTAssertNil(main.item(withTitle: "View")?.submenu?.item(withTitle: "Reload"), file: file, line: line)
         }
-        let selectors = Set(menu.items.compactMap(\.action).map(NSStringFromSelector))
-        for selector in ["quickCaptureAction", "newBookmarkAction", "captureClipboardAction",
-                         "undoLastQuickCaptureAction", "reviewFailedCapturesAction"] {
-            XCTAssertFalse(selectors.contains(selector))
-        }
+
+        assertCanonicalMenus(accountAction: "Sign in")
+        try FileManager.default.moveItem(at: entry, to: temporary.appendingPathComponent("moved-index.html"))
+        store.saveCredentials(Credentials(token: "fixture", serverOrigin: "https://texttext.test", tokenName: "Fixture", linkedAt: Date()))
+        assertCanonicalMenus(accountAction: "Sign out")
+        store.deleteCredentials()
+        assertCanonicalMenus(accountAction: "Sign in")
     }
 
     func testWakeAndFocusNotificationsCoalesceIntoOneRecovery() {
