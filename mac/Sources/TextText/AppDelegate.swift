@@ -2692,21 +2692,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func newWorkspaceWindowAction() { showMainWindow() }
 
-    static func restoredWorkspacePath(origin: URL, handle: String?, token: String?) -> String? {
-        guard let token else { return nil }
-        let linkedPath = UserDefaults.standard.string(forKey: NativeWindowRestoration.linkedFallbackKey(origin: origin, token: token))
-        if let linkedPath, NativeWindowRestoration.acceptsCookieSessionPath(linkedPath),
-           handle.map({ NativeWindowRestoration.accepts(linkedPath, homePath: "/@" + $0) }) ?? true {
-            return linkedPath
-        }
-        if let handle {
-            let home = "/@" + handle
-            let path = UserDefaults.standard.string(forKey: NativeWindowRestoration.key(origin: origin, homePath: home))
-            if let path, NativeWindowRestoration.accepts(path, homePath: home) { return path }
-        }
-        return nil
-    }
-
     func makeAccountGateWindow() -> AccountGateWindowController {
         let controller = AccountGateWindowController()
         controller.onSignIn = { [weak self] in self?.signIn() }

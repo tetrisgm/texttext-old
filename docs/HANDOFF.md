@@ -40,3 +40,5 @@ The [live TextText reboot project](https://texttext.app/vault/d792b082-9b7c-4b1b
 ## Quiet source follow-up
 
 Source `e193e004` removes the unused legacy bookmark capture worker and its libwebp dependency (85 focused Swift tests). Source `261b2561` removes the unused Mac device-code controller (32 focused Swift tests). Source `99a9d087` resolves canonical item links through the verified active workspace and existing save-safe navigation (23 focused Swift tests and fresh route types/TypeScript). None is installed in private 1358. Resource-less legacy WebKit runtime retirement is in progress. Fresh isolated route types and TypeScript passed at `261b2561`; the broader test run was canceled at the owner’s force-close request and is not a passing qualification.
+
+The resource-less runtime is retired in `fa7ab97b` (53 offscreen tests): a missing bundle opens native repair, Quit cancels sign-in, and pending bookmark intake waits for a verified destination. The [old web-window removal receipt](verification/2026-12-01-mac-legacy-web-window-retirement.md) records the subsequent caller-proven deletion and 54 focused tests. Installed 1358 does not contain these changes.

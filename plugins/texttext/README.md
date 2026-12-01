@@ -157,7 +157,8 @@ Hosted MCP is an explicit alternative for an external agent on another
 computer, in a browser client, or in an automation. A TestFlight user can keep
 the sandboxed TextText app open while a separately connected external client
 uses hosted MCP. The TestFlight app itself is not an MCP client, and hosted MCP
-is not bundled with the local Claude or Codex plugin.
+is not bundled with the local Claude plugin. The Codex plugin registers the
+hosted connector; it requires explicit OAuth authorization before use.
 
 Use `https://texttext.app/api/mcp` as the remote server. Follow the browser
 sign-in instructions on [TextText Connect](https://texttext.app/connect) if

@@ -161,13 +161,12 @@ assert(
     pluginReadme.includes("--if-match-hash") &&
     pluginReadme.includes("Report the exact receipt title") &&
     pluginReadme.includes("item id, and saved location") &&
-    pluginReadme.includes("require hosted MCP to be connected separately") &&
-    pluginManifest.includes(
-      "Publishing and collaboration require hosted MCP connected separately",
-    ) &&
+    pluginReadme.includes("The plugin registers the hosted `texttext` connector") &&
+    JSON.parse(pluginManifest).mcpServers?.texttext?.url === TEXTTEXT_HOSTED_MCP_URL &&
+    JSON.parse(pluginManifest).mcpServers?.texttext?.auth === "oauth" &&
     pluginTextSkill.includes("read <doc> --json") &&
     pluginTextSkill.includes("--if-match-hash") &&
-    pluginTextSkill.includes("The plugin does not add hosted MCP itself") &&
+    pluginTextSkill.includes("Discover the connected tools") &&
     pluginCaptureSkill.includes("capture --json") &&
     !pluginCaptureSkill.includes("ls Notes") &&
     pluginLiveSkill.includes("--if-match-hash"),
@@ -395,7 +394,7 @@ assert(
 // trust problem are deleted rather than mitigated.
 assert(
   !packageManifest.includes("LocalAgentServer") &&
-    !source("mac/Sources/TextText/WebAppWindowController.swift").includes(
+    !source("mac/Sources/TextText/AppDelegate.swift").includes(
       "localAgentServer",
     ),
   "The local MCP server must stay retired; agents use the texttext CLI",
