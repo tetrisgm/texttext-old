@@ -880,6 +880,7 @@ final class LocalVaultCollaboration {
             let opened: LocalVaultSharedSession
             do { opened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: hash) }
             catch LocalVaultSyncFailure.changed {
+                didRelease()
                 throw LocalVaultCollaborationError(code: "local_changed", message: "The file changed before shared editing opened.", path: path)
             }
             catch LocalVaultSyncFailure.busy where !handoff {
@@ -988,16 +989,19 @@ final class LocalVaultCollaboration {
                     guard (keys == ["path"] || keys == ["path", "readyOnly"] && params["readyOnly"] is Bool),
                           let path = params["path"] as? String else { throw LocalVaultCollaborationError(code: "400", message: "Choose a file to collaborate on.") }
                     let readyOnly = params["readyOnly"] as? Bool ?? false
-                    let candidate = await Task.detached(priority: .utility) { () -> (String, Bool)? in
+                    let candidate = await Task.detached(priority: .utility) { () -> (itemId: String, ready: Bool, hash: String)? in
                         guard let file = try? LocalVaultDocumentStore(root: root).readMetadata(path: path),
                               let itemId = MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId, Self.identifier(itemId) else { return nil }
-                        return (itemId, (try? LocalVaultSync.collaborationReady(root: root, path: path, itemId: itemId, localHash: file.hash)) == true)
+                        return (itemId, (try? LocalVaultSync.collaborationReady(root: root, path: path, itemId: itemId, localHash: file.hash)) == true, file.hash)
                     }.value
                     var configuration: Configuration?
                     if let candidate, let engine = self.engine() {
-                        let retained = readyOnly ? nil : try await engine.readSharedCheckpoint(itemId: candidate.0)
-                        if candidate.1 || retained != nil {
-                            configuration = Configuration(namespace: context.binding.origin.absoluteString, workspaceId: context.binding.workspaceId, itemId: candidate.0, accountId: context.accountId)
+                        let retained = readyOnly ? nil : try await engine.readSharedCheckpoint(itemId: candidate.itemId)
+                        if candidate.ready || retained != nil {
+                            configuration = Configuration(namespace: context.binding.origin.absoluteString, workspaceId: context.binding.workspaceId, itemId: candidate.itemId, accountId: context.accountId)
+                        } else if !readyOnly, owns(account, current: credentials()),
+                                  (try? await engine.queueObservedLocalReplacement(itemId: candidate.itemId, path: path, expectedHash: candidate.hash)) == true {
+                            didRelease()
                         }
                     }
                     try Task.checkCancellation()

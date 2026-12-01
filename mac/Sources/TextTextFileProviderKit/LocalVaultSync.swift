@@ -450,12 +450,19 @@ public actor LocalVaultSync {
         }
         if let saved = checkpoint {
             if saved.retiredReason == nil && (saved.path != path || saved.projectedHash != document.hash) {
-                if !saved.pending { try sharedStore.archive(itemId: itemId); checkpoint = nil }
-                else if saved.path != path { throw LocalVaultSyncFailure.changed }
+                if !saved.pending {
+                    if saved.path == path, state.baselines[itemId]?.localHash != document.hash {
+                        try retainCleanSharedBaseline(itemId: itemId, checkpoint: saved)
+                    }
+                    try sharedStore.archive(itemId: itemId); checkpoint = nil
+                } else if saved.path != path { throw LocalVaultSyncFailure.changed }
             }
         }
         if checkpoint == nil {
-            guard let baseline = state.baselines[itemId], baseline.path == path, baseline.localHash == document.hash else { throw LocalVaultSyncFailure.changed }
+            guard let baseline = state.baselines[itemId], baseline.path == path, baseline.localHash == document.hash else {
+                _ = try? stageKnownLocalReplacement(itemId: itemId, path: path, expectedHash: document.hash)
+                throw LocalVaultSyncFailure.changed
+            }
         }
         if checkpoint?.retiredReason == nil {
             guard canCheckpointText(itemId: itemId, path: path) else { throw LocalVaultSyncFailure.busy }
@@ -513,12 +520,47 @@ public actor LocalVaultSync {
         }
     }
     public func endSharedEditing(sessionToken: String, itemId: String, retiredReason: String? = nil) throws {
-        guard sharedSessions[itemId]?.token == sessionToken else { throw LocalVaultSharedFailure.staleSession }
+        guard let session = sharedSessions[itemId], session.token == sessionToken else { throw LocalVaultSharedFailure.staleSession }
         let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
         if let retiredReason { _ = try sharedStore.retire(itemId: itemId, reason: retiredReason) }
         sharedSessions.removeValue(forKey: itemId)
-        _ = try sharedProtection(itemId: itemId)
+        let protected = try sharedProtection(itemId: itemId)
+        if !protected, !session.retired, retiredReason == nil {
+            _ = try? stageKnownLocalReplacement(itemId: itemId, path: session.path)
+        }
     }
+
+    /// An observed same-path replacement can wait in the ordinary outbox before
+    /// the next paged scan reaches this item. Only the mirror may send it.
+    @discardableResult
+    public func queueObservedLocalReplacement(itemId: String, path: String, expectedHash: String) throws -> Bool {
+        let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
+        return try stageKnownLocalReplacement(itemId: itemId, path: path, expectedHash: expectedHash)
+    }
+
+    private func stageKnownLocalReplacement(itemId: String, path: String, expectedHash: String? = nil) throws -> Bool {
+        guard sharedSessions[itemId] == nil,
+              let baseline = state.baselines[itemId], baseline.path == path,
+              state.outbox[itemId] == nil, state.binaryOutbox?[itemId] == nil, state.conflicts[itemId] == nil,
+              state.sharedRenames?[itemId] == nil, state.folderCaseCommand == nil,
+              try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: itemId) == nil else { return false }
+        let store = LocalVaultDocumentStore(root: root)
+        guard let current = try? store.generationMetadata(path: path), current.hash != baseline.localHash,
+              expectedHash == nil || current.hash == expectedHash,
+              MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId == itemId,
+              try uniqueSameIdentityPath(itemId: itemId, excluding: "") == path,
+              try !namingProtection(itemId).protected, try namingCheckpoint(itemId) == nil else { return false }
+        try assertReplacementReadable(itemId: itemId)
+        try editOrigins.withLock {
+            let bytes = try StableFileSnapshot.read(store.url(for: path), maximumBytes: 64 * 1024 * 1024)
+            guard TextTextStableDigest.sha256Hex(bytes) == current.hash else { throw LocalVaultSyncFailure.changed }
+            let origin = try editOrigins.nativeSaveHash(path: path)
+            _ = try stage(itemId: itemId, path: path, hash: current.hash, base: baseline.revision,
+                bytes: bytes, originMarkerHash: origin, replacingSharedProjection: true)
+        }
+        return true
+    }
+
     public func finishSharedRecovery(sessionToken: String, itemId: String, recoveryPath: String, recoveryHash: String) throws {
         guard let session = sharedSessions[itemId], session.token == sessionToken, recoveryPath != session.path else { throw LocalVaultSharedFailure.staleSession }
         let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
@@ -1213,6 +1255,15 @@ public actor LocalVaultSync {
         if requiresGenerationInspection(itemId) { _ = try generationInspection(itemId); return }
         try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: itemId)
     }
+    private func retainCleanSharedBaseline(itemId: String, checkpoint: LocalVaultSharedCheckpoint) throws {
+        let previous = state
+        state.baselines[itemId] = Baseline(path: state.baselines[itemId]?.path ?? checkpoint.path,
+            revision: checkpoint.acknowledgedRevision, localHash: checkpoint.projectedHash)
+        if state.sharedDownloads == nil { state.sharedDownloads = [:] }
+        state.sharedDownloads?[itemId] = true
+        try persist(restoring: previous)
+    }
+
     private func sharedProtection(itemId: String) throws -> Bool {
         if requiresGenerationInspection(itemId) {
             let value = try generationInspection(itemId)
@@ -1252,10 +1303,7 @@ public actor LocalVaultSync {
                 // real common ancestor for a subsequent Finder or agent edit.
                 // The older sync baseline predates shared editing and would
                 // otherwise manufacture a conflict with the already advanced server.
-                state.baselines[itemId] = Baseline(path: state.baselines[itemId]?.path ?? checkpoint.path, revision: checkpoint.acknowledgedRevision, localHash: checkpoint.projectedHash)
-                if state.sharedDownloads == nil { state.sharedDownloads = [:] }
-                state.sharedDownloads?[itemId] = true
-                try persist()
+                try retainCleanSharedBaseline(itemId: itemId, checkpoint: checkpoint)
                 try sharedStore.archive(itemId: itemId)
                 sharedSessions[itemId]?.retired = true
                 return false
@@ -1864,7 +1912,7 @@ public actor LocalVaultSync {
 
     private func stage(itemId: String, path: String, hash: String, base: String?,
                        bytes: Data?, action: String? = nil, newPath: String? = nil,
-                       originMarkerHash: String? = nil) throws -> Pending {
+                       originMarkerHash: String? = nil, replacingSharedProjection: Bool = false) throws -> Pending {
         guard try !sharedProtection(itemId: itemId) else { throw LocalVaultSharedFailure.protected }
         let pending = Pending(itemId: itemId, path: path, hash: hash, baseRevision: base,
                               operationId: UUID().uuidString.lowercased(), action: action, newPath: newPath,
@@ -1872,6 +1920,7 @@ public actor LocalVaultSync {
                               lifecycle: state.lifecycles?[itemId], originMarkerHash: originMarkerHash)
         if let bytes { try writeVaultSyncJournal(bytes, to: payload(pending)) }
         let previous = state
+        if replacingSharedProjection { state.sharedDownloads?.removeValue(forKey: itemId) }
         state.outbox[itemId] = pending
         try persist(restoring: previous)
         // The outbox now owns this origin through retries. Never consume the

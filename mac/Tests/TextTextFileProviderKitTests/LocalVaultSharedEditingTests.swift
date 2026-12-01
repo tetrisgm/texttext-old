@@ -450,6 +450,9 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let external = try store.write(path: path, expectedHash: saved.document.hash, markdown: text.0,
             documentJSON: text.1, templateJSON: original.contents.templateJSON, templateAuthoringSourceJSON: nil)
         let restarted = try makeTestSync(root: root, binding: binding, transport: transport)
+        let shortcut = try await restarted.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: external.hash)
+        XCTAssertFalse(shortcut)
+        XCTAssertNil(try queuedTextUpload())
         let result = try await restarted.sync()
         XCTAssertEqual(result.uploaded, 0)
         XCTAssertTrue(try LocalVaultSync.collaborationReady(root: root, path: path, itemId: itemId, localHash: external.hash))
@@ -1741,8 +1744,21 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let protected = try await engine.sync()
         XCTAssertEqual(protected.uploaded, 0)
         XCTAssertTrue(protected.conflicts.isEmpty)
+        let activeQueue = try await engine.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: edited.hash)
+        XCTAssertFalse(activeQueue)
         try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: itemId)
-        let report = try await engine.sync()
+        let queued = try XCTUnwrap(queuedTextUpload())
+        XCTAssertEqual(queued["baseRevision"] as? String, remote.hash)
+        XCTAssertEqual(queued["hash"] as? String, edited.hash)
+        let unrelatedId = "a1111111-1111-4111-8111-111111111111"
+        let unrelatedPath = "Notes/Unrelated.textpack", unrelatedURL = root.appendingPathComponent(unrelatedPath)
+        let unrelated = try TextTextTextBundlePackage.materialize(
+            canonicalMarkdown: MarkdownIdentityCodec.inject(into: original.contents.markdown, itemId: unrelatedId, folderId: nil, kind: nil),
+            documentJSON: original.contents.documentJSON, templateJSON: original.contents.templateJSON, assets: [], sourceURL: nil, in: root)
+        let unrelatedPack = try TextTextTextBundlePackage.zipToTextPack(packageURL: unrelated.url, in: root)
+        try FileManager.default.moveItem(at: unrelatedPack, to: unrelatedURL)
+        await transport.set(itemId: unrelatedId, path: unrelatedPath, data: try Data(contentsOf: unrelatedURL))
+        let report = try await engine.sync(maxItems: 1)
         XCTAssertTrue(report.conflicts.isEmpty)
         XCTAssertEqual(report.uploaded, 1)
         XCTAssertEqual(try store.read(path: path).hash, edited.hash)
@@ -1754,6 +1770,83 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let reopened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: edited.hash)
         XCTAssertNil(reopened.checkpoint)
     }
+    func testColdOpenQueuesExactReplacementAndDoesNotRepeatAQueuedOperation() async throws {
+        let original = try fixture(), transport = SharedTransport(), store = LocalVaultDocumentStore(root: root)
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport)
+        _ = try await engine.sync()
+        let session = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: original.hash)
+        let saved = try checkpoint(original, pending: false)
+        let projected = try await engine.materializeSharedEditing(sessionToken: session.sessionToken, itemId: itemId, expectedHash: original.hash,
+            epoch: 1, seq: 0, acknowledgedRevision: original.hash, journalGeneration: 1, journal: saved.journal, pending: false,
+            markdown: original.contents.markdown, documentJSON: XCTUnwrap(original.contents.documentJSON))
+        try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: itemId)
+        let change = try changes(projected.document, body: "Cold Finder replacement")
+        let edited = try store.write(path: path, expectedHash: projected.document.hash, markdown: change.0,
+            documentJSON: change.1, templateJSON: projected.document.contents.templateJSON, templateAuthoringSourceJSON: nil)
+        let restarted = try makeTestSync(root: root, binding: binding, transport: transport)
+
+        do {
+            _ = try await restarted.beginSharedEditing(itemId: itemId, path: path, expectedHash: projected.document.hash)
+            XCTFail("An outdated observation opened the file.")
+        } catch LocalVaultSyncFailure.changed { }
+        XCTAssertNil(try queuedTextUpload())
+        do {
+            _ = try await restarted.beginSharedEditing(itemId: itemId, path: path, expectedHash: edited.hash)
+            XCTFail("Open must wait for the uploaded replacement.")
+        } catch LocalVaultSyncFailure.changed { }
+        let first = try XCTUnwrap(queuedTextUpload())
+        XCTAssertEqual(first["baseRevision"] as? String, original.hash)
+        XCTAssertEqual(first["hash"] as? String, edited.hash)
+        let repeated = try await restarted.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: edited.hash)
+        XCTAssertFalse(repeated)
+        XCTAssertEqual(try queuedTextUpload()?["operationId"] as? String, first["operationId"] as? String)
+    }
+
+    func testObservedReplacementRefusesStaleMovedDuplicateAndBinaryFencedFiles() async throws {
+        let original = try fixture(), transport = SharedTransport(), store = LocalVaultDocumentStore(root: root)
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport)
+        _ = try await engine.sync()
+        let change = try changes(original, body: "Observed replacement")
+        let edited = try store.write(path: path, expectedHash: original.hash, markdown: change.0,
+            documentJSON: change.1, templateJSON: original.contents.templateJSON, templateAuthoringSourceJSON: nil)
+        let stale = try await engine.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: original.hash)
+        XCTAssertFalse(stale)
+
+        let duplicate = "Notes/Duplicate.textpack"
+        let duplicateURL = root.appendingPathComponent(duplicate)
+        let localURL = root.appendingPathComponent(path)
+        try FileManager.default.copyItem(at: localURL, to: duplicateURL)
+        let ambiguous = try await engine.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: edited.hash)
+        XCTAssertFalse(ambiguous)
+        try FileManager.default.removeItem(at: localURL)
+        let moved = try await engine.queueObservedLocalReplacement(itemId: itemId, path: duplicate, expectedHash: edited.hash)
+        XCTAssertFalse(moved)
+        try FileManager.default.moveItem(at: duplicateURL, to: localURL)
+
+        let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+        let binaryID = UUID().uuidString.lowercased()
+        state["binaryOutbox"] = [itemId: [
+            "itemId": itemId, "path": path, "entryPath": "assets/picture.bin", "operationId": binaryID, "conflicted": false,
+        ]]
+        try JSONSerialization.data(withJSONObject: state).write(to: stateURL, options: .atomic)
+        let blocked = try await engine.queueObservedLocalReplacement(itemId: itemId, path: path, expectedHash: edited.hash)
+        XCTAssertFalse(blocked)
+        XCTAssertNil(try queuedTextUpload())
+        let binaryState = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+        let binaries = try XCTUnwrap(binaryState["binaryOutbox"] as? [String: [String: Any]])
+        XCTAssertEqual(binaries[itemId]?["operationId"] as? String, binaryID)
+        XCTAssertEqual(try store.read(path: path).hash, edited.hash)
+    }
+
+    private func queuedTextUpload() throws -> [String: Any]? {
+        let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
+        let state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+        return (state["outbox"] as? [String: [String: Any]])?[itemId]
+    }
+
     func testExternalChangeKeepsRecoveryTokenBeforeFirstCheckpoint() async throws {
         let original = try fixture(), transport = SharedTransport()
         let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
