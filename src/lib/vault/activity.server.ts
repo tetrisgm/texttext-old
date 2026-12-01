@@ -134,7 +134,7 @@ export async function changeVaultActivity(context: ActivityContext, input: { id:
   const accepted = document(later, current.relativePath, record.afterRevision, itemId);
   const live = document(current.bytes, current.relativePath, current.revision, itemId);
   const mutation = activityUndoMutation(previous, accepted, live);
-  if (!mutation.revertChanges.length && !mutation.fields) throw new Error("This edit has no text changes that can be undone");
+  if (!mutation.revertChanges?.length && !mutation.fields) throw new Error("This edit has no text changes that can be undone");
   return mutateVaultDocument({ ...context, itemId, actorType: "human", operationId: safeOperation(context.workspaceId, "undo", input.id),
     expectedRevision: input.expectedHash, mutation, undoActivityId: input.id, beforeCommit });
 }

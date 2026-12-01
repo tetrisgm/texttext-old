@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useDialogFocus } from "@/components/accessibility/useDialogFocus";
 import { vaultRequest } from "./bridge";
+import { SharedProjectMemoryControls, sharedMemorySettingsHref } from "@/components/SharedProjectMemoryControls";
 import { workspaceShareLink } from "./workspace-share-link";
 
 export type VaultShareScope = {
@@ -24,7 +25,10 @@ async function requestGrants(scope: VaultShareScope, method: "GET" | "POST" | "P
   return payload.grants;
 }
 
-export function VaultShareDialog({ scope, workspaceURL, onClose }: { scope: VaultShareScope; workspaceURL: string | null; onClose: () => void }) {
+export function VaultShareDialog({ scope, workspaceURL, onClose, sharedMemory, native, accountId }: {
+  scope: VaultShareScope; workspaceURL: string | null; onClose: () => void;
+  sharedMemory?: boolean; native?: boolean; accountId?: string;
+}) {
   const dialog = useRef<HTMLElement>(null);
   const [grants, setGrants] = useState<Grant[]>([]);
   const [email, setEmail] = useState("");
@@ -73,11 +77,16 @@ export function VaultShareDialog({ scope, workspaceURL, onClose }: { scope: Vaul
       setError("Could not copy the link. Check clipboard access and try again.");
     }
   };
+  const sharedFolderId = sharedMemory && scope.scopeType === "folder" ? scope.folderId : undefined;
+  const settings = sharedFolderId && native && workspaceURL ? sharedMemorySettingsHref(workspaceURL, scope.workspaceId, sharedFolderId) : null;
   return <div className="vault-sharing-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialog} className="vault-sharing-dialog" role="dialog" aria-modal="true" aria-label={`Share ${scope.label}`}>
       <header><div><p className="vault-eyebrow">{scope.scopeType === "folder" ? "Folder access" : "File access"}</p><h2>Share {scope.label}</h2></div><button type="button" aria-label="Close sharing" onClick={onClose}>Close</button></header>
       <p className="vault-sharing-intro">Add access by email. They can find this {scope.scopeType === "folder" ? "folder and its files" : "file"} in Shared with me after signing in. TextText does not send an invitation email.</p>
       <div className="vault-sharing-link"><span>Only people with access can open this link.</span><button type="button" onClick={() => void copyLink()}>{copied ? "Copied" : "Copy link"}</button></div>
+      {sharedFolderId && !native && <SharedProjectMemoryControls workspaceId={scope.workspaceId} folderId={sharedFolderId}
+        accountId={accountId} ownerOnly />}
+      {settings && <a href={settings} target="_blank" rel="noreferrer">Review shared memory settings</a>}
       <form onSubmit={invite} className="vault-sharing-invite">
         <label>Email address<input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" /></label>
         <label>Access<select value={role} onChange={(event) => setRole(event.target.value as Grant["role"])}><option value="viewer">Can view</option><option value="commenter">Can comment</option><option value="editor">Can edit</option></select></label>

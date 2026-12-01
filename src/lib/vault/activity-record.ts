@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { agentTextChanges, type AgentTextChange } from "@/lib/agent-changes";
 import type { DocumentSnapshot } from "@/lib/documents/model";
@@ -5,6 +6,11 @@ import type { DocumentSnapshot } from "@/lib/documents/model";
 export const ACTIVITY_WRITE = "vault.agent.change";
 export const ACTIVITY_UNDO = "vault.agent.undo";
 export const DECISION_CORRECTION = "vault.decision.correct";
+
+export function vaultActivityReceiptId(workspaceId: string, operationId: string) {
+  const digest = createHash("sha256").update(`vault:${workspaceId}:${operationId}`).digest("hex");
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+}
 
 export const readActivityRecord = (value: string | null) => {
   try {
@@ -46,5 +52,5 @@ export function activityUndoMutation(before: DocumentSnapshot, after: DocumentSn
     }
     fields[field] = oldValue ?? null;
   }
-  return { revertChanges, ...(Object.keys(fields).length && { fields }) };
+  return { ...(revertChanges.length && { revertChanges }), ...(Object.keys(fields).length && { fields }) };
 }

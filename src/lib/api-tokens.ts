@@ -1,3 +1,4 @@
+import { sharedProjectMemoryAvailable } from "./vault/shared-memory-feature";
 // Bearer tokens for the machine surface (sync API and hosted MCP). This is
 // the one module that touches the api_tokens table. Only the SHA-256 hash of a
 // token is stored; the raw "wsk_..." secret is returned once at creation and
@@ -51,6 +52,7 @@ export type ApiTokenSummary = {
   expiresAt?: string | null;
   authorizationExpiresAt?: string;
   authorizationExpired?: boolean;
+  projectScopeConnectionId?: string;
   projectMemory?: {
     enabled: boolean;
     startupAt: string | null;
@@ -160,6 +162,7 @@ export async function listApiTokens(userId: string): Promise<ApiTokenSummary[]> 
       ...mapToken(token),
       authorizationExpired: expiresAt !== null && expiresAt.getTime() <= now,
       ...(family && expiresAt && { authorizationExpiresAt: expiresAt.toISOString() }),
+      ...(family && sharedProjectMemoryAvailable() && { projectScopeConnectionId: family.id }),
       projectMemory: {
         enabled: memoryEnabled,
         startupAt: memory?.startupAt?.toISOString() ?? null,

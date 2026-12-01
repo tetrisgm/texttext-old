@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { actionAudit, apiTokens, oauthRefreshTokenFamilies, sharedProjectMemoryConnections,
   sharedProjectMemoryFolders, sharedProjectMemoryPreferences } from "@/lib/db/schema";
 import { activeVaultGrants, roleForVaultFolder } from "./grants";
-import { getVaultWorkspaceIdentity, resolveVaultProjectBinding, vaultProjectFolderUnpublished } from "@/lib/store";
+import { getVaultWorkspaceIdentity, resolveVaultProjectBinding, resolveVaultProjectBindingId, vaultProjectFolderUnpublished } from "@/lib/store";
 import { ACTIVITY_WRITE, readActivityRecord } from "./activity-record";
 import { projectUUID } from "@/sync/engine/project-bindings";
 import { hasItemAgentScope } from "@/lib/item-agent-access";
@@ -24,15 +24,18 @@ const requireDb = () => {
   return db;
 };
 
-export async function resolveSharedProject(input: { root: string; workspaceId: string; projectId: string; beforeRead: () => Promise<boolean> }): Promise<SharedProject> {
+export async function resolveSharedProject(input: { root: string; workspaceId: string; projectId?: string; folderId?: string; beforeRead: () => Promise<boolean> }): Promise<SharedProject> {
   requireDb();
-  if (!projectUUID.test(input.projectId) || !await input.beforeRead()) throw new SharedMemoryUnavailable();
+  if (!await input.beforeRead()) throw new SharedMemoryUnavailable();
   const workspace = await getVaultWorkspaceIdentity(input.workspaceId);
   if (!workspace?.ownerId) throw new SharedMemoryUnavailable();
-  const binding = await resolveVaultProjectBinding({ ...input, ownerId: workspace.ownerId, locator: input.projectId,
+  const projectId = input.projectId ?? (input.folderId ?
+    await resolveVaultProjectBindingId({ ...input, ownerId: workspace.ownerId, folderId: input.folderId }) : null);
+  if (!projectId || !projectUUID.test(projectId)) throw new SharedMemoryUnavailable();
+  const binding = await resolveVaultProjectBinding({ ...input, ownerId: workspace.ownerId, locator: projectId,
     authorize: async () => { if (!await input.beforeRead()) throw new SharedMemoryUnavailable(); },
   });
-  if (binding.status !== "ready" || !binding.folderId || binding.projectId !== input.projectId) throw new SharedMemoryUnavailable();
+  if (binding.status !== "ready" || !binding.folderId || binding.projectId !== projectId || input.folderId && binding.folderId !== input.folderId) throw new SharedMemoryUnavailable();
   return { root: input.root, workspaceId: input.workspaceId, ownerId: workspace.ownerId, folderId: binding.folderId,
     relativePath: binding.relativePath, projectId: binding.projectId, recordProjectId: binding.recordProjectId };
 }
@@ -106,7 +109,7 @@ async function ownsConnection(userId: string, connectionId: string, write: boole
 export async function readSharedMemoryControls(project: SharedProject, userId: string, connectionId?: string) {
   const authority = await roleForProject(project, userId);
   if (!authority) throw new SharedMemoryUnavailable();
-  return sharedMemorySettings(project, userId, connectionId, authority.fence);
+  return { ...await sharedMemorySettings(project, userId, connectionId, authority.fence), canSave: authority.role === "editor" };
 }
 
 export async function saveSharedMemoryControls(project: SharedProject, userId: string, input: SettingsChange,
@@ -164,4 +167,13 @@ export async function readSharedMemoryAuthors(project: SharedProject, itemIds: r
     }
   }
   return authors;
+}
+
+
+/** A human correcting their own save does not need an active agent credential. */
+export async function authorizeSharedMemoryUndo(project: SharedProject, userId: string) {
+  const authority = await roleForProject(project, userId);
+  if (authority?.role !== "editor" || !await vaultProjectFolderUnpublished(project)) return false;
+  const settings = await sharedMemorySettings(project, userId, undefined, authority.fence);
+  return settings.ownerEnabled && settings.mode === "recall_save";
 }

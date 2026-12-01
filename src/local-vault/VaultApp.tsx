@@ -72,6 +72,7 @@ import { locateVaultItemOrResolve } from "./item-location";
 import { prepareSharedNote } from "./new-note-promotion";
 import { isWorkspaceMetadataDocument, readFolderView, resolveFolderView, type FolderViewMetadata } from "./folder-view";
 import { VaultSearch, type VaultSearchAction } from "./VaultSearch";
+import { sharedMemorySettingsHref } from "@/components/SharedProjectMemoryControls";
 import { VaultShareDialog, type VaultShareScope } from "./VaultShareDialog";
 import { VaultPublishDialog } from "./VaultPublishDialog";
 import { VaultComments } from "./VaultComments";
@@ -1418,6 +1419,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     return () => controller.abort();
   }, [projectScope, currentFolder, canReadProjectNotebooks]);
   const notebookPaths = canReadProjectNotebooks && projectNotebooks?.scope === projectScope ? projectNotebooks.paths : [];
+  const sharedSettingsOrigin = webWorkspaceId ? window.location.href : nativeConnection?.webURL;
+  const sharedSettingsLink = !selected && access?.sharedMemoryControls && sharingWorkspaceId &&
+    currentFolderId && sharedSettingsOrigin ? sharedMemorySettingsHref(sharedSettingsOrigin, sharingWorkspaceId, currentFolderId) : null;
   const notebookOpen = !selected && (notebookPaths.includes(currentFolder) || isUserNotebook(currentFolder));
   const sourceFolder = selected ? folderForItem(selected.path) : currentFolder;
   const instructionsFolder = notebookPaths.filter(path => sourceFolder === path || sourceFolder.startsWith(path + "/"))
@@ -1956,6 +1960,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             <summary ref={moreActionsSummary} aria-label={selected ? "File actions" : "More actions"} title={selected ? "File actions" : undefined}>{selected ? "File" : "More"}</summary>
             <div className="vault-context-menu-items">
               {canOpenActivity && <button disabled={busy} onClick={() => { closeMoreActions(); openActivity(); }}>Activity</button>}
+              {sharedSettingsLink && <a href={sharedSettingsLink} target={allowFolderPicker ? "_blank" : undefined} rel="noreferrer">Shared memory settings</a>}
               {instructionsVisible && (instructionsFolder || !selected && !currentFolder) && <button disabled={busy} onClick={openInstructions}>Agent instructions</button>}
               {selected ? <>
                 {selectedStory && canOpenComments && <button disabled={busy} onClick={() => { closeMoreActions(); setCommentsOpen(value => !value); }}>{commentsOpen ? "Hide comments" : "Comments"}</button>}
@@ -2134,7 +2139,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       }} />}
       {sharing && canShare && sharing.workspaceId === sharingWorkspaceId && <VaultShareDialog key={`${sharing.workspaceId}:${sharing.scopeType}:${sharing.scopeKey}`} scope={sharing} workspaceURL={allowFolderPicker
         ? nativeConnection?.root === listing?.root && nativeConnection?.workspaceId === sharing.workspaceId ? nativeConnection.webURL ?? null : null
-        : window.location.href} onClose={() => setSharing(null)} />}
+        : window.location.href} sharedMemory={access?.sharedMemoryControls} native={allowFolderPicker}
+        accountId={webAccountId} onClose={() => setSharing(null)} />}
       {publishing && canPublish && selectedItemId === publishing.itemId && <VaultPublishDialog
         key={`${publishing.workspaceId}:${publishing.itemId}`} {...publishing}
         beforeChange={() => publishFlushRef.current()}

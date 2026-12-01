@@ -15,6 +15,7 @@ export type VaultAccess = {
   canEditContent: boolean;
   canComment: boolean;
   canManageShares: boolean;
+  sharedMemoryControls?: boolean;
   grants: { scopeType: "item" | "folder"; scopeKey: string; role: "viewer" | "commenter" | "editor" }[];
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

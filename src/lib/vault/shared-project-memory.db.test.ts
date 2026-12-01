@@ -85,7 +85,7 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
     await grant(bob, "editor");
     await grant(viewer, "viewer");
     expect(await controls.readSharedMemoryControls(project, alice, credentials.get(alice))).toEqual({
-      ownerEnabled: false, mode: "off", connectionMode: "off",
+      ownerEnabled: false, mode: "off", connectionMode: "off", canSave: true,
     });
     await expect(controls.saveSharedMemoryControls(project, alice, { kind: "owner", enabled: true }, yes)).rejects.toThrow("unavailable");
     await expect(command(alice, "remember", record("off"))).rejects.toThrow("unavailable");
@@ -135,6 +135,46 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
     await grant(alice, "editor");
     expect(await controls.readSharedMemoryControls(project, alice, credentials.get(alice))).toMatchObject({ mode: "off", connectionMode: "off" });
     await expect(command(alice, "recall")).rejects.toThrow("unavailable");
+
+    await preference(alice, "recall_save");
+    await connection(alice, "recall_save");
+    const { undoOwnSharedMemory, previewOwnSharedUndo } = await import("./shared-memory-undo.server");
+    const extract = (receipt: unknown) => {
+      const row = receipt as { undo_url: string; revision: string; itemId: string };
+      return { ...row, activityId: new URL(row.undo_url, "https://texttext.test").searchParams.get("sharedActivity")! };
+    };
+    const fresh = extract(await command(bob, "remember", record("undo-create")));
+    expect(await previewOwnSharedUndo(project, bob, fresh.activityId)).toMatchObject({ created: true, blocked: false });
+    expect(await previewOwnSharedUndo(project, alice, fresh.activityId)).toBeNull();
+    await expect(undoOwnSharedMemory(project, alice, { activityId: fresh.activityId, expectedHash: fresh.revision }, yes)).rejects.toThrow("unavailable");
+    await expect(undoOwnSharedMemory(project, viewer, { activityId: fresh.activityId, expectedHash: fresh.revision }, yes)).rejects.toThrow("unavailable");
+    let undoGuards = 0;
+    await expect(undoOwnSharedMemory(project, bob, { activityId: fresh.activityId, expectedHash: fresh.revision },
+      async () => {
+        if (++undoGuards === 2) await owner(false);
+        return true;
+      })).rejects.toThrow("unavailable");
+    await owner(true);
+    expect((await store.readVaultTextpackIdentity({ ...loc(), itemId: fresh.itemId }))?.revision).toBe(fresh.revision);
+    expect(await undoOwnSharedMemory(project, bob, { activityId: fresh.activityId, expectedHash: fresh.revision }, yes)).toMatchObject({ status: "deleted" });
+    expect(await undoOwnSharedMemory(project, bob, { activityId: fresh.activityId, expectedHash: fresh.revision }, yes)).toMatchObject({ status: "already_reverted" });
+    const created = extract(await command(bob, "remember", record("undo-edit", "Original agreed wording")));
+    const edited = extract(await command(bob, "remember", {
+      ...record("undo-edit", "Agent revised wording"), if_match_hash: created.revision,
+    }));
+    const human = await store.mutateVaultDocument({ ...loc(), itemId: edited.itemId, operationId: randomUUID(),
+      expectedRevision: edited.revision, mutation: { appendBody: "Later human wording" }, actorUserId: bob, actorType: "human" });
+    expect(human.status).toBe("written");
+    expect(await previewOwnSharedUndo(project, bob, created.activityId)).toMatchObject({ created: true, blocked: true });
+    await expect(undoOwnSharedMemory(project, bob, { activityId: created.activityId, expectedHash: human.revision! }, yes)).rejects.toThrow("later edits");
+    expect(await undoOwnSharedMemory(project, bob, { activityId: edited.activityId, expectedHash: human.revision! }, yes)).toMatchObject({ status: "written" });
+    const revised = await store.readVaultTextpack({ ...loc(), itemId: edited.itemId });
+    const { openPack } = await import("@/local-vault/pack");
+    const { readDocument } = await import("@/local-vault/model");
+    const doc = readDocument(openPack(revised!.bytes, revised!.relativePath, revised!.revision, edited.itemId).file);
+    expect(doc.content.body).toContain("Later human wording");
+    expect(doc.content.fields.statement).toBe("Original agreed wording");
+    expect(await undoOwnSharedMemory(project, bob, { activityId: edited.activityId, expectedHash: human.revision! }, yes)).toMatchObject({ status: "already_reverted" });
 
     const introductionId = randomUUID();
     const intro = await store.createVaultFolderIntroduction({ ...loc(), itemId: introductionId, operationId: randomUUID(),

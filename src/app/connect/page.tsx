@@ -7,6 +7,10 @@ import { AccountLinkRequiredError, ensureOwnerBlog, getAccountProjectMemory, get
 import type { Metadata } from "next";
 import Link from "next/link";
 import { listApiTokensAction } from "@/app/editor/token-actions";
+import { SharedProjectMemoryControls } from "@/components/SharedProjectMemoryControls";
+import { sharedProjectMemoryAvailable } from "@/lib/vault/shared-memory-feature";
+import { validVaultItemId } from "@/lib/vault/folder-identity";
+import { isUuid } from "@/lib/permissions";
 import { ConnectPanel, ProjectMemoryInstruction } from "@/components/ConnectPanel";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
 import { getCurrentUser } from "@/lib/session";
@@ -19,7 +23,7 @@ export const metadata: Metadata = {
     "Connect Claude, Codex, and supported remote agents to TextText.",
 };
 
-export default async function ConnectPage() {
+export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
   const user = await getCurrentUser();
   const origin = rootDomainUrl().origin;
 
@@ -74,6 +78,10 @@ export default async function ConnectPage() {
   const [tokenResult] = await Promise.allSettled([listApiTokensAction()]);
   if (tokenResult.status === "fulfilled") tokens = tokenResult.value;
 
+  const shared = sharedProjectMemoryAvailable() && accountId ? await searchParams : undefined;
+  const sharedWorkspace = typeof shared?.sharedWorkspace === "string" && isUuid(shared.sharedWorkspace) ? shared.sharedWorkspace : undefined;
+  const sharedFolder = typeof shared?.sharedFolder === "string" && validVaultItemId(shared.sharedFolder) ? shared.sharedFolder : undefined;
+  const sharedActivity = typeof shared?.sharedActivity === "string" && isUuid(shared.sharedActivity) ? shared.sharedActivity : undefined;
   return (
     <div className="applecms connect-shell">
       <main className="connect-main connect-onboarding">
@@ -82,6 +90,10 @@ export default async function ConnectPage() {
         <p className="connect-lede">
           Work in Claude Code or Codex CLI and keep the decisions, sources, and next steps in your workspace.
         </p>
+        {sharedWorkspace && sharedFolder && <SharedProjectMemoryControls workspaceId={sharedWorkspace} folderId={sharedFolder}
+          accountId={accountId ?? undefined} activityId={sharedActivity}
+          connections={tokens.filter(token => !token.authorizationExpired && token.kind !== "app")
+            .map(token => ({ id: token.projectScopeConnectionId ?? token.id, name: token.name, canWrite: token.scopes?.split(/\s+/).includes("sync") ?? false }))} />}
         <ConnectPanel initialTokens={tokens} origin={origin} memoryEnabled={memoryEnabled}>
           <section className="connect-section connect-memory" aria-labelledby="project-memory-heading">
             <h2 className="connect-section-title" id="project-memory-heading">Project memory</h2>

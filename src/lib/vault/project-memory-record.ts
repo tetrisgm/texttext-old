@@ -80,6 +80,10 @@ export function projectMemoryRecordId(workspaceId: string, userId: string, input
   return `${seed.slice(0, 8)}-${seed.slice(8, 12)}-4${seed.slice(13, 16)}-8${seed.slice(17, 20)}-${seed.slice(20, 32)}`;
 }
 
+export function sharedMemoryOperationId(userId: string, projectId: string, idempotencyKey: string) {
+  return digest(["remember-shared-v1", userId, projectId, idempotencyKey]);
+}
+
 export function sharedProjectMemoryRecordId(workspaceId: string, input: Pick<Input, "project_id" | "type" | "topic_key">) {
   return projectMemoryRecordId(workspaceId, "shared-project-memory", input);
 }
@@ -96,8 +100,8 @@ export async function rememberProjectRecord(input: Input, context: Context) {
   }
   const itemId = shared ? sharedProjectMemoryRecordId(context.workspaceId, input)
     : projectMemoryRecordId(context.workspaceId, context.actorUserId, input);
-  const operationId = digest(shared ? ["remember-shared-v1", context.actorUserId, input.project_id, input.idempotency_key]
-    : ["remember-v1", context.actorUserId, input.idempotency_key]);
+  const operationId = shared ? sharedMemoryOperationId(context.actorUserId, input.project_id, input.idempotency_key)
+    : digest(["remember-v1", context.actorUserId, input.idempotency_key]);
   const template = recordTemplate(input.type);
   const expectedPath = `${folder}/${heading[input.type]} ${itemId}.textpack`;
   const update = input.if_match_hash !== undefined;
@@ -128,7 +132,7 @@ export async function rememberProjectRecord(input: Input, context: Context) {
       }
     }
     return mutateVaultDocument({ ...location, itemId, operationId, expectedRevision: input.if_match_hash!,
-      mutation: { fields: patch }, beforeCommit: path => authorize(itemId, path) });
+      mutation: { fields: patch }, ...(shared && { sharedMemoryProjectId: shared.projectId }), beforeCommit: path => authorize(itemId, path) });
   }
 
   await authorize(itemId, expectedPath);

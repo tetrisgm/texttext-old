@@ -2291,6 +2291,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
   feedKeep?: { subscriptionId: string; keptAt: string };
   markdown?: string;
   undoActivityId?: string;
+  sharedMemoryProjectId?: string;
   decisionCorrection?: true;
   boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number] };
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
@@ -2452,7 +2453,12 @@ export async function mutateVaultDocument(input: VaultLocation & {
             const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
             validateDocumentFieldMutation(readTemplate(current, readDocument(current)), input.mutation.fields);
           }
-          applyDocumentMutation(doc, input.mutation);
+          if (input.undoActivityId && input.mutation.revertChanges && input.mutation.fields) {
+            // These changes occur in a disposable Y.Doc. Neither is visible
+            // until their combined update passes validation and is published.
+            applyDocumentMutation(doc, { revertChanges: input.mutation.revertChanges });
+            applyDocumentMutation(doc, { fields: input.mutation.fields });
+          } else applyDocumentMutation(doc, input.mutation);
         }
       }
       // File commands keep exactly-once state in durable receipts. The legacy
@@ -2474,6 +2480,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: item.relativePath, baseRevision: item.revision, revision: next.state.revision,
       requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state,
+      ...(input.sharedMemoryProjectId && { sharedMemoryProjectId: input.sharedMemoryProjectId }),
       ...(input.activityActor && { activityActor: input.activityActor }),
       ...(input.undoActivityId && { undoActivityId: input.undoActivityId }),
       ...(input.decisionCorrection && { decisionCorrection: true }) };
@@ -3185,6 +3192,12 @@ export async function resolveVaultProjectBinding(input: VaultLocation & { ownerI
     await input.authorize();
     return resolved;
   });
+}
+
+/** Read the locator for an explicitly selected stable folder. */
+export async function resolveVaultProjectBindingId(input: VaultLocation & { ownerId: string; folderId: string }) {
+  const bindings = await readProjectBindings(bindingIO(await setup(input)), input.ownerId);
+  return bindings.find(binding => binding.folderId === input.folderId)?.projectId ?? null;
 }
 
 /** Read-only physical-ID check, also safe from a commit authorization callback

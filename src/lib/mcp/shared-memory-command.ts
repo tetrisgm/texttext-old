@@ -2,9 +2,11 @@ import type { WorkspaceToolInput } from "@/lib/ai/tools";
 import { getVaultWorkspaceIdentity, listVaultTextpacks, readVaultItemIndex, readVaultTextpackIdentity } from "@/lib/store";
 import { activeVaultGrants, roleForVaultFolder } from "@/lib/vault/grants";
 import { authorizeSharedProjectMemory, readSharedMemoryAuthors, resolveSharedProject, sharedProjectMemoryAvailable, SharedMemoryUnavailable } from "@/lib/vault/shared-project-memory.server";
-import { rememberProjectRecord, sharedProjectMemoryRecordId } from "@/lib/vault/project-memory-record";
+import { rememberProjectRecord, sharedMemoryOperationId, sharedProjectMemoryRecordId } from "@/lib/vault/project-memory-record";
 import { recallProjectRecords } from "@/lib/vault/project-memory-record-recall";
 import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
+import { ownSharedActivity } from "@/lib/vault/shared-memory-undo.server";
+import { vaultActivityReceiptId } from "@/lib/vault/activity-record";
 import type { AuthInfo } from "./types";
 
 const allowedKinds = new Set(["decision", "task", "instruction"]);
@@ -65,7 +67,12 @@ export async function executeSharedMemoryCommand(name: "recall" | "remember",
     });
     if (receipt.status !== "written") throw new Error("This shared topic already exists. Read its current revision before revising it.");
     await recordProjectMemoryConnectionActivity(userId, connectionId, "saveAt").catch(() => {});
-    return { ...receipt, ...summary, type: args.type, topic_key: args.topic_key, url: link(receipt.itemId) };
+    const id = vaultActivityReceiptId(workspaceId, sharedMemoryOperationId(userId, record.project_id, args.idempotency_key));
+    const activity = await ownSharedActivity(project, userId, id);
+    const url = link(receipt.itemId);
+    const undoPath = `/connect?sharedWorkspace=${encodeURIComponent(workspaceId)}&sharedFolder=${encodeURIComponent(project.folderId)}&sharedActivity=${encodeURIComponent(id)}#shared-project-memory`;
+    const undo_url = activity ? (url?.startsWith("http") ? new URL(undoPath, url).href : undoPath) : undefined;
+    return { ...receipt, ...summary, type: args.type, topic_key: args.topic_key, url, ...(undo_url && { undo_url }) };
   }
 
   const manifest = await listVaultTextpacks({ ...location, includeModifiedDates: true });

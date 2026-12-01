@@ -1,5 +1,5 @@
-import { ACTIVITY_UNDO, ACTIVITY_WRITE, DECISION_CORRECTION } from "./vault/activity-record";
 import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
+import { ACTIVITY_UNDO, ACTIVITY_WRITE, DECISION_CORRECTION, vaultActivityReceiptId } from "./vault/activity-record";
 export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, projectNotebookPath, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
 import { folderMovePlanHash, type planFolderMove } from "@/sync/engine/folder-move-plan";
@@ -19,6 +19,7 @@ import {
   createVaultFolder as createDirectoryFolder,
   readVaultProjectFolder as readDirectoryProjectFolder,
   resolveVaultProjectBinding as resolveDirectoryProjectBinding,
+  resolveVaultProjectBindingId as resolveDirectoryProjectBindingId,
   vaultProjectFolderUnpublished as directoryProjectFolderUnpublished,
   bindVaultProject as bindDirectoryProject,
   listVaultProjectBindings as listDirectoryProjectBindings,
@@ -102,8 +103,7 @@ function vaultActivityActor(actorUserId: string, actorType: string): VaultLocati
 // restarted writer replay it without duplicate audit rows or stale index updates.
 async function recordVaultReceipt(receipt: VaultMutationReceipt, readAcceptedBytes?: () => Promise<Uint8Array | null>): Promise<void> {
   if (!db) throw new Error(NO_DATABASE);
-  const digest = createHash("sha256").update(`vault:${receipt.workspaceId}:${receipt.operationId}`).digest("hex");
-  const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+  const id = vaultActivityReceiptId(receipt.workspaceId, receipt.operationId);
   const result = receipt.result;
   if ("trashId" in result) {
     await db.transaction(async tx => {
@@ -8751,6 +8751,7 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   mutation: import("./collab/document").DocumentMutation;
   markdown?: string;
   undoActivityId?: string;
+  sharedMemoryProjectId?: string;
   decisionCorrection?: true;
   attachment?: import("./vault/asset-command").VaultAssetAttachment;
   detachAssetId?: string;
@@ -8788,6 +8789,10 @@ export function bindVaultProject(input: Omit<Parameters<typeof bindDirectoryProj
 export function listVaultProjectBindings(input: Parameters<typeof listDirectoryProjectBindings>[0]) {
   if (!db) throw new Error(NO_DATABASE);
   return listDirectoryProjectBindings({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export function resolveVaultProjectBindingId(input: Parameters<typeof resolveDirectoryProjectBindingId>[0]) {
+  return resolveDirectoryProjectBindingId(input);
 }
 
 export function vaultProjectFolderUnpublished(input: Parameters<typeof directoryProjectFolderUnpublished>[0]) {

@@ -42,7 +42,7 @@ describe("Activity route", () => {
     const post = (body: unknown) => POST(new Request(endpoint, { method: "POST", body: JSON.stringify(body) }), params);
     expect((await post({ id, action: "undo" })).status).toBe(400);
     expect((await post({ id, action: "undo", expectedHash: "a".repeat(64), extra: true })).status).toBe(400);
-    expect((await post({ id, action: "undo", expectedHash: "a".repeat(64) })).status).toBe(200);
+    expect((await post({ id: "83e24f73-8465-0ae9-4903-2cd9a70922e6", action: "undo", expectedHash: "a".repeat(64) })).status).toBe(200);
     expect(change).toHaveBeenCalledOnce();
   });
 
