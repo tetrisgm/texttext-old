@@ -3,7 +3,7 @@
 // The token authenticates a person. Their own workspace is the default.
 // Explicit document selections are authorized against live sharing grants.
 
-import { hasItemAgentScope, itemAgentAllows } from "@/lib/item-agent-access";
+import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
 import type { AuthInfo } from "./types";
 import {
   WORKSPACE_SCOPE_CAPABILITIES,
@@ -45,6 +45,12 @@ export async function verifyTextTextApiToken(
       if (hasItemAgentScope(currentScopes)) return false;
       const access = resolveMcpScopeAccess(currentScopes);
       return write ? access === "full" : access !== "none";
+    },
+    revalidateItem: async (itemId, write) => {
+      const current = await resolveApiToken(header, resource);
+      if (!current || current.id !== identity.id || current.userId !== identity.userId) return false;
+      const access = itemAgentAccess(current.scopes.split(/\s+/));
+      return access?.itemId === itemId && (!write || access.role === "edit");
     },
     expiresAt: identity.expiresAt
       ? Math.floor(identity.expiresAt.getTime() / 1000)

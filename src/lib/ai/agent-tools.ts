@@ -49,7 +49,9 @@ import {
 } from "@/lib/pool/selectors";
 import type { WorkspacePoolPayload, WorkspacePoolPost } from "@/lib/pool/types";
 
-export const WORKSPACE_AGENT_TOOL_DEFINITIONS = WORKSPACE_TOOL_NAMES.map(
+const IN_APP_TOOL_NAMES = WORKSPACE_TOOL_NAMES.filter(name => name !== "write_passage");
+
+export const WORKSPACE_AGENT_TOOL_DEFINITIONS = IN_APP_TOOL_NAMES.map(
   (name) => {
     const definition = WORKSPACE_TOOL_DEFINITIONS[name];
     return Object.freeze({
@@ -1268,7 +1270,7 @@ export function createWorkspaceAgentTools(
 
   return {
     executor,
-    toolNames: [...WORKSPACE_TOOL_NAMES],
+    toolNames: [...IN_APP_TOOL_NAMES],
     toolDefinitions: WORKSPACE_AGENT_TOOL_DEFINITIONS,
     describeContext: (view) => {
       if (!view || view.level === "root" || !view.level) {

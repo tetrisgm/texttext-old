@@ -41,7 +41,9 @@ import { reconcileTextpacks } from "./pack-reconcile";
 import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
 import { adoptStandardBoardNote, agentRecordBoard, defaultAgentFolderView, isStandardAgentBoard, STANDARD_BOARD_STATUSES, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
-import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
+import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, readFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
+import { matchesFolderRecordQuery } from "@/lib/vault/folder-record-match";
+import { projectVaultItem } from "@/lib/vault/item-index";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
 import { changeVaultPublicationInPack, samePublicationEntries } from "@/lib/vault/publication";
@@ -1508,6 +1510,7 @@ export type VaultPresencePeer = {
   role: "editor" | "viewer"; awareness: string | null;
   recentRead?: true;
   recentEdit?: true;
+  passageStreamId?: string;
 };
 type VaultPresenceRow = VaultPresencePeer & {
   principal: string; epoch: number; awarenessClientId: number;
@@ -1561,6 +1564,7 @@ async function presenceRows(layout: Layout, itemId: string, epoch: number) {
         !Number.isSafeInteger(row.awarenessClientId) || !validPresencePrincipal(row.principal) ||
         typeof row.userName !== "string" || typeof row.color !== "string" ||
         (row.role !== "editor" && row.role !== "viewer") ||
+        (row.passageStreamId !== undefined && !/^[a-f0-9]{64}$/.test(row.passageStreamId)) ||
         (row.awareness !== null && (typeof row.awareness !== "string" || row.awareness.length > 20 * 1024))) {
       throw new Error("Invalid vault presence row");
     }
@@ -1575,9 +1579,9 @@ async function presenceRows(layout: Layout, itemId: string, epoch: number) {
 }
 function disclosedPresence(rows: VaultPresenceRow[]): VaultPresencePeer[] {
   // Older editors hide recentEdit peers from their active roster. Read rows have no caret.
-  return rows.map(({ clientId, userName, color, role, awareness, recentRead, recentEdit }) =>
+  return rows.map(({ clientId, userName, color, role, awareness, recentRead, recentEdit, passageStreamId }) =>
     ({ clientId, userName, color, role, awareness, ...(recentRead && { recentRead }),
-      ...((recentRead || recentEdit) && { recentEdit: true as const }) }));
+      ...((recentRead || recentEdit) && { recentEdit: true as const }), ...(passageStreamId && { passageStreamId }) }));
 }
 async function currentPresence(layout: Layout, itemId: string) {
   await recover(layout);
@@ -1607,8 +1611,11 @@ export async function readVaultPresence(input: VaultPresenceLocation) {
 export async function joinVaultPresence(input: VaultPresenceLocation & VaultPresenceIdentity & {
   beforeCommit?: (relativePath: string) => Promise<void>;
   recentActivity?: { kind: "read" | "edit"; revision: string; awareness: string | null };
+  passageStreamId?: string;
 }) {
   segment(input.itemId); validPresenceIdentity(input);
+  if (input.passageStreamId && (!/^[a-f0-9]{64}$/.test(input.passageStreamId) ||
+      !input.principal.startsWith("native-agent:") || input.role !== "editor" || input.recentActivity)) throw new VaultPresenceSessionError();
   const layout = await setup(input);
   return locked(layout, async () => {
     const current = await currentPresence(layout, input.itemId);
@@ -1626,6 +1633,7 @@ export async function joinVaultPresence(input: VaultPresenceLocation & VaultPres
       userName: input.userName, color: input.color, role: input.role, awareness: input.recentActivity?.awareness ?? null,
       ...(input.recentActivity?.kind === "read" && { recentRead: true }),
       ...(input.recentActivity?.kind === "edit" && { recentEdit: true }),
+      ...(input.passageStreamId && { passageStreamId: input.passageStreamId }),
       expiresAt: Date.now() + VAULT_PRESENCE_STALE_MS,
     };
     await atomicWrite(path.join(current.dir, `${input.clientId}.json`), json(row));
@@ -2299,7 +2307,9 @@ export async function mutateVaultDocument(input: VaultLocation & {
   undoActivityId?: string;
   sharedMemoryProjectId?: string;
   decisionCorrection?: true;
-  boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number] };
+  boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number];
+    queryBoard?: { folderPath: string; folderId: string | null };
+    authorizeQueryBoard?: (folderPath: string, sourcePath?: string) => Promise<void> };
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
@@ -2326,10 +2336,11 @@ export async function mutateVaultDocument(input: VaultLocation & {
   const adoption = input.boardAdoption;
   if (adoption && (input.markdown !== undefined || input.presentation || input.attachment || input.detachAssetId ||
     input.decisionReplacement || input.decisionCorrection || input.feedKeep || input.undoActivityId || Object.keys(input.mutation).length ||
-    !/^[a-f0-9]{64}$/.test(adoption.viewRevision) || !STANDARD_BOARD_STATUSES.includes(adoption.status))) {
+    !/^[a-f0-9]{64}$/.test(adoption.viewRevision) || !STANDARD_BOARD_STATUSES.includes(adoption.status) ||
+    Boolean(adoption.queryBoard) !== Boolean(adoption.authorizeQueryBoard))) {
     throw new Error("Choose a current standard board and one status.");
   }
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(adoption ? ["board-adoption", adoption.viewRevision, adoption.status] : []), ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(adoption ? ["board-adoption", adoption.viewRevision, adoption.status, ...(adoption.queryBoard ? [adoption.queryBoard] : [])] : []), ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -2356,6 +2367,11 @@ export async function mutateVaultDocument(input: VaultLocation & {
         }
       }
       await input.beforeCommit?.(receipt.result.relativePath);
+      if (adoption?.queryBoard) {
+        const board = adoption.queryBoard;
+        await requireFinderParent(layout, folderViewPath(board.folderPath), board.folderId);
+        await adoption.authorizeQueryBoard?.(board.folderPath);
+      }
       input.signal?.throwIfAborted();
       if (!input.receiptOnly) await deliverReceipt(layout, receipt);
       return receipt.result;
@@ -2380,12 +2396,30 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     const baseline = await collaborationCheckpoint(layout, input.itemId, item);
     if (baseline.revision !== input.expectedRevision) throw new Error("The item changed. Read it again before editing.");
-    const boardFolder = path.posix.dirname(item.relativePath).replace(/^\.$/, "");
+    const queryBoard = adoption?.queryBoard;
+    const boardFolder = queryBoard?.folderPath ?? path.posix.dirname(item.relativePath).replace(/^\.$/, "");
+    let querySource: string | undefined;
     if (adoption) {
       const view = await folderViewLocked(layout, boardFolder);
-      if (!view || view.revision !== adoption.viewRevision || view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD] ||
+      if (!view || view.revision !== adoption.viewRevision ||
+          Boolean(view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD]) !== Boolean(queryBoard) ||
           !isStandardAgentBoard(folderCollectionTemplate(view.view))) {
         throw new Error("The board changed. Reopen it before adding this note.");
+      }
+      if (queryBoard) {
+        await requireFinderParent(layout, folderViewPath(boardFolder), queryBoard.folderId);
+        const query = readFolderRecordQuery(view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD]);
+        const projection = projectVaultItem(item.bytes, item.relativePath, item.revision);
+        if (!query || !projection || !matchesFolderRecordQuery(query, projection)) throw new Error("This note no longer matches the board query.");
+        if (query.source_folder_id) {
+          let candidate = path.posix.dirname(item.relativePath);
+          while (candidate && candidate !== ".") {
+            if (await finderParentMatches(layout, folderViewPath(candidate), query.source_folder_id)) { querySource = candidate; break; }
+            candidate = path.posix.dirname(candidate);
+          }
+          if (!querySource) throw new Error("This note is outside the board query source.");
+        }
+        await adoption.authorizeQueryBoard?.(boardFolder, querySource);
       }
       const file = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
       const snapshot = readDocument(file);
@@ -2480,6 +2514,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     await input.beforeCommit?.(item.relativePath);
     if (adoption && adoption.viewRevision !== (await folderViewLocked(layout, boardFolder))?.revision) throw new Error("The board changed. Reopen it.");
+    if (queryBoard && adoption) {
+      await requireFinderParent(layout, folderViewPath(boardFolder), queryBoard.folderId);
+      await adoption.authorizeQueryBoard?.(boardFolder, querySource);
+    }
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);
     await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);

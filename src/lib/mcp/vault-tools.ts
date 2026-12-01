@@ -69,7 +69,7 @@ function workflowStatus(document: DocumentSnapshot, field: ReturnType<typeof sta
  * Call after tool schema/scope validation. Identity and file grants are checked
  * again here so this adapter cannot inherit legacy collaborator authority.
  */
-export async function executeVaultReadTool(name: string, args: Record<string, unknown>, auth: AuthInfo | undefined): Promise<CallToolResult> {
+export async function executeVaultReadTool(name: string, args: Record<string, unknown>, auth: AuthInfo | undefined, signal?: AbortSignal): Promise<CallToolResult> {
   const folderBoundary = auth?.extra?.folderAgentPath;
   const folderScoped = folderBoundary !== undefined;
   if (folderScoped && !folderAgentAllowsTool(folderBoundary, name)) return error("This task can only work in its selected folder.");
@@ -100,7 +100,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       return error(cause instanceof Error ? cause.message : "Shared project memory is unavailable for this connection.");
     }
   }
-  if (workspaceId && (itemScope || folderScoped || requestedHandle || (name !== "read_item" && name !== "update_item"))) {
+  if (workspaceId && (itemScope || folderScoped || requestedHandle || (name !== "read_item" && name !== "update_item" && name !== "write_passage"))) {
     return error("This connection cannot choose another workspace.");
   }
   const selectedWorkspace = workspaceId ? await getVaultWorkspaceIdentity(workspaceId) : null;
@@ -152,6 +152,27 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     memoryConnection && recordProjectMemoryConnectionActivity(userId, memoryConnection, field).catch(() => {});
   const subagent = typeof args.subagent === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(args.subagent) ? args.subagent : undefined;
   const canWrite = !readOnly && (itemScope?.role === "edit" || scopes.includes("sync"));
+  if (name === "write_passage") {
+    if (!canWrite || !connectionId || auth?.token === "session" || actorType !== "external_agent" || location.receiptOnly) {
+      return error("Progressive passage edits require an authenticated external editing connection.");
+    }
+    const input = args as WorkspaceToolInput<"write_passage">;
+    try {
+      const { executeVaultPassageCommand } = await import("./vault-passage-command");
+      const { VaultAgentPresenceAuthorizationError } = await import("./vault-agent-presence");
+      return json(await executeVaultPassageCommand(input, { ...location, actorUserId: userId, connectionId,
+        connectionName, subagent, signal,
+        authorize: async (path) => {
+          const authorized = itemScope ? await auth?.revalidateItem?.(input.id, true) : await auth?.revalidate?.(true);
+          if (!authorized) throw new VaultAgentPresenceAuthorizationError("Item editing access changed.");
+          const currentPath = path || (await readVaultTextpackIdentity({ ...location, itemId: input.id }))?.relativePath;
+          if (!currentPath || await itemRoleNow({ itemId: input.id, relativePath: currentPath }) !== "editor") {
+            throw new VaultAgentPresenceAuthorizationError("Item editing access changed.");
+          }
+        },
+      }));
+    } catch (cause) { return error(cause instanceof Error ? cause.message : "The passage edit failed."); }
+  }
   const decisionAllowed = async (itemId: string, relativePath: string) => {
     const folder = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf("/")));
     return owner && !itemScope && Boolean(folder) && await allowedNow({ itemId, relativePath })

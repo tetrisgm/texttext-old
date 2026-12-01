@@ -1,0 +1,5 @@
+# External progressive passage editing · 2026-12-01
+
+The external command uses exact body text and UTF-16 offsets, a current TextPack hash, and one stable retry key. Each bounded step commits through the vault’s normal file and collaboration receipt. The caret comes from the accepted edit. Repeating the full request resumes its durable cursor across a lost reply. Stop serializes on the same workspace lock and retains accepted text. The prior TextPack is recoverable by its original revision in vault history.
+
+The isolated tests verified named MCP presence, a human editor’s Stop, rejection of an untrusted agent Stop, the same receipt on CLI replay, item-read versus item-edit credentials, permission refresh, disjoint human edits, interruption inside the passage, an epoch change, a lost audit acknowledgement and exact original history bytes. The headless editor exercised keyboard Stop and its retained-text message. This is a source and isolated-runtime receipt. Hosted and installed acceptance is separate.

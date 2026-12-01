@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { WORKSPACE_TOOL_NAMES, WORKSPACE_TOOL_DEFINITIONS } from "@/lib/ai/tools";
+import { WORKSPACE_AGENT_TOOL_DEFINITIONS } from "@/lib/ai/agent-tools";
+import { WORKSPACE_TOOL_DEFINITIONS } from "@/lib/ai/tools";
+
+const WORKSPACE_TOOL_NAMES = WORKSPACE_AGENT_TOOL_DEFINITIONS.map(tool => tool.name);
 
 const SOURCE = readFileSync(
   new URL("../agent-tools.ts", import.meta.url),

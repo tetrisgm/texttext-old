@@ -14,11 +14,11 @@ describe("item token authority", () => {
     for (const scopes of [[], ["item:bad:edit"], [scope, "sync"], [scope, scope], ["item:" + id + ":admin"]]) expect(itemAgentAccess(scopes)).toBeNull();
     expect(() => itemAgentScope("bad", "edit")).toThrow();
   });
-  it.each(WORKSPACE_TOOL_NAMES.filter((name) => !["read_item", "update_item", "append_to_item"].includes(name)))("denies %s even with the right item id", (name) => {
+  it.each(WORKSPACE_TOOL_NAMES.filter((name) => !["read_item", "update_item", "write_passage", "append_to_item"].includes(name)))("denies %s even with the right item id", (name) => {
     expect(itemAgentAllows([scope], name, { id })).toBe(false);
   });
   it("checks exact item on reads and writes and blocks metadata expansion", () => {
-    for (const name of ["read_item", "update_item", "append_to_item"]) {
+    for (const name of ["read_item", "update_item", "write_passage", "append_to_item"]) {
       expect(itemAgentAllows([scope], name, { id })).toBe(true);
       expect(itemAgentAllows([scope], name, { id: other })).toBe(false);
       expect(itemAgentAllows([scope], name, {})).toBe(false);
@@ -27,12 +27,14 @@ describe("item token authority", () => {
     expect(itemAgentAllows([scope], "update_item", { id, body: "new", section: "## A", expected_section_body: "old" })).toBe(true);
     expect(itemAgentAllows([scope], "update_item", { id, text_edit: {}, if_match_hash: "current", idempotency_key: "retry" })).toBe(true);
     expect(itemAgentAllows([scope], "update_item", { id: other, text_edit: {}, idempotency_key: "retry" })).toBe(false);
+    expect(itemAgentAllows([scope], "write_passage", { id, workspace_id: other })).toBe(false);
   });
   it("read-only cannot edit or exchange for an owner session", () => {
     const read = itemAgentScope(id, "read");
     expect(itemAgentAllows([read], "read_item", { id })).toBe(true);
     expect(itemAgentAllows([read], "append_to_item", { id })).toBe(false);
     expect(itemAgentAllows([read], "update_item", { id })).toBe(false);
+    expect(itemAgentAllows([read], "write_passage", { id })).toBe(false);
     expect(appSessionHasSyncScope(read)).toBe(false);
     expect(appSessionHasSyncScope(scope + " sync")).toBe(false);
   });

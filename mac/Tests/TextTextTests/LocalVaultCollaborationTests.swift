@@ -42,6 +42,18 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "feedOpmlImport", params: ["folder": "", "opml": String(repeating: "a", count: 2_000_001)]))
     }
 
+    func testPassageStopRelayPinsWorkspaceItemAndStream() throws {
+        let origin = try XCTUnwrap(URL(string: "https://texttext.example"))
+        let stream = String(repeating: "a", count: 64)
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+            token: "fixture-only", method: "stopAgentPassage", params: ["itemId": "one", "streamId": stream])
+        XCTAssertEqual(request.url?.path, "/api/vault/workspace-1/items/one/passage")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String], ["streamId": stream])
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+            token: "fixture-only", method: "stopAgentPassage", params: ["itemId": "one", "streamId": "bad-id"]))
+    }
+
     func testBoardAdoptionRelayPinsItemAndBothRevisions() throws {
         let origin = try XCTUnwrap(URL(string: "https://texttext.example"))
         let operation = UUID().uuidString
@@ -110,6 +122,21 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual(body["expectedRevision"] as? String, revision)
         XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
             method: "notebookInstructionsRead", params: ["workspaceId": "other"]))
+    }
+
+    func testRecordViewRelayPinsWorkspaceAndPreservesRevision() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let revision = String(repeating: "a", count: 64)
+        let command: [String: Any] = ["folder_path": "Selected", "layout": "list",
+                                       "query": ["record_type": "task"], "if_match_hash": revision]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "saveRecordView", params: ["folderId": "folder_selected", "command": command])
+        XCTAssertEqual(request.url?.path, "/api/vault/\(workspaceId)/folder-view")
+        XCTAssertEqual(request.httpMethod, "POST")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["folderId"] as? String, "folder_selected")
+        XCTAssertEqual((body["command"] as? [String: Any])?["if_match_hash"] as? String, revision)
     }
 
     func testNotebookConnectionsRequireFolderOnRead() throws {

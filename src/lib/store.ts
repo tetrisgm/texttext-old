@@ -45,6 +45,8 @@ import {
   leaveVaultPresence as leaveDirectoryPresence,
   pushVaultCollaboration as pushDirectoryCollaboration,
   mutateVaultDocument as mutateDirectoryDocument,
+  advanceVaultPassage as advanceDirectoryPassage,
+  stopVaultPassage as stopDirectoryPassage,
   waitVaultCollaboration as waitDirectoryCollaboration,
   readVaultTemplate as readDirectoryTemplate,
   listVaultRecovery as listDirectoryRecovery,
@@ -8769,6 +8771,17 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
 }) {
   if (!db) throw new Error(NO_DATABASE);
   return mutateDirectoryDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root), activityActor: vaultActivityActor(input.actorUserId, input.actorType) });
+}
+
+export function advanceVaultPassage(input: Omit<Parameters<typeof advanceDirectoryPassage>[0], "onReceipt">) {
+  if (!db) throw new Error(NO_DATABASE);
+  return advanceDirectoryPassage({ ...input, ...folderMoveCoordinator(input.root),
+    activityActor: vaultActivityActor(input.actorUserId, "external_agent") });
+}
+
+export function stopVaultPassage(input: Omit<Parameters<typeof stopDirectoryPassage>[0], "onReceipt">) {
+  if (!db) throw new Error(NO_DATABASE);
+  return stopDirectoryPassage({ ...input, ...folderMoveCoordinator(input.root) });
 }
 
 export function createVaultFolder(input: Omit<Parameters<typeof createDirectoryFolder>[0], "audit" | "onReceipt"> & { actorUserId: string; actorType: "human" | "external_agent" }) {

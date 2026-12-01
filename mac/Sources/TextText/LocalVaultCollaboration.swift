@@ -510,14 +510,24 @@ final class LocalVaultCollaboration {
             throw LocalVaultCollaborationError(code: "400", message: "Invalid collaboration item.")
         }
         let decisionRequest = method == "decisionHistory" || method == "supersedeDecision"
+        let passageStop = method == "stopAgentPassage"
         let boardAdoption = method == "adoptBoardStatus"
         let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId)
             .appendingPathComponent("items").appendingPathComponent(itemId)
-            .appendingPathComponent(boardAdoption ? "board-status" : decisionRequest ? "supersession" : method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
+            .appendingPathComponent(passageStop ? "passage" : boardAdoption ? "board-status" : decisionRequest ? "supersession" : method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
         var request = URLRequest(url: endpoint, timeoutInterval: 35)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if boardAdoption {
+        if passageStop {
+            guard Set(params.keys) == ["itemId", "streamId"],
+                  let streamId = params["streamId"] as? String,
+                  streamId.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose a current passage edit.")
+            }
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["streamId": streamId])
+        } else if boardAdoption {
             guard Set(params.keys) == ["itemId", "operationId", "itemHash", "viewHash", "status"],
                   let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil,
                   let itemHash = params["itemHash"] as? String, let viewHash = params["viewHash"] as? String,

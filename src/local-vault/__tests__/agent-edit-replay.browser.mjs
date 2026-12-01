@@ -49,6 +49,11 @@ snapshot.content.body = "Before. Original passage. After.";
 window.snapshot = snapshot;
 const file = writePayload({ path: "Notes/Replay.textpack", hash: "fixture", markdown: "---\\ntextTextId: " + itemId + "\\n---\\n" }, snapshot);
 setVaultTransport(async (method, params) => {
+  if (method === "stopAgentPassage") {
+    window.stoppedPassage = params;
+    window.fixturePresence.onPresence([]);
+    return { state: "stopped", appliedChars: 35 };
+  }
   if (method === "extractArticle") return { sourceURL: params.sourceURL, markdown: "Hosted captured page.", capturedAt: "2026-11-29T12:00:00Z" };
   if (method === "read" && window.readCapturedReplica) {
     const durable = await window.readCapturedReplica();
@@ -128,6 +133,20 @@ try {
     assert.equal(await body.textContent(), "Before. Original passage. After.");
     return { page, body, replay: page.locator('[data-agent-edit-replay="body"]') };
   }
+
+  const stream = await open("reduce");
+  const streamId = "a".repeat(64);
+  await stream.page.evaluate(passageStreamId => window.fixturePresence.onPresence([{
+    clientId: "p-00000000-0000-4000-8000-000000000009", userName: "Codex", color: "#3970c5",
+    role: "editor", awareness: null, passageStreamId,
+  }]), streamId);
+  await stream.page.getByText("Codex is writing", { exact: true }).waitFor();
+  await stream.page.getByRole("button", { name: "Stop passage edit by Codex" }).focus();
+  await stream.page.keyboard.press("Enter");
+  await stream.page.getByText("Stopped. Kept 35 characters.", { exact: true }).waitFor();
+  assert.deepEqual(await stream.page.evaluate(() => window.stoppedPassage),
+    { itemId: "11111111-1111-4111-8111-111111111111", streamId });
+  assert.equal(await stream.page.getByRole("button", { name: "Stop passage edit by Codex" }).count(), 0);
 
   const replace = await open("no-preference");
   await replace.body.focus();

@@ -934,6 +934,24 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     mutability: "write",
     destructive: true,
   }),
+  write_passage: defineTool("write_passage", {
+    title: "Write a passage progressively",
+    description: "Commit a guarded body passage visibly in TextText. The replacement is supplied in full. Repeat the exact request while state is in_progress. When a person stops the edit, retain its accepted text and wait for new instructions.",
+    mutability: "write",
+    inputSchema: z.object({
+      id,
+      workspace_id: documentWorkspaceId,
+      subagent,
+      start: z.number().int().nonnegative(),
+      end: z.number().int().nonnegative(),
+      expected_text: z.string().max(12_000),
+      replacement_text: z.string().max(12_000),
+      if_match_hash: z.string().regex(/^[a-f0-9]{64}$/),
+      idempotency_key: z.string().trim().min(1).max(500),
+    }).strict().refine(value => value.end - value.start === value.expected_text.length,
+      "The start and end UTF-16 offsets must match the length of expected_text."),
+  }),
+
   append_to_item: defineTool("append_to_item", {
     title: "Append to item",
     description:

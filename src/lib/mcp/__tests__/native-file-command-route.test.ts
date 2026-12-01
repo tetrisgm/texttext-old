@@ -3,15 +3,23 @@ import * as fs from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-const mocks = vi.hoisted(() => ({ audit: vi.fn(async () => {}), presence: vi.fn() }));
+const mocks = vi.hoisted(() => ({ audit: vi.fn(async () => {}), presence: vi.fn(), itemScope: "", humanEditor: true }));
 vi.mock("@/lib/api-tokens", () => ({
-  resolveApiToken: async (authorization: string | null) => authorization === "Bearer fixture"
-    ? { id: "connection", kind: "app", sub: "subject", userId: "owner", scopes: "sync" }
-    : null,
+  resolveApiToken: async (authorization: string | null) => {
+    if (authorization === "Bearer fixture") return { id: "connection", kind: "app", sub: "subject", userId: "owner", scopes: "sync" };
+    if (authorization === "Bearer scoped" && mocks.itemScope) return { id: "scoped", kind: "agent", sub: "subject", userId: "owner", scopes: mocks.itemScope };
+    return null;
+  },
 }));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
 vi.mock("@/app/api/sync/v1/auth", () => ({ resolveSyncWorkspace: async () => ({ sub: "subject", userId: "owner", blog: { handle: "fixture" } }) }));
-vi.mock("../vault-agent-presence", () => ({ withVaultAgentPresence: mocks.presence }));
+vi.mock("../vault-agent-presence", async original => ({
+  ...await original<typeof import("../vault-agent-presence")>(), withVaultAgentPresence: mocks.presence,
+}));
+vi.mock("@/app/api/vault/scoped-auth", () => ({
+  authorizeVaultItemUsingMetadata: async () => ({ root, actorUserId: "owner", canUseHumanPresence: mocks.humanEditor }),
+  authorizeVaultItemAtPath: async () => ({ actorUserId: "owner", canUseHumanPresence: mocks.humanEditor }),
+}));
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
   return {
@@ -31,16 +39,22 @@ vi.mock("@/lib/store", async () => {
       return { items, truncated: false };
     },
     readVaultTextpackIdentity: engine.readVaultTextpackIdentity, readVaultTextpack: engine.readVaultTextpack,
+    readVaultCollaboration: engine.readVaultCollaboration,
+    joinVaultPresence: engine.joinVaultPresence, updateVaultPresence: engine.updateVaultPresence, leaveVaultPresence: engine.leaveVaultPresence,
+    advanceVaultPassage: (input: Parameters<typeof engine.advanceVaultPassage>[0]) => engine.advanceVaultPassage({ ...input, onReceipt: mocks.audit }),
+    stopVaultPassage: (input: Parameters<typeof engine.stopVaultPassage>[0]) => engine.stopVaultPassage({ ...input, onReceipt: mocks.audit }),
     mutateVaultDocument: (input: Parameters<typeof engine.mutateVaultDocument>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.mutateVaultDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: mocks.audit }),
     writeVaultTextpack: (input: Parameters<typeof engine.writeVaultTextpack>[0] & { actorUserId: string; actorType: "human" | "external_agent" }) => engine.writeVaultTextpack({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, onReceipt: mocks.audit }),
   };
 });
 import { POST } from "@/app/api/app/commands/route";
 import { POST as runCLICommand } from "@/app/api/agent/commands/route";
+import { POST as stopPassage } from "@/app/api/vault/[workspaceId]/items/[itemId]/passage/route";
+import { readVaultPresence } from "@/sync/engine/store";
 import { MCP_PROTOCOL_VERSION } from "../protocol";
 import { handleMcpRequest } from "../streamable-http";
 let root: string;
-beforeEach(async () => { vi.clearAllMocks(); root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-native-contract-")); vi.stubEnv("TEXTTEXT_VAULT_ROOT", root); });
+beforeEach(async () => { vi.clearAllMocks(); mocks.itemScope = ""; mocks.humanEditor = true; root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-native-contract-")); vi.stubEnv("TEXTTEXT_VAULT_ROOT", root); });
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(root, { recursive: true, force: true }); });
 async function command(name: string, args: Record<string, unknown>) {
   const response = await POST(new Request("https://texttext.app/api/app/commands", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, args }) }));
@@ -170,5 +184,71 @@ describe("native file command response and human attribution", () => {
   it("rejects an actor override in untrusted native JSON arguments", async () => {
     const response = await POST(new Request("https://texttext.app/api/app/commands", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "create_item", args: { title: "spoof", actorType: "external_agent" } }) }));
     expect(response.status).toBe(409); expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("starts a named MCP cursor, rejects agent Stop, and returns a durable human Stop to the CLI", async () => {
+    const created = await command("create_item", { title: "Progressive note", body: "Opening. Replace this. Ending.", kind: "note" });
+    const itemId = created.item.id as string;
+    const args = { id: itemId, start: 9, end: 22, expected_text: "Replace this.",
+      replacement_text: "accepted ".repeat(100), if_match_hash: created.item.hash, idempotency_key: "external-live" };
+    const mcp = handleMcpRequest(new Request("https://texttext.app/api/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", authorization: "Bearer fixture",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION, "mcp-method": "tools/call", "mcp-name": "write_passage" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1.0.0" } },
+        name: "write_passage", arguments: args,
+      } }),
+    }));
+    let streamId: string | undefined;
+    try {
+      await vi.waitFor(async () => {
+        const row = (await readVaultPresence({ root, workspaceId: "workspace", itemId }))?.presence.find(peer => peer.passageStreamId && peer.awareness);
+        expect(row?.userName).toBe("Connected agent");
+        streamId = row?.passageStreamId;
+      }, { timeout: 3000 });
+      const stop = () => stopPassage(new Request("https://texttext.app/passage", {
+        method: "POST", body: JSON.stringify({ streamId }),
+      }), { params: Promise.resolve({ workspaceId: "workspace", itemId }) });
+      mocks.humanEditor = false;
+      expect((await stop()).status).toBe(403);
+      mocks.humanEditor = true;
+      const stopped = await stop();
+      expect(stopped.status).toBe(200);
+      const receipt = await stopped.json();
+      expect(receipt).toMatchObject({ state: "stopped", streamId, reason: "stopped_by_person" });
+      expect(receipt.appliedChars).toBeGreaterThan(0);
+      expect(receipt.appliedChars).toBeLessThan(args.replacement_text.length);
+      const live = await (await mcp).json();
+      expect(live.result?.structuredContent).toMatchObject(receipt);
+      const cli = await runCLICommand(new Request("https://texttext.app/api/agent/commands", {
+        method: "POST", headers: { "Content-Type": "application/json", authorization: "Bearer fixture" },
+        body: JSON.stringify({ name: "write_passage", arguments: args }),
+      }));
+      expect((await cli.json()).structuredContent).toEqual(receipt);
+      const final = await command("read_item", { id: itemId });
+      expect(final.markdown).toContain(`Opening. ${args.replacement_text.slice(0, receipt.appliedChars)} Ending.`);
+      expect((await readVaultPresence({ root, workspaceId: "workspace", itemId }))?.presence).toEqual([]);
+    } finally { await mcp; }
+  });
+
+  it("allows a current item-edit token and refuses a read token", async () => {
+    const created = await command("create_item", { title: "Scoped passage", body: "Original", kind: "note" });
+    const args = { id: created.item.id, start: 0, end: 8, expected_text: "Original",
+      replacement_text: "Updated", if_match_hash: created.item.hash, idempotency_key: "scoped-edit" };
+    const scoped = async () => {
+      const response = await handleMcpRequest(new Request("https://texttext.app/api/mcp", {
+        method: "POST", headers: { "Content-Type": "application/json", authorization: "Bearer scoped",
+          "mcp-protocol-version": "2025-11-25" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "write_passage", arguments: args } }),
+      }));
+      return { response, body: await response.json() };
+    };
+    mocks.itemScope = `item:${args.id}:read`;
+    expect((await scoped()).body.result?.structuredContent).toBeUndefined();
+    mocks.itemScope = `item:${args.id}:edit`;
+    expect((await scoped()).body.result?.structuredContent).toMatchObject({ state: "completed", appliedChars: 7 });
   });
 });

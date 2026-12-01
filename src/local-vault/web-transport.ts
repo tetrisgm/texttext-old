@@ -545,6 +545,16 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "stopAgentPassage") {
+      const itemId = String(params.itemId ?? "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("The document is unavailable.", "invalid_id");
+      const response = await request(`${base}/${encodeURIComponent(itemId)}/passage`, {
+        method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ streamId: params.streamId }),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "adoptBoardStatus") {
       const itemId = String(params.itemId ?? "");
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("The card has an invalid identity.", "invalid_id");

@@ -105,9 +105,10 @@ describe("native workspace tool adapter", () => {
       getPool: workspacePool,
     });
 
-    expect(tools.toolNames).toEqual(WORKSPACE_TOOL_NAMES);
+    const inAppTools = WORKSPACE_TOOL_NAMES.filter(name => name !== "write_passage");
+    expect(tools.toolNames).toEqual(inAppTools);
     expect(WORKSPACE_AGENT_TOOL_DEFINITIONS.map((tool) => tool.name)).toEqual(
-      WORKSPACE_TOOL_NAMES,
+      inAppTools,
     );
     await expect(tools.executor("get_workspace", {})).resolves.toMatchObject({
       workspace: { handle: "local", name: "Local Workspace" },

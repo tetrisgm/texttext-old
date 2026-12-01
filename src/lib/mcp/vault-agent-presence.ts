@@ -20,6 +20,7 @@ export type VaultAgentPresenceContext = {
   authorize: (path: string) => Promise<void>;
   role?: "viewer" | "editor";
   signal?: AbortSignal;
+  passageStreamId?: string;
   onAuthorizationLost?: () => void;
   target?: { edit: VaultTextEdit; revision: string; onBaseline: (baseline: string) => void };
 };
@@ -122,7 +123,7 @@ export async function startVaultAgentPresence(context: VaultAgentPresenceContext
     })();
     return closing;
   };
-  await joinVaultPresence(identity);
+  await joinVaultPresence({ ...identity, ...(context.passageStreamId && { passageStreamId: context.passageStreamId }) });
   try {
     context.signal?.throwIfAborted();
     await pulse();

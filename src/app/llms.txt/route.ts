@@ -70,6 +70,12 @@ is not disturbed. Retain the hash from read --json and pass it to a prepared
 write or section edit. TextText refuses the mutation if the document changed.
 Use one stable --idempotency-key for capture, new, or append retries.
 
+To type a passage in the open shared editor, use texttext do write_passage or
+the MCP tool of the same name. Supply the current item hash, exact selected
+body and its UTF-16 offsets, the replacement, and a stable idempotency key.
+Repeat the exact call while state is in_progress. A person's Stop keeps the
+accepted text. Wait for their next instruction.
+
 Use the MCP endpoint below when the CLI is absent (a browser, a phone, another
 machine) or for work with no file equivalent: publishing, sharing and access,
 comments, templates, and Trash.

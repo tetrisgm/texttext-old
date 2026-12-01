@@ -50,7 +50,7 @@ function peersEqual(left: readonly PresencePeer[], right: readonly PresencePeer[
     const next = right[index];
     return peer.clientId === next.clientId && peer.userName === next.userName &&
       peer.color === next.color && peer.role === next.role && peer.awareness === next.awareness &&
-      peer.recentRead === next.recentRead && peer.recentEdit === next.recentEdit;
+      peer.recentRead === next.recentRead && peer.recentEdit === next.recentEdit && peer.passageStreamId === next.passageStreamId;
   });
 }
 

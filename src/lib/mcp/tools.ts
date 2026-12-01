@@ -6,7 +6,7 @@ import type { AuthInfo, CallToolResult } from "./types";
 import { resolveMcpScopeAccess } from "./scope-access";
 
 export { resolveMcpScopeAccess } from "./scope-access";
-export type ToolContext = { authInfo?: AuthInfo };
+export type ToolContext = { authInfo?: AuthInfo; signal?: AbortSignal };
 
 function errorResult(message: string): CallToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
@@ -85,7 +85,7 @@ async function executeWorkspaceCommand(
   }
 
   const { executeVaultReadTool } = await import("./vault-tools");
-  return executeVaultReadTool(name, args as Record<string, unknown>, extra.authInfo);
+  return executeVaultReadTool(name, args as Record<string, unknown>, extra.authInfo, extra.signal);
 }
 
 export async function runWorkspaceToolForSession(

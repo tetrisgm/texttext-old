@@ -740,6 +740,9 @@
 .vault-app .vault-file-operation input { display: block; min-width: 260px; padding: 7px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 .vault-app .vault-file-operation p { margin: 0 0 6px; overflow-wrap: anywhere; }
 .vault-app .vault-document-presence { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: flex-end; padding: 8px 24px 0; color: var(--muted); font-size: 12px; }
+.vault-app .vault-passage-presence > span { display: inline-flex; align-items: center; gap: 8px; }
+.vault-app .vault-passage-presence button { color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: 4px; min-height: 28px; padding: 3px 8px; }
+.vault-app .vault-passage-presence button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .vault-app .vault-passage-tools {
   display: flex;
   flex-wrap: wrap;

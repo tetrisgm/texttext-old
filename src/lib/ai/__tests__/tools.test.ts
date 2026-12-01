@@ -38,6 +38,7 @@ const EXPECTED_NAMES = [
   "revert_agent_change",
   "create_item",
   "update_item",
+  "write_passage",
   "append_to_item",
   "set_item_status",
   "move_item",

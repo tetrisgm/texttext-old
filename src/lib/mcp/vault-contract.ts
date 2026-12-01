@@ -1,6 +1,6 @@
 import { sharedProjectMemoryAvailable } from "@/lib/vault/shared-memory-feature";
 import { WORKSPACE_TOOL_DEFINITIONS, type WorkspaceToolName } from "@/lib/ai/tools";
-export const VAULT_TOOL_NAMES = ["add_feed", "get_workspace", "recall", "remember", "list_folders", "create_folder", "bind_project", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"] as const;
+export const VAULT_TOOL_NAMES = ["add_feed", "get_workspace", "recall", "remember", "list_folders", "create_folder", "bind_project", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "write_passage", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"] as const;
 const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   add_feed: ["url", "parent_path", "name", "idempotency_key"],
   remove_item_asset: ["id", "asset_id", "if_match_hash", "idempotency_key"],
@@ -9,6 +9,7 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   create_item_type: ["blueprint", "idempotency_key"],
   add_comment: ["id", "body", "parent_comment_id", "idempotency_key"],
   create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version", "project_memory"],
+  write_passage: ["id", "workspace_id", "subagent", "start", "end", "expected_text", "replacement_text", "if_match_hash", "idempotency_key"],
   update_item: ["id", "workspace_id", "subagent", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "expected_path", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {

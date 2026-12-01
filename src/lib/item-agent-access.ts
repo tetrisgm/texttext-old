@@ -21,6 +21,8 @@ export function itemAgentAllows(scopes: readonly string[], name: string, args: R
   if (name === "read_item") return true;
   if (access.role !== "edit") return false;
   if (name === "append_to_item") return true;
+  if (name === "write_passage") return Object.keys(args).every(key =>
+    ["id", "subagent", "start", "end", "expected_text", "replacement_text", "if_match_hash", "idempotency_key"].includes(key));
   if (name !== "update_item") return false;
   return Object.keys(args).every((key) => ["id", "title", "excerpt", "body", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key"].includes(key));
 }

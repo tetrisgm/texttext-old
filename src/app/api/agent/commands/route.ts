@@ -197,6 +197,7 @@ export async function POST(request: Request) {
       ? existingName.trim()
       : "TextText CLI");
   const context: ToolContext = {
+    ...(name === "write_passage" && { signal: request.signal }),
     authInfo: {
       ...auth,
       extra: {

@@ -18,6 +18,7 @@ export type AuthInfo = {
   scopes: string[];
   expiresAt?: number;
   revalidate?: (write: boolean) => Promise<boolean>;
+  revalidateItem?: (itemId: string, write: boolean) => Promise<boolean>;
   extra?: Record<string, unknown>;
 };
 
