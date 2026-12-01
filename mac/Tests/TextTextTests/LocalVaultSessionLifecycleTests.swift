@@ -7,6 +7,46 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultSessionLifecycleTests: XCTestCase {
+    @MainActor
+    func testVerifiedWorkspaceWindowTitleRequiresMatchingWorkspaceAndAccount() {
+        let status = ["workspaceId": "workspace-a", "accountId": "account-a"]
+        let profile = ["workspaceId": "workspace-a", "accountId": "account-a", "workspaceName": "My workspace"]
+        let title = LocalVaultWindowController.verifiedWorkspaceWindowTitle
+        XCTAssertEqual(title("workspace-a", profile, status), "My workspace · TextText")
+        XCTAssertNil(title("workspace-a", profile, ["workspaceId": "workspace-a"]))
+        XCTAssertNil(title("workspace-a", profile, ["workspaceId": "workspace-b", "accountId": "account-a"]))
+        XCTAssertNil(title("workspace-a", profile, ["workspaceId": "workspace-a", "accountId": "account-b"]))
+        XCTAssertNil(title("Local notes", profile, status))
+        var nameless = profile
+        nameless["workspaceName"] = " \n "
+        XCTAssertNil(title("workspace-a", nameless, status))
+    }
+
+    @MainActor
+    func testWorkspaceWindowTitleFallbackFollowsSelectedFolder() throws {
+        _ = NSApplication.shared
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let workspaceId = UUID().uuidString.lowercased()
+        let mirror = base.appendingPathComponent(workspaceId)
+        let local = base.appendingPathComponent("Local notes")
+        for folder in [mirror, local] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: workspaceId)
+        try PortableWorkspaceBinding.bindVerified(root: mirror, binding: binding)
+        let entry = base.appendingPathComponent("index.html")
+        try "<html>Isolated title fixture</html>".write(to: entry, atomically: true, encoding: .utf8)
+        var hooks = LocalVaultWindowController.TestDependencies()
+        hooks.observesFiles = false
+        hooks.connectsAutomatically = false
+        let controller = LocalVaultWindowController(entry: entry, root: mirror, websiteDataStore: .nonPersistent(), testDependencies: hooks)
+        defer { controller.shutdown(); controller.window?.orderOut(nil) }
+        XCTAssertEqual(controller.window?.title, "Workspace · TextText")
+        try controller.selectRoot(local)
+        XCTAssertEqual(controller.window?.title, "Local notes · TextText")
+    }
+
 #if TEXTTEXT_STRESS_ACTOR
     @MainActor
     func testPrivateActorIdentityUsesTheCapturedVerifiedWindowAccount() throws {

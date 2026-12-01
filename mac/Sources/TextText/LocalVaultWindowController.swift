@@ -37,6 +37,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private let entry: URL
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
     private var root: URL?
+    private var folderWindowTitle = "TextText"
     private var finderSelectionPath: String?
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
@@ -288,6 +289,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
         if !same {
+            window?.title = folderWindowTitle
             feedProposalGeneration = UUID()
             agent?.stop(); agent = nil
             legacyDraftsWindow?.close(); legacyDraftsWindow = nil
@@ -593,14 +595,23 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return value
     }
 
+    static func verifiedWorkspaceWindowTitle(folderName: String, profile: [String: Any], status: [String: Any]) -> String? {
+        guard let workspace = status["workspaceId"] as? String, workspace == folderName, workspace == profile["workspaceId"] as? String,
+              let account = status["accountId"] as? String, account == profile["accountId"] as? String,
+              let name = profile["workspaceName"] as? String,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return name + " · TextText"
+    }
+
     func selectRoot(_ url: URL, preparedConnection: LocalVaultConnectionController? = nil, persist: (() throws -> Void)? = nil) throws {
         if connection != nil, root?.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL.resolvingSymlinksInPath() { return }
         let nextScoped = url.startAccessingSecurityScopedResource()
+        let portableBinding: LocalVaultSyncBinding?
         do {
             var directory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), directory.boolValue,
                   FileManager.default.isReadableFile(atPath: url.path) else { throw CocoaError(.fileReadNoPermission) }
-            _ = try PortableWorkspaceBinding.read(root: url)
+            portableBinding = try PortableWorkspaceBinding.read(root: url)
             // The persisted selection is the commit point. No active service is
             // retired until validation and the atomic configuration write pass.
             try persist?()
@@ -620,7 +631,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
         openError = nil
-        window?.title = url.lastPathComponent + " · TextText"
+        let leaf = url.lastPathComponent
+        let name = leaf == portableBinding?.workspaceId ? "Workspace" : leaf
+        folderWindowTitle = name + " · TextText"
+        window?.title = folderWindowTitle
         // FSEventStreamCreate can block in watch_all_parents on cloud-backed
         // folders. It must never hold the first window's main thread hostage.
         if testDependencies?.observesFiles != false {
@@ -841,9 +855,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     engine: { [weak self] in self?.connection?.collaborationEngine },
                     didRelease: { [weak self] in self?.connection?.schedule() })
             }
-            collaboration?.start(id: id, method: method, params: params, root: root) { [weak self] result in
+            collaboration?.start(id: id, method: method, params: params, root: root) { [weak self, weak connection = self.connection] result in
                 switch result {
                 case .success(let value):
+                    if method == "accountRead", let self, let connection, self.connection === connection,
+                       let profile = value,
+                       let title = Self.verifiedWorkspaceWindowTitle(folderName: root.lastPathComponent, profile: profile, status: connection.status) {
+                        self.window?.title = title
+                    }
                     if ["createFolderIntroduction", "adoptBoardStatus", "saveRecordView"].contains(method), let engine = self?.connection?.collaborationEngine {
                         Task { @MainActor [weak self] in
                             _ = try? await engine.sync(maxItems: 512)
