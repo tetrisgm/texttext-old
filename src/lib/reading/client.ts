@@ -140,19 +140,6 @@ export async function setReadingItemsKept(handle: string, ids: string[], keep: b
   return result;
 }
 
-export function cleanupReading(
-  handle: string,
-  mode: "preview" | "run",
-): Promise<
-  | { expiring: Array<{ id: string; title: string; expiresAt: string }>; protected: Array<{ id: string; title: string; reason: string }>; truncated: boolean }
-  | { trashed: number; protected: number; skipped: number; truncated: boolean; dryRun: boolean }
-> {
-  return request(`/api/workspace/reading/cleanup?handle=${encodeURIComponent(handle)}`, {
-    method: "POST",
-    body: JSON.stringify({ handle, mode }),
-  });
-}
-
 export type StarterOutcome =
   | { applied: false; reason: "already_applied" | "has_sources" | "no_folder" }
   | { applied: true; added: number; failed: number; remaining: number };
