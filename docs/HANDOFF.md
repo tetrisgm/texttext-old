@@ -12,6 +12,8 @@ The [agent notebook specification](plans/agent-notebook-product-spec.md) covers 
 
 ## Open acceptance and owner gates
 
+- Native cold-start work is in progress. `d8135d1c` prevents the canonical sign-in gate from starting legacy SQL sync; `228eef4e` retries queued shares against a pinned account and root. Thirty-five focused Swift tests passed. Private 1350 has been built but **not installed**; further confirmed cold menu and external Markdown import fixes are being prepared before its final build. Installed 1349 remains current. No Share inbox items were pending before this work.
+
 - Source `79685b03` refines gated shared-memory consent, account fences and author Undo; local browser and scratch database checks passed. It is not in the deployed web or private Mac build. Production offering remains off; the owner decision request is pending. [Receipt](verification/2026-12-01-shared-memory-controls.md). The [shorter project-memory skill](verification/2026-12-01-memory-skill-refinement.md) is verified in fresh public Codex package `0.2.0+codex.20261201155627`.
 
 - Keep Claude Code, Claude API and Artifact tests paused until the owner resumes them. Public Mac release also requires explicit authorization. Windows is deferred.
