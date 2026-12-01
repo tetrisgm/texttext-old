@@ -1,7 +1,6 @@
 "use client";
 
 import type { FeedConnectionView } from "./connections.server";
-import type { FeedCandidate } from "./fetch.server";
 import type { ReadingFolderSummary, ReadingListItem, ReadingListPage, ReadingScope } from "./list.server";
 import type { ReadingOverview } from "./overview.server";
 import type { ReadingSummary } from "./summaries.server";
@@ -13,7 +12,7 @@ import type { SavedReadingSearch } from "./saved-searches.server";
  * server resolves access itself.
  */
 
-export type { FeedConnectionView, FeedCandidate, ReadingFolderSummary, ReadingListItem, ReadingListPage, ReadingScope, ReadingOverview, ReadingSummary, SavedReadingSearch };
+export type { FeedConnectionView, ReadingFolderSummary, ReadingListItem, ReadingListPage, ReadingScope, ReadingOverview, ReadingSummary, SavedReadingSearch };
 
 export class ReadingRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -56,59 +55,6 @@ export function fetchReadingPage(input: {
 
 export function fetchFeedConnections(handle: string): Promise<{ connections: FeedConnectionView[] }> {
   return request(`/api/workspace/reading/feeds?handle=${encodeURIComponent(handle)}`);
-}
-
-export function discoverFeeds(
-  handle: string,
-  input: string,
-): Promise<{ candidates: FeedCandidate[]; pageTitle: string | null; detail: string | null }> {
-  return request(`/api/workspace/reading/discover?handle=${encodeURIComponent(handle)}`, {
-    method: "POST",
-    body: JSON.stringify({ handle, input }),
-  });
-}
-
-export function addFeed(input: {
-  handle: string;
-  parentFolderPath: string;
-  url: string;
-  name?: string | null;
-  retentionDays?: number | null;
-  initialImportLimit?: number | null;
-}): Promise<{
-  connection: FeedConnectionView;
-  folder: { id: string; path: string; name: string };
-  created: boolean;
-  imported: { done: number; failed: number } | null;
-}> {
-  return request(`/api/workspace/reading/feeds?handle=${encodeURIComponent(input.handle)}`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function manageFeed(input: {
-  handle: string;
-  id: string;
-  action: "pause" | "resume" | "detach" | "refresh" | "settings" | "adopt_move";
-  keepAllItems?: boolean;
-  settings?: { name?: string; retentionDays?: number | null; mutedKeywords?: string[]; channel?: string | null };
-}): Promise<{ connection?: FeedConnectionView; queued?: boolean }> {
-  return request(`/api/workspace/reading/feeds/${encodeURIComponent(input.id)}?handle=${encodeURIComponent(input.handle)}`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function tickReading(handle: string, limit = 3): Promise<{
-  queued: number;
-  ran: { leased: number; done: number; failed: number };
-  jobs: Record<string, number>;
-}> {
-  return request(`/api/workspace/reading/tick?handle=${encodeURIComponent(handle)}`, {
-    method: "POST",
-    body: JSON.stringify({ handle, limit }),
-  });
 }
 
 export const READING_ITEMS_CHANGED = "texttext:reading-items-changed";

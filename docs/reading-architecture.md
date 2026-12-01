@@ -1,4 +1,6 @@
-> December 1 reboot update. The Feedbin and Google Reader compatibility endpoints described below were retired. File-backed workspace subscriptions, public feeds, OPML and bookmark import remain separate canonical features. Historical SQL libraries are retained while their remaining internal callers are audited.
+> December 1 reboot update. The Feedbin and Google Reader compatibility endpoints and the private SQL reader UI were retired. File-backed workspace subscriptions, public feeds, OPML and bookmark interchange are canonical features. The authenticated historical feed inventory and JSON/CSV export remain available. The architecture described below includes superseded workflows.
+
+The old reading API no longer discovers publishers, adds or manages SQL feed connections, or dispatches SQL reading jobs through `tick`. The file workspace already refused those SQL mutations. Subscription discovery now uses the vault feeds endpoint, adding a subscription saves a TextPack, and the server polls subscriptions in the background. Trashing a source stops future deliveries and keeps the articles it already created. SQL pause and resume, forced refresh, retention settings, muted keywords, channels, redirect adoption, and the legacy tick's indexing, summaries, image enrichment and scheduled digest have no direct replacement. The standalone historical digest endpoint remains available separately.
 
 # Reading architecture
 
