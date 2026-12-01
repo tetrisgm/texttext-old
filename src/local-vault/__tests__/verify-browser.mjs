@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -45,20 +46,20 @@ files.set(initial.path, initial);
 const preset = unzipSync(await readFile("presets/builtin/note.textpack"));
 const template = JSON.parse(strFromU8(preset[Object.keys(preset).find((name) => name.endsWith("/template.json"))]));
 template.id = "custom.agent-look"; template.name = "Agent made look";
-files.set("Templates/Agent look.textpack", { ...initial, path: "Templates/Agent look.textpack", hash: "template-1", templateJSON: JSON.stringify(template) });
+files.set("Templates/Agent look.textpack", { ...initial, path: "Templates/Agent look.textpack", hash: createHash("sha256").update("template-1").digest("hex"), templateJSON: JSON.stringify(template) });
 const customNoteLook = { ...template, id: "local.custom-note-look", name: "Custom note look", experience: "note", theme: { ...template.theme, typography: "mono" } };
-files.set("Templates/Custom note look.textpack", { ...initial, path: "Templates/Custom note look.textpack", hash: "template-note-1", templateJSON: JSON.stringify(customNoteLook) });
+files.set("Templates/Custom note look.textpack", { ...initial, path: "Templates/Custom note look.textpack", hash: createHash("sha256").update("template-note-1").digest("hex"), templateJSON: JSON.stringify(customNoteLook) });
 const articlePreset = unzipSync(await readFile("presets/builtin/article.textpack"));
 const customStoryLook = JSON.parse(strFromU8(articlePreset[Object.keys(articlePreset).find((name) => name.endsWith("/template.json"))]));
 customStoryLook.id = "local.custom-story-look"; customStoryLook.name = "Custom story look"; customStoryLook.experience = "article";
-files.set("Templates/Custom story look.textpack", { ...initial, path: "Templates/Custom story look.textpack", hash: "template-story-1", templateJSON: JSON.stringify(customStoryLook) });
+files.set("Templates/Custom story look.textpack", { ...initial, path: "Templates/Custom story look.textpack", hash: createHash("sha256").update("template-story-1").digest("hex"), templateJSON: JSON.stringify(customStoryLook) });
 for (const [kind, name] of [["bookmark", "Custom bookmark look"], ["gallery", "Custom gallery look"]]) {
   const preset = unzipSync(await readFile(`presets/builtin/${kind}.textpack`));
   const look = JSON.parse(strFromU8(preset[Object.keys(preset).find((entry) => entry.endsWith("/template.json"))]));
   look.id = `local.custom-${kind}-look`; look.name = name; look.experience = kind;
   if (kind === "gallery") look.fields.push({ id: "material", label: "Material", type: "text", required: false, visibility: "public" });
   if (kind === "bookmark") look.fields.push({ id: "topic", label: "Topic", type: "text", required: false, visibility: "public" });
-  files.set(`Templates/${name}.textpack`, { ...initial, path: `Templates/${name}.textpack`, hash: `template-${kind}-1`, templateJSON: JSON.stringify(look) });
+  files.set(`Templates/${name}.textpack`, { ...initial, path: `Templates/${name}.textpack`, hash: createHash("sha256").update(`template-${kind}-1`).digest("hex"), templateJSON: JSON.stringify(look) });
 }
 const retainedEntries = {
   "Recovery.textbundle/text.md": strToU8(initial.markdown),
@@ -310,8 +311,10 @@ try {
     await browser.close(); process.exit(0);
   }
   if (process.argv.includes("--home-loading-only")) {
-    await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
-    const pending = page.getByRole("button", { name: `Open file ${initial.path}`, exact: true });
+    await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
+    await chooseFolder("Notes");
+    await page.getByRole("heading", { name: "Notes", exact: true }).waitFor();
+    const pending = page.getByRole("button", { name: "Open file in Notes", exact: true });
     await pending.waitFor();
     assert.equal(await pending.locator("strong").textContent(), "", "cold title must not show filename");
     assert.equal(await pending.getAttribute("aria-busy"), "true");
@@ -341,18 +344,21 @@ try {
   if (process.argv.includes("--preview-labels-only")) {
     const home = page.getByRole("button", { name: "TextText", exact: true });
     const savedLabel = page.getByRole("button", { name: "Offline note Notes Open →", exact: true });
+    await chooseFolder("Notes");
     await savedLabel.waitFor();
     await savedLabel.click();
     await page.getByRole("heading", { name: "Offline note", exact: true }).first().waitFor();
     let release;
     previewBarrier = new Promise(resolve => { release = resolve; });
     await home.click();
-    await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
-    assert.equal(await savedLabel.count(), 1, "return home must use saved title before preview reads finish");
+    await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
+    await chooseFolder("Notes");
+    assert.equal(await savedLabel.count(), 1, "returning to the folder must use saved title before preview reads finish");
     release(); previewBarrier = null;
     await savedLabel.click();
     await page.getByRole("heading", { name: "Offline note", exact: true }).first().waitFor();
     await home.click();
+    await chooseFolder("Notes");
     await savedLabel.waitFor();
     previewBarrier = new Promise(resolve => { release = resolve; });
     const changed = JSON.parse(initial.documentJSON);
@@ -453,7 +459,7 @@ try {
   await page.reload();
   await page.getByRole("heading", { name: "Empty", exact: true }).waitFor();
   await page.getByRole("button", { name: "TextText", exact: true }).click();
-  await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
   const searchTrigger = page.getByRole("button", { name: /Search and actions/ });
   await searchTrigger.hover();
   await page.locator(".vault-search-trigger kbd").waitFor({ state: "visible" });
@@ -542,7 +548,7 @@ try {
   await searchTrigger.click();
   await page.getByRole("combobox", { name: "Search workspace" }).fill("home");
   await page.getByRole("option", { name: "Go home", exact: true }).click();
-  await page.getByRole("heading", { name: "All files", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
   await page.keyboard.press("b");
   await page.getByRole("dialog", { name: "Save bookmark" }).waitFor();
   await page.getByRole("dialog", { name: "Save bookmark" }).getByRole("button", { name: "Cancel" }).click();
@@ -866,7 +872,10 @@ try {
   await page.getByRole("dialog", { name: "Search and actions", exact: true }).getByRole("option", { name: "New from template", exact: true }).click();
   const filesBeforeClone = new Set(files.keys());
   await page.getByRole("dialog", { name: "New from template", exact: true }).getByRole("button", { name: "Agent made look", exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'));
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]')).catch(async error => {
+    console.error("Template creation state", { dialogs: await page.getByRole("dialog").allTextContents(), alerts: await page.getByRole("alert").allTextContents() });
+    throw error;
+  });
   await waitForFixture(() => [...files.values()].some(file => !filesBeforeClone.has(file.path) && file.templateJSON && JSON.parse(file.templateJSON).id === "custom.agent-look"), "new file with selected template");
   const cloned = [...files.values()].find(file => !filesBeforeClone.has(file.path) && file.templateJSON && JSON.parse(file.templateJSON).id === "custom.agent-look");
   await expectAgentTarget(cloned.path);
@@ -915,6 +924,11 @@ try {
   await page.reload();
   await page.getByRole("textbox", { name: "Document body", exact: true }).waitFor();
   assert.match(await body.innerText(), /Their conflicting version/);
+  if (process.argv.includes("--shell-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS workspace shell: navigation, editing, concurrent writes, assistant retargeting and saved-template creation");
+    await browser.close(); process.exit(0);
+  }
   await page.keyboard.press("Meta+k");
   await page.getByRole("dialog", { name: "Search and actions", exact: true }).getByRole("option", { name: "Capture", exact: true }).click();
   await page.getByRole("textbox", { name: "Link or note", exact: true }).fill("https://example.com/capture");
@@ -924,7 +938,7 @@ try {
   await page.screenshot({ path: "/tmp/texttext-vault-capture-dark.png" });
   await page.getByRole("button", { name: "Save to folder", exact: true }).click();
   await page.getByRole("dialog", { name: "Save a link or note" }).waitFor({ state: "hidden" });
-  await page.getByRole("group", { name: "Bookmark filters" }).waitFor();
+  assert.equal(await page.getByRole("group", { name: "Bookmark filters" }).count(), 0, "capturing a link must not add a second navigation sidebar");
   await page.getByRole("article", { name: "Bookmark reader" }).getByLabel("Bookmark details").click();
   await page.getByRole("article", { name: "Bookmark reader" }).getByRole("button", { name: "Edit" }).waitFor();
   await page.screenshot({ path: "/tmp/texttext-after-capture-reference.png" });
