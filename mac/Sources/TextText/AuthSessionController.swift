@@ -43,9 +43,6 @@ extension ASWebAuthenticationSession: BrowserSignInSession {}
 /// confirm a code in an external browser. A sheet has neither problem, shares
 /// the person's Safari session so they are usually already signed in, and hands
 /// the result straight back to this app.
-///
-/// LinkController stays for the CLI and anything headless, where there is no
-/// one at a keyboard and a device code is the right answer.
 final class AuthSessionController: NSObject {
     typealias SessionFactory = (URL, ASWebAuthenticationPresentationContextProviding,
                                 @escaping (URL?, Error?) -> Void) -> any BrowserSignInSession

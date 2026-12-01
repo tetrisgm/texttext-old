@@ -2,40 +2,31 @@ import AppKit
 
 /// Everything the status window shows, computed by the AppDelegate.
 struct StatusModel {
-    var accountLine: String        // "Linked as My Blog" / "Not linked" / a failure headline
-    var accountDetail: String?     // token name + server, small print
-    var linkCode: String?          // shown big while waiting for approval
-    var linkHint: String?          // "Confirm this code in your browser"
-    var linked: Bool
-    var linking: Bool
-    var linkFailed: Bool           // expired/failed: the button becomes Try Again
-    var waitingApproval: Bool      // pending code: offer to reopen the SAME page
+    var accountLine: String
+    var signInHint: String?
+    var signedIn: Bool
+    var signingIn: Bool
+    var signInFailed: Bool
     var isDefaultForMarkdown: Bool
 }
 
-/// A small native status window: link state (with the device-link code when
-/// one is pending), file association, and account actions.
+/// A small native status window for account sign-in and file association.
 final class StatusWindowController: NSWindowController {
     struct Actions {
         var signIn: () -> Void = {}
-        var cancelLink: () -> Void = {}
-        var reopenApproval: () -> Void = {}
+        var cancelSignIn: () -> Void = {}
         var makeDefaultMarkdown: () -> Void = {}
     }
 
     private let actions: Actions
 
     private let accountLabel = NSTextField(labelWithString: "")
-    private let accountDetailLabel = NSTextField(labelWithString: "")
-    private let codeLabel = NSTextField(labelWithString: "")
-    private let linkHintLabel = NSTextField(labelWithString: "")
+    private let signInHintLabel = NSTextField(labelWithString: "")
     private let accountButton = NSButton(title: "Sign In", target: nil, action: nil)
-    private let reopenButton = NSButton(title: "Open Approval Page", target: nil, action: nil)
     private let markdownLabel = NSTextField(labelWithString: "Open .md files with TextText")
     private let markdownButton = NSButton(title: "Use TextText", target: nil, action: nil)
 
-    private var linking = false
-    private var linkFailed = false
+    private var signingIn = false
 
     init(actions: Actions) {
         self.actions = actions
@@ -59,34 +50,24 @@ final class StatusWindowController: NSWindowController {
         guard let content = window?.contentView else { return }
 
         accountLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        accountDetailLabel.font = .systemFont(ofSize: 11)
-        accountDetailLabel.textColor = .secondaryLabelColor
-
-        codeLabel.font = .monospacedSystemFont(ofSize: 28, weight: .medium)
-        codeLabel.alignment = .center
-        codeLabel.isSelectable = true
-        linkHintLabel.font = .systemFont(ofSize: 11)
-        linkHintLabel.textColor = .secondaryLabelColor
-        linkHintLabel.alignment = .center
+        signInHintLabel.font = .systemFont(ofSize: 11)
+        signInHintLabel.textColor = .secondaryLabelColor
+        signInHintLabel.alignment = .center
 
         accountButton.target = self
         accountButton.action = #selector(accountAction)
-        reopenButton.target = self
-        reopenButton.action = #selector(reopenAction)
-        reopenButton.isHidden = true
-
         markdownLabel.font = .systemFont(ofSize: 12)
         markdownButton.target = self
         markdownButton.action = #selector(markdownAction)
 
-        let accountRow = NSStackView(views: [accountLabel, NSView(), reopenButton, accountButton])
+        let accountRow = NSStackView(views: [accountLabel, NSView(), accountButton])
         accountRow.orientation = .horizontal
 
         let markdownRow = NSStackView(views: [markdownLabel, NSView(), markdownButton])
         markdownRow.orientation = .horizontal
 
         let stack = NSStackView(views: [
-            accountRow, accountDetailLabel, codeLabel, linkHintLabel,
+            accountRow, signInHintLabel,
             separator(), sectionTitle("Files"), markdownRow,
         ])
         stack.orientation = .vertical
@@ -103,8 +84,7 @@ final class StatusWindowController: NSWindowController {
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             accountRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
             markdownRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            codeLabel.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
-            linkHintLabel.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            signInHintLabel.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
         ])
     }
 
@@ -124,25 +104,17 @@ final class StatusWindowController: NSWindowController {
     // MARK: Refresh
 
     func refresh(_ model: StatusModel) {
-        linking = model.linking
-        linkFailed = model.linkFailed
+        signingIn = model.signingIn
 
         accountLabel.stringValue = model.accountLine
-        accountLabel.textColor = model.linkFailed ? .systemRed : .labelColor
-        accountDetailLabel.stringValue = model.accountDetail ?? ""
-        accountDetailLabel.isHidden = (model.accountDetail ?? "").isEmpty
+        accountLabel.textColor = model.signInFailed ? .systemRed : .labelColor
+        signInHintLabel.stringValue = model.signInHint ?? ""
+        signInHintLabel.isHidden = model.signInHint == nil
+        accountButton.isHidden = model.signedIn && !model.signingIn && !model.signInFailed
 
-        codeLabel.stringValue = model.linkCode ?? ""
-        codeLabel.isHidden = model.linkCode == nil
-        linkHintLabel.stringValue = model.linkHint ?? ""
-        linkHintLabel.isHidden = model.linkHint == nil
-
-        reopenButton.isHidden = !model.waitingApproval
-        accountButton.isHidden = model.linked && !model.linking && !model.linkFailed
-
-        if model.linking {
+        if model.signingIn {
             accountButton.title = "Cancel"
-        } else if model.linkFailed {
+        } else if model.signInFailed {
             accountButton.title = "Try Again"
         } else {
             accountButton.title = "Sign In"
@@ -163,12 +135,9 @@ final class StatusWindowController: NSWindowController {
     // MARK: Actions
 
     @objc private func accountAction() {
-        if linking { actions.cancelLink() }
-        else if linkFailed { actions.signIn() } // Try Again mints a fresh code
+        if signingIn { actions.cancelSignIn() }
         else { actions.signIn() }
     }
-
-    @objc private func reopenAction() { actions.reopenApproval() }
 
     @objc private func markdownAction() { actions.makeDefaultMarkdown() }
 }

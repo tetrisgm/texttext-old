@@ -53,7 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             workspaceRuntime = .legacyWeb
         }
         self.authSession = AuthSessionController(store: store)
-        self.linkController = LinkController(store: store)
         #if TEXTTEXT_STORE
         self.nativeAppleSignIn = NativeAppleSignInController(store: store)
         #endif
@@ -62,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         configureSignInControllers()
     }
     private var changeListener: ChangeListener?
-    private let linkController: LinkController
     private let authSession: AuthSessionController
     #if TEXTTEXT_STORE
     private let nativeAppleSignIn: NativeAppleSignInController
@@ -182,18 +180,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func configureSignInControllers() {
-        // The File Provider mount is the only document sync path. Sign-in
-        // seeds and registers the domain; the extension owns file operations,
-        // and remote changes re-materialize the mount.
-
-        linkController.onChange = { [weak self] in self?.refreshUI() }
-        linkController.onActivity = { [weak self] message in self?.appendActivity(message) }
-        linkController.onLinked = { [weak self] credentials in
-            self?.handleSignedIn(credentials)
-        }
-
-        // The sheet is how a person signs in; LinkController stays for the CLI
-        // and anything headless, where a device code is the right answer.
         authSession.onChange = { [weak self] in
             guard let self else { return }
             self.accountGateWindow?.setSignInState(self.authSession.state)
@@ -1751,8 +1737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Account
 
-    /// Everything that has to happen once credentials exist, whichever way they
-    /// arrived: the sheet, or a device link from the CLI.
+    /// Switch the app to its signed-in workspace after credentials are saved.
     private func handleSignedIn(_ credentials: Credentials) {
         if !usesLegacyWorkspace {
             accountGateWindow?.close()
@@ -1787,7 +1772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
-        guard !linkController.isLinking, !authSession.isPresenting else { return }
+        guard !authSession.isPresenting else { return }
         showMainWindow()
         #if TEXTTEXT_STORE
         if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
@@ -2784,19 +2769,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return
         }
 
-        let header = NSMenuItem(title: "\(linkHeadline())  ·  v\(appVersion)", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "\(accountHeadline())  ·  v\(appVersion)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
-
-        if case .waiting(let code, _, _) = linkController.state {
-            let codeItem = NSMenuItem(title: "Code: \(code) (confirm in your browser)", action: nil, keyEquivalent: "")
-            codeItem.isEnabled = false
-            menu.addItem(codeItem)
-            menu.addItem(item("Open Approval Page", #selector(reopenApprovalAction)))
-        }
-        if case .failed = linkController.state {
-            menu.addItem(item("Try Linking Again", #selector(signInAction)))
-        }
 
         if quickCaptureFeedback != .ready {
             let captureStatus = NSMenuItem(
@@ -2890,17 +2865,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         return i
     }
 
-    private func linkHeadline() -> String {
+    private func accountHeadline() -> String {
         if store.loadCredentials() != nil {
             if let blog = store.cachedWorkspace()?.blog, !blog.name.isEmpty {
                 return "Linked as \(blog.name)"
             }
             return "Linked"
         }
-        switch linkController.state {
-        case .starting, .waiting: return "Linking…"
-        default: return "Not linked"
-        }
+        return "Not linked"
     }
 
     // MARK: Menu actions
@@ -3026,8 +2998,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func signInAction() { signIn() }
     @objc private func signOutAction() { signOut() }
-
-    @objc private func reopenApprovalAction() { linkController.reopenApproval() }
 
     @objc private func reloadWebWindowAction() { webWindow?.reloadFromOrigin() }
 
@@ -3318,7 +3288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         if statusWindow == nil {
             statusWindow = StatusWindowController(actions: .init(
                 signIn: { [weak self] in self?.signIn() },
-                cancelLink: { [weak self] in
+                cancelSignIn: { [weak self] in
                     guard let self else { return }
                     #if TEXTTEXT_STORE
                     if self.nativeAppleSignIn.isPresenting {
@@ -3326,10 +3296,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                         return
                     }
                     #endif
-                    if self.authSession.isPresenting { self.authSession.cancel() }
-                    else { self.linkController.cancel() }
+                    self.authSession.cancel()
                 },
-                reopenApproval: { [weak self] in self?.linkController.reopenApproval() },
                 makeDefaultMarkdown: { [weak self] in self?.makeTextTextDefaultForMarkdown() }
             ))
         }
@@ -3355,78 +3323,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private func refreshUI() {
         guard let statusWindow else { return }
 
-        var accountLine = "Not signed in"
-        var accountDetail: String?
-        var linkCode: String?
-        var linkHint: String?
-        let credentials = store.loadCredentials()
-        let linked = credentials != nil
-
-        if credentials != nil {
-            accountLine = "Signed in to TextText"
-        }
-        var linkFailed = false
-        var waitingApproval = false
-        switch linkController.state {
-        case .starting:
-            accountLine = "Linking…"
-        case .waiting(let code, _, _):
-            accountLine = "Waiting for approval"
-            waitingApproval = true
-            linkCode = code
-            linkHint = "Confirm this code matches the one in your browser"
-        case .failed(let message):
-            // The failure IS the headline; buried small print taught the
-            // owner nothing when a code quietly expired.
-            accountLine = message
-            linkHint = "Click Try Again to get a fresh code."
-            linkFailed = true
-        case .idle:
-            break
-        }
+        let signedIn = store.loadCredentials() != nil
+        var accountLine = signedIn ? "Signed in to TextText" : "Not signed in"
+        var signInHint: String?
+        var signInFailed = false
+        var signingIn = authSession.isPresenting
 
         if let presentation = AuthSessionController.presentation(for: authSession.state) {
             accountLine = presentation.headline
-            accountDetail = nil
-            linkCode = nil
-            linkHint = presentation.hint
-            linkFailed = presentation.failed
-            waitingApproval = false
+            signInHint = presentation.hint
+            signInFailed = presentation.failed
         }
         #if TEXTTEXT_STORE
         switch nativeAppleSignIn.state {
         case .presenting:
             accountLine = "Finish signing in with Apple"
-            accountDetail = nil
-            linkCode = nil
-            linkHint = "Complete sign-in in the Apple sheet."
-            linkFailed = false
-            waitingApproval = false
+            signInHint = "Complete sign-in in the Apple sheet."
+            signInFailed = false
+            signingIn = true
         case .failed(let message):
             accountLine = message
-            accountDetail = nil
-            linkCode = nil
-            linkHint = "Try signing in again."
-            linkFailed = true
-            waitingApproval = false
+            signInHint = "Try signing in again."
+            signInFailed = true
         case .idle:
             break
         }
         #endif
 
-        var signingIn = linkController.isLinking || authSession.isPresenting
-        #if TEXTTEXT_STORE
-        signingIn = signingIn || nativeAppleSignIn.isPresenting
-        #endif
         statusWindow.refresh(StatusModel(
             accountLine: accountLine,
-            accountDetail: accountDetail,
-            linkCode: linkCode,
-            linkHint: linkHint,
-            linked: linked,
-            linking: signingIn,
-            linkFailed: linkFailed,
-            waitingApproval: waitingApproval,
+            signInHint: signInHint,
+            signedIn: signedIn,
+            signingIn: signingIn,
+            signInFailed: signInFailed,
             isDefaultForMarkdown: MarkdownDefaultHandler.isDefault()
         ))
     }
