@@ -9,6 +9,7 @@ import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
 import { POST as postNativeCommand } from "@/app/api/app/commands/route";
 import { GET as listWorkspaceItems } from "@/app/api/vault/[workspaceId]/items/route";
 import { GET as searchWorkspaceItems } from "@/app/api/vault/[workspaceId]/search/route";
+import { POST as postRecordView } from "@/app/api/vault/[workspaceId]/folder-view/route";
 import { POST as postBoardStatus } from "@/app/api/vault/[workspaceId]/items/[itemId]/board-status/route";
 import { changeVaultGrant, inviteVaultGrant } from "@/lib/vault/grants";
 import { GET as getNotebookInstructions } from "@/app/api/agent/notebook-instructions/route";
@@ -71,11 +72,12 @@ async function main() {
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const listing = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/items$/);
       const search = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/search$/);
+      const recordView = incoming.method === "POST" && pathname.match(/^\/api\/vault\/([^/]+)\/folder-view$/);
       const boardStatus = incoming.method === "POST" && pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/board-status$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
       const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
       const notebooks = incoming.method === "GET" && pathname === "/api/agent/notebook-instructions";
-      if (!listing && !search && !boardStatus && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      if (!listing && !search && !recordView && !boardStatus && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -88,6 +90,7 @@ async function main() {
       const response = listing
         ? await listWorkspaceItems(request, { params: Promise.resolve({ workspaceId: listing[1] }) })
         : search ? await searchWorkspaceItems(request, { params: Promise.resolve({ workspaceId: search[1] }) })
+        : recordView ? await postRecordView(request, { params: Promise.resolve({ workspaceId: recordView[1] }) })
         : boardStatus ? await postBoardStatus(request, { params: Promise.resolve({ workspaceId: boardStatus[1], itemId: boardStatus[2] }) })
         : collaboration
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
@@ -513,8 +516,24 @@ async function main() {
       folder_path: queryFolder, layout: "list", idempotency_key: "current-task-query",
       query: { record_type: "task", workflow_status: "in-progress" },
     };
-    const queryView = await fresh<ViewReceipt>("make_view", queryRequest);
-    assert.deepEqual(await write<ViewReceipt>("make_view", queryRequest), queryView);
+    const queryCatalog = await write<{ folders: { id: string; path: string }[] }>("list_folders", {});
+    const queryFolderId = queryCatalog.folders.find(folder => folder.path === queryFolder)!.id;
+    const humanViewUrl = new URL(`/api/vault/${workspace.id}/folder-view`, url);
+    const saveRecordView = (token: string, folderId: string, command = queryRequest) => fetch(humanViewUrl, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ folderId, command }),
+    });
+    assert.equal((await saveRecordView(writerToken, queryFolderId)).status, 403);
+    assert.equal((await saveRecordView(appToken, view.folder_id)).status, 409);
+    const createdQuery = await saveRecordView(appToken, queryFolderId);
+    assert.equal(createdQuery.status, 200, await createdQuery.clone().text());
+    const queryView = await createdQuery.json() as ViewReceipt;
+    assert.equal(queryView.folder_id, queryFolderId);
+    const repeatedQuery = await saveRecordView(appToken, queryFolderId);
+    assert.equal(repeatedQuery.status, 200);
+    assert.deepEqual(await repeatedQuery.json(), queryView);
+    assert.equal((await saveRecordView(appToken, queryFolderId, { ...queryRequest, idempotency_key: "stale-human-query", layout: "reader" })).status, 409);
+    assert.deepEqual(await write<ViewReceipt>("make_view", { ...queryRequest, idempotency_key: "same-query-through-mcp" }), queryView);
     const resultQuery = { folder_id: queryView.folder_id, include_folder_view: true };
     const matching = await fresh<BoardList>("list_items", resultQuery);
     assert.deepEqual(new Set(matching.items.map(item => item.id)), new Set([task.itemId, card.itemId]));
