@@ -8,4 +8,10 @@ The fixture revoked an editor's folder grant inside a queued write's authorizati
 
 The staged snapshot passed 35 tests in five files, 15 hook tests, lint, and migration order checking. TypeScript found three typing errors in the scratch fixture that runtime tests did not catch. The follow-up corrected those declarations. TypeScript then exited successfully, and the corrected fixture and disabled-route tests passed. The migration reapplied successfully and the scratch PostgreSQL server stopped.
 
-Production offering and activation remain gated by the owner decision. Share-dialog review and collaborator-facing Undo still need product acceptance work before offering shared automatic memory. An actual second-account agent trial remains open. [Consent recommendation](../reviews/2026-12-01-claude-shared-memory.md)
+## Gated controls and author Undo
+
+[0ef6c9ee](https://github.com/tetrisgm/TextText/commit/0ef6c9ee) added the private-record review and owner switch to Share, with a browser settings link on the Mac. Connect can set the person's folder mode and an individual connection's mode. In the isolated browser fixture, a disabled Share panel made zero shared-memory requests. When enabled, folder review showed the typed private-record count and blocked the owner switch until review. The fixture verified scoped settings and the Undo button.
+
+The PostgreSQL fixture verified that a different author and a viewer could not undo the save, an owner pause while Undo was queued left the record in place, and undoing an unchanged creation used recoverable Trash. Undo of an edit kept the later human wording and restored the prior decision statement. A creation with later edits refused Trash, and retrying a completed Undo returned the previous outcome. This run also corrected an Activity bug that had prevented a field-only revert and kept combined text and field changes in one guarded save. The exact staged snapshot passed TypeScript, lint, 17 tests across six files, and the headless browser fixture. The scratch server stopped.
+
+Production offering and activation remain gated by the owner decision. The real second-account agent trial and installed Mac click-through remain open. [Consent recommendation](../reviews/2026-12-01-claude-shared-memory.md)
