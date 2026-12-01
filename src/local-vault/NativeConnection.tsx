@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { vaultRequest } from "./bridge";
 import { AccountMenu } from "./AccountMenu";
-import { nativeSyncNotice } from "./native-sync-notice";
+import { nativeWorkspaceSaveState, nativeSyncNotice, type WorkspaceSaveState } from "./native-sync-notice";
 
-type Connection = { workspaceId?: string; connected: boolean; available: boolean; connecting?: boolean; onlineReady?: boolean; authenticationRequired?: boolean; webURL?: string; message?: string; hasConflicts?: boolean };
+type Connection = { workspaceId?: string; connected: boolean; available: boolean; connecting?: boolean; onlineReady?: boolean; authenticationRequired?: boolean; webURL?: string; message?: string; hasConflicts?: boolean; mirrorPending?: boolean; attentionPaths?: string[] };
 
 /** Account actions for the open workspace. Sync runs automatically. */
-export function NativeConnection({ root }: { root: string }) {
+export function NativeConnection({ root, editorState, editorPath, onReview }: { root: string; editorState?: WorkspaceSaveState; editorPath?: string; onReview: (path?: string) => void }) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -40,19 +40,29 @@ export function NativeConnection({ root }: { root: string }) {
   };
   const signedIn = connection?.available === true;
   const notice = nativeSyncNotice(connection);
+  const mirrorState = connectionFailure || startupFailure ? "Sync needs attention" : nativeWorkspaceSaveState(connection, notice, editorState);
+  const attentionPaths = [...new Set([
+    ...(editorState === "Sync needs attention" && editorPath ? [editorPath] : []),
+    ...(Array.isArray(connection?.attentionPaths) ? connection.attentionPaths.filter(path => typeof path === "string") : []),
+  ])].slice(0, 50);
 
   return <AccountMenu profileKey={`${root}:${connection?.workspaceId ?? ""}`} signedIn={connection ? signedIn : null}
-    authenticationRequired={notice?.kind === "authentication"}
+    authenticationRequired={notice?.kind === "authentication"} statusLabel={mirrorState}
     accountSite={connection?.webURL}
     logOut={() => vaultRequest<void>("signOut")} signIn={() => vaultRequest<void>("signIn")}
     actions={<>
-      {notice && <div className="vault-account-message" role="status">
-        <p>{notice.message}</p>
-        {notice.folders && <ul>{notice.folders.map((folder, index) => <li key={index}>{folder}</li>)}</ul>}
-        {notice.kind === "authentication" && <button type="button" disabled={busy} onClick={() => void perform("signIn")}>Sign in again</button>}
+      {(notice || attentionPaths.length > 0) && mirrorState === "Sync needs attention" && <div className="vault-account-message" role="status">
+        <p>{notice?.message ?? "The open document needs attention."}</p>
+        {notice?.folders && <ul>{notice?.folders.map((folder, index) => <li key={index}>{folder}</li>)}</ul>}
+        {notice?.kind !== "authentication" && attentionPaths.length > 0 && <ul>{attentionPaths.map(path => <li key={path}>
+          <button type="button" onClick={() => onReview(path)}>Review {path}</button>
+        </li>)}</ul>}
+        {notice?.kind === "authentication" && <button type="button" disabled={busy} onClick={() => void perform("signIn")}>Sign in again</button>}
       </div>}
       {connection?.onlineReady && <button type="button" disabled={busy || !connection.webURL} onClick={() => void perform("openWeb")}>Open workspace on web</button>}
-      {connection?.hasConflicts && <button type="button" disabled={busy} onClick={() => void perform("recovery")}>View recovery copies</button>}
+      {notice?.kind === "attention" && mirrorState === "Sync needs attention" &&
+        <button type="button" onClick={() => onReview()}>Review saved work</button>}
+      {connection?.hasConflicts && <button type="button" disabled={busy} onClick={() => void perform("recovery")}>View recovery copies in Finder</button>}
       {connectionFailure && <div className="vault-account-message" role="alert"><p>{connectionFailure}</p></div>}
       {startupFailure && <div className="vault-account-message" role="alert"><p>{startupFailure}</p></div>}
       {failure && <div className="vault-account-message" role="alert"><p>{failure}</p></div>}

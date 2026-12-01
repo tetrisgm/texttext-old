@@ -41,6 +41,8 @@ final class LocalVaultConnectionController {
     private(set) var requiresAccountReview = false
     private var watchFailureIsCurrent = false
     private var hasConflicts = false
+    private var attentionPaths: [String] = []
+    private var mirrorPending = true
     private var connecting = false
     private var stopped = false
     private var connectingTask: Task<Void, Never>?
@@ -114,7 +116,7 @@ final class LocalVaultConnectionController {
             scheduled?.cancel(); scheduled = nil
             connectRetry?.cancel(); connectRetry = nil
             transport = nil; engine = nil; binding = nil; capabilities = nil
-            catalogIssues = []
+            catalogIssues = []; attentionPaths = []; hasConflicts = false; mirrorPending = true
             onlineReady = false; connecting = false; remoteVerified = false
             message = "Return to the original account to continue this folder's saved work."
             onChange?(status, false)
@@ -130,7 +132,8 @@ final class LocalVaultConnectionController {
     var status: [String: Any] {
         var value: [String: Any] = ["connected": binding != nil, "available": credentials() != nil,
                                     "hasConflicts": hasConflicts, "connecting": connecting,
-                                    "onlineReady": onlineReady,
+                                    "onlineReady": onlineReady, "mirrorPending": mirrorPending,
+                                    "attentionPaths": attentionPaths,
                                     "catalogIssues": catalogIssues.map { ["path": $0.path, "reason": $0.reason] },
                                     "authenticationRequired": schedulingWait == .authRequired,
                                     "requiresRebind": previousBinding != nil && binding == nil, "requiresAccountReview": requiresAccountReview]
@@ -412,6 +415,10 @@ final class LocalVaultConnectionController {
     func schedule() {
         guard !stopped, engine != nil, schedulingWait != .authRequired, schedulingWait != .policyUnavailable else { return }
         if schedulingWait == .storage { schedulingWait = nil }
+        if !mirrorPending {
+            mirrorPending = true
+            onChange?(status, false)
+        }
         if running != nil { rerun = true; return }
         // A file wake cannot shorten the shared policy's transient retry delay.
         if scheduledRetry { rerun = true; return }
@@ -473,6 +480,8 @@ final class LocalVaultConnectionController {
                 }
                 self.catalogIssues = report.catalogIssues
                 self.hasConflicts = !report.conflicts.isEmpty
+                self.attentionPaths = Array(report.attentionPaths.sorted().prefix(50))
+                self.mirrorPending = report.hasMore || self.rerun
                 self.onlineReady = report.errors.isEmpty && report.conflicts.isEmpty
                 if !report.conflicts.isEmpty { self.recordSyncMessage("Conflicting edits were kept in this folder's recovery copies.") }
                 else { self.recordSyncMessage(report.errors.first) }

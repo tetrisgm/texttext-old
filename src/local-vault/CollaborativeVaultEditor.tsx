@@ -1,6 +1,7 @@
 "use client";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import { hasDecisionReplacement } from "./DecisionHistory";
+import type { WorkspaceSaveState } from "./native-sync-notice";
 import { HostedVaultEditor } from "./editor-surface-host";
 import { VaultNoteTemplatePicker } from "./VaultNoteTemplatePicker";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -38,6 +39,7 @@ import { readOpenWorkspaceItemDraft, type WorkspaceItemTextSelection } from "@/l
 export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-capability").LocalHandoffCapability; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
 export type HostedPagePromotionBase = { itemId: string; path: string; revision: string };
 export type VaultEditorProps = {
+  onPersistenceState?: (state: WorkspaceSaveState) => void;
   onEditPassage?: (selection: WorkspaceItemTextSelection) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
   onOpenReference?: (id: string) => void;
@@ -61,7 +63,7 @@ function avatarTextColor(color: string): string {
 }
 
 /** The relay owns shared writes; this component never snapshot-autosaves them. */
-export function CollaborativeVaultEditor({ onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
+export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
   const file = useRef(initial);
   const acquiredRef = useRef(onSessionAcquired); acquiredRef.current = onSessionAcquired;
   const surfaceRef = useRef<HTMLElement | null>(null);
@@ -108,6 +110,7 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
       sessionRef.current?.session.replaceFile(file.current);
     }
   }, [initial.path, initial.markdown, config.itemId]);
+  const [passageStop, setPassageStop] = useState<{ view: string; streamId: string; pending: boolean; detail?: string } | null>(null);
   const [status, setStatus] = useState<FileCollaborationStatus>("reconnecting");
   const [detail, setDetail] = useState("");
   const [passageNotice, setPassageNotice] = useState("");
@@ -528,12 +531,34 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
   const blocked = status === "recovery" || status === "error";
   const ready = !!client?.hasBaseline;
   const editable = ready && canEdit && !permissionReadOnly && !blocked && !busy;
+  const persistence = status === "ready" && ready && !client?.hasPendingChanges ? "Saved"
+    : status === "ready" || status === "saving" || status === "reconnecting" || status === "paused" ? "Saving" : "Sync needs attention";
+  useEffect(() => { if (!inactiveHandoff) onPersistenceState?.(persistence); }, [inactiveHandoff, onPersistenceState, persistence]);
   const draftId = `${config.namespace}:${config.workspaceId}:${config.itemId}`;
   const readOnly = ready && !canEdit && !detail && status !== "offline" && !blocked;
   const display = useMemo(() => resolveAssets(snapshot), [snapshot, resolveAssets]);
   const experience = templateExperience(template);
   const activePeers = presencePeers.filter(peer => !peer.recentEdit && !peer.recentRead);
   const recentReads = presencePeers.filter(peer => peer.recentRead).slice(-3);
+  const writingAgents = new Map(activePeers.flatMap(peer => typeof peer.passageStreamId === "string" && /^[a-f0-9]{64}$/.test(peer.passageStreamId)
+    ? [[peer.passageStreamId, peer.userName] as const] : []));
+  const visibleStop = passageStop?.view === viewKey ? passageStop : null;
+  const stopWriting = async (streamId: string) => {
+    const view = viewKeyRef.current;
+    setPassageStop({ view, streamId, pending: true });
+    try {
+      const stopped = await vaultRequest<{ state: string; appliedChars: number }>("stopAgentPassage", { itemId: config.itemId, streamId });
+      if (mountedRef.current && viewKeyRef.current === view) {
+        const detail = stopped.state === "stopped" ? `Stopped. Kept ${stopped.appliedChars} characters.` : "The passage edit has ended.";
+        setPassageStop({ view, streamId, pending: false, detail });
+      }
+    } catch (error) {
+      if (mountedRef.current && viewKeyRef.current === view) {
+        setPassageStop(null);
+        setDetail(error instanceof Error ? error.message : "Could not stop this passage edit.");
+      }
+    }
+  };
   return <section ref={surfaceRef} className="vault-document" data-collaboration-state={status} data-collaboration-item={config.itemId}>
     {isDecisionTemplate(snapshot.presentation.template.id, template) &&
       hasDecisionReplacement(snapshot.content.fields.supersededBy) && <p className="vault-superseded-decision">Superseded decision</p>}
@@ -548,6 +573,15 @@ export function CollaborativeVaultEditor({ onEditPassage, documentReferences, on
           {activePeers.length > 3 ? `+${activePeers.length - 3}` : activePeers.length === 1 ? activePeers[0].userName : `${activePeers.length} here`}
         </span>
       </span>}{recentReads.map(peer => <span key={peer.clientId} role="status">{peer.userName}</span>)}</div>}
+    {(writingAgents.size > 0 || visibleStop?.detail) && <div className="vault-document-presence vault-passage-presence">
+      {[...writingAgents].map(([streamId, name]) => visibleStop?.streamId === streamId && visibleStop.detail ? null : <span key={streamId}>
+        <span>{name} is writing</span>
+        {canEdit && !permissionReadOnly && !blocked && !inactiveHandoff &&
+          <button type="button" disabled={visibleStop?.pending === true} aria-label={`Stop passage edit by ${name}`}
+            onClick={() => void stopWriting(streamId)}>{visibleStop?.pending && visibleStop.streamId === streamId ? "Stopping…" : "Stop"}</button>}
+      </span>)}
+      {visibleStop?.detail && <span role="status">{visibleStop.detail}</span>}
+    </div>}
     {(!ready || blocked || status === "offline" || detail || readOnly) && <div className="vault-notice" role="status">
       {detail || (readOnly ? "Read only. You don’t have editing access." : ready ? "Offline. Edits are kept on this device." : "Opening the shared document…")}
       {config.localFiles && status === "offline" && !ready && client && !client.hasPendingChanges && !client.hasUnreadableJournal &&

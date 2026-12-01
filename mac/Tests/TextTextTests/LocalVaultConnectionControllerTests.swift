@@ -27,6 +27,7 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
         let connection = testConnection(root: root, session: session, verifiedCredentials: { credential }, syncPass: { _ in
             var report = LocalVaultSyncReport()
             report.catalogIssues = [.init(path: "Bad ")]
+            report.attentionPaths = ["Fixture.textpack"]
             report.errors = ["A folder needs attention"]
             return report
         })
@@ -41,11 +42,13 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 3)
         XCTAssertFalse(connection.status["onlineReady"] as? Bool ?? true)
         XCTAssertEqual((connection.status["catalogIssues"] as? [[String: String]])?.first?["reason"], "nonportable-name")
+        XCTAssertEqual(connection.status["attentionPaths"] as? [String], ["Fixture.textpack"])
         credential = LocalVaultAccountCredential(origin: credential.origin, token: "fixture-other", accountId: "account-b")
         XCTAssertNil(connection.status["accountId"])
         connection.credentialsChanged()
         XCTAssertNil(connection.status["accountId"])
         XCTAssertEqual((connection.status["catalogIssues"] as? [[String: String]])?.count, 0)
+        XCTAssertEqual(connection.status["attentionPaths"] as? [String], [])
     }
 
     @MainActor

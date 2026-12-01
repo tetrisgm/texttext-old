@@ -36,3 +36,20 @@ export function nativeSyncNotice(connection: unknown): NativeSyncNotice | null {
   if (!conflicts && value.onlineReady !== false && !message.trim()) return null;
   return { kind: "attention", message: knownMessages.has(message) ? message : attentionMessage };
 }
+
+export type WorkspaceSaveState = "Saved" | "Saving" | "Sync needs attention";
+
+export function nativeWorkspaceSaveState(value: {
+  available?: boolean; onlineReady?: boolean; mirrorPending?: boolean; connecting?: boolean;
+  authenticationRequired?: boolean; hasConflicts?: boolean; message?: string;
+} | null, notice: NativeSyncNotice | null, editor?: WorkspaceSaveState): WorkspaceSaveState | undefined {
+  if (editor === "Sync needs attention") return editor;
+  if (!value?.available) return editor;
+  if (notice && (notice.kind === "authentication" || value.hasConflicts || notice.folders?.length || value.message)) {
+    return "Sync needs attention";
+  }
+  if (editor === "Saving" || value.connecting || value.mirrorPending === true) return "Saving";
+  if (notice) return "Sync needs attention";
+  if (value.onlineReady === true && value.mirrorPending === false) return "Saved";
+  return undefined;
+}

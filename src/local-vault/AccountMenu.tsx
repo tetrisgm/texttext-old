@@ -12,9 +12,10 @@ type AccountProfile = { accountId?: string; email: string | null; name: string |
 const providerLabels: Record<string, string> = { apple: "Apple", google: "Google", github: "GitHub", email: "Email link", openai: "ChatGPT" };
 
 /** Shared account identity and settings for all file-workspace clients. */
-export function AccountMenu({ signedIn, authenticationRequired, initialIdentity, profileKey, accountSite, actions, aiSettings, logOut, signIn }: {
+export function AccountMenu({ signedIn, authenticationRequired, statusLabel, initialIdentity, profileKey, accountSite, actions, aiSettings, logOut, signIn }: {
   signedIn: boolean | null;
   authenticationRequired?: boolean;
+  statusLabel?: string;
   initialIdentity?: string | null;
   profileKey?: string;
   accountSite?: string;
@@ -98,7 +99,7 @@ export function AccountMenu({ signedIn, authenticationRequired, initialIdentity,
   return <section ref={container} className="vault-connection" aria-label="TextText account">
     <button ref={toggle} type="button" className="vault-account-toggle" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(value => !value)}>
       <span className="vault-account-avatar" aria-hidden="true">{initial}</span>
-      <span className="vault-account-label"><strong title={identity}>{identity}</strong><small>{authenticationRequired ? "Sign-in expired" : signedIn === null ? "Checking…" : signedIn ? "Signed in" : "Sign in"}</small></span>
+      <span className="vault-account-label"><strong title={identity}>{identity}</strong><small>{statusLabel ?? (authenticationRequired ? "Sign-in expired" : signedIn === null ? "Checking…" : signedIn ? "Signed in" : "Sign in")}</small></span>
       <span className="vault-account-chevron" aria-hidden="true">⌄</span>
     </button>
     {open && <div id={menuId} className="vault-account-menu">
@@ -118,7 +119,10 @@ export function AccountMenu({ signedIn, authenticationRequired, initialIdentity,
         {actions}
         <button type="button" onClick={() => { setOpen(false); setSettings(true); if (profileFailure) setAttempt(value => value + 1); }}>Settings</button>
         <button type="button" disabled={busy} onClick={() => void perform(logOut)}>Log out</button>
-      </> : signIn && <button type="button" disabled={busy || signedIn === null} onClick={() => void perform(signIn)}>Sign in to TextText</button>}
+      </> : <>
+        {actions}
+        {signIn && <button type="button" disabled={busy || signedIn === null} onClick={() => void perform(signIn)}>Sign in to TextText</button>}
+      </>}
       {failure && <div className="vault-account-message" role="alert"><p>{failure}</p></div>}
     </div>}
     {settings && <dialog ref={dialog} className={styles.dialog} aria-labelledby={headingId}

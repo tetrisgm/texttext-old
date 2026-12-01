@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nativeSyncNotice } from "./native-sync-notice";
+import { nativeWorkspaceSaveState, nativeSyncNotice } from "./native-sync-notice";
 
 const connected = { available: true, connected: true };
 it("keeps scoped catalog warnings visible without exposing native paths or overriding authentication", () => {
@@ -57,4 +57,18 @@ it("preserves the specific retained document conflict while remote contact is he
  const message = "Some documents have conflicting changes. Both copies are retained.";
  expect(nativeSyncNotice({ ...connected, onlineReady: false, hasConflicts: true, remoteManifestResponses: 3, message })).toEqual({kind:"attention",message});
  expect(nativeSyncNotice({ ...connected, onlineReady: true, hasConflicts: true, message })?.message).toBe(message);
+});
+
+it("only reports a saved mirror after an explicit clean, idle check", () => {
+  const classify = (value: Parameters<typeof nativeWorkspaceSaveState>[0]) => nativeWorkspaceSaveState(value, nativeSyncNotice(value));
+  expect(classify({ available: true, onlineReady: true })).toBeUndefined();
+  expect(classify({ available: true, onlineReady: false, mirrorPending: true })).toBe("Saving");
+  expect(classify({ available: true, onlineReady: true, mirrorPending: true })).toBe("Saving");
+  expect(classify({ available: true, onlineReady: true, mirrorPending: false })).toBe("Saved");
+  expect(classify({ available: true, onlineReady: true, mirrorPending: true, hasConflicts: true })).toBe("Sync needs attention");
+  expect(classify({ available: true, mirrorPending: true, authenticationRequired: true })).toBe("Sync needs attention");
+  expect(classify({ available: false, mirrorPending: false, onlineReady: true })).toBeUndefined();
+  const idle = { available: true, onlineReady: true, mirrorPending: false };
+  expect(nativeWorkspaceSaveState(idle, null, "Saving")).toBe("Saving");
+  expect(nativeWorkspaceSaveState(idle, null, "Sync needs attention")).toBe("Sync needs attention");
 });

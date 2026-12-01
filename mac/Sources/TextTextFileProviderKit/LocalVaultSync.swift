@@ -53,15 +53,17 @@ public struct LocalVaultSyncReport: Sendable {
     public var uploaded = 0
     public var downloaded = 0
     public var conflicts: [String] = []
+    public var attentionPaths: Set<String> = []
     public var errors: [String] = []
     public var failureOutcomes: [LocalVaultMirrorScheduleOutcome] = []
     public var hasMore = false
-    mutating func failed(_ error: Error, message: String) throws {
+    mutating func failed(_ error: Error, message: String, path: String? = nil) throws {
         try Task.checkCancellation()
         let outcome = LocalVaultMirrorScheduleOutcome.failure(error)
         if outcome == .authRequired { throw error }
         if error is CancellationError { throw error }
         failureOutcomes.append(outcome); errors.append(message)
+        if let path { attentionPaths.insert(path) }
     }
     public init() {}
 }
@@ -2100,10 +2102,12 @@ public actor LocalVaultSync {
             try assertReplacementReadable(itemId: pending.itemId)
             if let tombstone = records.first(where: { $0.itemId == pending.itemId && $0.isDeleted }) {
                 report.conflicts += try preserveDeletedConflict(pending, tombstone: tombstone)
+                report.attentionPaths.insert(pending.path)
             } else {
                 let remote = try await transport.download(itemId: pending.itemId)
                 try assertReplacementReadable(itemId: pending.itemId)
                 report.conflicts += try preserveConflict(pending, remote: remote)
+                report.attentionPaths.insert(pending.path)
             }
         } catch LocalVaultSyncFailure.changed {
             report.hasMore = true
@@ -2179,7 +2183,7 @@ public actor LocalVaultSync {
         for remote in manifest where !remote.isDeleted && remote.lifecycle != nil && !catalogHeldIDs.contains(remote.itemId) {
             let id = remote.itemId
             do { try assertReplacementReadable(itemId: id) }
-            catch { try report.failed(error, message: "\(remote.relativePath): retained save recovery is required"); continue }
+            catch { try report.failed(error, message: "\(remote.relativePath): retained save recovery is required", path: remote.relativePath); continue }
             guard try !sharedProtection(itemId: id) else { continue }
             let baseline = state.baselines[id], pending = state.outbox[id], conflict = state.conflicts[id], lifecycle = state.lifecycles?[id]
             let intent = try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: id)
@@ -2242,6 +2246,7 @@ public actor LocalVaultSync {
                 case "fence-edit":
                     guard let pack = remotePack, let bytes = localPayload else { throw LocalVaultSyncFailure.invalidResponse }
                     report.conflicts += try preserveConflict(pending, remote: pack, verifiedLocal: bytes)
+                    report.attentionPaths.insert(pending.path)
                     state.outbox.removeValue(forKey: id)
                 case "retire-delete": state.outbox.removeValue(forKey: id)
                 default: break
@@ -2576,7 +2581,7 @@ public actor LocalVaultSync {
                 if try await syncOpenBinary(itemId: pending.itemId, path: pending.path, remote: remote) {
                     report.uploaded += 1; report.hasMore = true
                 }
-            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)") }
+            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)", path: pending.path) }
         }
         try await reconcileLifecycles(manifest: manifest, report: &report)
         // Retry exact journal entries before producing new operations.
@@ -2600,7 +2605,7 @@ public actor LocalVaultSync {
                 // Do not let this actor's final whole-State write replace a
                 // changed durable target. The next owned pass reloads it.
                 throw LocalVaultSyncFailure.changed
-            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)") }
+            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)", path: pending.path) }
         }
         let selection = try await mirrorPolicy.queue(.init(candidates: candidates, budget: budget))
         report.hasMore = report.hasMore || selection.hasMore
@@ -2612,7 +2617,7 @@ public actor LocalVaultSync {
                 guard state.outbox[pending.itemId] == pending, try !sharedProtection(itemId: pending.itemId),
                       await canSend(pending), state.outbox[pending.itemId] == pending else { continue }
                 try await send(pending, report: &report, preselected: true)
-            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)") }
+            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)", path: pending.path) }
         }
         if report.uploaded > 0 {
             manifest = try await readSyncManifest(); _ = try await observeCatalog(manifest, report: &report); remoteByID.removeAll()
@@ -2633,8 +2638,8 @@ public actor LocalVaultSync {
             do {
                 let document = try store.generationMetadata(path: path)
                 if let id = MarkdownIdentityCodec.extract(from: document.contents.markdown)?.itemId { identities[path] = id }
-                else { indexComplete = false; try report.failed(LocalVaultSyncFailure.invalidResponse, message: "\(path): missing document identity") }
-            } catch { indexComplete = false; try report.failed(error, message: "\(path): \(error.localizedDescription)") }
+                else { indexComplete = false; try report.failed(LocalVaultSyncFailure.invalidResponse, message: "\(path): missing document identity", path: path) }
+            } catch { indexComplete = false; try report.failed(error, message: "\(path): \(error.localizedDescription)", path: path) }
         }
         state.identities = identities
         var localByID: [String: [String]] = [:]
@@ -2729,7 +2734,9 @@ public actor LocalVaultSync {
                    conflict.localHash == (document?.hash ?? baseline?.localHash),
                    conflict.remoteRevision == remote?.revision,
                    conflict.remotePath == nil || conflict.remotePath == remote?.relativePath {
-                    report.conflicts += conflict.paths; continue
+                    report.conflicts += conflict.paths
+                    if let affectedPath = localPath ?? remote?.relativePath ?? baseline?.path { report.attentionPaths.insert(affectedPath) }
+                    continue
                 }
                 if let remote, remote.isDeleted {
                     let disposition = try await tombstoneDecision(itemId: id, localPaths: localByID[id] ?? [], remote: remote)
@@ -2746,6 +2753,7 @@ public actor LocalVaultSync {
                             let pending = try stage(itemId: id, path: localPath, hash: document.hash,
                                 base: baseline?.revision, bytes: bytes)
                             report.conflicts += try preserveDeletedConflict(pending, tombstone: remote)
+                            report.attentionPaths.insert(pending.path)
                             state.outbox.removeValue(forKey: id)
                             try persist(); try? FileManager.default.removeItem(at: payload(pending))
                         }
@@ -2881,7 +2889,7 @@ public actor LocalVaultSync {
                 }
                 try await send(pending, report: &report)
             } catch LocalVaultSharedFailure.protected { continue }
-            catch { try report.failed(error, message: "\(activePath): \(error.localizedDescription)") }
+            catch { try report.failed(error, message: "\(activePath): \(error.localizedDescription)", path: activePath) }
         }
         if report.downloaded > 0 { manifest = try await readSyncManifest(); _ = try await observeCatalog(manifest, report: &report) }
         for remote in manifest where !remote.isDeleted && !catalogHeldIDs.contains(remote.itemId) {
@@ -2901,7 +2909,7 @@ public actor LocalVaultSync {
                 guard state.outbox[pending.itemId] == pending else { report.hasMore = true; continue }
                 remainingCandidates.append(.init(operationId: pending.operationId, conflicted: false,
                     editorOwned: editorOwned, recoveryBlocked: false, permitted: permitted))
-            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)") }
+            } catch { try report.failed(error, message: "\(pending.path): \(error.localizedDescription)", path: pending.path) }
         }
         do {
             let remainingSelection = try await mirrorPolicy.queue(.init(candidates: remainingCandidates, budget: 0))

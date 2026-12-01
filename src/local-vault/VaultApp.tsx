@@ -42,6 +42,7 @@ import { isUserNotebook, notebookForFolder } from "@/lib/vault/project-memory-pa
 import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
 import { NativeConnection } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
+import type { WorkspaceSaveState } from "./native-sync-notice";
 import { NotebookInstructions } from "./NotebookInstructions";
 import { VaultActivity } from "./VaultActivity";
 import { ParticipantsRow as LocalParticipantsRow } from "./LocalParticipants";
@@ -115,7 +116,7 @@ type LocalEditorHandoff = {
   begin(scope: NativeHandoffScope, proof: import("./local-handoff-capability").LocalHandoffCapability): NativeHandoffDraftOwner;
   assertCurrent(): void;
 };
-function VaultEditor({ documentReferences, onOpenReference, referenceChoices, readOnly = false, initial, root, onChanged, onRemoved, onTitleChange, registerFlush, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, registerHandoff }: VaultEditorProps & { registerHandoff?: (owner: LocalEditorHandoff | null) => void }) {
+function VaultEditor({ onPersistenceState, documentReferences, onOpenReference, referenceChoices, readOnly = false, initial, root, onChanged, onRemoved, onTitleChange, registerFlush, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, registerHandoff }: VaultEditorProps & { registerHandoff?: (owner: LocalEditorHandoff | null) => void }) {
   const recoveryKey = `texttext:vault-item-draft:${JSON.stringify([root, packIdentity(initial.markdown)])}`;
   const legacyRecoveryKey = useRef(`texttext:vault-draft:${root}:${initial.path}`).current;
   const initialDocument = useMemo(() => readDocument(initial), [initial]);
@@ -171,6 +172,10 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
     return () => window.removeEventListener("texttext:vault-edit-item", editItem);
   }, [readOnly]);
   const [notice, setNotice] = useState("");
+  const [fileSaving, setFileSaving] = useState(false);
+  const persistence = notice && (fileSaving || conflict.current || handoffStorageFailed.current) ? "Sync needs attention"
+    : fileSaving ? "Saving" : "Saved";
+  useEffect(() => { onPersistenceState?.(persistence); }, [onPersistenceState, persistence]);
   const [hasConflict, setHasConflict] = useState(false);
   const [copying, setCopying] = useState(false);
   const [openedFile, setOpenedFile] = useState(initial);
@@ -255,7 +260,11 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
       }
       return true;
     };
-    running.current = save().finally(() => { running.current = null; });
+    if (!equal(current.current, baseline.current) || pendingLook.current) setFileSaving(true);
+    running.current = save().finally(() => {
+      running.current = null;
+      if (alive.current) setFileSaving(!equal(current.current, baseline.current) || Boolean(pendingLook.current));
+    });
     return running.current.then(saved => saved && !fileWriterPaused.current);
   }, [acceptRemote, onChanged, remember]);
   const retrySave = async () => {
@@ -271,7 +280,7 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
   };
   const change = useCallback((next: DocumentSnapshot) => {
     if (equal(next, current.current)) return;
-    current.current = next; localGeneration.current++; remember();
+    current.current = next; localGeneration.current++; setFileSaving(true); remember();
     onTitleChange?.(file.current.path, next.content.title);
     if (timer.current) clearTimeout(timer.current);
     if (!fileWriterPaused.current) timer.current = setTimeout(() => { void flush(); }, 350);
@@ -444,6 +453,7 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
       const latest = await vaultRequest<VaultFile>("read", { path: file.current.path });
       file.current = latest; baseline.current = readDocument(latest); current.current = baseline.current;
       pendingLook.current = null;
+      setFileSaving(false);
       const latestTemplate = readTemplate(latest, current.current);
       setTemplates((values) => [latestTemplate, ...values.filter((value) => value.id !== latestTemplate.id || value.version !== latestTemplate.version)]);
       setOpenedFile(latest); setExternal(current.current); conflict.current = false; setHasConflict(false); remember(); onChanged(); setNotice("Your edits were saved in a conflict copy. This is the other version.");
@@ -460,6 +470,7 @@ function VaultEditor({ documentReferences, onOpenReference, referenceChoices, re
   return <section className="vault-document">{decisionStatus}{notice && <div className="vault-notice" role="status">{notice}{hasConflict ? <button disabled={copying} onClick={() => void saveCopy()}>{copying ? "Saving copy…" : "Save my edits as a copy"}</button> : <button onClick={() => void retrySave()}>Retry save</button>}</div>}<ArticleCapture allowLinkedPage={experience === "note"} document={external} readCurrent={readCurrent} update={updateArticle} beforeCapture={flush} saveCapture={saveCapture} onCapturePending={capturePending} onMediaPending={() => queueArticleEnrichment(root, file.current.path)} />{usesArticleReader(external) && <div className="vault-reading-switch"><button aria-pressed={reading} onClick={() => void flush().then((saved) => { if (saved) { setExternal(current.current); setReading(true); } })}>Read</button><button aria-pressed={!reading} onClick={() => setReading(false)}>Edit</button></div>}{reading ? usesArticleReader(external) ? <ArticleReader document={display} template={displayTemplate} update={updateArticle} /> : experience === "article" ? <VaultStoryDisplay document={display} template={displayTemplate} onEdit={() => setReading(false)} /> : <VaultNoteDisplay document={display} sourceBody={external.content.body} template={displayTemplate} itemId={packIdentity(openedFile.markdown)} onOpenCardPath={path => window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path } }))} onEdit={() => setReading(false)} onOpenCardId={async itemId => { const resolved = await vaultRequest<{ path: string }>("resolveItemId", { itemId }); window.dispatchEvent(new CustomEvent("texttext:vault-open", { detail: { path: resolved.path } })); }} onToggleTask={(index, body) => updateArticle(current => current.content.body !== body ? current : { ...current, content: { ...current.content, body: toggleNoteTask(body, index) ?? body } })} /> : <HostedVaultEditor localDocument={registerHandoff ? localDocument : undefined} localPresence={registerHandoff ? { awareness: localAwareness, peers: [] } : undefined} onOpenReference={onOpenReference} referenceChoices={referenceChoices} documentReferences={documentReferences} transport="local" renderNoteTemplatePicker={props => <VaultNoteTemplatePicker {...props} />} renderNoteCardLinkPicker={props => <VaultCardLinkPicker {...props} />} externalDocument={external} resolveDocumentAssets={(document) => mapStrings(document, assets.forward)} blog={localBlog} post={post} template={displayTemplate} availableTemplates={templates} onPasteImages={pasteImages} renderTemplateLibrary={(props) => <LocalTemplateLibrary currentTemplate={pendingLook.current?.template ?? readTemplate(file.current, current.current)} onClose={props.onClose} onApply={(template, sourceJSON) => {
     if (fileWriterPaused.current) { setNotice("Finish connecting this note before changing its look."); return; }
     pendingLook.current = { template, sourceJSON };
+    setFileSaving(true);
     setTemplates((values) => [template, ...values.filter((value) => value.id !== template.id || value.version !== template.version)]);
     props.onApply(template); remember();
     if (timer.current) clearTimeout(timer.current);
@@ -502,6 +513,12 @@ export function OpenVaultEditor(props: VaultEditorProps & { awaitSharedMode?: bo
   const [surfaceHost] = useState(() => new VaultEditorSurfaceHost());
   const [nativeHandoff, setNativeHandoff] = useState<{ config: VaultCollaborationConfig; file: VaultFile; committed: boolean; sharedReady: boolean } | null>(null);
   const nativeHandoffRef = useRef(nativeHandoff); nativeHandoffRef.current = nativeHandoff;
+  const [localPersistence, setLocalPersistence] = useState<WorkspaceSaveState>("Saving");
+  const [sharedPersistence, setSharedPersistence] = useState<WorkspaceSaveState>("Saving");
+  const onPersistenceState = props.onPersistenceState;
+  const persistence = error ? "Sync needs attention" : !mode || promoting ? "Saving"
+    : mode === "local" && !nativeHandoff?.committed ? localPersistence : sharedPersistence;
+  useEffect(() => { onPersistenceState?.(persistence); }, [onPersistenceState, persistence]);
   const retainedHandle = useRef<VaultDocumentHandle | null>(null);
   const startupHandle = useRef<VaultDocumentHandle | null>(null);
   const releaseStartupHandle = useCallback((handle: VaultDocumentHandle) => {
@@ -818,11 +835,11 @@ export function OpenVaultEditor(props: VaultEditorProps & { awaitSharedMode?: bo
     return () => { stopped = true; unsubscribeSurface(); handoffAbort?.abort(); window.removeEventListener("texttext:vault-sync-status", sync); window.removeEventListener("texttext:vault-changed", check); };
   }, [mode, path, root, handoffRetry]);
   if (mode === "local") return <><div ref={localRoot} inert={promoting} onCompositionStartCapture={() => surfaceHost.setComposing(true)} onCompositionEndCapture={() => surfaceHost.setComposing(false)}>
-    <div hidden={nativeHandoff?.committed}><VaultEditorSurfaceController host={surfaceHost} owner="local"><VaultEditor {...props} initial={localFallbackFile?.scope === handoffScope ? localFallbackFile.file : props.initial} registerFlush={registerLocalFlush} registerHandoff={registerLocalOwner} /></VaultEditorSurfaceController></div>
-    {nativeHandoff?.sharedReady && <div hidden={!nativeHandoff.committed}><VaultEditorSurfaceController host={surfaceHost} owner="shared"><CollaborativeVaultEditor {...props} initial={nativeHandoff.file} config={nativeHandoff.config} inactiveHandoff={!nativeHandoff.committed} registerFlush={registerBackgroundFlush} onTitleChange={(path, title) => { if (nativeHandoffRef.current?.committed) props.onTitleChange?.(path, title); }} startEditing /></VaultEditorSurfaceController></div>}
+    <div hidden={nativeHandoff?.committed}><VaultEditorSurfaceController host={surfaceHost} owner="local"><VaultEditor {...props} onPersistenceState={setLocalPersistence} initial={localFallbackFile?.scope === handoffScope ? localFallbackFile.file : props.initial} registerFlush={registerLocalFlush} registerHandoff={registerLocalOwner} /></VaultEditorSurfaceController></div>
+    {nativeHandoff?.sharedReady && <div hidden={!nativeHandoff.committed}><VaultEditorSurfaceController host={surfaceHost} owner="shared"><CollaborativeVaultEditor {...props} onPersistenceState={setSharedPersistence} initial={nativeHandoff.file} config={nativeHandoff.config} inactiveHandoff={!nativeHandoff.committed} registerFlush={registerBackgroundFlush} onTitleChange={(path, title) => { if (nativeHandoffRef.current?.committed) props.onTitleChange?.(path, title); }} startEditing /></VaultEditorSurfaceController></div>}
     <section className="vault-document"><VaultEditorSurface host={surfaceHost} /></section>
     </div>{(error || promoting || nativeHandoff && !nativeHandoff.committed) && <p className="vault-notice" role="status">{error || "Connecting this note…"}{error && <>{canRetryHandoff && <button disabled={retryingHandoff} onClick={() => void retryCertifiedHandoff()}>{retryingHandoff ? "Retrying…" : "Retry connecting"}</button>}<button onClick={downloadHandoffRecovery}>Download recovery</button></>}</p>}</>;
-  if (mode) return <CollaborativeVaultEditor {...props} onSessionAcquired={releaseStartupHandle} initial={sharedInitial ? { ...sharedInitial, path: props.initial.path } : props.initial} config={mode}
+  if (mode) return <CollaborativeVaultEditor {...props} onPersistenceState={setSharedPersistence} onSessionAcquired={releaseStartupHandle} initial={sharedInitial ? { ...sharedInitial, path: props.initial.path } : props.initial} config={mode}
     startEditing={Boolean(resumeEditor) || props.startEditing}
     focusNewNote={Boolean(resumeEditor?.focused) || props.focusNewNote} focusNewNoteOrigin={resumeEditor ? null : props.focusNewNoteOrigin}
     focusNewNoteTitle={resumeEditor ? resumeEditor.target === "title" : props.focusNewNoteTitle}
@@ -983,6 +1000,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     ? { root: listing.root, workspaceId: sharingWorkspaceId, connection: allowFolderPicker ? nativeConnection : null } : null,
     [sharingWorkspaceId, listing?.root, allowFolderPicker, nativeConnection]);
   const recoveryScope = JSON.stringify([listing?.root ?? "", nativeConnection?.workspaceId ?? "", nativeConnection?.accountId ?? ""]);
+  const [editorPersistence, setEditorPersistence] = useState<{ scope: string; state: WorkspaceSaveState }>();
+  const editorScope = selected ? JSON.stringify([recoveryScope, selected.path]) : "";
+  const editorState = editorPersistence?.scope === editorScope ? editorPersistence.state : undefined;
+  const reportEditorPersistence = useCallback((state: WorkspaceSaveState) => {
+    setEditorPersistence(current => current?.scope === editorScope && current.state === state ? current : { scope: editorScope, state });
+  }, [editorScope]);
   const recoveryScopeRef = useRef(recoveryScope);
   recoveryScopeRef.current = recoveryScope;
   const [workspaceAccess, setWorkspaceAccess] = useState<{ scope: NonNullable<typeof accessScope>; value: VaultAccess } | null>(null);
@@ -1927,7 +1950,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); setFolderDesignOpen(false);
           }, true); }} /></nav>
       </>}
-      {allowFolderPicker && listing?.root ? <NativeConnection key={listing.root} root={listing.root} /> : accountMenu}
+      {allowFolderPicker && listing?.root ? <NativeConnection key={listing.root} root={listing.root} editorState={editorState} editorPath={selected?.path} onReview={openRecovery} /> : accountMenu}
     </aside>
     {sidebarOpen && <button type="button" className="vault-sidebar-backdrop" aria-label="Close folders"
       onClick={() => setSidebarVisible(false, true)} />}
@@ -1949,6 +1972,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           {notebookOpen && connectHref && (access?.isOwner || allowFolderPicker && !sharingWorkspaceId) &&
             !notebookPaths.includes(currentFolder) &&
             <a className="vault-connect-agent" href={connectHref + "#connect-native-cli"}>Connect your agent</a>}
+          {!allowFolderPicker && editorState && <small role="status">{editorState}</small>}
           {selected && <div className="vault-editor-actions workspace-action-bar-host">
             <div className="workspace-action-bar-slot is-right" />
           </div>}
@@ -2230,7 +2254,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
               subscriptionId={selectedItemId} canRead={canReadFeeds} canKeep={canKeepFeed} onOpenEntry={openReference} onChanged={() => { void refresh(); }} />
           : <div inert={busy}>{selectedDecision && selectedItemId && decisionActions && <div className="vault-open-decision-history">
             <DecisionHistory key={`${listing.root}:${selectedItemId}`} itemId={selectedItemId} actions={decisionActions} disabled={busy} />
-          </div>}<OpenVaultEditor documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
+          </div>}<OpenVaultEditor onPersistenceState={reportEditorPersistence} documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
             assistantReturnFocus.current = focusedControl();
             if (window.matchMedia("(max-width: 700px)").matches) setSidebarVisible(false);
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
