@@ -35,8 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) { self.store = store; self.localVaultWindow = localVaultWindow; super.init() }
-    private var changeListener: ChangeListener!
-    private var captureAgent: CaptureAgent!
+    private var changeListener: ChangeListener?
+    private var captureAgent: CaptureAgent?
     private var linkController: LinkController!
     private var authSession: AuthSessionController!
     #if TEXTTEXT_STORE
@@ -264,22 +264,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             syncFileProviderDomain()
         }
 
-        // Near-instant remote sync: a change on the web (edit, delete, new
-        // bookmark) triggers a pass within seconds. The capture agent rides the
-        // same signal.
-        captureAgent = CaptureAgent(store: store)
-        captureAgent.onActivity = { [weak self] message in self?.appendActivity(message) }
-        changeListener = ChangeListener(store: store)
-        changeListener.onRemoteChange = { [weak self] in
-            guard let self else { return }
-            self.captureAgent.poke()
-            // A remote change re-materializes the File Provider mount and
-            // refreshes the account metadata shared with the extension.
-            self.refreshWorkspaceMetadataAfterRemoteChange()
-        }
-        if localVaultWindow == nil {
-            changeListener.start()
-            captureAgent.start()
+        if usesLegacyBackgroundSync {
+            let agent = CaptureAgent(store: store)
+            agent.onActivity = { [weak self] message in self?.appendActivity(message) }
+            let listener = ChangeListener(store: store)
+            listener.onRemoteChange = { [weak self] in
+                guard let self, self.usesLegacyBackgroundSync else { return }
+                self.captureAgent?.poke()
+                self.refreshWorkspaceMetadataAfterRemoteChange()
+            }
+            captureAgent = agent
+            changeListener = listener
+            listener.start()
+            agent.start()
         }
 
         fileProviderStatusMonitor.onChange = { [weak self] snapshot in
@@ -615,9 +612,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             nowUptime: uptime
         ) else { return }
         lastBackgroundRecoveryUptime = uptime
-        guard localVaultWindow == nil else {
-            refreshLegacyAccountIdentityIfNeeded()
-            refreshCanonicalFinderDomain()
+        guard usesLegacyBackgroundSync else {
+            if localVaultWindow != nil {
+                refreshLegacyAccountIdentityIfNeeded()
+                refreshCanonicalFinderDomain()
+            }
             return
         }
         // Recover a domain that never registered (e.g. a transient sign-in fetch);
@@ -628,6 +627,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         captureAgent?.poke()
         retryQuickCaptureDrain()
         fileProviderStatusMonitor.refresh()
+    }
+
+    private var usesLegacyBackgroundSync: Bool {
+        Self.usesLegacyBackgroundSync(
+            bundledVaultEntry: LocalVaultWindowController.entryURL,
+            hasLocalVaultWindow: localVaultWindow != nil
+        )
+    }
+
+    static func usesLegacyBackgroundSync(bundledVaultEntry: URL?, hasLocalVaultWindow: Bool) -> Bool {
+        // The signed-out account gate has no editor window yet.
+        bundledVaultEntry == nil && !hasLocalVaultWindow
     }
 
     static func shouldRunBackgroundRecovery(
@@ -3213,7 +3224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // Fetch+cache the workspace, then register the File Provider domain
         // (the sole writer); no legacy mirror pass.
         seedCachedWorkspaceIfNeeded()
-        captureAgent.poke()
+        captureAgent?.poke()
         // Drain anything shared before this Mac was linked.
         retryShareInboxDrain()
         retryQuickCaptureDrain()

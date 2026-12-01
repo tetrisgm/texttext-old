@@ -37,6 +37,14 @@ final class FileProviderStatusMonitorTests: XCTestCase {
             .retry)
     }
 
+    func testSignedOutCanonicalBundleDoesNotEnableLegacyBackgroundSync() {
+        let entry = URL(fileURLWithPath: "/fixture/LocalVault/index.html")
+        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: entry, hasLocalVaultWindow: false))
+        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: entry, hasLocalVaultWindow: true))
+        XCTAssertTrue(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: false))
+        XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: true))
+    }
+
     func testWakeAndFocusNotificationsCoalesceIntoOneRecovery() {
         XCTAssertTrue(AppDelegate.shouldRunBackgroundRecovery(
             lastRunUptime: nil, nowUptime: 10))
