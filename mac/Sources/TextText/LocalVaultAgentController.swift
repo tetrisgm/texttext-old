@@ -29,6 +29,7 @@ final class LocalVaultAgentController {
     typealias WorkspaceProposalTool = @MainActor (String, String, [String: Any], String) async throws -> String
     private let workspaceProposalTool: WorkspaceProposalTool?
     private let feedProposal: FeedProposal?
+    private let connectedWrite: LocalVaultAgentConnectedWrite?
     private var hostedTools: [UUID: Task<Void, Never>] = [:]
     private let root: URL
     private let files: DispatchQueue
@@ -87,10 +88,12 @@ final class LocalVaultAgentController {
          ownsProfile: Bool = false,
          cancellationTimeout: TimeInterval = 15,
          feedProposal: FeedProposal? = nil,
-         workspaceProposalTool: WorkspaceProposalTool? = nil) {
+         workspaceProposalTool: WorkspaceProposalTool? = nil,
+         connectedWrite: LocalVaultAgentConnectedWrite? = nil) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         self.workspaceProposalTool = workspaceProposalTool
         self.feedProposal = feedProposal
+        self.connectedWrite = connectedWrite
         self.makeServer = serverFactory
         self.ownsProfile = ownsProfile
         self.cancellationTimeout = max(0.01, cancellationTimeout)
@@ -237,7 +240,7 @@ final class LocalVaultAgentController {
             try request("thread/start", CodexAppServerRequests.threadStart(
                 dynamicTools: CodexAppServerRequests.textTextToolNamespace(tools(for: access)),
                 disabledMCPServers: disabledMCPServers, workingDirectory: root.path,
-                developerInstructions: access.developerInstructions + (feedProposal == nil ? "" : "\nIf supplied, propose_feed only stages an owner-review proposal. It does not fetch or subscribe until approved. Return its review link and never claim the feed was added.")), task: task)
+                developerInstructions: access.developerInstructions + "\nFor ordinary writing, pass Markdown only. A connected Markdown save returns its hosted Activity receipt. A local save is marked local and has no Activity Undo. If a connected save cannot be confirmed, tell the user to check Activity before attempting a new save." + (feedProposal == nil ? "" : "\nIf supplied, propose_feed only stages an owner-review proposal. It does not fetch or subscribe until approved. Return its review link and never claim the feed was added.")), task: task)
         } catch {
             let failure = classifiedFailure(error.localizedDescription, diagnosticID: task.diagnosticID)
             abandonTask(taskID: taskID, instanceID: task.instanceID)
@@ -668,28 +671,45 @@ final class LocalVaultAgentController {
         // including when its first response was lost after publication.
         let creationRetryKey = "native-agent:\(taskInstanceID):\(params["callId"] ?? requestID)"
         emitTaskEvent(["type": "tool-call", "tool": tool, "path": arguments["path"] ?? ""], taskID: taskID)
-        if ["propose_feed", "describe_workspace_proposals", "propose_workspace_change"].contains(tool) {
-            guard case .folder(let folder) = access,
-                  tool == "propose_feed" ? (!folder.isEmpty && feedProposal != nil) : (folder.isEmpty && workspaceProposalTool != nil) else {
+        let hostedOperation: (@MainActor () async throws -> String)?
+        let isConnectedWrite = tool == "write_file" && connectedWrite != nil &&
+            ["documentJSON", "templateJSON", "templateAuthoringSourceJSON"].allSatisfy { arguments[$0] == nil }
+        if isConnectedWrite, let connectedWrite {
+            hostedOperation = {
+                try await connectedWrite.save(arguments: arguments, root: root, access: access,
+                                              retryKey: creationRetryKey, cancellation: fence)
+            }
+        } else if ["propose_feed", "describe_workspace_proposals", "propose_workspace_change"].contains(tool) {
+            guard case .folder(let folder) = access else {
                 try? server?.respond(id: requestID, result: CodexAppServerRequests.dynamicToolResult(
                     text: "Choose the connected folder scope required by this proposal tool.", success: false))
                 return
             }
-            let proposal: FeedProposal
-            if tool == "propose_feed", let feedProposal { proposal = feedProposal }
-            else if let workspaceProposalTool {
-                proposal = { folder, arguments, key in try await workspaceProposalTool(tool, folder, arguments, key) }
-            } else { return }
+            if tool == "propose_feed", !folder.isEmpty, let feedProposal {
+                hostedOperation = { try await feedProposal(folder, arguments, creationRetryKey) }
+            } else if tool != "propose_feed", folder.isEmpty, let workspaceProposalTool {
+                hostedOperation = { try await workspaceProposalTool(tool, folder, arguments, creationRetryKey) }
+            } else {
+                try? server?.respond(id: requestID, result: CodexAppServerRequests.dynamicToolResult(
+                    text: "Choose the connected folder scope required by this proposal tool.", success: false))
+                return
+            }
+        } else {
+            hostedOperation = nil
+        }
+        if let hostedOperation {
             let operationID = UUID()
             hostedTools[operationID] = Task { [weak self] in
                 let result: Result<String, Error>
                 do {
                     try fence.check(); try Task.checkCancellation()
-                    result = .success(try await proposal(folder, arguments, creationRetryKey))
+                    result = .success(try await hostedOperation())
                 } catch { result = .failure(error) }
                 guard let self else { return }
                 defer { self.hostedTools.removeValue(forKey: operationID) }
-                guard self.generation == token, let current = self.activeTask,
+                guard self.generation == token else { return }
+                if isConnectedWrite { self.onFilesChanged?() }
+                guard let current = self.activeTask,
                       current.taskID == taskID, current.instanceID == taskInstanceID,
                       !current.cancelRequested, self.busy else { return }
                 let text: String, success: Bool
@@ -796,15 +816,15 @@ enum LocalVaultAgentAccess: Equatable, Sendable {
         }
         return """
         You are TextText's assistant for a selected local TextPack scope.
-        Use only the supplied texttext tools for workspace work. File tools operate directly on local files; an explicitly supplied proposal tool stages owner review through TextText. Do not use installed skills, other MCP servers, or other integrations.
+        Use only the supplied texttext tools for workspace work. File tools read the workspace and report where they save. An explicitly supplied proposal tool stages owner review through TextText. Do not use installed skills, other MCP servers, or other integrations.
         \(boundary)
         Read a file before editing it. Pass its exact hash to write_file. On a stale-file error, read again, preserve the user's intervening edits, and retry at most once. Never replace a file blindly. Do not edit anything for a read-only request.
         TextPack contains Markdown, a schema-v1 document snapshot, an embedded template, and assets. Preserve metadata and assets. For a template change, read its templateJSON first and update validated declarative JSON, never executable HTML, CSS, or JavaScript. Keep Markdown and documentJSON content consistent when supplying both.
-        A proposed template is only a preview. The user decides whether to keep it in the app. Keep responses concise, distinguish previews from saved changes, and report which files changed. A failed save means the file was not changed.
+        A proposed template is only a preview. The user decides whether to keep it in the app. Keep responses concise, distinguish previews from saved changes, and report which files changed. Only report a save as complete when its tool confirms the save.
         """
     }
 
-    fileprivate func validated(root: URL) throws -> Self {
+    func validated(root: URL) throws -> Self {
         switch self {
         case .item(let path):
             return .item(path: try Self.canonicalFile(path, root: root))
@@ -822,7 +842,7 @@ enum LocalVaultAgentAccess: Equatable, Sendable {
         }
     }
 
-    fileprivate func authorize(tool name: String) throws {
+    func authorize(tool name: String) throws {
         guard allowedToolNames.contains(name) else {
             if case .itemCustomization = self {
                 throw VaultAgentError("Customization stages a preview. Only the user can keep it; file writes are disabled for this task.")
@@ -834,7 +854,7 @@ enum LocalVaultAgentAccess: Equatable, Sendable {
         }
     }
 
-    fileprivate func authorizeFile(_ path: String, operation: String, root: URL) throws -> String {
+    func authorizeFile(_ path: String, operation: String, root: URL) throws -> String {
         let path = try Self.canonicalFile(path, root: root)
         let allowed: Bool
         switch self {
@@ -999,7 +1019,7 @@ enum LocalVaultAgentFiles {
                     templateAuthoringSourceJSON: arguments["templateAuthoringSourceJSON"] as? String ?? current.contents.templateAuthoringSourceJSON)
             }
             let saved = try store.read(path: path)
-            output = ["path": path, "hash": saved.hash]
+            output = ["path": path, "hash": saved.hash, "save": "local", "activityUndo": false]
         case "create_file":
             try cancellation?.check()
             let requestedFolder: String

@@ -193,9 +193,12 @@ final class LocalVaultAgentFilesTests: XCTestCase {
         XCTAssertNotNil(initial.contents.templateJSON)
         let result = try run("read_file", arguments: ["path": path], root: root)
         XCTAssertTrue(result.contains("Original."))
-        _ = try run("write_file", arguments: [
+        let saved = try run("write_file", arguments: [
             "path": path, "hash": initial.hash, "markdown": "Agent edit."
         ], root: root)
+        let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(saved.utf8)) as? [String: Any])
+        XCTAssertEqual(receipt["save"] as? String, "local")
+        XCTAssertEqual(receipt["activityUndo"] as? Bool, false)
         let changed = try store.read(path: path)
         XCTAssertTrue(changed.contents.markdown.contains("Agent edit."))
         XCTAssertThrowsError(try run("write_file", arguments: [

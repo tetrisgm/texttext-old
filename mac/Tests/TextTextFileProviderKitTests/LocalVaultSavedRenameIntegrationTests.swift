@@ -64,15 +64,15 @@ final class LocalVaultSavedRenameIntegrationTests: XCTestCase {
         let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")
         try JSONSerialization.data(withJSONObject: saved).write(to: stateURL, options: .atomic)
         let reopened = try makeTestSync(root: root, binding: binding, transport: transport, accountId: "account-a")
-        let resolved = try await reopened.pagePromotionRevision(itemId: id, path: source, localHash: original.hash)
+        let resolved = try await reopened.hostedRevisionForCleanLocalPack(itemId: id, path: source, localHash: original.hash)
         XCTAssertEqual(resolved, hostedRevision)
         do {
-            _ = try await reopened.pagePromotionRevision(itemId: id, path: source, localHash: hostedRevision)
+            _ = try await reopened.hostedRevisionForCleanLocalPack(itemId: id, path: source, localHash: hostedRevision)
             XCTFail("The hosted revision cannot establish which local file was observed")
         } catch LocalVaultSyncFailure.changed {}
         try FileManager.default.moveItem(at: root.appendingPathComponent(source), to: root.appendingPathComponent(destination))
         do {
-            _ = try await reopened.pagePromotionRevision(itemId: id, path: destination, localHash: original.hash)
+            _ = try await reopened.hostedRevisionForCleanLocalPack(itemId: id, path: destination, localHash: original.hash)
             XCTFail("A local rename cannot reuse the old hosted path")
         } catch LocalVaultSyncFailure.changed {}
     }
@@ -96,21 +96,21 @@ final class LocalVaultSavedRenameIntegrationTests: XCTestCase {
         }
         let pending = try await materialize(generation: 1, currentHash: original.hash, pending: true)
         do {
-            _ = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: pending.document.hash)
+            _ = try await engine.hostedRevisionForCleanLocalPack(itemId: id, path: source, localHash: pending.document.hash)
             XCTFail("A pending editor journal cannot authorize a structural change")
         } catch LocalVaultSyncFailure.changed {}
         let clean = try await materialize(generation: 2, currentHash: pending.document.hash, pending: false)
         let baselines = try XCTUnwrap(state()["baselines"] as? [String: [String: Any]])
         XCTAssertEqual(baselines[id]?["localHash"] as? String, original.hash)
         XCTAssertNotEqual(clean.document.hash, original.hash)
-        let resolved = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: clean.document.hash)
+        let resolved = try await engine.hostedRevisionForCleanLocalPack(itemId: id, path: source, localHash: clean.document.hash)
         XCTAssertEqual(resolved, hostedRevision)
 
         // An external writer restores an older pack with the same page identity.
         try originalBytes.write(to: sourceURL, options: .atomic)
         for hash in [clean.document.hash, original.hash] {
             do {
-                _ = try await engine.pagePromotionRevision(itemId: id, path: source, localHash: hash)
+                _ = try await engine.hostedRevisionForCleanLocalPack(itemId: id, path: source, localHash: hash)
                 XCTFail("An external edit cannot reuse the editor checkpoint or the older baseline")
             } catch LocalVaultSyncFailure.changed {}
         }

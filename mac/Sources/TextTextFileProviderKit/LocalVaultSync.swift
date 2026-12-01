@@ -1992,7 +1992,7 @@ public actor LocalVaultSync {
 
     /// Resolve the hosted revision of the exact local pack the person opened.
     /// A clean shared-editor projection can be newer than the mirror baseline.
-    public func pagePromotionRevision(itemId: String, path: String, localHash: String) throws -> String {
+    public func hostedRevisionForCleanLocalPack(itemId: String, path: String, localHash: String) throws -> String {
         try LocalVaultAccountRootOwnership.requireNoAdoption(root: root)
         let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
         try assertReplacementReadable(itemId: itemId)

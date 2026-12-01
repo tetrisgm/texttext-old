@@ -1018,7 +1018,7 @@ final class LocalVaultCollaboration {
                         throw LocalVaultCollaborationError(code: "400", message: "Open a synced page before adding a subpage.")
                     }
                     let revision: String
-                    do { revision = try await engine.pagePromotionRevision(itemId: itemId, path: path, localHash: hash) }
+                    do { revision = try await engine.hostedRevisionForCleanLocalPack(itemId: itemId, path: path, localHash: hash) }
                     catch { throw LocalVaultCollaborationError(code: "409", message: "Wait for this page to finish syncing, then try again.") }
                     try Task.checkCancellation()
                     guard matchesLifetime(self.credentials()), let current = self.credentials(), let account,

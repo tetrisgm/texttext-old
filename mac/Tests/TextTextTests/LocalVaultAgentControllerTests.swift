@@ -227,10 +227,91 @@ final class LocalVaultAgentControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectedMarkdownWriteUsesScopedHostedCASAndDoesNotWriteLocalPack() async throws {
+        let hostedRevision = String(repeating: "a", count: 64)
+        let acceptedRevision = String(repeating: "b", count: 64)
+        let workspaceID = UUID().uuidString
+        var resolved: [(String, String, String)] = []
+        var requests: [String] = []
+        var outcome = "retry"
+        let writer = LocalVaultAgentConnectedWrite(workspaceID: workspaceID, resolveRevision: { id, path, hash in
+            resolved.append((id, path, hash))
+            return hostedRevision
+        }, send: { request in
+            requests.append(request)
+            if outcome == "retry", requests.count == 1 { return .failure(.network("lost reply")) }
+            if outcome == "ambiguous" { return .failure(.network("connection lost")) }
+            if outcome == "malformed" { return .success(.init(message: "{}")) }
+            if outcome == "conflict" { return .failure(.conflict) }
+            let arguments = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: String])
+            let receipt = try JSONSerialization.data(withJSONObject: [
+                "status": "written", "itemId": arguments["id"]!, "relativePath": arguments["expected_path"]!,
+                "revision": acceptedRevision,
+            ])
+            return .success(.init(message: String(decoding: receipt, as: UTF8.self)))
+        })
+        let (root, controller, server) = try await fixture(connectedWrite: writer)
+        defer { controller.stop(); try? FileManager.default.removeItem(at: root) }
+        for name in ["Selected", "Other"] {
+            _ = try LocalVaultAgentFiles.perform("create_file", arguments: ["title": name, "body": "Original"],
+                root: root, access: .folder(path: ""))
+        }
+        let store = LocalVaultDocumentStore(root: root)
+        let selected = try store.read(path: "Selected.textpack")
+        let other = try store.read(path: "Other.textpack")
+        let id = try XCTUnwrap(MarkdownIdentityCodec.extract(from: selected.contents.markdown)?.itemId)
+        try await start("task-edit", threadID: "edit-thread", turnID: "edit-turn",
+            controller: controller, server: server, path: selected.path)
+
+        func write(_ id: Int, path: String, hash: String) async throws -> Bool {
+            server.emitNotification("item/tool/call", params: [
+                "threadId": "edit-thread", "turnId": "edit-turn", "namespace": "texttext",
+                "tool": "write_file", "callId": "edit-\(id)",
+                "arguments": ["path": path, "hash": hash, "markdown": "Changed"],
+            ], id: AnyHashable(id))
+            try await eventually { server.responses.contains { $0.id == AnyHashable(id) } }
+            return try XCTUnwrap(server.responses.first { $0.id == AnyHashable(id) }?.result["success"] as? Bool)
+        }
+
+        let outsideScope = try await write(1, path: other.path, hash: other.hash)
+        let wrongHash = try await write(2, path: selected.path, hash: "stale")
+        XCTAssertFalse(outsideScope)
+        XCTAssertFalse(wrongHash)
+        XCTAssertTrue(resolved.isEmpty)
+        XCTAssertTrue(requests.isEmpty)
+
+        let saved = try await write(3, path: selected.path, hash: selected.hash)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(resolved.count, 1)
+        XCTAssertEqual(resolved.first?.0, id)
+        XCTAssertEqual(resolved.first?.1, selected.path)
+        XCTAssertEqual(resolved.first?.2, selected.hash)
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.first, requests.last)
+        let request = try XCTUnwrap(requests.first)
+        let arguments = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: String])
+        XCTAssertEqual(arguments["workspace_id"], workspaceID)
+        XCTAssertEqual(arguments["id"], id)
+        XCTAssertEqual(arguments["expected_path"], selected.path)
+        XCTAssertEqual(arguments["if_match_hash"], hostedRevision)
+        XCTAssertEqual(arguments["markdown"], "Changed")
+        XCTAssertEqual(arguments["idempotency_key"]?.count, 64)
+
+        for (index, failure) in ["conflict", "malformed", "ambiguous"].enumerated() {
+            outcome = failure
+            let accepted = try await write(index + 4, path: selected.path, hash: selected.hash)
+            XCTAssertFalse(accepted)
+        }
+        XCTAssertEqual(try store.read(path: selected.path).hash, selected.hash)
+        XCTAssertEqual(try store.read(path: other.path).hash, other.hash)
+    }
+
+    @MainActor
     private func fixture(ownsProfile: Bool = false, accountEmail: String? = "writer@example.com",
                          cancellationTimeout: TimeInterval = 15,
                          feedProposal: LocalVaultAgentController.FeedProposal? = nil,
-                         workspaceProposalTool: LocalVaultAgentController.WorkspaceProposalTool? = nil) async throws
+                         workspaceProposalTool: LocalVaultAgentController.WorkspaceProposalTool? = nil,
+                         connectedWrite: LocalVaultAgentConnectedWrite? = nil) async throws
         -> (URL, LocalVaultAgentController, VaultAgentTestServer) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("texttext-agent-task-\(UUID().uuidString)", isDirectory: true)
@@ -238,7 +319,8 @@ final class LocalVaultAgentControllerTests: XCTestCase {
         let server = VaultAgentTestServer(accountEmail: accountEmail)
         let controller = LocalVaultAgentController(root: root, serverFactory: { server },
             ownsProfile: ownsProfile,
-            cancellationTimeout: cancellationTimeout, feedProposal: feedProposal, workspaceProposalTool: workspaceProposalTool)
+            cancellationTimeout: cancellationTimeout, feedProposal: feedProposal, workspaceProposalTool: workspaceProposalTool,
+            connectedWrite: connectedWrite)
         try controller.connect()
         try await eventually { controller.status["state"] as? String == "ready" }
         return (root, controller, server)
@@ -256,9 +338,9 @@ final class LocalVaultAgentControllerTests: XCTestCase {
 
     @MainActor
     private func start(_ taskID: String, threadID: String, turnID: String,
-                       controller: LocalVaultAgentController, server: VaultAgentTestServer, folderPath: String? = nil) async throws {
+                       controller: LocalVaultAgentController, server: VaultAgentTestServer, folderPath: String? = nil, path: String? = nil) async throws {
         let threadIndex = server.requests("thread/start").count
-        try controller.send(taskID: taskID, prompt: "List the current files", folderPath: folderPath)
+        try controller.send(taskID: taskID, prompt: "List the current files", path: path, folderPath: folderPath)
         try await eventually { server.requests("thread/start").count == threadIndex + 1 }
         let thread = server.requests("thread/start")[threadIndex]
         server.emitResponse(thread, result: ["thread": ["id": threadID]])

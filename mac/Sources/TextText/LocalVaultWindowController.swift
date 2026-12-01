@@ -286,6 +286,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
         if !same {
             feedProposalGeneration = UUID()
+            agent?.stop(); agent = nil
             legacyDraftsWindow?.close(); legacyDraftsWindow = nil
             if accountFence == nil { accountFence = fenceNativeInput() }
             collaboration?.cancelAll()
@@ -834,6 +835,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             if agent == nil {
                 var feedProposal: LocalVaultAgentController.FeedProposal?
                 var workspaceProposalTool: LocalVaultAgentController.WorkspaceProposalTool?
+                var connectedWrite: LocalVaultAgentConnectedWrite?
                 if let owner = profileAccount, owner.accountId != nil,
                    let account = credentials(), owner.sameAccount(as: account),
                    let binding = try? LocalVaultSync.binding(root: root), binding.origin == account.origin {
@@ -846,6 +848,24 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                               let binding = try LocalVaultSync.binding(root: root) else { return nil }
                         return .init(root: root, account: account, binding: binding)
                     })
+                    connectedWrite = LocalVaultAgentConnectedWrite(workspaceID: binding.workspaceId, resolveRevision: { [weak self] itemId, path, hash in
+                        guard let self, let engine = self.connection?.collaborationEngine,
+                              let current = try adapter.current(), current.binding == binding,
+                              account.sameAccount(as: current.account) else {
+                            throw VaultAgentError("The selected account or workspace changed. Start a new task.")
+                        }
+                        do { return try await engine.hostedRevisionForCleanLocalPack(itemId: itemId, path: path, localHash: hash) }
+                        catch { throw VaultAgentError("Wait for the file to finish syncing, then read it again before editing.") }
+                    }, send: { argumentsJSON in
+                        try Task.checkCancellation()
+                        guard let current = try adapter.current(), current.binding == binding,
+                              account.sameAccount(as: current.account) else {
+                            throw VaultAgentError("The selected account or workspace changed. Start a new task.")
+                        }
+                        let api = LiveTextTextSyncAPI(origin: current.account.origin, token: current.account.token)
+                        return await api.agentRunCommand(name: "update_item", argumentsJSON: argumentsJSON,
+                            agentName: "Codex", agentIntent: "Edit the selected file in TextText")
+                    })
                     workspaceProposalTool = { tool, folder, arguments, retryKey in
                         try await adapter.workspaceTool(tool, folder: folder, arguments: arguments, retryKey: retryKey)
                     }
@@ -853,7 +873,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         try await adapter.stage(folder: folder, arguments: arguments, retryKey: retryKey)
                     }
                 }
-                agent = LocalVaultAgentController(root: root, feedProposal: feedProposal, workspaceProposalTool: workspaceProposalTool)
+                agent = LocalVaultAgentController(root: root, feedProposal: feedProposal,
+                    workspaceProposalTool: workspaceProposalTool, connectedWrite: connectedWrite)
                 agent?.onEvent = { [weak self] event in self?.emit("texttext:vault-agent", value: event) }
                 agent?.onFilesChanged = { [weak self] in
                     self?.emit("texttext:vault-changed", value: [:])
