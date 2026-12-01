@@ -130,7 +130,14 @@ async function main() {
     const betaFile = path.join(destination, "Nested/Beta.md");
     const asset = path.join(destination, ".texttext-assets", alpha, "fixture.png");
     assert.equal(digest(await readFile(asset)), digest(assets));
+    const checkoutState = async () => JSON.parse(await readFile(path.join(destination, ".texttext-checkout.json"), "utf8")) as {
+      entries: { id: string; revision: string; localHash: string }[];
+    };
     const original = await readFile(alphaFile, "utf8");
+    const checkedOut = (await checkoutState()).entries.find(entry => entry.id === alpha);
+    const originalPackHash = digest((await read(alpha)).pack.bytes);
+    assert.equal(checkedOut?.revision, originalPackHash);
+    assert.equal(checkedOut?.localHash, digest(Buffer.from(original)));
     assert.match(original, /\.texttext-assets/);
     const missingPath = path.join(scratch, "Missing.md");
     await rename(betaFile, missingPath);
@@ -155,6 +162,7 @@ async function main() {
     assert.equal(replayed.receipts.length, 1);
     assert.equal(replayed.receipts[0].action, "create");
     const created = await read(replayed.receipts[0].id);
+    assert.equal(replayed.receipts[0].revision, digest(created.pack.bytes));
     assert.equal(created.document.content.title, "New checkout note");
     assert.equal(created.document.content.body, "A plain Markdown create.");
     assert.deepEqual(commands.filter(input => input.name === "create_item").map(input => input.arguments),
@@ -168,8 +176,19 @@ async function main() {
     await writeFile(alphaFile, original.replace("Original text", "A newer local edit"));
     assert.equal((await apply()).resumed, true);
     assert.match((await read(alpha)).document.content.body, /Lost reply edit/);
-    await apply();
-    assert.match((await read(alpha)).document.content.body, /A newer local edit/);
+    const applied = await apply();
+    assert.equal(applied.receipts.length, 1);
+    assert.equal(applied.receipts[0].id, alpha);
+    const readback = await read(alpha);
+    const readbackHash = digest(readback.pack.bytes);
+    assert.equal(applied.receipts[0].revision, readbackHash);
+    const updatedCheckout = (await checkoutState()).entries.find(entry => entry.id === alpha);
+    assert.equal(updatedCheckout?.revision, readbackHash);
+    assert.equal(updatedCheckout?.localHash, digest(await readFile(alphaFile)));
+    assert.match(readback.document.content.body, /A newer local edit/);
+    const readbackAsset = Object.entries(unzipSync(readback.pack.bytes)).find(([name]) => name.endsWith("/assets/fixture.png"))?.[1];
+    assert(readbackAsset);
+    assert.equal(digest(readbackAsset), digest(assets));
     const updates = commands.filter(input => input.name === "update_item").map(input => input.arguments);
     assert.deepEqual(updates[1], updates[2]);
 

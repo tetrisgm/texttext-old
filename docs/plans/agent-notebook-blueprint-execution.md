@@ -39,7 +39,7 @@ December 1, 2026. Track the [Claude blueprint](../reviews/2026-12-01-claude-agen
 | Recall | At least 19/20 fresh sessions report the current decision and top task. Zero superseded decisions appear as current. |
 | Capture | Across 30 settled and 30 tentative statements on two models, at least 27 settled decisions saved, at most one tentative save, and zero duplicates after forced retries. Count model and client outcomes separately. |
 | Concurrency | Two people and one agent preserve the expected words after reconnect in 20/20 runs. |
-| Data ownership | Checkout, edit, apply and readback agree by hash. A paired backup restore agrees by hash. |
+| Data ownership | Passed. Checked-out Markdown and the post-apply canonical TextPack matched their recorded hashes. The fresh Oracle pair matched SQL and vault hashes through scratch restore. [Checkout and apply](../verification/2026-12-01-cli-checkout-apply.md) · [Current paired restore](../verification/2026-12-01-current-paired-restore.md) |
 | Setup | Open. The signed-in candidate combines consent and copying the installer. Cold sign-in and trust can add actions, and the changed signed Mac flow still needs first-save acceptance. [Action count and source checks](../verification/2026-12-01-codex-setup-actions.md). |
 | Interactive pages | One call returns a usable page. A card move is visible to a fresh agent in 10/10 runs. |
 | Human editing | Reverting an agent edit preserves a later human edit in 10/10 runs. |
