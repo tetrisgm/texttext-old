@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { POST } from "@/app/api/mcp/route";
+import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
+import { POST as postNativeCommand } from "@/app/api/app/commands/route";
 import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/vault/[workspaceId]/items/[itemId]/collaboration/route";
 import * as Y from "yjs";
 import { decideWorkspaceWriteProposal } from "@/lib/ai/write-proposals.server";
@@ -22,6 +24,14 @@ import { emptyPack, encodePack, openPack } from "@/local-vault/pack";
 import { writePayload } from "@/local-vault/model";
 
 type Item = { id: string; path: string; hash: string; body: string; status: string; document: DocumentSnapshot };
+type SavedRecord = { status: string; itemId: string; relativePath: string; revision: string };
+type RecalledProject = {
+  project: Project;
+  decisions: { id: string; statement: string; reason: string; source: string }[];
+  tasks: { id: string; status: string }[];
+  last_session_note: { id: string } | null;
+  incomplete: boolean;
+};
 type Project = { folder_path: string; status: string; memory_enabled: boolean };
 type WireResult = { result?: { isError?: boolean; structuredContent?: unknown; content?: Array<{ text?: string }> }; error?: { message: string } };
 
@@ -54,7 +64,8 @@ async function main() {
       const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
-      if (!mcp && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
+      if (!mcp && !command && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -68,7 +79,7 @@ async function main() {
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
           params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
         })
-        : await POST(request);
+        : command ? await (pathname === "/api/agent/commands" ? postAgentCommand : postNativeCommand)(request) : await POST(request);
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch {
@@ -109,11 +120,79 @@ async function main() {
     const isolated = connect(otherToken, "Fixture isolated reader");
     const project = { project_id: "github.com/id/81001" };
     const fork = { project_id: "github.com/id/81002" };
+    const callCommand = async <Result>(route: "agent" | "app", token: string, name: string, args: Record<string, unknown>) => {
+      const response = await fetch(new URL(`/api/${route}/commands`, url), {
+        method: "POST", signal: AbortSignal.timeout(8_000),
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name, [route === "agent" ? "arguments" : "args"]: args }),
+      });
+      const result = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(result));
+      assert(!result.isError, JSON.stringify(result));
+      return (route === "agent" ? result.structuredContent : result.result) as Result;
+    };
     const initial = (await write<{project: Project}>("get_workspace", project)).project;
     assert.equal(initial.status, "missing");
     assert.equal(initial.memory_enabled, false);
     await write("create_folder", project, true);
+    assert.equal((await write<RecalledProject>("recall", project)).project.status, "disabled");
+    const first = { project_id: "github.com/id/81003", type: "decision", topic_key: "archive-format",
+      statement: "Keep the archive readable as Markdown.", reason: "A second tool verifies it.",
+      source: "https://example.test/receipts/archive-format", idempotency_key: "remember-archive-format" };
+    await write("remember", first, true);
     await setAccountProjectMemory(owner.id, true);
+    assert.equal((await fresh<RecalledProject>("recall", { project_id: first.project_id })).project.status, "missing");
+    const memoryProject = { project_id: first.project_id };
+    const [saved, simultaneous] = await Promise.all([
+      write<SavedRecord>("remember", first),
+      callCommand<SavedRecord>("agent", freshToken, "remember", first),
+    ]);
+    assert.deepEqual(saved, simultaneous, "same-key concurrent create returns one receipt on MCP and CLI");
+    assert.deepEqual(await fresh("remember", { ...first, idempotency_key: "other-attempt-on-the-same-topic" }), saved);
+    await fresh("remember", { ...first, statement: "A conflicting proposal.", idempotency_key: "other-content-on-the-same-topic" }, true);
+    await fresh("remember", { ...first, statement: "Changed request with the same operation key." }, true);
+    const started = await callCommand<RecalledProject>("agent", freshToken, "recall", memoryProject);
+    assert.equal(started.project.status, "ready");
+    assert.equal(started.incomplete, false);
+    assert.deepEqual(started.decisions.map(record => [record.id, record.statement, record.reason, record.source]),
+      [[saved.itemId, first.statement, first.reason, first.source]]);
+    assert.deepEqual((await isolated<RecalledProject>("recall", memoryProject)).decisions, []);
+    assert.equal((await callCommand<RecalledProject>("app", appToken, "recall", memoryProject)).decisions[0].id, saved.itemId);
+
+    const human = await callCommand<SavedRecord>("app", appToken, "append_to_item", {
+      id: saved.itemId, markdown: "Human annotation to preserve.", if_match_hash: saved.revision, idempotency_key: "memory-human-annotation",
+    });
+    const revisedRecord = { ...first, statement: "Keep Markdown and the exact assets.",
+      if_match_hash: human.revision, idempotency_key: "remember-archive-format-revision" };
+    await write("remember", { ...revisedRecord, if_match_hash: saved.revision }, true);
+    const changed = await callCommand<SavedRecord>("app", appToken, "remember", revisedRecord);
+    assert.deepEqual(await callCommand<SavedRecord>("app", appToken, "remember", revisedRecord), changed);
+    const exact = (await fresh<{ item: Item }>("read_item", { id: saved.itemId })).item;
+    assert.equal(exact.document.content.fields.statement, revisedRecord.statement);
+    assert.equal(exact.body.trim(), "Human annotation to preserve.");
+    assert.equal(exact.document.content.fields.reason, first.reason);
+    const replacement = await write<SavedRecord>("remember", { ...first, topic_key: "archive-format-v2", idempotency_key: "remember-archive-format-v2" });
+    await write("supersede_decision", {
+      id: saved.itemId, replacement_id: replacement.itemId, if_match_hash: changed.revision,
+      idempotency_key: "supersede-memory-archive-format",
+    });
+    const task = await write<SavedRecord>("remember", {
+      ...memoryProject, type: "task", topic_key: "inspect-archive", status: "in-progress",
+      statement: "Inspect the archive.", idempotency_key: "remember-task",
+    });
+    await write("remember", {
+      ...memoryProject, type: "task", topic_key: "finish-archive", status: "done",
+      statement: "Finish the archive.", idempotency_key: "remember-task-done",
+    });
+    const session = await write<SavedRecord>("remember", {
+      ...memoryProject, type: "session_note", topic_key: "last-session",
+      statement: "Review the paired backup.", idempotency_key: "remember-session-note",
+    });
+    const active = await fresh<RecalledProject>("recall", memoryProject);
+    assert.deepEqual(active.decisions.map(record => record.id), [replacement.itemId]);
+    assert.deepEqual(active.tasks.map(record => [record.id, record.status]), [[task.itemId, "in-progress"]]);
+    assert.equal(active.last_session_note?.id, session.itemId);
+
     const provisioned = await Promise.all([
       write<{ relativePath: string }>("create_folder", project),
       fresh<{ relativePath: string }>("create_folder", project),

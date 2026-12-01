@@ -4,7 +4,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, getVaultWorkspaceIdentity, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, getVaultWorkspaceIdentity, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultItemIndex, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { resolveWorkspaceAccess, type ItemShareRole } from "@/lib/permissions";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
@@ -23,6 +23,7 @@ import { selectCollectionView } from "@/lib/presentation/collection-views";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 
 import { VAULT_TOOL_NAMES } from "./vault-contract";
+import type { WorkspaceToolInput } from "@/lib/ai/tools";
 import { isReadOnlyScope } from "./scope-access";
 const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 function summary(id: string, path: string, hash: string, title: string, document: DocumentSnapshot, published = false) {
@@ -157,14 +158,15 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       return json(receipt);
     } catch (cause) { return error(cause instanceof Error ? cause.message : "Decision could not be superseded."); }
   }
-  const authorizeProject = async () => {
+  const authorizeProject = async (write = false) => {
     if (itemScope || folderScoped || !owner) throw new Error("Project memory is available to the workspace owner.");
     const currentUser = await getUserIdBySub(sub);
     const workspace = await getBlogEditRecord(blog.handle);
-    if (currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId) throw new Error("Workspace access changed.");
+    if (currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId ||
+        auth?.revalidate && !await auth.revalidate(write)) throw new Error("Workspace access changed.");
   };
   const authorizeMemoryWrite = async (folder: string, itemId?: string) => {
-    await authorizeProject();
+    await authorizeProject(true);
     if (!await isVaultMemoryPrivate(location.workspaceId, userId, folder, itemId)) throw new Error("Automatic project memory requires a private workspace, folder, and note.");
     const memory = await readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: folder });
     if (!memory.accountEnabled) throw new Error("Automatic project memory is disabled for this account.");
@@ -172,12 +174,39 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   };
   const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
   const projectInbox = args.project_inbox === true;
-  if ((name === "get_workspace" || name === "create_folder") && (projectId || projectInbox)) {
+  if ((name === "recall" || name === "remember") && !projectId) return error("A verified project ID is required.");
+  if ((name === "get_workspace" || name === "create_folder" || name === "recall" || name === "remember") && (projectId || projectInbox)) {
     const operationId = projectMemoryFolderOperationId(location.workspaceId, userId, projectId);
     const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : projectMemoryFolderName(operationId);
     try {
       await authorizeProject();
-      if (name === "get_workspace") {
+      if (name === "remember") {
+        if (!canWrite) throw new Error("This connection is read-only.");
+        const input = args as WorkspaceToolInput<"remember">;
+        const { rememberProjectRecord, validateProjectMemoryRecord } = await import("@/lib/vault/project-memory-record");
+        validateProjectMemoryRecord(input);
+        const authorizeCreation = () => authorizeMemoryWrite(relativePath);
+        await authorizeCreation();
+        const status = await readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject });
+        if (status === "missing" && !input.if_match_hash) {
+          if (location.receiptOnly) throw new Error("No completed receipt exists for this project.");
+          await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });
+        } else if (status !== "ready") {
+          throw new Error("The project notebook is unavailable.");
+        }
+        const receipt = await rememberProjectRecord(input, {
+          ...location, actorUserId: userId, actorType, folder: relativePath,
+          authorize: async (itemId, path) => {
+            if (parentPath(path) !== relativePath) throw new Error("The record left the project notebook.");
+            await authorizeMemoryWrite(relativePath, itemId);
+          },
+        });
+        if (receipt.status !== "written") throw new Error("This project topic already exists or was removed. Read the current record before revising it.");
+        await recordMemoryActivity("saveAt");
+        return json({ ...receipt, project_id: projectId, type: input.type, topic_key: input.topic_key,
+          url: workspaceLink(location.workspaceId, { item: receipt.itemId }) });
+      }
+      if (name === "get_workspace" || name === "recall") {
         const [status, memory, isPrivate] = await Promise.all([
           readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
           readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: relativePath }),
@@ -195,7 +224,39 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           ...(projectId && { instructions }),
           ...(memory.paused && { memory_paused: true }),
           ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath }) }) };
-        return json({ workspace: { id: identity.id, handle: blog.handle, name: blog.name },
+        const workspace = { id: identity.id, handle: blog.handle, name: blog.name };
+        if (name === "recall") {
+          const empty = { decisions: [], tasks: [], last_session_note: null, incomplete: false };
+          const recallStatus = !isPrivate ? "unavailable" : memory.paused ? "paused" : !memory.accountEnabled ? "disabled" : status;
+          const project = { ...folder, status: recallStatus, project_id: projectId };
+          if (recallStatus !== "ready") return json({ workspace, project, ...empty });
+          const { recallProjectRecords } = await import("@/lib/vault/project-memory-record-recall");
+          const manifest = await listVaultTextpacks({ ...location, includeModifiedDates: true });
+          const candidates = manifest.items.filter(item => item.relativePath.startsWith(relativePath + "/"));
+          const indexed = await readVaultItemIndex(location, candidates);
+          const records = await recallProjectRecords(location, {
+            rows: indexed.rows, projectId: projectId!,
+            modifiedDates: manifest.modifiedDates ?? {},
+            incomplete: indexed.incomplete || manifest.problems.some(item => item.relativePath.startsWith(relativePath + "/")),
+            authorize: (id, path) => isVaultMemoryPrivate(location.workspaceId, userId, parentPath(path), id),
+            link: item => workspaceLink(location.workspaceId, { item }),
+          });
+          await authorizeProject();
+          const latest = await readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: relativePath });
+          const stillPrivate = await isVaultMemoryPrivate(location.workspaceId, userId, relativePath);
+          if (!stillPrivate || !latest.accountEnabled || latest.paused) {
+            return json({ workspace, project: { ...project, instructions: null, private: stillPrivate,
+              memory_enabled: latest.accountEnabled && !latest.paused,
+              status: !stillPrivate ? "unavailable" : latest.paused ? "paused" : "disabled" }, ...empty });
+          }
+          if (project.instructions && Buffer.byteLength(JSON.stringify(project.instructions)) > 4096) {
+            project.instructions = null;
+            records.incomplete = true;
+          }
+          await recordMemoryActivity("recallAt");
+          return json({ workspace, project, ...records });
+        }
+        return json({ workspace,
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
       }
       if (!canWrite) throw new Error("This connection is read-only.");

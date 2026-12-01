@@ -89,11 +89,12 @@ async function executeWorkspaceCommand(
 export async function runWorkspaceToolForSession(
   name: WorkspaceToolName,
   args: Record<string, unknown>,
-  actor: { folderAgentPath?: string; receiptOnly?: boolean; sub: string; userId: string | null; handle: string; email?: string | null; name?: string | null; connectionId?: string; runId?: string; actorType?: "human" | "ai" | "external_agent" },
+  actor: { revalidate?: AuthInfo["revalidate"]; folderAgentPath?: string; receiptOnly?: boolean; sub: string; userId: string | null; handle: string; email?: string | null; name?: string | null; connectionId?: string; runId?: string; actorType?: "human" | "ai" | "external_agent" },
 ): Promise<CallToolResult> {
   const extra: ToolContext = {
     authInfo: {
       token: "session",
+      revalidate: actor.revalidate,
       clientId: "in-app-assistant",
       scopes: [WORKSPACE_SCOPE_CAPABILITIES.fullAccess],
       extra: {

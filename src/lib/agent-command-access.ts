@@ -32,6 +32,7 @@ const LOCAL_READS: readonly WorkspaceToolName[] = [
   // same rules; a read in itself.
   "run_command",
   "get_workspace",
+  "recall",
   "list_folders",
   "list_items",
   "list_trash",
@@ -66,6 +67,7 @@ const LOCAL_WRITES: readonly WorkspaceToolName[] = [
   "hide_summary",
   "set_reading_preference",
   "create_item",
+  "remember",
   "update_item",
   "supersede_decision",
   "revert_agent_change",

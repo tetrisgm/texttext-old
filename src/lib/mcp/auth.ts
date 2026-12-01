@@ -14,6 +14,7 @@ import { resolveApiToken } from "@/lib/api-tokens";
 import type { Blog } from "@/lib/content";
 import { getOwnedBlog } from "@/lib/store";
 import { publicOrigin } from "./origin";
+import { resolveMcpScopeAccess } from "./scope-access";
 
 /**
  * Resolve the bearer token. Returning undefined makes the transport answer with
@@ -24,10 +25,9 @@ export async function verifyTextTextApiToken(
   request: Request,
   bearerToken?: string,
 ): Promise<AuthInfo | undefined> {
-  const identity = await resolveApiToken(
-    request.headers.get("authorization"),
-    `${publicOrigin(request)}/api/mcp`,
-  );
+  const header = request.headers.get("authorization");
+  const resource = `${publicOrigin(request)}/api/mcp`;
+  const identity = await resolveApiToken(header, resource);
   if (!identity) return undefined;
   const scopes = [...new Set(identity.scopes.split(/\s+/).filter(Boolean))];
   const connectionName =
@@ -38,6 +38,14 @@ export async function verifyTextTextApiToken(
     token: bearerToken ?? "",
     clientId: identity.userId,
     scopes,
+    revalidate: async write => {
+      const current = await resolveApiToken(header, resource);
+      if (!current || current.id !== identity.id || current.userId !== identity.userId) return false;
+      const currentScopes = current.scopes.split(/\s+/);
+      if (hasItemAgentScope(currentScopes)) return false;
+      const access = resolveMcpScopeAccess(currentScopes);
+      return write ? access === "full" : access !== "none";
+    },
     expiresAt: identity.expiresAt
       ? Math.floor(identity.expiresAt.getTime() / 1000)
       : undefined,

@@ -11,6 +11,15 @@ beforeEach(() => {
   vi.mocked(runWorkspaceToolForSession).mockResolvedValue({ content: [{ type: "text", text: '{"item":{"id":"one"}}' }] });
 });
 describe("native workspace transport", () => {
+  it.each(["recall", "remember"])("dispatches project memory command %s with live authority", async name => {
+    const args = { project_id: "github.com/id/81" };
+    const response = await POST(request({ name, args }));
+    expect(response.status).toBe(200);
+    expect(runWorkspaceToolForSession).toHaveBeenCalledWith(name, args, expect.objectContaining({
+      actorType: "human", revalidate: expect.any(Function),
+    }));
+  });
+
   it.each(["create_folder", "create_item", "append_to_item", "get_workspace", "list_folders", "list_items", "move_item", "read_item", "search"])("dispatches %s through the shared executor", async name => {
     const response = await POST(request({ name, args: { id: "one" }, handle: "foreign", actorType: "ai" }));
     expect(response.status).toBe(200);

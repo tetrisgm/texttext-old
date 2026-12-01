@@ -548,6 +548,31 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     inputSchema: z.object({ project_id: projectId.optional(), project_inbox: projectInbox.optional() })
       .strict().refine(({ project_id, project_inbox }) => !project_id || !project_inbox, "Choose the project or its inbox."),
   }),
+  recall: defineTool("recall", {
+    title: "Recall project memory",
+    description: "Return the current decisions, active tasks, effective instructions and latest session note for a verified private project. A lookup never creates a notebook.",
+    inputSchema: z.object({ project_id: projectId }).strict(),
+  }),
+  remember: defineTool("remember", {
+    title: "Remember project record",
+    mutability: "write",
+    idempotent: true,
+    description: "Save an agreed record in the opted-in project's private notebook. Reuse the stable topic key. Supply its current hash to revise it, or omit the hash for a first save. Retry with the same arguments and key.",
+    inputSchema: z.object({
+      project_id: projectId,
+      type: z.enum(["decision", "task", "source", "instruction", "session_note"]),
+      topic_key: z.string().min(1).max(120).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/),
+      statement: z.string().trim().min(1).max(2000),
+      reason: z.string().trim().min(1).max(2000).optional(),
+      source: z.url({ protocol: /^https?$/ }).max(2048).refine(value => {
+        const url = new URL(value);
+        return !url.username && !url.password;
+      }, "Use a source URL without credentials.").optional(),
+      status: z.enum(["accepted", "proposed", "declined", "open", "todo", "in-progress", "done", "archived", "active"]).optional(),
+      if_match_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      idempotency_key: z.string().trim().min(1).max(500),
+    }).strict(),
+  }),
   list_folders: defineTool("list_folders", {
     title: "List folders",
     description:

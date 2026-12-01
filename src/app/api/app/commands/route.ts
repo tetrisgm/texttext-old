@@ -4,7 +4,7 @@ import { runWorkspaceToolForSession } from "@/lib/mcp/tools";
 import type { WorkspaceToolName } from "@/lib/ai/tools";
 
 export const dynamic = "force-dynamic";
-const allowed = new Set<WorkspaceToolName>(["create_folder", "create_item", "append_to_item", "get_workspace", "list_folders", "list_items", "move_item", "read_item", "search"]);
+const allowed = new Set<WorkspaceToolName>(["create_folder", "create_item", "append_to_item", "get_workspace", "recall", "remember", "list_folders", "list_items", "move_item", "read_item", "search"]);
 const headers = { "Cache-Control": "private, no-store" };
 // First-party native transport. Auth and tenant come from the existing sync
 // credential, never from JSON. This invokes the shared executor, not /api/mcp.
@@ -25,6 +25,10 @@ export async function POST(request: Request) {
     const result = await runWorkspaceToolForSession(body.name as WorkspaceToolName,
       body.args as Record<string, unknown>, {
         sub: workspace.sub, userId: workspace.userId, handle: workspace.blog.handle,
+        ...((body.name === "recall" || body.name === "remember") && { revalidate: async () => {
+          const current = await resolveSyncWorkspace(request);
+          return !(current instanceof Response) && current.userId === workspace.userId && current.blog.handle === workspace.blog.handle;
+        } }),
         actorType: "human", connectionId: `native:${workspace.userId}`,
       });
     const text = result.content.find(c => c.type === "text");
