@@ -4,13 +4,13 @@ Status: [production window migration](../verification/2026-12-01-pooled-mac-wind
 
 ## Why the connection must be shared
 
-Each window currently creates and stops its own connection in [selectRoot](../../mac/Sources/TextText/LocalVaultWindowController.swift#L873), [credentialsChanged](../../mac/Sources/TextText/LocalVaultWindowController.swift#L439), and [shutdown](../../mac/Sources/TextText/LocalVaultWindowController.swift#L290). A prepared workspace switch creates another connection in [openWorkspace](../../mac/Sources/TextText/LocalVaultWindowController.swift#L965).
+Before migration each window created and stopped its own connection in [selectRoot](../../mac/Sources/TextText/LocalVaultWindowController.swift), [credentialsChanged](../../mac/Sources/TextText/LocalVaultWindowController.swift), and [shutdown](../../mac/Sources/TextText/LocalVaultWindowController.swift). A prepared workspace switch also created another connection in [openWorkspace](../../mac/Sources/TextText/LocalVaultWindowController.swift).
 
-Sharing only HTTP transport is insufficient. [beginSharedEditing](../../mac/Sources/TextTextFileProviderKit/LocalVaultSync.swift#L427) retains both the document lease and workspace-writer lease in each live shared session. [workspaceOwnership](../../mac/Sources/TextTextFileProviderKit/LocalVaultSync.swift#L379) reuses ownership within that actor. Different actors for the same root can block even when windows edit different items. All attached windows must receive the exact same connection and sync-engine actor. Keep existing per-document exclusive leases; simultaneous writable views of the same item are a separate feature.
+Sharing only HTTP transport is insufficient. [beginSharedEditing](../../mac/Sources/TextTextFileProviderKit/LocalVaultSync.swift) retains both the document lease and workspace-writer lease in each live shared session. [workspaceOwnership](../../mac/Sources/TextTextFileProviderKit/LocalVaultSync.swift) reuses ownership within that actor. Different actors for the same root can block even when windows edit different items. All attached windows must receive the exact same connection and sync-engine actor. Keep existing per-document exclusive leases; simultaneous writable views of the same item are a separate feature.
 
 ## Ownership and interfaces
 
-Add `WorkspaceConnectionPool.swift`, owned by AppDelegate on MainActor. Each entry owns one `LocalVaultConnectionController`, its policy/engine, filesystem watcher/fallback timer, and security-scoped root access. Window controllers own selection, renderer/page epoch, agent, pending capture, save barrier, and their own `LocalVaultCollaboration` relay and native session-token map.
+`WorkspaceConnectionPool.swift` is now owned by AppDelegate on MainActor. Each entry owns one `LocalVaultConnectionController`, its policy/engine, filesystem watcher/fallback timer, and security-scoped root access. Window controllers own selection, renderer/page epoch, agent, pending capture, save barrier, and their own `LocalVaultCollaboration` relay and native session-token map.
 
 Use these narrow interfaces; implementation may adjust Swift spelling:
 
@@ -23,15 +23,15 @@ Use these narrow interfaces; implementation may adjust Swift spelling:
 
 Key an entry by canonical resolved root plus normalized origin and verified account ID. Validate existing binding/workspace ID against the request; never create a second active entry for one physical root under a different principal or binding. Check root file identity to reject pathname replacement/aliases rather than treating a replaced directory as the old workspace. For legacy credentials without a verified ID, use a private opaque credential-lifetime identifier. Do not key by token or merge that lifetime with an account-ID entry merely because identity cache hydration finished.
 
-The pool owns a credential provider independent of any window's lifetime and checks the captured principal before exposing a connection or accepting work. Same-account token refresh updates the existing transport through the connection's [configure](../../mac/Sources/TextText/LocalVaultConnectionController.swift#L389); it must preserve the live engine and editor leases. Another account immediately fences the entry and subscribers, then retires its work. No old callback can become a new principal's event.
+The pool owns a credential provider independent of any window's lifetime and checks the captured principal before exposing a connection or accepting work. Same-account token refresh updates the existing transport through the connection's [configure](../../mac/Sources/TextText/LocalVaultConnectionController.swift); it must preserve the live engine and editor leases. Another account immediately fences the entry and subscribers, then retires its work. No old callback can become a new principal's event.
 
 ## Attach, detach and events
 
-An entry moves through opening, active, retiring and retired states. Concurrent acquisitions for the same key await one opening task. A new acquisition during retirement waits for the tracked retirement task to complete before constructing another engine. Keep the retiring entry registered until [stopAndWait](../../mac/Sources/TextText/LocalVaultConnectionController.swift#L120) finishes; refcount zero alone is not proof that leases were released.
+An entry moves through opening, active, retiring and retired states. Concurrent acquisitions for the same key await one opening task. A new acquisition during retirement waits for the tracked retirement task to complete before constructing another engine. Keep the retiring entry registered until [stopAndWait](../../mac/Sources/TextText/LocalVaultConnectionController.swift) finishes; refcount zero alone is not proof that leases were released.
 
-On attach, retain one pool lease and subscribe with attachment ID, entry generation and window root/page generation. A callback applies only while all still match. A window refreshes its UI immediately from the shared status even if no future event occurs. Closing or switching one window cancels its observation, awaits [retireAndWait](../../mac/Sources/TextText/LocalVaultCollaboration.swift#L117) for its own document sessions, then releases its pool lease. It never calls shared `connection.stop()` or clears another window's callbacks. The last release stops and awaits the shared connection, watcher and timers, then ends security scope. Track asynchronous close cleanup in the registry; application teardown must await it rather than fire-and-forget.
+On attach, retain one pool lease and subscribe with attachment ID, entry generation and window root/page generation. A callback applies only while all still match. A window refreshes its UI immediately from the shared status even if no future event occurs. Closing or switching one window cancels its observation, awaits [retireAndWait](../../mac/Sources/TextText/LocalVaultCollaboration.swift) for its own document sessions, then releases its pool lease. It never calls shared `connection.stop()` or clears another window's callbacks. The last release stops and awaits the shared connection, watcher and timers, then ends security scope. Track asynchronous close cleanup in the registry; application teardown must await it rather than fire-and-forget.
 
-The connection's existing [single callback slots](../../mac/Sources/TextText/LocalVaultConnectionController.swift#L73) belong exclusively to the pool. The pool fans out status and files-changed events using a subscriber snapshot and generation checks. One subscriber detaching during delivery must not affect others. Filesystem events schedule the one shared connection once and invalidate all attached renderers. Server-manifest/Finder signaling occurs once per entry event, not once per window. Spotlight remains app-owned and consumes an explicitly selected scope; windows do not stop its publisher.
+The connection's existing [single callback slots](../../mac/Sources/TextText/LocalVaultConnectionController.swift) belong exclusively to the pool. The pool fans out status and files-changed events using a subscriber snapshot and generation checks. One subscriber detaching during delivery must not affect others. Filesystem events schedule the one shared connection once and invalidate all attached renderers. Server-manifest/Finder signaling occurs once per entry event, not once per window. Spotlight remains app-owned and consumes an explicitly selected scope; windows do not stop its publisher.
 
 ## Workspace switching and account transitions
 
@@ -45,9 +45,9 @@ Do not allow a second writable view to open a leased item. Initially start a new
 
 ## File plan and decisive checks
 
-1. Add the pool/lease/observation and deterministic fake-connection tests. Keep the existing single-window behavior while integrating ownership.
-2. Migrate AppDelegate credential transitions and all window connection construction/stop paths; move watcher/security-scope ownership into entries. Inject pool/factories for tests, without production auth or UI.
-3. Add async attachment installation and prepared switching, then the same-item owner routing. Enable independent New window only after shared-root tests pass.
+1. Source complete: pool/lease/observation and deterministic fake-connection tests.
+2. Source complete: normal AppDelegate credential transitions and production window paths use the pool, with root resources in entries and isolated factories in tests. The explicit standalone test/stress path remains separate.
+3. Source complete: async attachment installation/prepared switching, same-item owner routing and New window wiring passed shared-controller fixtures. Physical acceptance below remains open.
 
 Required tests count work and identities, not elapsed usage days:
 
