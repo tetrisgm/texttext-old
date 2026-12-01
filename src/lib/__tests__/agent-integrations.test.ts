@@ -11,6 +11,7 @@ import {
   AGENT_WORKFLOWS,
   CLAUDE_PLUGIN_INSTALL_COMMAND,
   CODEX_PLUGIN_INSTALL_COMMAND,
+  CODEX_MEMORY_SETUP_COMMAND,
   hostedMcpUrl,
   TEXTTEXT_CLI_VERIFY_COMMAND,
   TEXTTEXT_HOSTED_MCP_URL,
@@ -36,6 +37,9 @@ describe("agent integrations", () => {
     );
     expect(CODEX_PLUGIN_INSTALL_COMMAND).toBe(
       "codex plugin marketplace add tetrisgm/TextText && codex plugin add texttext@texttext",
+    );
+    expect(CODEX_MEMORY_SETUP_COMMAND).toBe(
+      "codex plugin marketplace add tetrisgm/TextText && codex plugin add texttext@texttext && /usr/bin/open 'texttext-app://setup-codex'",
     );
   });
 

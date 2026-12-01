@@ -338,6 +338,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "texttext-app" {
+#if !TEXTTEXT_STORE
+            if AuthSessionController.isCodexSetupURL(url) {
+                if store.loadCredentials() == nil { signIn(preferNativeApple: false) }
+                continue
+            }
+#endif
             openTextTextItemURL(url)
         }
         let fileURLs = urls.filter { $0.scheme != "texttext-app" }

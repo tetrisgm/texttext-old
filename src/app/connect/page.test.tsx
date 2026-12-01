@@ -23,6 +23,7 @@ vi.mock("@/app/editor/token-actions", () => ({ listApiTokensAction: async () => 
 vi.mock("@/components/ConnectPanel", () => ({ ConnectPanel: () => null, ProjectMemoryInstruction: () => null }));
 
 import ConnectPage from "./page";
+import { CodexMemorySetup } from "@/components/CodexMemorySetup";
 
 function descendants(node: ReactNode): ReactNode[] {
   return [node, ...Children.toArray(isValidElement<{ children?: ReactNode }>(node) ? node.props.children : undefined).flatMap(descendants)];
@@ -65,6 +66,22 @@ describe("project memory from Connect", () => {
     await expect(action()).rejects.toThrow(/same account/);
     expect(fixture.provision).not.toHaveBeenCalled();
     expect(fixture.setPreference).not.toHaveBeenCalled();
+  });
+
+  it("keeps the combined Codex action an explicit, idempotent opt-in", async () => {
+    const nodes = descendants(await ConnectPage());
+    const component = nodes.find(node => isValidElement(node) && node.type === CodexMemorySetup);
+    if (!isValidElement<{ enableAction: () => Promise<void>; memoryEnabled: boolean }>(component)) {
+      throw new Error("Codex setup choice is missing");
+    }
+    expect(component.props.memoryEnabled).toBe(false);
+    expect(fixture.setPreference).not.toHaveBeenCalled();
+    await component.props.enableAction();
+    await component.props.enableAction();
+    expect(fixture.setPreference.mock.calls).toEqual([["first-user-id", true], ["first-user-id", true]]);
+    fixture.current = { sub: "another-user" };
+    await expect(component.props.enableAction()).rejects.toThrow(/same account/);
+    expect(fixture.setPreference).toHaveBeenCalledTimes(2);
   });
 
   it("refuses an existing form if its subject now points to a different account", async () => {

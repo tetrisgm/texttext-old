@@ -40,7 +40,7 @@ December 1, 2026. Track the [Claude blueprint](../reviews/2026-12-01-claude-agen
 | Capture | Across 30 settled and 30 tentative statements on two models, at least 27 settled decisions saved, at most one tentative save, and zero duplicates after forced retries. Count model and client outcomes separately. |
 | Concurrency | Two people and one agent preserve the expected words after reconnect in 20/20 runs. |
 | Data ownership | Checkout, edit, apply and readback agree by hash. A paired backup restore agrees by hash. |
-| Setup | Count at most four user actions from a clean profile to its first saved decision. Record the actual client, sign-in, trust and memory state. |
+| Setup | Open. The signed-in candidate combines consent and copying the installer. Cold sign-in and trust can add actions, and the changed signed Mac flow still needs first-save acceptance. [Action count and source checks](../verification/2026-12-01-codex-setup-actions.md). |
 | Interactive pages | One call returns a usable page. A card move is visible to a fresh agent in 10/10 runs. |
 | Human editing | Reverting an agent edit preserves a later human edit in 10/10 runs. |
 | Dogfood | Maintain the handoff in TextText for 10 working days and record the dates and evidence of actual use. |

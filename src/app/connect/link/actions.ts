@@ -14,7 +14,7 @@ import { getCurrentUser } from "@/lib/session";
 import { getUserIdBySub } from "@/lib/store";
 import { resolveOwnedWorkspace } from "@/lib/workspace";
 
-async function approve(codeInput: unknown): Promise<string | null> {
+async function approve(codeInput: unknown, enableProjectMemory: boolean): Promise<string | null> {
   if (!isAuthConfigured) return "Sign-in is not configured";
   const user = await getCurrentUser();
   if (!user) return "Sign in to approve this link";
@@ -28,7 +28,8 @@ async function approve(codeInput: unknown): Promise<string | null> {
   const code = cleanDeviceLinkCode(codeInput);
   if (!code) return "That code is not valid";
 
-  const approved = await approveDeviceLink(code, userId);
+  const approved = enableProjectMemory ? await approveDeviceLink(code, userId, { enableProjectMemory: true })
+    : await approveDeviceLink(code, userId);
   if (!approved) {
     return "This link expired or was already used. Start again from the app.";
   }
@@ -50,7 +51,7 @@ export async function approveDeviceLinkFormAction(
   const code = cleanDeviceLinkCode(rawCode) ?? "";
   let error: string | null;
   try {
-    error = await approve(rawCode);
+    error = await approve(rawCode, formData.get("memory") === "enable");
   } catch (cause) {
     error =
       cause instanceof Error && cause.message

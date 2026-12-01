@@ -11,6 +11,15 @@ final class AuthSessionCallbackTests: XCTestCase {
         URL(string: string)!
     }
 
+    func testOnlyAllowsTheExactFixedCodexSetupLink() {
+        XCTAssertTrue(AuthSessionController.isCodexSetupURL(callback("texttext-app://setup-codex")))
+        for url in ["texttext-app://setup-codex?origin=https://other.example",
+                    "texttext-app://setup-codex/extra", "https://texttext-app/setup-codex",
+                    "texttext-app://auth?code=anything"] {
+            XCTAssertFalse(AuthSessionController.isCodexSetupURL(callback(url)))
+        }
+    }
+
     func testAcceptsItsOwnCallback() {
         let url = callback("texttext-app://auth?code=poll-secret&state=\(state)")
         XCTAssertEqual(AuthSessionController.codeFromCallback(url, expectedState: state), "poll-secret")

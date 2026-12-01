@@ -16,10 +16,11 @@ import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/v
 import * as Y from "yjs";
 import { decideWorkspaceWriteProposal } from "@/lib/ai/write-proposals.server";
 import { createApiToken } from "@/lib/api-tokens";
+import { approveDeviceLink, startDeviceLink } from "@/lib/device-link";
 import { closeDatabaseConnections, db } from "@/lib/db/client";
 import { blogs, users } from "@/lib/db/schema";
 import { MCP_PROTOCOL_VERSION } from "@/lib/mcp/protocol";
-import { readProjectMemoryPreference, readVaultTextpack, saveProjectMemoryPreference, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
+import { getAccountProjectMemory, readProjectMemoryPreference, readVaultTextpack, saveProjectMemoryPreference, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
 import { emptyDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
 import { documentText } from "@/lib/collab/document";
 import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "@/lib/presentation/item-type-blueprint";
@@ -152,6 +153,15 @@ async function main() {
     const initial = (await write<{project: Project}>("get_workspace", project)).project;
     assert.equal(initial.status, "missing");
     assert.equal(initial.memory_enabled, false);
+    const standardLink = await startDeviceLink("Setup test link only");
+    assert(await approveDeviceLink(standardLink.code, owner.id));
+    assert.equal(await getAccountProjectMemory(owner.id), false);
+    const combinedLink = await startDeviceLink("Setup test link and enable");
+    assert(await approveDeviceLink(combinedLink.code, owner.id, { enableProjectMemory: true }));
+    assert.equal(await getAccountProjectMemory(owner.id), true);
+    await setAccountProjectMemory(owner.id, false);
+    assert.equal(await approveDeviceLink(combinedLink.code, owner.id, { enableProjectMemory: true }), false);
+    assert.equal(await getAccountProjectMemory(owner.id), false);
     await write("create_folder", project, true);
     assert.equal((await write<RecalledProject>("recall", project)).project.status, "disabled");
     const first = { project_id: "github.com/id/81003", type: "decision", topic_key: "archive-format",

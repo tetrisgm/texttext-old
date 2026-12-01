@@ -1,3 +1,4 @@
+import { setAccountProjectMemoryInTransaction } from "./vault/account-project-memory";
 import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, rankIndexedVaultItems, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
 import { ACTIVITY_UNDO, ACTIVITY_WRITE, DECISION_CORRECTION, vaultActivityReceiptId } from "./vault/activity-record";
 export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, projectNotebookPath, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
@@ -7357,15 +7358,7 @@ export async function getAccountProjectMemory(userId: string): Promise<boolean> 
 
 export async function setAccountProjectMemory(userId: string, enabled: boolean): Promise<void> {
   if (!db) throw new Error("Account settings are unavailable.");
-  await db.transaction(async (tx) => {
-    const changed = await tx.update(users).set({ projectMemoryEnabled: enabled })
-      .where(and(eq(users.id, userId), eq(users.projectMemoryEnabled, !enabled))).returning({ id: users.id });
-    if (changed.length) await tx.insert(actionAudit).values({
-      actorUserId: userId, actorType: "human", actionName: "account.project_memory",
-      targetType: "account", targetId: userId, inputSummary: enabled ? "enable" : "disable",
-      outputSummary: enabled ? "enabled" : "disabled",
-    });
-  });
+  await db.transaction(tx => setAccountProjectMemoryInTransaction(tx, userId, enabled));
 }
 
 /** Minimal private profile for an already authorized account. */

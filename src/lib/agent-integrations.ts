@@ -7,6 +7,8 @@ export const CLAUDE_PLUGIN_INSTALL_COMMAND =
 
 export const CODEX_PLUGIN_INSTALL_COMMAND =
   "codex plugin marketplace add tetrisgm/TextText && codex plugin add texttext@texttext";
+export const CODEX_MEMORY_SETUP_COMMAND =
+  `${CODEX_PLUGIN_INSTALL_COMMAND} && /usr/bin/open 'texttext-app://setup-codex'`;
 
 export const TEXTTEXT_CLI_VERIFY_COMMAND =
   "if command -v texttext >/dev/null 2>&1; then texttext ls; else /Applications/TextText.app/Contents/Helpers/texttext ls; fi";

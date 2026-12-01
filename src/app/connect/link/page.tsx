@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 import { approveDeviceLinkFormAction } from "@/app/connect/link/actions";
 import { cleanDeviceLinkCode, getPendingDeviceLink } from "@/lib/device-link";
 import { getCurrentUser } from "@/lib/session";
+import { getAccountProjectMemory, getUserIdBySub } from "@/lib/store";
 import "@/styles/connect.css";
 
 export const metadata: Metadata = {
@@ -112,6 +113,8 @@ export default async function DeviceLinkPage({ searchParams }: Props) {
     );
   }
 
+  const userId = await getUserIdBySub(user.sub);
+  const memoryEnabled = userId ? await getAccountProjectMemory(userId) : false;
   return (
     <Shell>
       <h1 className="connect-title">Link {pending.appName}?</h1>
@@ -120,11 +123,18 @@ export default async function DeviceLinkPage({ searchParams }: Props) {
         Only continue if the app on your screen is showing the code{" "}
         <strong>{code}</strong>.
       </p>
+      {!memoryEnabled && <p id="device-memory-summary" className="connect-sub">
+        Project memory lets your connected agents recall project notes and save settled decisions and task changes across this TextText account.
+        You can turn it off in Connect.
+      </p>}
       <form action={approveDeviceLinkFormAction} className="connect-link-actions">
         <input type="hidden" name="code" value={code} />
         <button className="ac-btn ac-btn-filled" type="submit">
           Link this app
         </button>
+        {!memoryEnabled && <button className="ac-btn" type="submit" name="memory" value="enable" aria-describedby="device-memory-summary">
+          Link and enable project memory
+        </button>}
       </form>
       {errorMessage && (
         <p className="connect-link-error" role="alert">

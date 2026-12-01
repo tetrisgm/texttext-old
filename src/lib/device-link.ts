@@ -6,7 +6,8 @@
 import { createHash, randomBytes, randomInt } from "crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { createApiToken } from "./api-tokens";
-import { db } from "./db/client";
+import { db, type Database } from "./db/client";
+import { setAccountProjectMemoryInTransaction } from "./vault/account-project-memory";
 import { deviceLinks } from "./db/schema";
 
 export const DEVICE_LINK_TTL_SECONDS = 10 * 60;
@@ -106,21 +107,26 @@ export async function getPendingDeviceLink(
 export async function approveDeviceLink(
   code: string,
   userId: string,
+  options?: { enableProjectMemory: true },
 ): Promise<boolean> {
   if (!db) return false;
-  const updated = await db
-    .update(deviceLinks)
-    .set({ status: "approved", approvedByUserId: userId })
-    .where(
-      and(
+  async function approve(executor: Pick<Database, "update">) {
+    const updated = await executor.update(deviceLinks)
+      .set({ status: "approved", approvedByUserId: userId })
+      .where(and(
         eq(deviceLinks.code, code),
         eq(deviceLinks.status, "pending"),
         isNull(deviceLinks.claimedAt),
         gt(deviceLinks.expiresAt, new Date()),
-      ),
-    )
-    .returning({ id: deviceLinks.id });
-  return Boolean(updated[0]);
+      )).returning({ id: deviceLinks.id });
+    return Boolean(updated[0]);
+  }
+  if (!options?.enableProjectMemory) return approve(db);
+  return db.transaction(async tx => {
+    if (!await approve(tx)) return false;
+    await setAccountProjectMemoryInTransaction(tx, userId, true);
+    return true;
+  });
 }
 
 /**

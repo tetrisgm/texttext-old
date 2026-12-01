@@ -99,6 +99,10 @@ final class AuthSessionController: NSObject {
             .replacingOccurrences(of: "=", with: "")
     }
 
+    static func isCodexSetupURL(_ url: URL) -> Bool {
+        url.absoluteString == "texttext-app://setup-codex"
+    }
+
     static func authorizeURL(serverOrigin: URL, state: String, device: String) -> URL? {
         guard var components = URLComponents(url: serverOrigin, resolvingAgainstBaseURL: false) else {
             return nil

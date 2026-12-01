@@ -12,6 +12,7 @@ import { sharedProjectMemoryAvailable } from "@/lib/vault/shared-memory-feature"
 import { validVaultItemId } from "@/lib/vault/folder-identity";
 import { isUuid } from "@/lib/permissions";
 import { ConnectPanel, ProjectMemoryInstruction } from "@/components/ConnectPanel";
+import { CodexMemorySetup } from "@/components/CodexMemorySetup";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
 import { getCurrentUser } from "@/lib/session";
 import { rootDomainUrl } from "@/lib/site-url";
@@ -22,6 +23,24 @@ export const metadata: Metadata = {
   description:
     "Connect Claude, Codex, and supported remote agents to TextText.",
 };
+
+async function updateProjectMemory(subject: string, accountId: string | null, enabled: boolean) {
+  const current = await getCurrentUser();
+  if (!current || current.sub !== subject || (accountId && await getUserIdBySub(subject) !== accountId)) {
+    throw new Error("Sign in to the same account to change project memory.");
+  }
+  if (enabled) {
+    try { await ensureOwnerBlog(current); }
+    catch (error) {
+      if (error instanceof AccountLinkRequiredError) redirect("/signin?error=AccountLinkRequired");
+      throw error;
+    }
+  }
+  const resolvedAccount = accountId ?? await getUserIdBySub(subject);
+  if (!resolvedAccount) throw new Error("Could not open this account’s workspace.");
+  await setAccountProjectMemory(resolvedAccount, enabled);
+  revalidatePath("/connect");
+}
 
 export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
   const user = await getCurrentUser();
@@ -58,21 +77,11 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
   const memoryEnabled = accountId ? await getAccountProjectMemory(accountId) : false;
   async function saveMemoryPreference() {
     "use server";
-    const current = await getCurrentUser();
-    if (!current || current.sub !== subject || (accountId && await getUserIdBySub(subject) !== accountId)) {
-      throw new Error("Sign in to the same account to change project memory.");
-    }
-    if (!memoryEnabled) {
-      try { await ensureOwnerBlog(current); }
-      catch (error) {
-        if (error instanceof AccountLinkRequiredError) redirect("/signin?error=AccountLinkRequired");
-        throw error;
-      }
-    }
-    const resolvedAccount = accountId ?? await getUserIdBySub(subject);
-    if (!resolvedAccount) throw new Error("Could not open this account’s workspace.");
-    await setAccountProjectMemory(resolvedAccount, !memoryEnabled);
-    revalidatePath("/connect");
+    await updateProjectMemory(subject, accountId, !memoryEnabled);
+  }
+  async function enableMemoryForCodex() {
+    "use server";
+    await updateProjectMemory(subject, accountId, true);
   }
   let tokens: ApiTokenSummary[] = [];
   const [tokenResult] = await Promise.allSettled([listApiTokensAction()]);
@@ -103,6 +112,7 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
             <form action={saveMemoryPreference}>
               <button className="ac-btn" type="submit">{memoryEnabled ? "Turn off project memory" : "Enable project memory"}</button>
             </form>
+            <CodexMemorySetup memoryEnabled={memoryEnabled} enableAction={enableMemoryForCodex} />
             <details className="connect-provider">
               <summary>Optional instructions for your agent</summary>
               <p className="connect-body">
