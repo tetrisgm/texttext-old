@@ -51,12 +51,7 @@ export function DeleteAccount({ accountId }: { accountId: string }) {
         setStage("incomplete");
         return;
       }
-      try {
-        const { clearWorkspaceStorage } = await import("@/lib/pool/storage");
-        await clearWorkspaceStorage();
-      } catch {
-        // The account is already gone server side.
-      }
+      // Browser draft storage also contains workspaces outside this account.
       window.location.replace("/goodbye");
     } catch {
       setStage("failed");
