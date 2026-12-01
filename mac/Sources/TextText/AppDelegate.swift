@@ -34,11 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let store: StateStore
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     override convenience init() { self.init(store: StateStore()) }
-    init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) { self.store = store; self.localVaultWindow = localVaultWindow; super.init() }
+    init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) {
+        self.store = store
+        self.authSession = AuthSessionController(store: store)
+        self.localVaultWindow = localVaultWindow
+        super.init()
+    }
     private var changeListener: ChangeListener?
     private var captureAgent: CaptureAgent?
     private var linkController: LinkController!
-    private var authSession: AuthSessionController!
+    private let authSession: AuthSessionController
     #if TEXTTEXT_STORE
     private var nativeAppleSignIn: NativeAppleSignInController!
     #endif
@@ -215,7 +220,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
         // The sheet is how a person signs in; LinkController stays for the CLI
         // and anything headless, where a device code is the right answer.
-        authSession = AuthSessionController(store: store)
         authSession.onChange = { [weak self] in
             guard let self else { return }
             self.accountGateWindow?.setSignInState(self.authSession.state)
@@ -3183,17 +3187,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
+    func makeAccountGateWindow() -> AccountGateWindowController {
+        let controller = AccountGateWindowController()
+        controller.onSignIn = { [weak self] in self?.signIn() }
+        controller.onOtherSignIn = { [weak self] in self?.signIn(preferNativeApple: false) }
+        controller.onRetrySignIn = { [weak self] in self?.signIn(preferNativeApple: false, restartActive: true) }
+        controller.onCancelSignIn = { [weak self] in self?.authSession.cancel() }
+        controller.setSignInState(authSession.state)
+        return controller
+    }
+
     private func warmMainWindow(path: String? = nil) {
         if accountGateWindow != nil || localVaultWindow != nil { return }
         if let entry = LocalVaultWindowController.entryURL {
             guard store.loadCredentials() != nil else {
-                let controller = AccountGateWindowController()
-                controller.onSignIn = { [weak self] in self?.signIn() }
-                controller.onOtherSignIn = { [weak self] in self?.signIn(preferNativeApple: false) }
-                controller.onRetrySignIn = { [weak self] in self?.signIn(preferNativeApple: false, restartActive: true) }
-                controller.onCancelSignIn = { [weak self] in self?.authSession.cancel() }
-                controller.setSignInState(authSession.state)
-                accountGateWindow = controller
+                accountGateWindow = makeAccountGateWindow()
                 return
             }
             localVaultWindow = LocalVaultWindowController(entry: entry, verifiedCredentials: { [weak self] in
