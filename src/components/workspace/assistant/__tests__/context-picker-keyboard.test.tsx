@@ -2,12 +2,12 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 
-const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0, effects: [] as (() => void | (() => void))[], sources: vi.fn() }));
+const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useRef: (current: unknown) => ({ current }),
   useId: () => "context-search",
-  useEffect: (effect: () => void | (() => void)) => { hooks.effects.push(effect); },
+  useEffect: () => {},
   useState: (initial: unknown) => {
     const index = hooks.cursor++;
     if (!(index in hooks.values)) hooks.values[index] = initial;
@@ -20,7 +20,6 @@ vi.mock("@/lib/motion/react", () => ({
   useSurfaceMotion: () => {},
   useMotionPresence: (open: boolean) => ({ present: open, onRest: () => {} }),
 }));
-vi.mock("../context-source-client", () => ({ fetchContextSources: hooks.sources }));
 import { AssistantContextPicker, AssistantContextSearch } from "../AssistantContextPicker";
 import { DEFAULT_CONTEXT_CHOICE } from "@/lib/ai/context-choice";
 
@@ -46,7 +45,7 @@ const items = [
   { id: "00000000-0000-4000-8000-000000000001", name: "One", detail: "Notes" },
   { id: "00000000-0000-4000-8000-000000000002", name: "Two", detail: "Research" },
 ];
-afterEach(() => { hooks.values = []; hooks.cursor = 0; hooks.effects = []; hooks.sources.mockReset(); vi.useRealTimers(); });
+afterEach(() => { hooks.values = []; hooks.cursor = 0; });
 it("opens Add, changes a chip, removes an item, and returns focus to the composer on Escape", () => {
   let choice = { ...DEFAULT_CONTEXT_CHOICE, itemIds: [items[0].id] };
   const focusComposer = vi.fn();
@@ -129,50 +128,33 @@ it("R9 preserves a usable active option when the live item list shrinks", () => 
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("finds unloaded sources only after a search and selects them explicitly", async () => {
-  vi.useFakeTimers();
+it("searches the current item listing after a refresh and selects a match only on confirmation", () => {
   const source = { id: "00000000-0000-4000-8000-000000000003", name: "NASA water", detail: "News" };
-  hooks.sources.mockResolvedValue([source]);
+  let available = items;
   const onAdd = vi.fn();
-  const render = () => { hooks.cursor = 0; hooks.effects = []; return AssistantContextSearch({ items: [], selected: [], workspaceHandle: "mira", onAdd, onClose: vi.fn() }); };
+  const render = () => { hooks.cursor = 0; return AssistantContextSearch({ items: available, selected: [], onAdd, onClose: vi.fn() }); };
   invoke(find(render(), (e) => e.props.role === "combobox"), "onChange", { target: { value: "NASA" } });
-  render();
-  const cleanup = hooks.effects[0]();
-  await vi.advanceTimersByTimeAsync(180);
-  expect(hooks.sources).toHaveBeenCalledWith("mira", { query: "NASA" }, expect.any(AbortSignal));
+  expect(find(render(), (e) => e.props.role === "status").props.children).toBe("No matching items");
+  available = [...items, source];
   expect(onAdd).not.toHaveBeenCalled();
   invoke(find(render(), (e) => e.props.role === "combobox"), "onKeyDown", key("Enter"));
-  expect(onAdd).toHaveBeenCalledWith(source);
-  cleanup?.();
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith(source);
 });
 
-it("cancels a superseded search and does not display its late results", async () => {
-  vi.useFakeTimers();
-  let resolve!: (items: unknown[]) => void;
-  hooks.sources.mockImplementation(() => new Promise((done) => { resolve = done; }));
-  const render = () => { hooks.cursor = 0; hooks.effects = []; return AssistantContextSearch({ items: [], selected: [], workspaceHandle: "mira", onAdd: vi.fn(), onClose: vi.fn() }); };
-  invoke(find(render(), (e) => e.props.role === "combobox"), "onChange", { target: { value: "NASA" } });
-  render();
-  const cleanup = hooks.effects[0]();
-  await vi.advanceTimersByTimeAsync(180);
-  invoke(find(render(), (e) => e.props.role === "combobox"), "onChange", { target: { value: "Mars" } });
-  cleanup?.();
-  resolve([{ id: "old", name: "Old result", detail: "News" }]);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(hooks.sources.mock.calls[0][2].aborted).toBe(true);
-  expect(() => find(render(), (e) => e.props.role === "option")).toThrow("Missing control");
-});
-
-it("resolves a previously selected RSS source name after a reload without changing the choice", async () => {
+it("labels a selected item when it enters the current listing and leaves it removable if access changes", () => {
   const source = { id: "00000000-0000-4000-8000-000000000003", name: "NASA water", detail: "News" };
-  hooks.sources.mockResolvedValue([source]);
+  const choice = { ...DEFAULT_CONTEXT_CHOICE, itemIds: [source.id] };
+  let available: typeof items = [];
   const onChange = vi.fn();
-  const render = () => { hooks.cursor = 0; hooks.effects = []; return AssistantContextPicker({ items: [], choice: { ...DEFAULT_CONTEXT_CHOICE, itemIds: [source.id] }, workspaceHandle: "mira", hasItem: true, hasSelection: false, onChange, focusComposer: vi.fn() }); };
+  const render = () => {
+    hooks.cursor = 0;
+    return AssistantContextPicker({ items: available, choice, hasItem: true, hasSelection: false, onChange, focusComposer: vi.fn() });
+  };
   expect(find(render(), (e) => e.props["aria-label"] === "Remove context Unavailable item")).toBeDefined();
-  const cleanup = hooks.effects[0]();
-  await Promise.resolve();
+  available = [source];
   expect(find(render(), (e) => e.props["aria-label"] === "Remove context NASA water")).toBeDefined();
-  expect(hooks.sources).toHaveBeenCalledWith("mira", { ids: [source.id] }, expect.any(AbortSignal));
+  available = [];
   expect(onChange).not.toHaveBeenCalled();
-  cleanup?.();
+  invoke(find(render(), (e) => e.props["aria-label"] === "Remove context Unavailable item"), "onClick");
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...choice, itemIds: [] });
 });

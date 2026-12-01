@@ -493,7 +493,7 @@ export function AssistantRailShell({
                 itemIds: attachments.flatMap((a) => a.workspaceItemId ? [a.workspaceItemId] : []),
               }}
               onChange={(choice) => { props.onContextChoiceChange?.(choice); void activate(); }}
-              workspaceHandle={props.workspaceHandle} items={props.availableContextItems ?? []} hasItem={context?.kind === "item"}
+              items={props.availableContextItems ?? []} hasItem={context?.kind === "item"}
               hasSelection={props.hasSelection ?? false} disabled={disabled || submitting}
               focusComposer={() => composerRef.current?.focus()}
               onOpenChange={(open) => { if (open) props.onRequestContextPicker?.(); void activate(); }} />
