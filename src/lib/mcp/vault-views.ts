@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import type { WorkspaceToolInput } from "@/lib/ai/tools";
 import { listVaultTextpacks, setVaultFolderTemplate } from "@/lib/store";
 import { validVaultItemId } from "@/lib/vault/folder-identity";
+import { compileItemTypeBlueprint } from "@/lib/presentation/item-type-blueprint";
+import { selectCollectionView } from "@/lib/presentation/collection-views";
 import type { VaultTemplateContext } from "./vault-templates";
 
 export async function makeVaultFolderView(args: WorkspaceToolInput<"make_view">, context: VaultTemplateContext & { canReadFolder: (folder: string) => Promise<boolean> }) {
@@ -19,11 +21,24 @@ export async function makeVaultFolderView(args: WorkspaceToolInput<"make_view">,
     if (!source || !await context.canReadFolder(source.relativePath)) throw new Error("The query source folder is unavailable.");
   }
   const operationId = createHash("sha256").update(JSON.stringify([context.actorUserId, "make_view", args.idempotency_key])).digest("hex");
+  let presentation;
+  if (args.blueprint) {
+    const digest = createHash("sha256").update(JSON.stringify(["view-template", context.workspaceId, folderId, args.blueprint])).digest("hex");
+    const id = `local.${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+    presentation = { definition: compileItemTypeBlueprint(args.blueprint, { id }) };
+  } else if (args.layout) {
+    presentation = { layout: args.layout, sourceRecordId: args.source_record_id };
+  } else {
+    throw new Error("Choose a layout or a declarative blueprint.");
+  }
+
   const view = await setVaultFolderTemplate({ ...location, target: "collection", folder, operationId,
     expectedRevision: args.if_match_hash ?? null,
-    makeView: { layout: args.layout, folderId, sourceRecordId: args.source_record_id, query: args.query },
+    makeView: { ...presentation, folderId, query: args.query },
     actorUserId: context.actorUserId, actorType: context.actorType, beforeCommit: authorizeFolder,
     beforeTemplateRead: (id, path) => context.authorize(id, path, false) });
   if (view.status === "conflict") throw new Error("The folder view changed. Read it again before replacing its design.");
-  return { ...view, folder_path: folder, folder_id: folderId, layout: args.layout };
+  const collection = presentation.definition?.collection;
+  const layout = collection ? selectCollectionView(collection, collection.defaultView ?? "").layout : args.layout;
+  return { ...view, folder_path: folder, folder_id: folderId, layout };
 }

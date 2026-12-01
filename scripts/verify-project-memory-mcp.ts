@@ -416,6 +416,40 @@ async function main() {
       assert.equal(opened.folder_view.layout, collection);
     }
 
+    const authoredFolder = (await fresh<{ relativePath: string }>("create_folder", {
+      parent_path: "", name: "Authored triage", idempotency_key: "authored-triage-folder",
+    })).relativePath;
+    const originalTriageNote = await write<SavedRecord>("create_item", {
+      title: "Keep this note", kind: "note", body: "Independent prose.", folder_path: authoredFolder, idempotency_key: "authored-triage-note",
+    });
+    const authoredRequest = {
+      folder_path: authoredFolder, idempotency_key: "authored-triage-board",
+      blueprint: {
+        name: "Intake triage",
+        fields: [{ id: "status", label: "Triage", type: "enum", options: [
+          { value: "queued", label: "Queued" }, { value: "cleared", label: "Cleared" },
+        ] }],
+        collection: { layout: "board", groupBy: "status" },
+      },
+    };
+    const authored = await write<ViewReceipt & { layout: string }>("make_view", authoredRequest);
+    assert.equal(authored.layout, "board");
+    assert.deepEqual(await fresh<ViewReceipt>("make_view", authoredRequest), authored);
+    assert.deepEqual(await fresh<ViewReceipt>("make_view", { ...authoredRequest, idempotency_key: "equivalent-triage-board" }), authored);
+    await write("make_view", { ...authoredRequest, layout: "list" }, true);
+    await write("make_view", { ...authoredRequest, blueprint: { ...authoredRequest.blueprint, script: "unsupported" } }, true);
+    const triage = await fresh<BoardList>("list_items", { folder_id: authored.folder_id, include_folder_view: true });
+    assert.equal(triage.folder_view.group_by, "status");
+    assert.equal((await fresh<{ item: Item }>("read_item", { id: originalTriageNote.itemId })).item.hash, originalTriageNote.revision);
+    const triageCard = await write<SavedRecord>("create_item", {
+      title: "Review the intake", folder_path: authoredFolder, idempotency_key: "authored-triage-card",
+    });
+    const authoredCard = (await fresh<{ item: Item }>("read_item", { id: triageCard.itemId })).item;
+    assert.equal(authoredCard.document.content.fields.status, "queued");
+    await write("update_item", { id: triageCard.itemId, if_match_hash: authoredCard.hash,
+      fields: { status: "cleared" }, idempotency_key: "authored-triage-move" });
+    const refreshedTriage = await fresh<BoardList>("list_items", { folder_id: authored.folder_id, include_folder_view: true });
+    assert.equal(refreshedTriage.items.find(entry => entry.id === triageCard.itemId)?.workflow_status?.value, "cleared");
     const queryFolder = (await fresh<{ relativePath: string }>("create_folder", {
       parent_path: "", name: "Current task query", idempotency_key: "current-task-query-folder",
     })).relativePath;

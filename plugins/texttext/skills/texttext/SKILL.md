@@ -123,8 +123,10 @@ If the user wants an answer only in chat, keep it in chat.
 - **Live project view.** Use the verified notebook's folder path and call
   `make_view` through MCP or `texttext do make_view`. For a task board, pass
   `{"folder_path":"<verified notebook>","layout":"board","idempotency_key":"<stable view key>"}`.
-  List, gallery and reader are also available. An empty board uses the project
-  workflow for new cards. When the folder has multiple workflows, pass a known
+  List, gallery and reader are also available. If the schema advertises
+  `blueprint`, use it instead of `layout` for an authored collection with
+  declared fields. Existing records keep their own schema. An empty standard
+  board uses the project workflow for new cards. When the folder has multiple workflows, pass a known
   `source_record_id` from that folder. Return the stable URL from the receipt.
   To replace a different saved design at the user's request, first read
   `list_items` with `include_folder_view: true` and pass its current hash as

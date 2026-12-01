@@ -1962,7 +1962,10 @@ async function folderViewLocked(layout: Layout, folder: string) {
 }
 
 type FolderViewSource = { itemId: string; relativePath: string; revision: string };
-type MakeFolderView = { layout: AgentFolderLayout; folderId: string | null; sourceRecordId?: string; query?: FolderRecordQuery };
+type MakeFolderView = { folderId: string | null; query?: FolderRecordQuery } & (
+  { layout: AgentFolderLayout; sourceRecordId?: string; definition?: never } |
+  { definition: TemplateDefinition; layout?: never; sourceRecordId?: never }
+);
 type FolderTemplateTarget = { templateId: string; templateVersion: number; source?: { itemId: string; revision: string }; target?: "collection"; makeView?: never }
   | { makeView: MakeFolderView; target: "collection"; templateId?: never; templateVersion?: never; source?: never };
 
@@ -2047,7 +2050,9 @@ export async function setVaultFolderTemplate(input: VaultLocation & FolderTempla
     if (makeView) await requireFinderParent(layout, folderViewPath(input.folder), makeView.folderId);
     let exemplar: Awaited<ReturnType<typeof resolveAgentBoard>>;
     let template, authoring;
-    if (makeView) {
+    if (makeView?.definition) {
+      template = validateTemplateDefinition(makeView.definition);
+    } else if (makeView) {
       exemplar = makeView.layout === "board" ? await resolveAgentBoard(layout, input.folder, makeView, input.beforeTemplateRead) : undefined;
       template = exemplar?.template ?? defaultAgentFolderView(makeView.layout);
     } else if (input.source) {

@@ -52,6 +52,10 @@ export function vaultToolDefinitions() {
       inputSchema.properties.parent_path = { ...(inputSchema.properties.parent_path as object), description: "Workspace-relative destination folder for the private subscription TextPack and its incoming articles. Use an empty string for the workspace root." };
       inputSchema.properties.name = { ...(inputSchema.properties.name as object), description: "Subscription title; defaults to the URL hostname." };
     }
+    if (name === "make_view") inputSchema.oneOf = [
+      { required: ["layout"], not: { required: ["blueprint"] } },
+      { required: ["blueprint"], not: { anyOf: [{ required: ["layout"] }, { required: ["source_record_id"] }] } },
+    ];
     if (name === "add_feed") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "idempotency_key"])];
     if (name === "set_folder_template") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "template_version", "if_match_hash", "idempotency_key"])];
     if (name === "remove_item_asset") inputSchema.required = ["id", "asset_id", "if_match_hash", "idempotency_key"];
