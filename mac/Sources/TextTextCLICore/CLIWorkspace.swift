@@ -17,6 +17,10 @@ public protocol TextTextCLISyncAPI: Sendable {
         name: String, argumentsJSON: String,
         agentName: String?, agentIntent: String?
     ) async -> Result<TextTextAgentCommandReply, TextTextSyncError>
+    func agentRunCommand(
+        name: String, argumentsJSON: String, expectedWorkspaceId: String?,
+        agentName: String?, agentIntent: String?
+    ) async -> Result<TextTextAgentCommandReply, TextTextSyncError>
     func agentAvailableCommands(
         agentName: String?, agentIntent: String?
     ) async -> Result<String, TextTextSyncError>
@@ -47,6 +51,16 @@ public protocol TextTextCLISyncAPI: Sendable {
         postId: String, markdown: String, ifMatchHash: String,
         idempotencyKey: String, agentName: String?, agentIntent: String?
     ) async -> Result<TextTextAgentCommandReply, TextTextSyncError>
+}
+
+extension TextTextCLISyncAPI {
+    public func agentRunCommand(
+        name: String, argumentsJSON: String, expectedWorkspaceId: String?,
+        agentName: String?, agentIntent: String?
+    ) async -> Result<TextTextAgentCommandReply, TextTextSyncError> {
+        guard expectedWorkspaceId == nil else { return .failure(.rejected("Workspace-bound review is unavailable.")) }
+        return await agentRunCommand(name: name, argumentsJSON: argumentsJSON, agentName: agentName, agentIntent: agentIntent)
+    }
 }
 
 extension LiveTextTextSyncAPI: TextTextCLISyncAPI {}
@@ -159,8 +173,8 @@ public enum CLIWorkspace: Sendable {
             fileManager: fileManager, environment: environment),
             let origin = credentials.validatedServerOrigin
         {
-            let api = LiveTextTextSyncAPI(origin: origin, token: credentials.token)
-            return .remote(RemoteDocumentStore(api: api, validateAuthority: {
+            let api = LiveTextTextSyncAPI(origin: origin, token: credentials.token, session: commandSession)
+            return .remote(RemoteDocumentStore(api: api, checkoutConnection: .init(origin: origin, token: credentials.token, session: commandSession), validateAuthority: {
                 guard let latest = DeviceCredentials.load(environment: environment),
                       latest.token == credentials.token, latest.serverOrigin == credentials.serverOrigin else {
                     throw TextTextCLIError.workspaceUnavailable("the signed-in account changed")
@@ -487,11 +501,22 @@ public final class RemoteDocumentStore: @unchecked Sendable {
     private let expectedWorkspaceId: String?
     private let expectedAccountId: String?
     private let validateAuthority: @Sendable () throws -> Void
+    private let checkoutConnection: CheckoutConnection?
     private let cacheLock = NSLock()
     private var contentByItemId: [String: TextTextFileContent] = [:]
     private var documentByItemId: [String: RemoteDocument] = [:]
 
     public init(api: any TextTextCLISyncAPI, expectedWorkspaceId: String? = nil, expectedAccountId: String? = nil, validateAuthority: @escaping @Sendable () throws -> Void = {}) {
+        self.checkoutConnection = nil
+        self.validateAuthority = validateAuthority
+        self.api = api
+        self.expectedWorkspaceId = expectedWorkspaceId
+        self.expectedAccountId = expectedAccountId
+    }
+
+    init(api: any TextTextCLISyncAPI, expectedWorkspaceId: String? = nil, expectedAccountId: String? = nil,
+         checkoutConnection: CheckoutConnection, validateAuthority: @escaping @Sendable () throws -> Void) {
+        self.checkoutConnection = checkoutConnection
         self.validateAuthority = validateAuthority
         self.api = api
         self.expectedWorkspaceId = expectedWorkspaceId
@@ -1066,5 +1091,147 @@ extension NSLock {
         lock()
         defer { unlock() }
         return body()
+    }
+}
+
+struct CheckoutConnection: Sendable {
+    let origin: URL
+    let token: String
+    let session: URLSession?
+    var mirrorRoot: URL? = nil
+}
+
+extension CLIWorkspace {
+    public func checkoutMarkdown(folder: String, directory: URL) async throws -> String {
+        guard case .remote(let store) = self else {
+            throw TextTextCLIError.workspaceUnavailable("Checkout requires the signed-in TextText account.")
+        }
+        return try await store.checkoutMarkdown(folder: MarkdownCheckout.folder(folder), directory: directory)
+    }
+
+    public func applyMarkdown(directory: URL, trash: String?) async throws -> String {
+        guard case .remote(let store) = self else {
+            throw TextTextCLIError.workspaceUnavailable("Apply requires the signed-in TextText account.")
+        }
+        return try await store.applyMarkdown(directory: directory, trash: trash)
+    }
+}
+
+extension RemoteDocumentStore {
+    private func checkoutInventory() async throws -> TextTextCLIInventory {
+        try validateAuthority()
+        let result = await api.canonicalCLIInventory(expectedWorkspaceId: expectedWorkspaceId, expectedAccountId: expectedAccountId)
+        try validateAuthority()
+        switch result {
+        case .success(let inventory): return inventory
+        case .failure(let error): throw Self.cliError(error)
+        }
+    }
+
+    private func checkoutScope(_ folder: String, inventory: TextTextCLIInventory, origin: URL) -> MarkdownCheckout.Scope {
+        .init(origin: origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+              account: inventory.accountId, workspace: inventory.workspaceId, folder: folder)
+    }
+
+    fileprivate func checkoutMarkdown(folder: String, directory: URL) async throws -> String {
+        guard let connection = checkoutConnection else { throw MarkdownCheckout.Failure.scope }
+        try MarkdownCheckout.requireDetachedDirectory(directory, mirrorRoot: connection.mirrorRoot)
+        let inventory = try await checkoutInventory()
+        guard folder.isEmpty || inventory.folders.contains(folder) else {
+            throw MarkdownCheckout.Failure.invalid("Choose an existing workspace-relative folder.")
+        }
+        let scope = checkoutScope(folder, inventory: inventory, origin: connection.origin)
+        let transport = try HTTPLocalVaultSyncTransport(origin: connection.origin, workspaceId: scope.workspace,
+            token: connection.token, session: connection.session ?? CanonicalFinderWorkspace.session, accountId: scope.account)
+        let state = try await MarkdownCheckout.checkout(directory, scope: scope, folders: inventory.folders, items: inventory.items) { id in
+            try validateAuthority()
+            let pack = try await transport.download(itemId: id)
+            try validateAuthority()
+            return pack
+        }
+        return try Self.checkoutJSON(["directory": directory.path, "items": state.entries.count])
+    }
+
+    fileprivate func applyMarkdown(directory: URL, trash: String?) async throws -> String {
+        guard let connection = checkoutConnection else { throw MarkdownCheckout.Failure.scope }
+        try MarkdownCheckout.requireDetachedDirectory(directory, mirrorRoot: connection.mirrorRoot)
+        let state = try MarkdownCheckout.load(at: directory)
+        let inventory = try await checkoutInventory()
+        let scope = checkoutScope(state.scope.folder, inventory: inventory, origin: connection.origin)
+        let applied = try await MarkdownCheckout.apply(directory, scope: scope, folders: inventory.folders, trash: trash) { operation in
+            try await applyCheckoutOperation(operation, scope: scope, inventory: inventory)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(applied), as: UTF8.self)
+    }
+
+    private func applyCheckoutOperation(_ operation: MarkdownCheckout.Operation, scope: MarkdownCheckout.Scope,
+                                        inventory: TextTextCLIInventory) async throws -> MarkdownCheckout.Outcome {
+        let key = "checkout-" + operation.key.uuidString.lowercased()
+        var args: [String: Any] = ["idempotency_key": key]
+        let name: String
+        switch operation.action {
+        case .create:
+            name = "create_item"
+            args["folder_path"] = operation.folder
+            args["markdown"] = operation.markdown
+        case .replace:
+            name = "update_item"
+            guard let base = operation.base else { throw MarkdownCheckout.Failure.invalid("Missing replacement base.") }
+            args["id"] = base.id
+            args["if_match_hash"] = base.revision
+            args["expected_path"] = base.remotePath
+            args["markdown"] = operation.markdown
+        case .trash:
+            name = "proposal:delete_item"
+            guard let base = operation.base else { throw MarkdownCheckout.Failure.invalid("Missing Trash base.") }
+            if let deleted = inventory.items.first(where: { $0.itemId == base.id && $0.isDeleted }) {
+                guard deleted.relativePath == base.remotePath, deleted.revision == base.revision else {
+                    throw MarkdownCheckout.Failure.conflict(operation.path)
+                }
+                return .accepted(id: base.id, path: base.remotePath, revision: base.revision)
+            }
+            guard inventory.items.contains(where: { $0.itemId == base.id && !$0.isDeleted && $0.relativePath == base.remotePath && $0.revision == base.revision }) else {
+                throw MarkdownCheckout.Failure.conflict(operation.path)
+            }
+            args["id"] = base.id
+            args["path"] = base.remotePath
+            args["if_match_hash"] = base.revision
+        }
+        let arguments = try Self.checkoutJSON(args)
+        try validateAuthority()
+        let result = await api.agentRunCommand(name: name, argumentsJSON: arguments,
+            expectedWorkspaceId: operation.action == .trash ? scope.workspace : nil,
+            agentName: CLICommandActor.current?.name, agentIntent: CLICommandActor.current?.message)
+        try validateAuthority()
+        switch result {
+        case .failure(.conflict), .failure(.http(409, _)):
+            throw MarkdownCheckout.Failure.conflict(operation.path)
+        case .failure(.rejected(let message)) where message.contains("already been reviewed or expired"):
+            throw MarkdownCheckout.Failure.reviewClosed(operation.path)
+        case .failure(.rejected(let message)) where message.contains("changed"):
+            throw MarkdownCheckout.Failure.conflict(operation.path)
+        case .failure(let error): throw Self.cliError(error, document: operation.path)
+        case .success(let reply):
+            guard reply.isError != true, let text = reply.message else {
+                throw MarkdownCheckout.Failure.invalid("TextText returned no checkout receipt.")
+            }
+            if operation.action == .trash {
+                let review = try JSONDecoder().decode(MarkdownCheckout.Review.self, from: Data(text.utf8))
+                let base = URL(string: scope.origin)?.appendingPathComponent("proposals").appendingPathComponent(review.proposalId)
+                guard UUID(uuidString: review.proposalId) != nil, base?.absoluteString == review.reviewUrl else {
+                    throw MarkdownCheckout.Failure.invalid("TextText returned an invalid approval link.")
+                }
+                return .approval(review)
+            }
+            struct Wire: Decodable { let itemId: String; let relativePath: String; let revision: String }
+            let receipt = try JSONDecoder().decode(Wire.self, from: Data(text.utf8))
+            return .accepted(id: receipt.itemId, path: receipt.relativePath, revision: receipt.revision)
+        }
+    }
+
+    private static func checkoutJSON(_ values: [String: Any]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: values, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)
     }
 }

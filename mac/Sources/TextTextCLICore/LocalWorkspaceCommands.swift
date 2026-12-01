@@ -51,7 +51,8 @@ final class LocalWorkspaceCommands: @unchecked Sendable {
               latest.token == credentials.token, latest.serverOrigin == credentials.serverOrigin else {
             throw TextTextCLIError.workspaceUnavailable("the signed-in account does not match this folder")
         }
-        return RemoteDocumentStore(api: LiveTextTextSyncAPI(origin: candidate.origin, token: credentials.token, session: session), expectedWorkspaceId: binding.workspaceId, expectedAccountId: account.accountId, validateAuthority: { [root, environment] in
+        let checkout = CheckoutConnection(origin: candidate.origin, token: credentials.token, session: session, mirrorRoot: root)
+        return RemoteDocumentStore(api: LiveTextTextSyncAPI(origin: candidate.origin, token: credentials.token, session: session), expectedWorkspaceId: binding.workspaceId, expectedAccountId: account.accountId, checkoutConnection: checkout, validateAuthority: { [root, environment] in
             guard try PortableWorkspaceBinding.read(root: root) == binding,
                   let latest = DeviceCredentials.load(environment: environment),
                   latest.token == credentials.token, latest.serverOrigin == credentials.serverOrigin else {

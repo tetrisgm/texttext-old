@@ -96,6 +96,29 @@ The shipped bundle binary is still `TextText.app/Contents/MacOS/TextText`;
 `build-app.sh` copies `TextTextApp` into that name, so `CFBundleExecutable` is
 unchanged and nothing about a release build moves.
 
+### Edit a folder as Markdown
+
+```sh
+texttext checkout "Project notes" ./working-notes
+texttext apply ./working-notes
+texttext apply ./working-notes --trash "Drafts/Old note.md"
+```
+
+Use `.` to check out the workspace root. Choose a new working directory outside
+the TextText and Finder mirrors. Edit the Markdown files in place or add new
+Markdown files under existing workspace folders. New files use their filename as
+the title unless their frontmatter supplies one. Keep the checkout manifest and
+exported asset copies with the working directory. Asset edits and renames use
+TextText's existing file commands.
+
+Apply skips unchanged documents. A missing local file leaves its TextText item
+in place. `--trash` requests owner review for one tracked path and reports its
+review link. After approval, rerun apply to record the recoverable Trash result.
+An interrupted apply keeps the exact unconfirmed request. The next apply
+reconciles that request first and leaves any newer local Markdown available for
+a subsequent apply. On a stale revision or moved path, keep the working copy
+and use a new checkout to reconcile the change.
+
 ## How sync works
 
 - One replicated File Provider domain represents each signed-in workspace.

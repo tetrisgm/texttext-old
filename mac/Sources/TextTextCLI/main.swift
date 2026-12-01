@@ -14,6 +14,8 @@ let usage = """
       texttext ls [folder]                     list documents
       texttext search <query>                  find documents by title or content
       texttext read <doc> [--section "## H"]   print content; --json adds its hash
+      texttext checkout <folder|.> <dir>      export a detached Markdown tree
+      texttext apply <dir> [--trash FILE]     apply changes or request Trash review
       texttext write <doc> [--from FILE]       replace the body (stdin by default)
       texttext append <doc> [--from FILE]      append to the body
       texttext edit <doc> --section "## H"     replace one section (stdin by default)
@@ -71,6 +73,9 @@ if options.command.isEmpty || options.command == "help" {
     emit(usage)
     exit(0)
 }
+if options.trash != nil && options.command != "apply" {
+    fail("--trash applies only to apply")
+}
 
 if let key = options.idempotencyKey,
     AgentActor.validatedIntent(key) == nil
@@ -121,7 +126,7 @@ let store: CLIWorkspace
 do {
     store = try await CLIWorkspace.locate()
     if case .local(let local) = store {
-        if !["commands", "do", "propose"].contains(options.command) {
+        if !["commands", "do", "propose", "checkout", "apply"].contains(options.command) {
             try CLILocalState.configure(root: local.root)
         }
         FileHandle.standardError.write(Data("texttext: using local files as an offline writer; account commands are verified separately.\n".utf8))
@@ -293,6 +298,20 @@ do {
         } else {
             emit(output)
         }
+
+    case "checkout":
+        guard options.positional.count == 2 else { fail("usage: texttext checkout <folder|.> <new directory>") }
+        let destination = URL(fileURLWithPath: (options.positional[1] as NSString).expandingTildeInPath)
+        emit(try await withActor(.open, itemId: nil) {
+            try await store.checkoutMarkdown(folder: options.positional[0], directory: destination)
+        })
+
+    case "apply":
+        guard options.positional.count == 1 else { fail("usage: texttext apply <directory> [--trash FILE]") }
+        let directory = URL(fileURLWithPath: (options.positional[0] as NSString).expandingTildeInPath)
+        emit(try await withActor(.edit, itemId: nil) {
+            try await store.applyMarkdown(directory: directory, trash: options.trash)
+        })
 
     case "write", "append", "edit":
         guard let name = options.positional.first else {
