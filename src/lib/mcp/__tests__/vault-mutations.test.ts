@@ -11,7 +11,7 @@ import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { documentSnapshotFromYDoc } from "@/lib/collab/document";
 import { parseWorkspaceToolInput } from "@/lib/ai/tools";
 import { buildTextpack } from "@/lib/github/textpack";
-import { writeVaultTextpack, readVaultCollaboration, readVaultTextpack } from "@/sync/engine/store";
+import { writeVaultTextpack, readVaultCollaboration, readVaultTextpack, moveVaultTextpack } from "@/sync/engine/store";
 vi.mock("@/lib/store", async () => {
   const engine = await import("@/sync/engine/store");
   return {
@@ -44,6 +44,21 @@ async function body() {
   const doc = new Y.Doc(); try { Y.applyUpdate(doc, Buffer.from(state!.update, "base64")); return documentSnapshotFromYDoc(doc).content.body; } finally { doc.destroy(); }
 }
 describe("durable file MCP commands through public input schemas", () => {
+  it("rejects a stale checked-out path even when a move kept the file revision", async () => {
+    const path = "Notes/A.textpack";
+    const moved = await moveVaultTextpack({ root, workspaceId: "workspace", itemId, operationId: "rename", basePath: path,
+      relativePath: "Notes/Renamed.textpack", baseRevision: revision });
+    expect(moved).toMatchObject({ status: "moved", revision });
+    const args = parseWorkspaceToolInput("update_item", { id: itemId, if_match_hash: revision, expected_path: path,
+      idempotency_key: "checkout-edit", markdown: "New text" });
+    await expect(mutateVaultTool("update_item", args, context())).rejects.toThrow("file path changed");
+    expect(await body()).toBe("Human original");
+    const fresh = { ...args, expected_path: moved.relativePath };
+    const saved = await mutateVaultTool("update_item", fresh, context());
+    expect(await mutateVaultTool("update_item", fresh, context())).toEqual(saved);
+    expect(await body()).toBe("New text");
+  });
+
   it("edits only a guarded saved range and rejects stale hashes and wrong expected text", async () => {
     const args = parseWorkspaceToolInput("update_item", { id: itemId, if_match_hash: revision, idempotency_key: "one-range",
       text_edit: { field: "body", start: 6, end: 14, expected_text: "original", replacement_text: "replacement" } });

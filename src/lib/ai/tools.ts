@@ -357,6 +357,7 @@ const updateItemInput = z
   .object({
     id,
     workspace_id: documentWorkspaceId,
+    expected_path: z.string().min(1).max(4096).optional().describe("Require this exact workspace-relative TextPack path at commit time, even if a move retained its revision."),
     subagent,
     project_memory: projectMemoryWrite,
     asset_metadata: documentAssetMetadataPatchSchema.optional().describe("Update one image's summary or tags by stable asset id. Null summary clears it. Other photos and original bytes stay unchanged. Requires the current if_match_hash."),

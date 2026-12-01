@@ -8,7 +8,7 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   create_item_type: ["blueprint", "idempotency_key"],
   add_comment: ["id", "body", "parent_comment_id", "idempotency_key"],
   create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version", "project_memory"],
-  update_item: ["id", "workspace_id", "subagent", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "idempotency_key", "project_memory"],
+  update_item: ["id", "workspace_id", "subagent", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "expected_path", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   add_feed: "Follow one public feed as a private subscription TextPack in parent_path. Pass an empty path for the workspace root. TextText checks the source in the background and saves new articles as ordinary private TextPacks beside the subscription. Keep marks those same files and Dismiss moves them to Trash. Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. The name defaults to the URL hostname.",

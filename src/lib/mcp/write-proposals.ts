@@ -59,7 +59,7 @@ export async function stageAgentToolProposal(
   try {
     const blog = await getOwnedBlog(sub);
     if (!blog) return error("Workspace not found.");
-    const { createWorkspaceWriteProposal } = await import("@/lib/ai/write-proposals.server");
+    const { createWorkspaceWriteProposal, ClosedWorkspaceWriteProposalError } = await import("@/lib/ai/write-proposals.server");
     const stagingKey = name === "trash_folder_tree" && typeof args.idempotency_key === "string" && args.idempotency_key.trim().length > 0 && args.idempotency_key.length <= 500
       ? createHash("sha256").update(JSON.stringify([name, connectionId ?? null, args.idempotency_key.trim()])).digest("hex")
       : undefined;
@@ -70,7 +70,11 @@ export async function stageAgentToolProposal(
       arguments: args,
       stagingKey,
       origin: { surface, connectionName: typeof connectionName === "string" ? connectionName : "Connected agent" },
+    }).catch((cause: unknown) => {
+      if (cause instanceof ClosedWorkspaceWriteProposalError) return null;
+      throw cause;
     });
+    if (!proposal) return error("This proposal has already been reviewed or expired.");
     const result = {
       approvalRequired: true,
       proposalId: proposal.id,

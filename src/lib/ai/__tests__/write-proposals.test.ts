@@ -857,3 +857,20 @@ it.each([
   expect(h.repository.rows.size).toBe(1);
   expect(h.execute).not.toHaveBeenCalled();
 });
+
+it("keeps one native checkout Trash review after a lost staging response", async () => {
+  const h = harness();
+  const id = "22222222-2222-4222-8222-222222222222";
+  h.dependencies.resolveItems = async () => new Map([[id, {
+    title: "Source", folderPath: "Notes", visibility: "private", revision: "a".repeat(64),
+  }]]);
+  const input = { actor: owner, tool: "delete_item", expectedWorkspaceId: "blog-1",
+    arguments: { id, path: "Notes/Source.textpack", if_match_hash: "a".repeat(64), idempotency_key: "checkout-trash-one" } };
+  const [first, retry] = await Promise.all([createWorkspaceWriteProposal(input, h.dependencies), createWorkspaceWriteProposal(input, h.dependencies)]);
+  expect(first).toEqual(retry);
+  await expect(createWorkspaceWriteProposal({ ...input, expectedWorkspaceId: "another-workspace" }, h.dependencies)).rejects.toThrow("selected workspace");
+  await expect(createWorkspaceWriteProposal({ ...input, actor: { ...otherOwner, handle: owner.handle } }, h.dependencies)).rejects.toThrow("workspace owner");
+  await expect(createWorkspaceWriteProposal({ ...input, arguments: { ...input.arguments, path: "Notes/Moved.textpack" } }, h.dependencies)).rejects.toThrow("reused");
+  expect(h.repository.rows.size).toBe(1);
+  expect(h.execute).not.toHaveBeenCalled();
+});

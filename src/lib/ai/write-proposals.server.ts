@@ -48,6 +48,10 @@ type WorkspaceWriteProposalStatus =
   | "denied"
   | "failed";
 
+export class ClosedWorkspaceWriteProposalError extends Error {
+  constructor() { super("This proposal has already been reviewed or expired."); }
+}
+
 export type WorkspaceWriteProposalPreview = {
   id: string;
   kind: "workspace";
@@ -445,7 +449,7 @@ export async function createWorkspaceWriteProposal(
   if (input.expectedWorkspaceId !== undefined && input.expectedWorkspaceId !== owner.workspace.id) throw new Error("The selected workspace does not match this connection.");
   const requested = validateWorkspaceWriteProposal(input.tool, input.arguments);
   const retryKey = requested.arguments.idempotency_key;
-  const keyedNativeCommands = ["add_feed", "add_item_asset", "save_item_as_look", "update_item_type", "retire_document_template", "set_item_template"];
+  const keyedNativeCommands = ["add_feed", "add_item_asset", "save_item_as_look", "update_item_type", "retire_document_template", "set_item_template", "delete_item"];
   if (input.stagingKey === undefined && (requested.name === "add_feed" || input.expectedWorkspaceId !== undefined) && keyedNativeCommands.includes(requested.name) && typeof retryKey === "string" && retryKey.trim()) {
     // Keep feed identities compatible with already-staged proposals. Other
     // canonical operations cannot share a review identity across tool names.
@@ -487,7 +491,7 @@ export async function createWorkspaceWriteProposal(
   const id = identity ? `${identity.slice(0,8)}-${identity.slice(8,12)}-4${identity.slice(13,16)}-8${identity.slice(17,20)}-${identity.slice(20,32)}` : dependencies.randomId();
   const resume = (stored: StoredWorkspaceWriteProposal): WorkspaceWriteProposalPreview => {
     if (stored.metadata?.stagingDigest !== stagingDigest) throw new Error("Proposal staging identifier was reused for a different change.");
-    if (stored.status !== "pending" || stored.expiresAt.getTime() <= now.getTime()) throw new Error("This proposal has already been reviewed or expired.");
+    if (stored.status !== "pending" || stored.expiresAt.getTime() <= now.getTime()) throw new ClosedWorkspaceWriteProposalError();
     const frozen = stored.metadata?.preview as FrozenProposalPreview | undefined;
     return { id: stored.id, kind: "workspace", status: "pending", tool: stored.toolName as WorkspaceToolName,
       title: WORKSPACE_TOOL_DEFINITIONS[stored.toolName as WorkspaceToolName].title,
