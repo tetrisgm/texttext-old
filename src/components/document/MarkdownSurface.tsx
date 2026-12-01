@@ -461,8 +461,8 @@ export function MarkdownSurface({
   const openLineRef = useRef<number | null>(null);
   const builtRef = useRef<string | null>(null);
   const builtImagesRef = useRef<string | null>(null);
-  /** Where the caret must land after a controlled structural edit. */
-  const pendingCaretRef = useRef<number | null>(null);
+  /** Where the selection must land after a controlled structural edit. */
+  const pendingSelectionRef = useRef<{ anchor: number; head: number } | null>(null);
 
   // Windowing state. In whole-document mode the window is [0, lines.length),
   // the spacers do not exist, and prefix/suffix are empty strings.
@@ -519,8 +519,8 @@ export function MarkdownSurface({
     const root = ref.current;
     const selection = window.getSelection();
     if (!root || !selection || selection.rangeCount === 0) return null;
-    const range = selection.getRangeAt(0);
-    if (!root.contains(range.startContainer)) return null;
+    const { anchorNode, focusNode, anchorOffset, focusOffset } = selection;
+    if (!anchorNode || !focusNode || !root.contains(anchorNode) || !root.contains(focusNode)) return null;
     const at = (node: Node, nodeOffset: number): number => {
       if (node === root) {
         let total = 0;
@@ -540,8 +540,8 @@ export function MarkdownSurface({
       return prefixRef.current.length + offsetWithin(root, node, nodeOffset);
     };
     return {
-      anchor: at(range.startContainer, range.startOffset),
-      head: at(range.endContainer, range.endOffset),
+      anchor: at(anchorNode, anchorOffset),
+      head: at(focusNode, focusOffset),
     };
   };
 
@@ -625,7 +625,10 @@ export function MarkdownSurface({
     let text = prefixRef.current + windowText + suffixRef.current;
     if (composition && onCompositionCommit) {
       const committed = onCompositionCommit(text, at?.head ?? null);
-      if (committed.value !== text) pendingCaretRef.current = committed.caret;
+      if (committed.value !== text) {
+        const caret = committed.caret;
+        pendingSelectionRef.current = caret === null ? null : { anchor: caret, head: caret };
+      }
       text = committed.value;
     }
     // Only the window's text can have changed natively; splice its lines into
@@ -667,7 +670,7 @@ export function MarkdownSurface({
   const replaceRange = (from: number, to: number, insert: string) => {
     const next = value.slice(0, from) + insert + value.slice(to);
     const caret = from + insert.length;
-    pendingCaretRef.current = caret;
+    pendingSelectionRef.current = { anchor: caret, head: caret };
     rangeRef.current = { anchor: caret, head: caret };
     allSelectedRef.current = false;
     onChange(next);
@@ -1217,11 +1220,7 @@ export function MarkdownSurface({
       if (selection && !allSelectedRef.current) {
         const from = place(Math.min(keep.anchor, valueRef.current.length));
         const to = place(Math.min(keep.head, valueRef.current.length));
-        const range = document.createRange();
-        range.setStart(from.node, from.offset);
-        range.setEnd(to.node, to.offset);
-        selection.removeAllRanges();
-        selection.addRange(range);
+        selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
       }
       revealLine(line);
     }
@@ -1325,7 +1324,7 @@ export function MarkdownSurface({
       builtImagesRef.current === imagesSignature &&
       builtValueRef.current === value &&
       !domDirtyRef.current &&
-      pendingCaretRef.current === null
+      pendingSelectionRef.current === null
     ) {
       return;
     }
@@ -1340,11 +1339,9 @@ export function MarkdownSurface({
     if (remoteSelection) keep = selectionAfterRemoteAppend(builtValueRef.current, value, keep, remoteSelection);
     // A controlled structural edit already knows exactly where the caret
     // belongs; the DOM position it was captured from predates the edit.
-    const pendingCaret = pendingCaretRef.current;
-    pendingCaretRef.current = null;
-    if (pendingCaret !== null && focused) {
-      keep = { anchor: pendingCaret, head: pendingCaret };
-    }
+    const pendingSelection = pendingSelectionRef.current;
+    pendingSelectionRef.current = null;
+    if (pendingSelection && focused) keep = pendingSelection;
 
     const pendingModel = pendingModelRef.current;
     pendingModelRef.current = null;
@@ -1424,11 +1421,7 @@ export function MarkdownSurface({
         const to = place(clamp(keep.head));
         const selection = window.getSelection();
         if (selection) {
-          const range = document.createRange();
-          range.setStart(from.node, from.offset);
-          range.setEnd(to.node, to.offset);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
         }
         rangeRef.current = { anchor: keep.anchor, head: keep.head };
         revealLine(keepLine);
@@ -1447,7 +1440,7 @@ export function MarkdownSurface({
     // node-for-node equal to what is live, keep the live one - the browser's
     // caret is already exactly right.
     if (
-      pendingCaret === null &&
+      pendingSelection === null &&
       splice.oldEnd - splice.start === 1 &&
       splice.newEnd - splice.start === 1
     ) {
@@ -1480,7 +1473,7 @@ export function MarkdownSurface({
         : value.length;
     const keepNeedsRestore =
       keep !== null &&
-      (pendingCaret !== null || remoteSelection !== null ||
+      (pendingSelection !== null || remoteSelection !== null ||
         (Math.max(keep.anchor, keep.head) >= spliceStartOffset &&
           Math.min(keep.anchor, keep.head) <= spliceEndOffset));
 
@@ -1594,11 +1587,7 @@ export function MarkdownSurface({
       const to = place(clamp(keep.head));
       const selection = window.getSelection();
       if (selection) {
-        const range = document.createRange();
-        range.setStart(from.node, from.offset);
-        range.setEnd(to.node, to.offset);
-        selection.removeAllRanges();
-        selection.addRange(range);
+        selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
       }
       rangeRef.current = { anchor: keep.anchor, head: keep.head };
     }
@@ -1662,11 +1651,14 @@ export function MarkdownSurface({
       ).detail;
       if (typeof detail?.head !== "number" || !Number.isFinite(detail.head) || composingRef.current) return;
       const root = ref.current;
-      if (!root?.isConnected) return;
+      if (!root?.isConnected || (event.target !== window && event.target !== root)) return;
       cancelScroll();
-      const head = Math.min(Math.max(detail.head, 0), valueRef.current.length);
+      const clamp = (offset: number) => Math.min(Math.max(offset, 0), valueRef.current.length);
+      const head = clamp(detail.head);
+      const anchor = typeof detail.anchor === "number" && Number.isFinite(detail.anchor) ? clamp(detail.anchor) : head;
       const alignTop = detail.align === "top";
-      pendingCaretRef.current = head;
+      allSelectedRef.current = false;
+      pendingSelectionRef.current = { anchor, head };
       if (document.activeElement !== root) root.focus({ preventScroll: true });
       reconcileRef.current();
       // Keep scrolling deferred for layout, but never replay it over a later
@@ -1675,7 +1667,7 @@ export function MarkdownSurface({
         frame = 0;
         if (!root.isConnected || document.activeElement !== root) return;
         const at = selectionOffsets();
-        if (!at || at.anchor !== head || at.head !== head) return;
+        if (!at || at.anchor !== anchor || at.head !== head) return;
         const line = lineAtOffset(lineStartsRef.current, head);
         revealLine(line);
         if (alignTop || !lineInView(line)) jumpRef.current(line);
@@ -1800,8 +1792,8 @@ export function MarkdownSurface({
         if (meta && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
           // Document start/end live outside the window; jump the window.
           event.preventDefault();
-          pendingCaretRef.current =
-            event.key === "ArrowDown" ? value.length : 0;
+          const offset = event.key === "ArrowDown" ? value.length : 0;
+          pendingSelectionRef.current = { anchor: offset, head: offset };
           reconcile();
           reportSelection();
         }

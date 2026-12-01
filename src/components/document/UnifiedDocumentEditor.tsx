@@ -31,6 +31,7 @@ import * as Y from "yjs";
 import {
   activeBodySelection,
   DOCUMENT_REDO_EVENT,
+  DOCUMENT_SET_CARET_EVENT,
   DOCUMENT_UNDO_EVENT,
   registerDocumentHistory,
   requestDocumentCaret,
@@ -614,7 +615,7 @@ export function UnifiedDocumentEditor({
   const [document, setDocument] = useState(initialDocument);
   const [tagDraft, setTagDraft] = useState("");
   const [galleryTagDrafts, setGalleryTagDrafts] = useState<Record<string, string>>({});
-  const [articleSelection, setArticleSelection] = useState<{ start: number; end: number; text: string; x: number; y: number } | null>(null);
+  const [articleSelection, setArticleSelection] = useState<{ start: number; end: number; backward: boolean; text: string; x: number; y: number } | null>(null);
   const [articleLinkTarget, setArticleLinkTarget] = useState<typeof articleSelection>(null);
   const [articleLinkURL, setArticleLinkURL] = useState("");
   const [articleLinkError, setArticleLinkError] = useState("");
@@ -730,6 +731,10 @@ export function UnifiedDocumentEditor({
   const capturingRef = useRef(false);
   /** Caret to place once the surface shows the merged text of an adopted epoch. */
   const textCaretRestoreRef = useRef<{ field: "title" | "subtitle"; value: string; start: number; end: number; direction: "forward" | "backward" | "none"; element: HTMLTextAreaElement } | null>(null);
+  const articleSelectionPlacementRef = useRef<{
+    doc: Y.Doc; itemId: UnifiedEditorCollab["postId"]; body: string;
+    anchor: number; head: number; focusOrigin: Element | null;
+  } | null>(null);
   const caretRestoreRef = useRef<{ body: string; anchor: number; head: number } | null>(null);
   const [imagePastePending, setImagePastePending] = useState(false);
   const imagePastePendingRef = useRef(false);
@@ -1111,6 +1116,22 @@ export function UnifiedDocumentEditor({
     bodySurfaceRef.current?.focus({ preventScroll: true });
     requestDocumentCaret(restore.anchor, restore.head);
   }, [document]);
+
+  useLayoutEffect(() => {
+    const pending = articleSelectionPlacementRef.current;
+    if (!pending) return;
+    articleSelectionPlacementRef.current = null;
+    if (pending.doc !== doc || pending.itemId !== collab.postId || pending.body !== document.content.body) return;
+    const surface = bodySurfaceRef.current;
+    const activeElement = window.document.activeElement;
+    if (!surface?.isConnected || (activeElement !== window.document.body && activeElement !== pending.focusOrigin)) return;
+    // The child's Markdown DOM has committed. Restore once before a new user
+    // action can select or replace that text, with no later caret callback.
+    surface.dispatchEvent(new CustomEvent(DOCUMENT_SET_CARET_EVENT, {
+      bubbles: true,
+      detail: { anchor: pending.anchor, head: pending.head },
+    }));
+  }, [collab.postId, doc, document.content.body, articleLinkTarget, articleSelection]);
 
   useEffect(() => {
     if (transport !== "local" || localDocument || !externalDocument) return;
@@ -1643,7 +1664,7 @@ export function UnifiedDocumentEditor({
         const rect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null;
         if (anchor !== head) {
           const start = Math.min(anchor, head), end = Math.max(anchor, head);
-          setArticleSelection(rect ? { start, end, text: currentLocalDocument().content.body.slice(start, end), x: rect.left + rect.width / 2, y: rect.top } : null);
+          setArticleSelection(rect ? { start, end, backward: anchor > head, text: currentLocalDocument().content.body.slice(start, end), x: rect.left + rect.width / 2, y: rect.top } : null);
           setArticleCaret(null);
         } else {
           setArticleSelection(null);
@@ -1714,31 +1735,37 @@ export function UnifiedDocumentEditor({
     } catch { return null; }
   }, [awareness, doc]);
 
+  const updateFormattedArticleBody = useCallback((body: string, start: number, end: number, backward: boolean) => {
+    articleSelectionPlacementRef.current = {
+      doc, itemId: collab.postId, body, anchor: backward ? end : start,
+      head: backward ? start : end, focusOrigin: window.document.activeElement,
+    };
+    updateText("body", body);
+    setArticleSelection(null);
+  }, [collab.postId, doc, updateText]);
+
   const formatArticleSelection = useCallback((marker: "**" | "*") => {
     if (!articleSelection || experience !== "article") return;
     const body = currentLocalDocument().content.body;
-    const { start, end, text } = articleSelection;
+    const { start, end, backward, text } = articleSelection;
     if (!text || body.slice(start, end) !== text) { setArticleSelection(null); return; }
     const next = `${body.slice(0, start)}${marker}${text}${marker}${body.slice(end)}`;
-    updateText("body", next);
-    setArticleSelection(null);
-    window.requestAnimationFrame(() => requestDocumentCaret(start + marker.length, end + marker.length));
-  }, [experience, articleSelection, currentLocalDocument, updateText]);
+    updateFormattedArticleBody(next, start + marker.length, end + marker.length, backward);
+  }, [experience, articleSelection, currentLocalDocument, updateFormattedArticleBody]);
 
   const formatArticleBlock = useCallback((prefix: "# " | "## " | "> ") => {
     if (!articleSelection || experience !== "article") return;
     const body = currentLocalDocument().content.body;
-    const { start, end, text } = articleSelection;
+    const { start, end, backward, text } = articleSelection;
     if (!text || body.slice(start, end) !== text) { setArticleSelection(null); return; }
     const lineStart = body.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
     const nextNewline = body.indexOf("\n", Math.max(start, end - 1));
     const lineEnd = nextNewline < 0 ? body.length : nextNewline;
     const block = body.slice(lineStart, lineEnd);
     const nextBlock = block.split("\n").map((line) => line.startsWith(prefix) ? line.slice(prefix.length) : `${prefix}${line}`).join("\n");
-    updateText("body", `${body.slice(0, lineStart)}${nextBlock}${body.slice(lineEnd)}`);
-    setArticleSelection(null);
-    window.requestAnimationFrame(() => requestDocumentCaret(lineStart, lineStart + nextBlock.length));
-  }, [experience, articleSelection, currentLocalDocument, updateText]);
+    updateFormattedArticleBody(body.slice(0, lineStart) + nextBlock + body.slice(lineEnd),
+      lineStart, lineStart + nextBlock.length, backward);
+  }, [experience, articleSelection, currentLocalDocument, updateFormattedArticleBody]);
 
   const insertArticleDivider = useCallback(() => {
     if (experience !== "article") return;
@@ -1780,15 +1807,14 @@ export function UnifiedDocumentEditor({
       if (!(["https:", "http:"].includes(url.protocol) && url.hostname)) throw new Error("Invalid URL");
     } catch { setArticleLinkError("Enter a valid web address."); return; }
     const body = currentLocalDocument().content.body;
-    const { start, end, text } = articleLinkTarget;
+    const { start, end, backward, text } = articleLinkTarget;
     if (body.slice(start, end) !== text) { setArticleLinkError("The selected text changed. Select it again."); return; }
     const markdown = `[${text.replaceAll("]", "\\]")}](<${url.href}>)`;
-    updateText("body", `${body.slice(0, start)}${markdown}${body.slice(end)}`);
+    updateFormattedArticleBody(body.slice(0, start) + markdown + body.slice(end),
+      start, start + markdown.length, backward);
     setArticleLinkTarget(null);
-    setArticleSelection(null);
     setArticleLinkError("");
-    window.requestAnimationFrame(() => requestDocumentCaret(start, start + markdown.length));
-  }, [experience, articleLinkTarget, articleLinkURL, currentLocalDocument, updateText]);
+  }, [experience, articleLinkTarget, articleLinkURL, currentLocalDocument, updateFormattedArticleBody]);
 
   const openNoteLink = useCallback(() => {
     const body = currentLocalDocument().content.body;

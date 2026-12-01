@@ -416,13 +416,13 @@ it("keeps the surface caret at the end of the complete large paste", () => {
   const code = ts.transpileModule(surface.slice(start, surface.indexOf("  const onBeforeInput =", start)), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  const pendingCaretRef = { current: 0 }, rangeRef = { current: { anchor: 0, head: 0 } };
-  const bindings = { value: BODY, pendingCaretRef, rangeRef, allSelectedRef: { current: true }, onChange: h.type };
+  const pendingSelectionRef = { current: { anchor: 0, head: 0 } }, rangeRef = { current: { anchor: 0, head: 0 } };
+  const bindings = { value: BODY, pendingSelectionRef, rangeRef, allSelectedRef: { current: true }, onChange: h.type };
   const replace = new Function(...Object.keys(bindings), `${code}; return replaceRange;`)(...Object.values(bindings));
   const paste = "😀漢\n".repeat(150_000);
   replace(6, 12, paste);
   expect(bodyOf(h.doc)).toBe(`alpha ${paste} omega`);
   expect(h.publishDocument).toHaveBeenCalledTimes(1);
-  expect(pendingCaretRef.current).toBe(6 + paste.length);
+  expect(pendingSelectionRef.current).toEqual({ anchor: 6 + paste.length, head: 6 + paste.length });
   expect(rangeRef.current).toEqual({ anchor: 6 + paste.length, head: 6 + paste.length });
 });
