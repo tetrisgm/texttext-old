@@ -42,6 +42,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         return resources.appendingPathComponent("index.html")
     }
+    private let pageBridge = NativePageBridge()
     private let webView: WKWebView
     let entry: URL
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
@@ -177,7 +178,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
         } catch { openError = error.localizedDescription }
         self.collaboration = collaboration
-        webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        loadEditorDocument()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -453,7 +454,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 defer { if stillCurrent() { self.credentialsChanged() } }
                 guard stillCurrent() else { throw CancellationError() }
                 _ = try LocalVaultAccountStateAdoption.adoptAfterExplicitReview(root: root, binding: binding, accountId: accountId)
-                self.webView.reload()
+                self.loadEditorDocument()
             } catch {
                 let alert = NSAlert()
                 alert.messageText = "Saved work is still on this Mac"
@@ -677,8 +678,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             self.collaboration = nil
             self.rendererUnavailable = false
             self.window?.contentView = self.webView
-            self.webView.loadFileURL(self.entry, allowingReadAccessTo: self.entry.deletingLastPathComponent())
+            self.loadEditorDocument()
         }
+    }
+
+    private func loadEditorDocument() {
+        loaded = false
+        pageBridge.prepare(webView.configuration.userContentController)
+        webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
     }
 
     private func sendPendingOpen() {
@@ -906,6 +913,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             reply(id, result: .failure(VaultBridgeError("Reopen the editor before continuing.")))
             return
         }
+        // Do not send an obsolete page's reply into its replacement either.
+        guard pageBridge.accepts(body) else { return }
         guard let operation = LocalVaultBridgeOperation(rawValue: method) else {
             reply(id, result: .failure(VaultBridgeError("Unknown workspace operation.")))
             return

@@ -11,13 +11,21 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let entry = directory.appendingPathComponent("index.html")
-        try Data("<html><body>Isolated editor</body></html>".utf8).write(to: entry)
+        let html = "<html><script>window.fixtureLoadId=crypto.randomUUID()</script><body>Isolated editor</body></html>"
+        try Data(html.utf8).write(to: entry)
         let controller = LocalVaultWindowController(entry: entry, root: directory,
             websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false))
         defer { controller.shutdown() }
         let window = try XCTUnwrap(controller.window)
         let editor = try XCTUnwrap(window.contentView as? WKWebView)
         XCTAssertFalse(window.isVisible)
+        var initialLoad: String?
+        for _ in 0..<250 {
+            initialLoad = try? await editor.evaluateJavaScript("window.fixtureLoadId||null") as? String
+            if initialLoad != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(initialLoad)
         var pendingSave: Bool?
         controller.flushForSignOut { pendingSave = $0 }
         controller.webViewWebContentProcessDidTerminate(editor)
@@ -49,7 +57,19 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertTrue(window.contentView === editor)
         XCTAssertFalse(window.isVisible)
         XCTAssertNil(window.attachedSheet)
-        XCTAssertEqual(try Data(contentsOf: entry), Data("<html><body>Isolated editor</body></html>".utf8))
+        var reopenedSignIns = 0
+        controller.onSignIn = { reopenedSignIns += 1 }
+        for _ in 0..<250 {
+            if let current = (try? await editor.evaluateJavaScript("window.fixtureLoadId||null")) as? String, current != initialLoad { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        _ = try await editor.evaluateJavaScript("webkit.messageHandlers.localVault.postMessage({id:'reopened-auth',method:'signIn',params:{}});true")
+        for _ in 0..<250 {
+            if reopenedSignIns > 0 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(reopenedSignIns, 1, "Explicit recovery must install a usable replacement bridge")
+        XCTAssertEqual(try Data(contentsOf: entry), Data(html.utf8))
     }
     func testFailedPageCannotStartQueuedSignIn() async throws {
         _ = NSApplication.shared
@@ -70,6 +90,13 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertTrue(ready)
         var signIns = 0
         controller.onSignIn = { signIns += 1 }
+        _ = try await editor.evaluateJavaScript("webkit.messageHandlers.localVault.postMessage({id:'current-auth',method:'signIn',params:{},nativePageEpoch:'forged'});true")
+        for _ in 0..<250 {
+            if (try await editor.evaluateJavaScript("replies['current-auth']||null")) is [String: Any] { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(signIns, 1, "The current page wrapper must attach its captured epoch, overriding supplied data")
+        signIns = 0
         // The offscreen page is intentionally left alive while invoking the
         // real delegate: this exercises messages queued behind termination.
         controller.webViewWebContentProcessDidTerminate(editor)
