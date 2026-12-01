@@ -112,6 +112,7 @@ export type PresencePeer = {
   provider?: string;
   recentRead?: true;
   recentEdit?: true;
+  passageStreamId?: string;
 };
 
 type CollabStartResult =
