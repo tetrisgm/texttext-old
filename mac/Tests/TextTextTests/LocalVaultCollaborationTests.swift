@@ -3,6 +3,25 @@ import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
+    func testActivityRelayUsesOnlyBoundWorkspaceAndOperation() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspace = UUID().uuidString
+        let id = UUID().uuidString
+        let list = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "activityList", params: ["folder": "Research/Café"])
+        XCTAssertEqual(list.url?.path, "/api/vault/\(workspace)/activity")
+        XCTAssertEqual(URLComponents(url: list.url!, resolvingAgainstBaseURL: false)?.queryItems,
+            [URLQueryItem(name: "folder", value: "Research/Café")])
+        XCTAssertEqual(list.httpMethod, "GET")
+        let payload = ["id": id, "action": "undo", "expectedHash": String(repeating: "a", count: 64)]
+        let edit = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "activityChange", params: payload)
+        XCTAssertEqual(edit.httpMethod, "POST")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: edit.httpBody!) as? [String: String], payload)
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspace, token: "fixture",
+            method: "activityChange", params: ["id": id, "action": "replace", "expectedHash": String(repeating: "a", count: 64)]))
+    }
+
     func testOpmlRelayUsesBoundWorkspaceWithBoundedImportAndPlainExportRequest() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspace = UUID().uuidString

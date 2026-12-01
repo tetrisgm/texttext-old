@@ -1,3 +1,4 @@
+import { ACTIVITY_UNDO, ACTIVITY_WRITE, DECISION_CORRECTION } from "./vault/activity-record";
 import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
 export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, projectNotebookPath, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
@@ -27,6 +28,8 @@ import {
   folderCaseRequestHash,
   boardMoveStatusDigest,
   readVaultTextpack as readDirectoryTextpack,
+  readVaultRetainedTextpack as readDirectoryRetainedTextpack,
+  drainVaultMutationReceipts as drainDirectoryMutationReceipts,
   readVaultTextpackPath as readDirectoryTextpackPath,
   readVaultTextpackIdentity as readDirectoryTextpackIdentity,
   readVaultCollaboration as readDirectoryCollaboration,
@@ -87,6 +90,13 @@ function folderMoveCoordinator(root: string) {
   return { onReceipt: recordVaultReceipt, onFolderMove: (intent: FolderMoveIntent, phase: "reserve" | "complete" | "abort") => coordinateFolderMove(root, intent, phase) };
 }
 
+function vaultActivityActor(actorUserId: string, actorType: string): VaultLocation["activityActor"] {
+  const actor = agentChangeContext.getStore();
+  if (actorType === "human" || actor?.userId !== actorUserId) return undefined;
+  const name = actor.connectionName?.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, 120);
+  return { name: name || (actor.actorType === "ai" ? "Workspace assistant" : "Connected agent") };
+}
+
 // The file receipt is a durable audit outbox. Deterministic audit IDs let a
 // restarted writer replay it without duplicate audit rows or stale index updates.
 async function recordVaultReceipt(receipt: VaultMutationReceipt, readAcceptedBytes?: () => Promise<Uint8Array | null>): Promise<void> {
@@ -107,14 +117,15 @@ async function recordVaultReceipt(receipt: VaultMutationReceipt, readAcceptedByt
     return;
   }
   await db.transaction(async tx => {
+    const activityAction = receipt.activity ? ACTIVITY_WRITE : receipt.undoActivityId ? ACTIVITY_UNDO : receipt.decisionCorrection ? DECISION_CORRECTION : undefined;
     const inserted = await tx.insert(actionAudit).values({
       id,
       actorUserId: receipt.actorUserId,
       actorType: receipt.actorType,
-      actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[result.status],
-      targetType: (result.status === "folder_created" || result.status === "folder_moved") ? "folder" : "item",
-      targetId: (result.status === "folder_created" || result.status === "folder_moved") ? `${receipt.workspaceId}:${result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${result.itemId}` : result.itemId,
-      inputSummary: `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
+      actionName: activityAction ?? receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[result.status],
+      targetType: receipt.undoActivityId ? "agent_change" : (result.status === "folder_created" || result.status === "folder_moved") ? "folder" : "item",
+      targetId: receipt.undoActivityId ?? ((result.status === "folder_created" || result.status === "folder_moved") ? `${receipt.workspaceId}:${result.relativePath}` : receipt.actionName || activityAction ? `${receipt.workspaceId}:${result.itemId}` : result.itemId),
+      inputSummary: receipt.activity ? JSON.stringify({ ...receipt.activity, afterRevision: "revision" in result ? result.revision : null }) : `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
       outputSummary: (result.status === "folder_created" || result.status === "folder_moved") ? `folder ${result.relativePath}` : `revision ${result.revision ?? "none"}`,
     }).onConflictDoNothing({ target: actionAudit.id }).returning({ id: actionAudit.id });
     if (!inserted.length || !(result.status === "written" || result.status === "restored" || result.status === "deleted")) return;
@@ -158,7 +169,7 @@ export function writeVaultTextpack(input: Omit<VaultWrite, "onReceipt" | "audit"
   if (!db) throw new Error(NO_DATABASE);
   return writeDirectoryTextpack({ ...input,
     audit: { actorUserId: input.actorUserId, actorType: input.actorType },
-    ...folderMoveCoordinator(input.root),
+    ...folderMoveCoordinator(input.root), activityActor: vaultActivityActor(input.actorUserId, input.actorType),
   });
 }
 
@@ -374,6 +385,15 @@ export function readVaultTemplate(input: Omit<VaultLocation, "onReceipt"> & { it
 export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt"> & { includeModifiedDates?: boolean }, beforeScan?: () => void) {
   if (!db) throw new Error(NO_DATABASE);
   return listDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) }, beforeScan);
+}
+
+export function drainVaultMutationReceipts(input: Omit<VaultLocation, "onReceipt">) {
+  return drainDirectoryMutationReceipts({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+/** Private activity reads authorize the item before opening its durable history. */
+export function readVaultRetainedTextpack(input: Omit<VaultLocation, "onReceipt"> & { itemId: string; revision: string; maxBytes: number }) {
+  return readDirectoryRetainedTextpack(input);
 }
 
 /** Candidates must come from a currently authorized workspace manifest. */
@@ -8718,6 +8738,8 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   itemId: string; operationId: string; expectedRevision: string;
   mutation: import("./collab/document").DocumentMutation;
   markdown?: string;
+  undoActivityId?: string;
+  decisionCorrection?: true;
   attachment?: import("./vault/asset-command").VaultAssetAttachment;
   detachAssetId?: string;
   presentation?: { definition?: unknown; authoringSource?: unknown; source?: { itemId: string; revision: string; templateId: string; templateVersion?: number } };
@@ -8727,7 +8749,7 @@ export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   signal?: AbortSignal;
 }) {
   if (!db) throw new Error(NO_DATABASE);
-  return mutateDirectoryDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
+  return mutateDirectoryDocument({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root), activityActor: vaultActivityActor(input.actorUserId, input.actorType) });
 }
 
 export function createVaultFolder(input: Omit<Parameters<typeof createDirectoryFolder>[0], "audit" | "onReceipt"> & { actorUserId: string; actorType: "human" | "external_agent" }) {

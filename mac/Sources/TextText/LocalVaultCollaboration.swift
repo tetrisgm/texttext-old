@@ -161,6 +161,36 @@ final class LocalVaultCollaboration {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             return request
         }
+        if method == "activityList" || method == "activityChange" {
+            let write = method == "activityChange"
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("activity")
+            var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+            if !write {
+                guard params.keys.allSatisfy({ ["folder", "before", "id"].contains($0) }),
+                    params.values.allSatisfy({ (($0 as? String)?.utf8.count ?? Int.max) <= 4096 }) else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Invalid Activity filter.")
+                }
+                components.queryItems = params.compactMap { key, value in
+                    (value as? String).map { URLQueryItem(name: key, value: $0) }
+                }
+            }
+            var request = URLRequest(url: components.url!, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if write {
+                guard Set(params.keys) == ["id", "action", "expectedHash"],
+                    let id = params["id"] as? String, UUID(uuidString: id) != nil,
+                    let action = params["action"] as? String, ["undo", "correct"].contains(action),
+                    let hash = params["expectedHash"] as? String,
+                    hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Choose an Activity entry.")
+                }
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: params)
+            }
+            return request
+        }
         if ["notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
             let write = method == "notebookInstructionsSave" || method == "notebookMemorySave"
             let memory = method == "notebookMemorySave"

@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export type AgentChangeActor = {
   userId: string | null;
   connectionId: string;
+  connectionName?: string;
   runId: string;
   actorType: "ai" | "external_agent";
 };

@@ -513,6 +513,23 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (response.status === 204) throw new DOMException("Request canceled", "AbortError");
       return response.json();
     }
+    if (method === "activityList" || method === "activityChange") {
+      const url = `/api/vault/${encodeURIComponent(workspaceId)}/activity`;
+      const write = method === "activityChange";
+      const query = new URLSearchParams();
+      for (const field of ["folder", "before", "id"]) {
+        if (!write && typeof params[field] === "string") query.set(field, params[field]);
+      }
+      const response = await request(write ? url : `${url}?${query}`, {
+        method: write ? "POST" : "GET", credentials: "same-origin", cache: "no-store", signal,
+        ...(write ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+          id: params.id, action: params.action, expectedHash: params.expectedHash,
+        }) } : {}),
+      });
+      if (!response.ok) throw await failure(response);
+      if (write) manifest = null;
+      return response.json();
+    }
     if (["notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].includes(method)) {
       const query = new URLSearchParams({ workspaceId });
       if (typeof params.folderPath === "string") query.set("folderPath", params.folderPath);

@@ -946,3 +946,30 @@
 .vault-app .vault-instruction-help { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:16px; }
 .vault-app .vault-instruction-help a { display:inline-flex; align-items:center; min-height:36px; color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
 .vault-app .vault-instruction-help a:focus-visible { outline:2px solid var(--tt-accent); outline-offset:2px; }
+
+.vault-activity-dialog {
+  width: min(40rem, calc(100% - 2rem));
+  max-height: min(80vh, 48rem);
+  padding: 1.25rem;
+  border: 1px solid currentColor;
+  border-radius: .6rem;
+  color: CanvasText;
+  background: Canvas;
+}
+.vault-activity-dialog header,
+.vault-activity-actions {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  flex-wrap: wrap;
+}
+.vault-activity-dialog header { justify-content: space-between; }
+.vault-activity-dialog h2 { margin: 0 0 .65rem; }
+.vault-activity-dialog article {
+  margin-block: .75rem;
+  padding-block: .75rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  overflow-wrap: anywhere;
+}
+.vault-activity-dialog article p { margin: .3rem 0; white-space: pre-wrap; }
+.vault-activity-title { font-weight: 650; }

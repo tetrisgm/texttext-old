@@ -212,6 +212,22 @@ def brief(result, project_id, folder, status, cli, project_name=None):
             data["last_session_note"] = None
             incomplete = True
 
+    corrections = result.get("corrections")
+    if isinstance(corrections, list):
+        for row in corrections[:3]:
+            if not isinstance(row, dict) or not isinstance(row.get("statement"), str):
+                continue
+            fields, clipped = bounded_fields(row, {"statement": 320, "url": 300})
+            examples = data.setdefault("not_decisions", [])
+            examples.append(fields)
+            if not fits():
+                examples.pop()
+                if not examples:
+                    del data["not_decisions"]
+                incomplete = True
+                break
+            incomplete |= clipped
+
     categories = ("decisions", "tasks")
     for category in categories:
         if not isinstance(result.get(category), list):

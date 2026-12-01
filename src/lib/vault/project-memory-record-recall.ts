@@ -35,7 +35,7 @@ function classify(row: VaultIndexedItem, projectId: string) {
   const { fields, body, workflowStatusField: workflowField, workflowCompleted } = row;
   const typed = field(fields.texttextRecordType);
   const project = field(fields.projectId);
-  if (project && project !== projectId || typed && project !== projectId || row.published) return null;
+  if (project && project !== projectId || typed && project !== projectId || row.published || fields.texttextDecisionCorrection === true) return null;
   const declaredStatus = field(fields[workflowField ?? "status"]);
   const legacyStatus = line(body, "Status")?.toLowerCase();
   const status = declaredStatus ?? legacyStatus;
@@ -109,5 +109,16 @@ export async function recallProjectRecords(location: { root: string; workspaceId
     incomplete ||= row.truncated || statement !== item.statement || Boolean(reason && reason.length > 800 || source && source.length > 2048);
     chosen[kind].push(record);
   }
-  return { decisions: chosen.decision, tasks: chosen.task, last_session_note: chosen.session[0] ?? null, incomplete };
+  const corrections = [];
+  for (const row of input.rows.filter(candidate => candidate.fields.texttextDecisionCorrection === true &&
+    candidate.fields.projectId === input.projectId && !candidate.published)
+    .sort((a, b) => (input.modifiedDates[b.itemId] ?? 0) - (input.modifiedDates[a.itemId] ?? 0))) {
+    if (corrections.length === 3) break;
+    const current = await readVaultTextpackIdentity({ ...location, itemId: row.itemId });
+    if (current?.revision !== row.revision || current.relativePath !== row.relativePath ||
+        !await input.authorize(row.itemId, row.relativePath)) continue;
+    const statement = field(row.fields.statement) ?? field(row.body) ?? row.title;
+    corrections.push({ statement: statement.slice(0, 320), url: input.link(row.itemId) });
+  }
+  return { decisions: chosen.decision, tasks: chosen.task, corrections, last_session_note: chosen.session[0] ?? null, incomplete };
 }

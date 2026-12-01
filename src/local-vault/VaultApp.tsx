@@ -43,6 +43,7 @@ import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
 import { NativeConnection } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
 import { NotebookInstructions } from "./NotebookInstructions";
+import { VaultActivity } from "./VaultActivity";
 import { ParticipantsRow as LocalParticipantsRow } from "./LocalParticipants";
 import { FolderNavigation } from "./FolderNavigation";
 import { folderTree, folderPaths, folderForItem } from "./folders";
@@ -936,6 +937,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [feedSubscribeOpen, setFeedSubscribeOpen] = useState(false);
   const [folderDesignOpen, setFolderDesignOpen] = useState(false);
   const [movingFolder, setMovingFolder] = useState<string | null>(null);
+  const [activityFolder, setActivityFolder] = useState<{ root: string; path: string } | null>(null);
   const [trashingFolder, setTrashingFolder] = useState<{ root: string; relativePath: string; folderId: string; baseManifestRevision: string; itemCount: number; operationId: string } | null>(null);
   const [creatingFolder, setCreatingFolder] = useState<{ root: string; parent: string; name: string; operationId: string } | null>(null);
   const [moveToFolder, setMoveToFolder] = useState<{ path: string; destination: string } | null>(null);
@@ -1098,6 +1100,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     setTemplatePicker(true);
   }, [templateIntent, listing, canCreate]);
   const canManageFiles = capabilities.manageFiles;
+  const canOpenActivity = Boolean(sharingWorkspaceId && access?.isOwner && !listing?.localOnly);
   const canOpenRecovery = canManageFiles && (allowFolderPicker || Boolean(access?.isOwner));
   const localRecovery = listing?.localOnly === true;
   const recoveryLabel = localRecovery ? "Local recovery" : "Trash and recovery";
@@ -1755,6 +1758,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   else {
     commandActions.splice(1, 0, ...contextualActions);
   }
+  const openActivity = () => void operate(async () => {
+    if (listing?.root) setActivityFolder({ root: listing.root, path: currentFolder });
+  }, true);
+  if (canOpenActivity) commandActions.push({ id: "activity", label: "Activity", description: "Review agent edits and decisions.", keywords: ["agent", "undo", "history"] });
   if (selected || commandFolder) commandActions.push({ id: "go-home", label: "Go home", description: "Open the root of this workspace.", shortcut: "H", keywords: ["workspace", "home"] });
   if (canOpenRecovery) commandActions.push({ id: "trash-recovery", label: recoveryLabel, description: localRecovery
     ? "Inspect local versions and recover a retained copy as a separate file." : "Recover deleted items or inspect saved versions.",
@@ -1765,6 +1772,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     description: "Open this workspace folder.", keywords: ["navigate", "folder", folder],
   });
   const runCommandAction = (id: string) => {
+    if (id === "activity") { openActivity(); return; }
     if (id === "go-home") return operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true);
     if (id === "edit-current") { window.dispatchEvent(new Event("texttext:vault-edit-item")); return; }
     if (id === "add-subpage") { openSubpage(); return; }
@@ -1947,6 +1955,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           }}>
             <summary ref={moreActionsSummary} aria-label={selected ? "File actions" : "More actions"} title={selected ? "File actions" : undefined}>{selected ? "File" : "More"}</summary>
             <div className="vault-context-menu-items">
+              {canOpenActivity && <button disabled={busy} onClick={() => { closeMoreActions(); openActivity(); }}>Activity</button>}
               {instructionsVisible && (instructionsFolder || !selected && !currentFolder) && <button disabled={busy} onClick={openInstructions}>Agent instructions</button>}
               {selected ? <>
                 {selectedStory && canOpenComments && <button disabled={busy} onClick={() => { closeMoreActions(); setCommentsOpen(value => !value); }}>{commentsOpen ? "Hide comments" : "Comments"}</button>}
@@ -2168,6 +2177,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         if (!await flushRef.current(true)) throw new Error("Save or resolve the current document before opening another file.");
         setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path));
       }} />}
+      {canOpenActivity && activityFolder && activityFolder.root === listing?.root && <VaultActivity initialFolder={activityFolder.path}
+        onClose={() => setActivityFolder(null)} onChanged={refresh}
+        onOpen={path => { setActivityFolder(null); void operate(async () => {
+          setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path));
+        }, true); }} />}
       {templatePicker && <LocalTemplateLibrary initialQuery={templateQuery} onClose={() => setTemplatePicker(false)} onApply={() => {}} onCreateFeed={canSubscribeFeed ? () => {
         setTemplatePicker(false); openFeedSubscribe(searchButton.current);
       } : undefined} onCreateFromBuiltIn={(template) => {

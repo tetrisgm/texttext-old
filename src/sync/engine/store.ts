@@ -50,6 +50,7 @@ import { changeVaultPublicationInPack, samePublicationEntries } from "@/lib/vaul
 export interface VaultLocation {
   /** Internal approval reconciliation: validate fingerprint and authority, never start a mutation. */
   receiptOnly?: boolean;
+  activityActor?: { name: string };
   root: string;
   workspaceId: string;
   /** Required when replaying a mutation containing an audit actor. The durable
@@ -122,6 +123,9 @@ interface Intent {
   lifecycleMismatch?: boolean;
   collaboration?: VaultCollaborationState;
   boardMoves?: string[];
+  activityActor?: VaultLocation["activityActor"];
+  undoActivityId?: string;
+  decisionCorrection?: true;
   commentAction?: "vault.comment.create" | "vault.comment.reply" | "vault.comment.resolve" | "vault.comment.reopen";
   publicationAction?: "vault.publish" | "vault.unpublish";
 }
@@ -144,6 +148,9 @@ export interface VaultMutationReceipt {
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
   actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move" | "vault.project.bind";
   boardMoves?: string[];
+  activity?: { name: string; beforeRevision: string | null };
+  undoActivityId?: string;
+  decisionCorrection?: true;
   trashedItemIds?: string[];
   result: VaultWriteResult | VaultEntryResult | VaultFolderResult | VaultFolderTrashResult;
 }
@@ -505,6 +512,10 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
   }
   const receipt: Receipt = { requestHash: intent.requestHash, result, ...(intent.templateSource ? { templateSource: intent.templateSource } : {}), ...(intent.audit ? {
     mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit,
+      ...(result.status === "written" && intent.activityActor && intent.revision !== intent.baseRevision &&
+        { activity: { name: intent.activityActor.name, beforeRevision: intent.baseRevision } }),
+      ...(result.status === "written" && intent.undoActivityId && { undoActivityId: intent.undoActivityId }),
+      ...(result.status === "written" && intent.decisionCorrection && { decisionCorrection: true }),
       ...(result.status === "written" && (intent.commentAction || intent.publicationAction)
         ? { actionName: intent.commentAction ?? intent.publicationAction } : {}),
       ...(result.status === "written" && intent.boardMoves?.length
@@ -1170,6 +1181,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       relativePath: input.relativePath, baseRevision: committedBase, revision: hash(committedBytes), requestHash,
       ...(input.folderIntroductionId !== undefined && { folderIntroductionId: input.folderIntroductionId }),
       ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
+      ...(input.activityActor && { activityActor: input.activityActor }),
       workspaceId: input.workspaceId, ...(templateSource ? { templateSource: { itemId: templateSource.itemId } } : {}), ...(input.audit ? { audit: input.audit } : {}) };
     if (lifecycleMismatch) intent.lifecycleMismatch = true;
     if (!lifecycleMismatch && input.liveReconcile && input.baseRevision !== null && current && committedBase === hash(current) &&
@@ -2259,6 +2271,8 @@ export async function mutateVaultDocument(input: VaultLocation & {
   audit: NonNullable<VaultWrite["audit"]>;
   feedKeep?: { subscriptionId: string; keptAt: string };
   markdown?: string;
+  undoActivityId?: string;
+  decisionCorrection?: true;
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
@@ -2279,7 +2293,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
   if (input.markdown !== undefined && (input.markdown.length > 1_000_000 || input.presentation || input.attachment || input.detachAssetId || input.decisionReplacement || Object.keys(input.mutation).length)) {
     throw new Error("Replace Markdown separately from other document changes.");
   }
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  if (input.decisionCorrection && (input.markdown !== undefined || input.presentation || input.attachment || input.detachAssetId || input.decisionReplacement || input.feedKeep || input.undoActivityId || Object.keys(input.mutation).length)) {
+    throw new Error("Correct the decision separately from other changes");
+  }
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -2350,6 +2367,15 @@ export async function mutateVaultDocument(input: VaultLocation & {
           throw new Error("This article does not belong to the feed subscription.");
         }
         if (!fields.keptAt) applyDocumentMutation(doc, { fields: { [KEPT_FEED_ENTRY_FIELD]: "v1", keptAt: input.feedKeep.keptAt } });
+      } else if (input.decisionCorrection) {
+        const file = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
+        const snapshot = readDocument(file);
+        const template = readTemplate(file, snapshot);
+        if (readVaultPublicationFromPack(item.bytes) || snapshot.content.fields.texttextDecisionCorrection === true ||
+          (snapshot.content.fields.texttextRecordType !== "decision" && !isDecisionTemplate(template.id, template))) {
+          throw new Error("This item is no longer an uncorrected private decision");
+        }
+        applyDocumentMutation(doc, { fields: { texttextDecisionCorrection: true } });
       } else if (input.markdown !== undefined) {
         const current = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
         const replacement = prepareVaultMarkdownReplacement(current, input.markdown);
@@ -2402,7 +2428,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
     await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: item.relativePath, baseRevision: item.revision, revision: next.state.revision,
-      requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state };
+      requestHash, workspaceId: input.workspaceId, audit: input.audit, collaboration: next.state,
+      ...(input.activityActor && { activityActor: input.activityActor }),
+      ...(input.undoActivityId && { undoActivityId: input.undoActivityId }),
+      ...(input.decisionCorrection && { decisionCorrection: true }) };
     await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
     await syncDirectory(layout.pending);
     return apply(layout, intent, pendingDir);
@@ -2554,6 +2583,21 @@ async function recoveryFile(file: string, maximum: number) {
     return { bytes, savedAt: info.mtime.toISOString() };
   } finally { await handle.close(); }
 }
+/** Internal revision lookup. The caller must already hold item access. */
+export async function readVaultRetainedTextpack(input: VaultLocation & { itemId: string; revision: string; maxBytes: number }) {
+  if (!/^[a-f0-9]{64}$/.test(input.revision)) throw new Error("Invalid retained revision");
+  const layout = await setup(input);
+  const parent = path.join(layout.history, segment(input.itemId));
+  try {
+    const directoryStat = await fs.lstat(parent);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return null;
+    const { bytes } = await recoveryFile(path.join(parent, `${input.revision}.textpack`), input.maxBytes);
+    return hash(bytes) === input.revision ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 async function recoveryJSON(file: string) {
   return JSON.parse((await recoveryFile(file, 1024 * 1024)).bytes.toString());
 }
@@ -3332,6 +3376,13 @@ export async function ensureVaultFolders(input: VaultLocation, folders: readonly
       }
     }
   });
+}
+
+/** Replay pending operations before querying the database-backed Activity feed. */
+export async function drainVaultMutationReceipts(input: VaultLocation) {
+  const layout = await setup(input);
+  const pending = await fs.readdir(layout.pending);
+  if (pending.length) await locked(layout, () => recover(layout));
 }
 
 export async function listVaultTextpacks(input: VaultLocation & { includeModifiedDates?: boolean }, beforeScan?: () => void): Promise<{

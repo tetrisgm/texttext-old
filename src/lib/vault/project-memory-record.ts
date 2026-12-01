@@ -109,7 +109,7 @@ export async function rememberProjectRecord(input: Input, context: Context) {
       const document = readDocument(pack);
       if (document.presentation.template.id !== template.id ||
           document.content.fields[fields.type] !== input.type || document.content.fields[fields.project] !== input.project_id ||
-          document.content.fields[fields.topic] !== input.topic_key || document.content.fields.supersededBy) {
+          document.content.fields[fields.topic] !== input.topic_key || (document.content.fields.supersededBy || document.content.fields.texttextDecisionCorrection === true)) {
         throw new Error("This item cannot be revised as the current project record.");
       }
     }

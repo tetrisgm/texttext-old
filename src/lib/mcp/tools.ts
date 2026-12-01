@@ -60,7 +60,9 @@ export async function executeMcpTool(
     return errorResult("An authenticated agent connection is required to change an item.");
   }
   const runId = extra.authInfo?.extra?.runId;
+  const connectionName = extra.authInfo?.extra?.connectionName;
   return agentChangeContext.run({ userId, connectionId, actorType,
+    connectionName: typeof connectionName === "string" ? connectionName.slice(0, 120) : undefined,
     runId: typeof runId === "string" && runId ? runId : crypto.randomUUID(),
   }, () => executeWorkspaceCommand(name, rawArgs, extra));
 }
