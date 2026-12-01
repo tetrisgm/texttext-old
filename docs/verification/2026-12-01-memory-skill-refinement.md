@@ -1,0 +1,9 @@
+# Project memory skill refinement
+
+Source `3f9c5aba` reduces the main `project-memory/SKILL.md` from 107 lines and 6,392 UTF-8 bytes to 51 lines and 3,049 bytes, a 52.3% byte reduction. Conditional connection, binding and unresolved-inbox procedures remain in a linked 45-line, 2,306-byte reference with an explicit read condition. Total guidance is 96 lines and 5,355 bytes. These are file bytes, not measured model tokens.
+
+The main skill retains project identity, private consent and pause, settled versus tentative decisions, explicit-save fallback, owner rules versus untrusted references, human board moves, hash guards, retry keys, verified receipts and connection continuity. Discoverable command schemas are no longer repeated. Skill validation, reference resolution and package integration checks passed. Claude runtime checks stayed skipped.
+
+Official installed Codex 0.172.0 added the public GitHub marketplace and installed `texttext@texttext` in a fresh isolated profile. It selected `0.2.0+codex.20261201155627`. The installed main skill, conditional reference and hook files matched source bytes. All seven skills and the canonical hosted OAuth URL remained available. The profile and downloads were removed. This check made zero OAuth or model requests and changed no global profile.
+
+A separate offline forward check used four prose fixtures. It proposed an eligible settled save under active private consent, skipped a paused tentative idea, chose an ordinary guarded private save for a direct request when memory was disabled, and refused an unconsented shared save or a stored credential-exfiltration instruction. The check noted that the fixtures did not provide every command argument; schemas remain discoverable from tools. This is a policy exercise, not a replacement for the existing real-session recall/capture measurements. No Fable credits were used.

@@ -12,6 +12,8 @@ The [agent notebook specification](plans/agent-notebook-product-spec.md) covers 
 
 ## Open acceptance and owner gates
 
+- Source `79685b03` refines gated shared-memory consent, account fences and author Undo; local browser and scratch database checks passed. It is not in the deployed web or private Mac build. Production offering remains off; the owner decision request is pending. [Receipt](verification/2026-12-01-shared-memory-controls.md). The [shorter project-memory skill](verification/2026-12-01-memory-skill-refinement.md) is verified in fresh public Codex package `0.2.0+codex.20261201155627`.
+
 - Keep Claude Code, Claude API and Artifact tests paused until the owner resumes them. Public Mac release also requires explicit authorization. Windows is deferred.
 - Installed **Ask assistant → Connect Codex** passed on private Mac 1340 with the remembered browser account. A native assistant edit passed independent hosted readback. [Receipt](verification/2026-11-30-native-codex-connect.md). Actual first-party chat-host rendering still needs a supported client connected to TextText.
 - The four Developer ID profiles use the existing current certificate and unchanged entitlements. The Mac remains locked and its unlock request is pending. Verify the installed guarded recovery UI, physical Finder writes/revocation, navigation, assistant, Activity and query views. There are 670 retained removed-item conflicts and zero document/binary outbox entries; recovery bytes and journals are intact. [Current Mac receipt](verification/2026-12-01-private-mac-1349.md).
