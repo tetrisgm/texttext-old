@@ -1,0 +1,11 @@
+# Query design ownership and export
+
+The source audit found no additional asset-copy mechanism to retire: a query returns source item IDs and paths, collection previews request each source path, and the TextPack preview decoder reads bounded images from that item's archive. Cards receive blob thumbnails rather than original archive URLs. Assets remain owned by the source document; the query definition does not acquire copies.
+
+A focused real-archive regression creates two documents in separate source folders with different pixels under the **same** `assets/shared.png` name. The existing query resolver returns their original paths. Previewing an identical archive twice calibrates identical thumbnails; previewing the other source yields its different image. Both source archives remain byte-for-byte unchanged. The query index boundary is mocked; image encoding, archive decoding, projections and export/import are real.
+
+The fixture saves a folder view containing a private source-folder query and private prose, then exports only its template using the same `exportFolderDesign` path as **Export design**. The JSON excludes query scope, document/item/workspace/asset IDs, source revisions, prose and asset paths. Reimport/export is identical. Packing the imported design creates a separate view identity, no query descriptor and no asset entries. Existing portable-design behavior also removes example/starter records, fallback text and record-specific literal filters.
+
+Mac source validation: three focused Vitest files, **20 tests passed** (`query-design-ownership`, `folder-view`, `pack-preview.server`). Log: `/private/tmp/texttext-query-design-ownership.log`. No production change was required for this contract. An initial fixture used an unsupported layout spelling and was corrected to the existing `cards` layout before this passing run.
+
+Limits: this verifies design-only export and archive ownership, not a query-result bundle export. It does not prove hosted authorization/revocation, native Finder export, actual browser/native rendering, downloaded-file interaction or new independent-account reuse on the installed build. These remain separate acceptance. No application, live account, sign-in or UI session was opened.
