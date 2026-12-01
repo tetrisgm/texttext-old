@@ -593,7 +593,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             guard let self else { return }
             defer { self.switchingWorkspace = false }
             var reviewGeneration = startingGeneration, reviewAttachmentID = startingAttachmentID
-            func stillCurrent() -> Bool {
+            @MainActor func stillCurrent() -> Bool {
                 guard !self.shutDown, self.root == root, self.watcherGeneration == reviewGeneration,
                       self.pooledAttachment?.lease.id == reviewAttachmentID, let current = self.credentials() else { return false }
                 return current.origin == account.origin && current.token == account.token && current.accountId == accountId

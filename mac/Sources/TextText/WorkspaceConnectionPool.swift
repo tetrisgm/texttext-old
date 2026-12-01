@@ -149,7 +149,7 @@ final class WorkspaceConnectionPoolCore<Connection: WorkspacePooledConnection> {
             return Self(device: value.st_dev, inode: value.st_ino)
         }
     }
-    private final class Entry {
+    @MainActor private final class Entry {
         let root: URL, accessRoot: URL, scope: WorkspaceAccountScope, identity: FileIdentity
         let generation = UUID()
         let connection: Connection
