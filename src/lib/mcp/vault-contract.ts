@@ -1,5 +1,5 @@
 import { WORKSPACE_TOOL_DEFINITIONS, type WorkspaceToolName } from "@/lib/ai/tools";
-export const VAULT_TOOL_NAMES = ["add_feed", "get_workspace", "recall", "remember", "list_folders", "create_folder", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"] as const;
+export const VAULT_TOOL_NAMES = ["add_feed", "get_workspace", "recall", "remember", "list_folders", "create_folder", "bind_project", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"] as const;
 const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   add_feed: ["url", "parent_path", "name", "idempotency_key"],
   remove_item_asset: ["id", "asset_id", "if_match_hash", "idempotency_key"],
@@ -21,7 +21,7 @@ const descriptions: Partial<Record<WorkspaceToolName, string>> = {
   save_item_as_look: "Save the current validated presentation and theme of an accessible item as a new Templates TextPack. Requires if_match_hash from read_item and a stable idempotency_key. Source writing and assets are not copied or changed; only declared template example content is retained.",
   get_workspace: "Return workspace capabilities. Pass a verified project_id or project_inbox: true to look up the corresponding folder without creating it.",
   list_folders: "List accessible folders throughout the workspace with stable IDs, links, current paths and accessible parent paths. Folder IDs survive moves and Trash restore. Copies receive their own IDs. Use the folder ID as folder_id in list_items to browse its children, and use a promoted folder's page_id with read_item to read its page. Owners receive the base_manifest_revision used to stage folder Trash.",
-  create_folder: "Provision a private project memory folder on first capture by passing project_id or project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key.",
+  create_folder: "Provision a private project memory folder with project_id and optional project_name, or pass project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key.",
   list_document_templates: "List validated built-in presentation templates and accessible Templates/*.textpack look definitions. Custom looks include source_item_id and source_hash; pin those when applying. This command does not edit or create templates.",
   set_item_template: "Apply a validated presentation while preserving document content, assets and audience. Requires current if_match_hash and a stable idempotency_key. Custom looks require source_item_id and source_hash from list_document_templates. Live editors receive the new presentation in their existing session.",
   list_trash: "List currently deleted files you can access, with original paths and hashes. Workspace owners also receive deleted folder trees with their original paths and Trash IDs.",
@@ -55,7 +55,7 @@ export function vaultToolDefinitions() {
     if (name === "move_item" || name === "delete_item" || name === "restore_item") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "path", "if_match_hash", "idempotency_key"])];
     if (name === "create_folder") inputSchema.anyOf = [
       { required: ["parent_path", "name", "idempotency_key"], maxProperties: 3 },
-      { required: ["project_id"], maxProperties: 1 },
+      { required: ["project_id"], maxProperties: 2 },
       { required: ["project_inbox"], maxProperties: 1 },
     ];
     if (name === "create_item_type" || name === "save_item_as_look") inputSchema.required = [...new Set([...(inputSchema.required ?? []), "idempotency_key"])];

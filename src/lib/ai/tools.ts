@@ -99,9 +99,13 @@ function defineTool<Name extends string, Schema extends z.ZodType>(
 }
 
 const emptyInput = () => z.object({}).strict();
-const projectId = z.string().min(3).max(260)
-  .regex(/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9][a-z0-9._-]*){2,}$/, "Use a canonical lowercase repository identity.")
-  .describe("Verified canonical repository identity, preferably an immutable provider ID such as github.com/id/12345.");
+const canonicalProjectId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+const projectId = z.union([
+  canonicalProjectId,
+  z.string().regex(/^remote\/[a-f0-9]{64}$/),
+  z.string().min(3).max(260).regex(/^[a-z0-9][a-z0-9.-]*(?:\/[a-z0-9][a-z0-9._-]*){2,}$/),
+]).describe("TextText project UUID, verified repository identity such as github.com/id/12345, or normalized remote locator digest.");
+const projectName = z.string().trim().min(1).max(80).optional().describe("Readable folder name for the first save. Existing notebook names are preserved.");
 const projectInbox = z.literal(true).describe("Use the private project memory inbox for agreed records whose project is unresolved.");
 const projectMemoryWrite = z.literal(true).optional().describe("Require current account opt-in and private source and destination for an automatic project memory write.");
 const id = z.string().trim().min(1).max(128).describe("The workspace item id.");
@@ -551,7 +555,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
   recall: defineTool("recall", {
     title: "Recall project memory",
     description: "Return the current decisions, active tasks, effective instructions and latest session note for a verified private project. A lookup never creates a notebook.",
-    inputSchema: z.object({ project_id: projectId }).strict(),
+    inputSchema: z.object({ project_id: projectId, project_name: projectName }).strict(),
   }),
   remember: defineTool("remember", {
     title: "Remember project record",
@@ -560,6 +564,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     description: "Save an agreed record in the opted-in project's private notebook. Reuse the stable topic key. Supply its current hash to revise it, or omit the hash for a first save. Retry with the same arguments and key.",
     inputSchema: z.object({
       project_id: projectId,
+      project_name: projectName,
       type: z.enum(["decision", "task", "source", "instruction", "session_note"]),
       topic_key: z.string().min(1).max(120).regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/),
       statement: z.string().trim().min(1).max(2000),
@@ -572,6 +577,13 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       if_match_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       idempotency_key: z.string().trim().min(1).max(500),
     }).strict(),
+  }),
+  bind_project: defineTool("bind_project", {
+    title: "Bind project notebook",
+    description: "Bind the owner's explicit current private folder to a TextText project. Use the folder's stable ID from list_folders. Returns the project UUID for a .texttext.json checkout marker.",
+    inputSchema: z.object({ folder_id: folderId, project_id: projectId.optional() }).strict(),
+    mutability: "write",
+    idempotent: true,
   }),
   list_folders: defineTool("list_folders", {
     title: "List folders",
@@ -1182,11 +1194,12 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       idempotency_key: z.string().trim().min(1).max(500).optional(),
       name: z.string().trim().min(1).max(80).optional().describe("The new display name."),
       project_id: projectId.optional(),
+      project_name: projectName,
       project_inbox: projectInbox.optional(),
     }).strict().refine(
-      ({ project_id, project_inbox, parent_path, name, idempotency_key }) => project_id === undefined && !project_inbox
-        ? parent_path !== undefined && name !== undefined
-        : !(project_id && project_inbox) && parent_path === undefined && name === undefined && idempotency_key === undefined,
+      ({ project_id, project_name, project_inbox, parent_path, name, idempotency_key }) => project_id === undefined && !project_inbox
+        ? parent_path !== undefined && name !== undefined && project_name === undefined
+        : !(project_id && project_inbox) && (!project_name || Boolean(project_id)) && parent_path === undefined && name === undefined && idempotency_key === undefined,
       "Pass project_id or project_inbox alone, or name and parent_path for an ordinary folder.",
     ),
     mutability: "write",

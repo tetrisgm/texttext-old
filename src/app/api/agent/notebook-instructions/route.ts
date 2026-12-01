@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { authorizeVaultWorkspaceOrScoped } from "@/app/api/vault/scoped-auth";
 import { readBoundedJson } from "@/lib/http/bounded-json";
-import { NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference } from "@/lib/store";
+import { listVaultProjectBindings, projectNotebookPath, NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference } from "@/lib/store";
 import { validVaultFolderPath } from "@/lib/vault/folder-identity";
-import { notebookForFolder } from "@/lib/vault/project-memory-path";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,8 +27,17 @@ async function handle(request: Request, write: boolean) {
   const folderPath = query.get("folderPath");
   if (folderPath !== null && !validVaultFolderPath(folderPath)) return fail(404, "Notebook not found.");
   const target = { workspaceId, ownerId: access.actorUserId, root: access.root, folderPath };
-  const isNotebook = folderPath !== null && notebookForFolder(folderPath) === folderPath;
   try {
+    if (query.get("list") === "1" && !write && folderPath === null) {
+      const paths = await listVaultProjectBindings({ ...target, authorize: async () => {
+        const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
+        if (current instanceof Response || !current.canManageShares || current.actorUserId !== target.ownerId) {
+          throw new NotebookInstructionsError(404, "Workspace not found.");
+        }
+      } });
+      return Response.json({ paths }, { headers });
+    }
+    const isNotebook = folderPath !== null && await projectNotebookPath(target) === folderPath;
     let rules;
     if (write) {
       const decoded = await readBoundedJson(request, 25000);

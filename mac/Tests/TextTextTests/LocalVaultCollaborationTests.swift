@@ -58,6 +58,20 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "notebookInstructionsRead", params: ["workspaceId": "other"]))
     }
 
+    func testNotebookInventoryUsesOwnerWorkspaceWithoutCallerPath() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookList", params: [:])
+        let endpoint = try XCTUnwrap(request.url)
+        XCTAssertEqual(endpoint.path, "/api/agent/notebook-instructions")
+        XCTAssertEqual(URLComponents(url: endpoint, resolvingAgainstBaseURL: false)?.queryItems,
+            [URLQueryItem(name: "workspaceId", value: workspaceId), URLQueryItem(name: "list", value: "1")])
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookList", params: ["folderPath": "another"]))
+    }
+
     func testObservedBodyReplacementSendsTheBoundPathWithoutItsLocalHash() throws {
         let origin = URL(string: "https://texttext.test")!
         let replacement: [String: Any] = ["itemId": "item", "operationId": "observation-1", "epoch": 1,

@@ -77,6 +77,7 @@ const LOCAL_WRITES: readonly WorkspaceToolName[] = [
   // where they live, never what they say, and every write is revision-guarded.
   "organize_items",
   "create_folder",
+  "bind_project",
   "promote_page",
   "rename_folder",
   "move_folder",

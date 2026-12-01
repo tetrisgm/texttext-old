@@ -51,11 +51,13 @@ lets supported Codex clients use the bundled session hook.
 2. In Codex, open [/hooks][codex-hooks] and review and trust the TextText
    **Checking TextText project memory** hook. A plugin update can require a
    new review.
-3. Open a fresh Codex session in a GitHub checkout with one `origin` URL.
-   The hook needs `python3`, `git`, and an already authorized `gh` on PATH.
+3. Open a fresh Codex session in a project directory. The hook uses
+   `python3` and can identify a project from a `.texttext.json` marker, a
+   GitHub ID from an authorized `gh`, or a single supported non-GitHub remote
+   from `git`.
 
-On startup, resume, and after compaction, the trusted hook resolves the
-repository's GitHub ID and calls TextText for a bounded brief. TextText checks
+On startup, resume, and after compaction, the trusted hook resolves the project
+and calls TextText for a bounded brief. TextText checks
 account consent and private project access before returning current decisions,
 active tasks, the latest session note, and the effective owner rule. Codex
 shows a one-line result when the hook runs. A new project's notebook is

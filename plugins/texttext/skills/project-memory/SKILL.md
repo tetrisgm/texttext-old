@@ -14,11 +14,18 @@ uncertain, verify it with a read-only `"$TEXTTEXT_CMD" ls`. Use
 ## Resolve and recall
 
 Use the project ID verified by the current session hook or the user's verified
-mapping. Otherwise use the GitHub repository's numeric ID from trusted
-metadata, formatted as `github.com/id/<id>`. In a checkout with one verified
-GitHub origin, an authorized GitHub CLI can obtain it with
-`gh api 'repos/{owner}/{repo}' --jq '.id'`. A rename keeps the same ID. A fork
-has its own ID. A checkout path or title alone cannot identify a project.
+mapping. The hook checks the checkout's `.texttext.json` project UUID, verified
+GitHub numeric ID, then its normalized non-GitHub remote. Identity never comes
+from a folder name alone. A GitHub project stays the same after a rename, and a
+fork gets its own numeric ID.
+
+When the user explicitly names an existing private folder as the project's
+notebook, look up its stable ID with `list_folders` and call
+`bind_project({folder_id})`. To bind a known locator, include its verified
+`project_id`. The result supplies a UUID that the user can put in a committable
+`.texttext.json` marker as `{"project_id":"<uuid>"}`. For GitHub, also supply the
+verified numeric `github_repository_id` in the marker so a copied marker
+cannot redirect another repository's recall. Keep credentials out of markers.
 
 If the session already supplied a current TextText brief, use it. Otherwise
 call `recall` with `{"project_id":"github.com/id/<id>"}`, or run
@@ -49,7 +56,8 @@ Call `remember` for a verified project with `project_id`, `type`, a stable
 Supported types are `decision`, `task`, `source`, `instruction`, and
 `session_note`. Choose a lowercase key such as `archive.retention`. Provide
 the agreed `reason`, a credential-free HTTP(S) `source` URL, and the agreed
-task `status` when available. Use the same topic key for subsequent revisions
+task `status` when available. On the first save, pass the verified
+`project_name` from the hook or the user's chosen notebook title. Use the same topic key for subsequent revisions
 and a new idempotency key for each distinct change. On an
 update, read the current item and pass its `if_match_hash`. An authorized
 first save can create the project notebook. A lost response can be retried

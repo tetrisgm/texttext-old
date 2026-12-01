@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
+from project_locator import normalized_remote
 from session_start import (
     MAX_CONTEXT_BYTES, MAX_REPLY_BYTES, has_ambiguous_origin, inbox_context,
     memory_context, resolve_project,
@@ -175,8 +176,8 @@ class HookOutputTest(unittest.TestCase):
         self.log = self.root / "calls"
         self.reply = self.root / "reply"
         self.reply.write_text(json.dumps(scope(decisions=[item("current")])), encoding="utf-8")
-        for name, stdout in (("git", "https://github.com/owner/repo.git"), ("gh", '{"id":123}')):
-            self.program(name, f"printf '%s\\n' '{stdout}'")
+        self.program("git", "if [ \"$1\" = rev-parse ]; then pwd -P; else printf '%s\\n' https://github.com/owner/repo.git; fi")
+        self.program("gh", """printf '%s\n' '{"id":123}'""")
         self.program("texttext", 'printf "%s\\n" "$*" >> "$FIXTURE_LOG"; cat "$FIXTURE_REPLY"')
 
     def program(self, name, lines):
@@ -208,6 +209,35 @@ class HookOutputTest(unittest.TestCase):
             self.assertIsNone(self.hook(source=source))
         self.assertIsNone(self.hook(hook_event_name="UserPromptSubmit"))
         self.assertEqual(len(self.log.read_text().splitlines()), 3)
+
+    def test_marker_in_non_git_directory_and_rejected_github_fork(self):
+        project_id = "fb32fc1e-7cb1-45a6-ba37-f275e49928dd"
+        marker = self.root / ".texttext.json"
+        marker.write_text(json.dumps({"project_id": project_id, "project_name": "Readable notebook"}))
+        self.program("git", "exit 1")
+        self.reply.write_text(json.dumps(scope(project={"project_id": project_id})))
+        active = self.hook()
+        self.assertIn("active.", active["systemMessage"])
+        self.assertIn(project_id, self.log.read_text())
+        self.assertIn("Readable notebook", self.log.read_text())
+        marker.write_text(json.dumps({"project_id": project_id, "github_repository_id": 321}))
+        self.program("git", "if [ \"$1\" = rev-parse ]; then pwd -P; else printf '%s\\n' https://github.com/fork/repo.git; fi")
+        self.assertEqual(self.hook(), {"systemMessage": "TextText project memory: unresolved (project marker belongs to another repository)."})
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
+    def test_non_github_remote_canonicalizes_and_hides_the_url(self):
+        locator = normalized_remote("https://HOST.example:443/org/Project.git")
+        self.assertEqual(locator, normalized_remote("git@host.example:org/Project.git"))
+        self.assertEqual(locator, normalized_remote("ssh://git@host.example:22/org/Project/"))
+        self.assertNotEqual(locator, normalized_remote("ssh://git@host.example:2222/org/Project"))
+        self.assertNotEqual(locator, normalized_remote("git@host.example:fork/Project.git"))
+        self.assertIsNone(normalized_remote("https://user:secret@host.example/org/Project.git"))
+        self.assertIsNone(normalized_remote("https://github.com/org/Project.git"))
+        self.program("git", "if [ \"$1\" = rev-parse ]; then pwd -P; else printf '%s\\n' https://host.example/org/Project.git; fi")
+        self.reply.write_text(json.dumps(scope(project={"project_id": locator[0]})))
+        self.assertIn("active.", self.hook()["systemMessage"])
+        self.assertIn(locator[0], self.log.read_text())
+        self.assertNotIn("host.example", self.log.read_text())
 
     def test_non_active_exit_emits_only_safe_status(self):
         self.assertEqual(self.hook(cwd=1), {"systemMessage": "TextText project memory: unresolved (working directory unavailable)."})

@@ -1,5 +1,5 @@
 import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
-export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
+export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, projectNotebookPath, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
 import { folderMovePlanHash, type planFolderMove } from "@/sync/engine/folder-move-plan";
 import { freezeFolderMoveReview } from "./vault/folder-move-review";
@@ -17,6 +17,10 @@ import {
   setVaultFolderTemplate as setDirectoryFolderTemplate,
   createVaultFolder as createDirectoryFolder,
   readVaultProjectFolder as readDirectoryProjectFolder,
+  resolveVaultProjectBinding as resolveDirectoryProjectBinding,
+  bindVaultProject as bindDirectoryProject,
+  listVaultProjectBindings as listDirectoryProjectBindings,
+  vaultProjectFolderMatches as directoryProjectFolderMatches,
   moveVaultFolder as moveDirectoryFolder,
   moveVaultFolderCase as moveDirectoryFolderCase,
   recoverVaultFolderCase as recoverDirectoryFolderCase,
@@ -8734,6 +8738,26 @@ export function createVaultFolder(input: Omit<Parameters<typeof createDirectoryF
 export function readVaultProjectFolder(input: Parameters<typeof readDirectoryProjectFolder>[0]) {
   if (!db) throw new Error(NO_DATABASE);
   return readDirectoryProjectFolder({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export function resolveVaultProjectBinding(input: Parameters<typeof resolveDirectoryProjectBinding>[0]) {
+  if (!db) throw new Error(NO_DATABASE);
+  return resolveDirectoryProjectBinding({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export function bindVaultProject(input: Omit<Parameters<typeof bindDirectoryProject>[0], "audit"> & { actorType: "human" | "external_agent" }) {
+  if (!db) throw new Error(NO_DATABASE);
+  return bindDirectoryProject({ ...input, ...folderMoveCoordinator(input.root),
+    audit: { actorUserId: input.ownerId, actorType: input.actorType } });
+}
+
+export function listVaultProjectBindings(input: Parameters<typeof listDirectoryProjectBindings>[0]) {
+  if (!db) throw new Error(NO_DATABASE);
+  return listDirectoryProjectBindings({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export function vaultProjectFolderMatches(input: Parameters<typeof directoryProjectFolderMatches>[0]) {
+  return directoryProjectFolderMatches(input);
 }
 
 type FolderMoveActor = {

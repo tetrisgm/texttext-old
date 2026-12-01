@@ -20,6 +20,7 @@ setVaultTransport(async(method,params)=>{
  const owner=window.role==='owner',editor=owner||window.role==='editor';
  if(method==='list')return{root:native?'/fixture/My notes/'+workspaceId:'vault:'+workspaceId,name:'My notes',folders:['Shared'],items:[{path,itemId,canEditContent:editor}],fullAccess:owner,canCreateContent:owner,writableFolders:editor?['Shared']:[]};
  if(method==='workspaceAccess'){window.accessReads++;const value={fullAccess:owner,isOwner:owner,canManageShares:owner,canEditContent:owner,canComment:owner,grants:owner?[]:[{scopeType:'folder',scopeKey:'Shared',role:window.role}]};if(window.holdNextAccess){window.holdNextAccess=false;return new Promise(resolve=>window.releaseAccess=()=>resolve(value));}return value;}
+ if(method==='notebookList')return{paths:owner?['Shared']:[]};
  if(method==='folderViews'||method==='templates')return{files:[]};
  if(method==='connection')return{connected:true,available:true,onlineReady:true,workspaceId,accountId:window.accountId,webURL:'https://texttext.app/vault/'+workspaceId};
  if(method==='accountRead')return{email:'alex@example.test',name:'Alex',identities:[],workspaceName:'My notes'};
@@ -44,6 +45,9 @@ try {
   await page.goto(`https://workspace.test/vault/11111111-1111-4111-8111-111111111111?host=${host}`);
   await page.addStyleTag({content:await readFile(path.join(dir,"app.css"),"utf8")});await page.addScriptTag({content:await readFile(path.join(dir,"app.js"),"utf8")});
   await page.waitForFunction(()=>window.accessReads>0);
+  await page.getByRole("navigation",{name:"Folders"}).locator("summary[title=Shared]").click();
+  await page.getByText("Project notebook",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Choose project layout",exact:true}).waitFor();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent("texttext:vault-open",{detail:{path:"Shared/Field notes.textpack"}})));
   await page.getByRole("button",{name:"Share",exact:true}).click();
   await page.getByLabel("Email address",{exact:true}).fill("invitee@example.test");

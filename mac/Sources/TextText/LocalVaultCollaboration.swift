@@ -161,13 +161,15 @@ final class LocalVaultCollaboration {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             return request
         }
-        if ["notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
-            let write = method != "notebookInstructionsRead"
+        if ["notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].contains(method) {
+            let write = method == "notebookInstructionsSave" || method == "notebookMemorySave"
             let memory = method == "notebookMemorySave"
             let payloadKey = memory ? "memoryPaused" : "text"
             var keys: Set<String> = write ? [payloadKey, "expectedRevision"] : []
             var query = [URLQueryItem(name: "workspaceId", value: workspaceId)]
-            if let folderPath = params["folderPath"] as? String {
+            if method == "notebookList" {
+                query.append(URLQueryItem(name: "list", value: "1"))
+            } else if let folderPath = params["folderPath"] as? String {
                 guard !folderPath.isEmpty, folderPath.utf8.count <= 4096 else {
                     throw LocalVaultCollaborationError(code: "400", message: "Choose a valid notebook.")
                 }

@@ -4,6 +4,7 @@ import { db } from "@/lib/db/client";
 import { actionAudit, blogs, notebookInstructions, notebookMemoryPreferences, users } from "@/lib/db/schema";
 import { vaultFolderSignature } from "./folder-identity";
 import { notebookForFolder } from "./project-memory-path";
+import { vaultProjectNotebookPath } from "@/sync/engine/store";
 
 type Target = {
   workspaceId: string;
@@ -48,8 +49,13 @@ function memoryFilter(target: Target, key: string) {
     eq(notebookMemoryPreferences.ownerId, target.ownerId), eq(notebookMemoryPreferences.folderKey, key));
 }
 
+export async function projectNotebookPath(target: Target) {
+  if (!target.folderPath) return null;
+  return await vaultProjectNotebookPath({ ...target, relativePath: target.folderPath }) ?? notebookForFolder(target.folderPath);
+}
+
 async function projectNotebookKey(target: Target) {
-  const notebook = target.folderPath && notebookForFolder(target.folderPath);
+  const notebook = await projectNotebookPath(target);
   return notebook ? vaultFolderSignature(target.root, target.workspaceId, notebook) : null;
 }
 
@@ -72,7 +78,7 @@ export async function readProjectMemoryPreference(target: Target): Promise<Memor
 
 export async function saveProjectMemoryPreference(target: Target, input: { memoryPaused: boolean; expectedRevision: string | null }): Promise<MemoryPreference> {
   if (!db) throw unavailable();
-  if (!target.folderPath || notebookForFolder(target.folderPath) !== target.folderPath) throw missingNotebook();
+  if (!target.folderPath || await projectNotebookPath(target) !== target.folderPath) throw missingNotebook();
   return db.transaction(async tx => {
     const [workspace] = await tx.select({ deletedAt: blogs.deletedAt }).from(blogs)
       .where(ownerFilter(target)).for("update");

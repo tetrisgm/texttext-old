@@ -4,7 +4,7 @@ import { folderAgentAllowsTool, insideAgentFolder, validFolderAgentPath } from "
 import { createHash, randomUUID } from "node:crypto";
 import type { AuthInfo, CallToolResult } from "./types";
 import { hasItemAgentScope, itemAgentAccess, itemAgentAllows } from "@/lib/item-agent-access";
-import { createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, getVaultWorkspaceIdentity, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultItemIndex, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
+import { bindVaultProject, resolveVaultProjectBinding, vaultProjectFolderMatches, createVaultFolder, getOwnedBlog, getBlog, getBlogEditRecord, getUserIdBySub, getVaultWorkspaceIdentity, listVaultTextpacks, listVaultFolderViews, readNotebookInstructions, readProjectMemoryPreference, readVaultProjectFolder, readVaultItemIndex, readVaultTextpack, readVaultTextpackIdentity, readVaultPreview, readVaultTemplate, readVaultHumanBoardMoveTimes, searchVaultTextpacks, listVaultTrash } from "@/lib/store";
 import { resolveWorkspaceAccess, type ItemShareRole } from "@/lib/permissions";
 import { activeVaultGrants, isVaultMemoryPrivate, roleForVaultItem, roleForVaultFolder } from "@/lib/vault/grants";
 import { openPack } from "@/local-vault/pack";
@@ -16,12 +16,13 @@ import { isFolderPage } from "@/local-vault/folder-page";
 import { sharedFileHref, sharedFolderHref, sharedFolderIdHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
-import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
+import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 
+import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { VAULT_TOOL_NAMES } from "./vault-contract";
 import type { WorkspaceToolInput } from "@/lib/ai/tools";
 import { isReadOnlyScope } from "./scope-access";
@@ -174,41 +175,60 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   };
   const projectId = typeof args.project_id === "string" ? args.project_id : undefined;
   const projectInbox = args.project_inbox === true;
+  const projectName = typeof args.project_name === "string" ? args.project_name : undefined;
   if ((name === "recall" || name === "remember") && !projectId) return error("A verified project ID is required.");
-  if ((name === "get_workspace" || name === "create_folder" || name === "recall" || name === "remember") && (projectId || projectInbox)) {
-    const operationId = projectMemoryFolderOperationId(location.workspaceId, userId, projectId);
-    const relativePath = projectInbox ? PROJECT_MEMORY_INBOX : projectMemoryFolderName(operationId);
+  if (name === "bind_project" || (name === "get_workspace" || name === "create_folder" || name === "recall" || name === "remember") && (projectId || projectInbox)) {
     try {
-      await authorizeProject();
-      if (name === "remember") {
+      await authorizeProject(name === "bind_project" || name === "remember" || name === "create_folder");
+      if (projectName) {
+        validatePortableFolderPath(projectName);
+        if (projectName.includes("/") || isReservedProjectMemoryFolder(projectName)) throw new Error("Choose an ordinary folder name.");
+      }
+      const operationId = projectMemoryFolderOperationId(location.workspaceId, userId);
+      const bindingInput = { ...location, ownerId: userId, actorType };
+      const authorizeBinding = (folder: string) => authorizeMemoryWrite(folder);
+      if (name === "bind_project") {
+        if (!canWrite || typeof args.folder_id !== "string") return error("Choose a private folder with owner editing access.");
+        const binding = await bindVaultProject({ ...bindingInput, locator: projectId ?? `folder/${args.folder_id}`, folderId: args.folder_id,
+          authorize: async folder => {
+            await authorizeProject(true);
+            if (!await isVaultMemoryPrivate(location.workspaceId, userId, folder)) throw new Error("Choose a private project folder.");
+          } });
+        return json({ status: "project_bound", project_id: binding.projectId, folder_id: binding.folderId,
+          folder_path: binding.relativePath, url: workspaceLink(location.workspaceId, { folder: binding.relativePath, folderId: binding.folderId }) });
+      }
+      const binding = projectId ? await resolveVaultProjectBinding({ ...bindingInput, locator: projectId, name: projectName, authorize: authorizeProject }) : null;
+      const relativePath = binding?.relativePath ?? PROJECT_MEMORY_INBOX;
+      const requireBinding = async (folder: string, folderId?: string) => {
+        if (folderId && !await vaultProjectFolderMatches({ ...location, relativePath: folder, folderId })) {
+          throw new Error("Project folder moved or changed. Retry the lookup.");
+        }
+      };
+      if (name === "remember" && projectId && binding) {
         if (!canWrite) throw new Error("This connection is read-only.");
         const input = args as WorkspaceToolInput<"remember">;
         const { rememberProjectRecord, validateProjectMemoryRecord } = await import("@/lib/vault/project-memory-record");
         validateProjectMemoryRecord(input);
-        const authorizeCreation = () => authorizeMemoryWrite(relativePath);
-        await authorizeCreation();
-        const status = await readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject });
-        if (status === "missing" && !input.if_match_hash) {
-          if (location.receiptOnly) throw new Error("No completed receipt exists for this project.");
-          await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });
-        } else if (status !== "ready") {
-          throw new Error("The project notebook is unavailable.");
-        }
-        const receipt = await rememberProjectRecord(input, {
-          ...location, actorUserId: userId, actorType, folder: relativePath,
+        if (binding.status !== "ready" && (binding.status !== "missing" || input.if_match_hash)) return error("The project notebook is unavailable.");
+        const destination = binding.status === "ready" ? binding
+          : await bindVaultProject({ ...bindingInput, locator: projectId, name: projectName, authorize: authorizeBinding });
+        const { relativePath: folder, recordProjectId, folderId } = destination;
+        const receipt = await rememberProjectRecord({ ...input, project_id: recordProjectId }, {
+          ...location, actorUserId: userId, actorType, folder,
           authorize: async (itemId, path) => {
-            if (parentPath(path) !== relativePath) throw new Error("The record left the project notebook.");
-            await authorizeMemoryWrite(relativePath, itemId);
+            if (parentPath(path) !== folder) throw new Error("The record left the project notebook.");
+            await requireBinding(folder, folderId);
+            await authorizeMemoryWrite(folder, itemId);
           },
         });
         if (receipt.status !== "written") throw new Error("This project topic already exists or was removed. Read the current record before revising it.");
         await recordMemoryActivity("saveAt");
-        return json({ ...receipt, project_id: projectId, type: input.type, topic_key: input.topic_key,
+        return json({ ...receipt, project_id: projectId, canonical_project_id: destination.projectId, type: input.type, topic_key: input.topic_key,
           url: workspaceLink(location.workspaceId, { item: receipt.itemId }) });
       }
       if (name === "get_workspace" || name === "recall") {
         const [status, memory, isPrivate] = await Promise.all([
-          readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
+          binding ? binding.status : readVaultProjectFolder({ ...location, relativePath, operationId, authorize: authorizeProject }),
           readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: relativePath }),
           isVaultMemoryPrivate(location.workspaceId, userId, relativePath),
         ]);
@@ -220,12 +240,14 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         if (auth?.extra?.codexMemoryStartup === true && memory_enabled && isPrivate && (status === "ready" || status === "missing")) {
           await recordMemoryActivity("startupAt");
         }
+        const folderId = binding?.folderId;
+        if (status === "ready") await requireBinding(relativePath, folderId);
         const folder = { folder_path: relativePath, status, memory_enabled, private: isPrivate,
-          ...(projectId && { instructions }),
+          ...(binding && { instructions, canonical_project_id: binding.projectId, folder_id: folderId }),
           ...(memory.paused && { memory_paused: true }),
-          ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath }) }) };
+          ...(status === "ready" && { url: workspaceLink(identity.id, { folder: relativePath, folderId }) }) };
         const workspace = { id: identity.id, handle: blog.handle, name: blog.name };
-        if (name === "recall") {
+        if (name === "recall" && binding) {
           const empty = { decisions: [], tasks: [], last_session_note: null, incomplete: false };
           const recallStatus = !isPrivate ? "unavailable" : memory.paused ? "paused" : !memory.accountEnabled ? "disabled" : status;
           const project = { ...folder, status: recallStatus, project_id: projectId };
@@ -235,7 +257,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           const candidates = manifest.items.filter(item => item.relativePath.startsWith(relativePath + "/"));
           const indexed = await readVaultItemIndex(location, candidates);
           const records = await recallProjectRecords(location, {
-            rows: indexed.rows, projectId: projectId!,
+            rows: indexed.rows, projectId: binding.recordProjectId,
             modifiedDates: manifest.modifiedDates ?? {},
             incomplete: indexed.incomplete || manifest.problems.some(item => item.relativePath.startsWith(relativePath + "/")),
             authorize: (id, path) => isVaultMemoryPrivate(location.workspaceId, userId, parentPath(path), id),
@@ -244,6 +266,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           await authorizeProject();
           const latest = await readProjectMemoryPreference({ ...location, ownerId: userId, folderPath: relativePath });
           const stillPrivate = await isVaultMemoryPrivate(location.workspaceId, userId, relativePath);
+          await requireBinding(relativePath, folderId);
           if (!stillPrivate || !latest.accountEnabled || latest.paused) {
             return json({ workspace, project: { ...project, instructions: null, private: stillPrivate,
               memory_enabled: latest.accountEnabled && !latest.paused,
@@ -260,6 +283,10 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           ...(projectInbox ? { project_inbox: folder } : { project: { ...folder, project_id: projectId } }) });
       }
       if (!canWrite) throw new Error("This connection is read-only.");
+      if (projectId && binding) {
+        const destination = await bindVaultProject({ ...bindingInput, locator: projectId, name: projectName, authorize: authorizeBinding });
+        return json({ status: "folder_created", relativePath: destination.relativePath, project_id: projectId });
+      }
       const authorizeCreation = () => authorizeMemoryWrite(relativePath);
       await authorizeCreation();
       const receipt = await createVaultFolder({ ...location, relativePath, operationId, project: true, actorUserId: userId, actorType, beforeCommit: authorizeCreation });

@@ -38,7 +38,7 @@ import { VaultError, setNativeFinderSelection, vaultRequest, type VaultFile, typ
 import { asPost, localBlog, readDocument, readTemplate, writePayload, VaultRepresentationConflict, type VaultTemplateSelection } from "./model";
 import { WorkspaceTypeLibrary as LocalTemplateLibrary } from "./LocalTemplateLibrary";
 import { WorkspaceOverview } from "./WorkspaceOverview";
-import { isProjectMemoryNotebook, isUserNotebook, notebookForFolder } from "@/lib/vault/project-memory-path";
+import { isUserNotebook, notebookForFolder } from "@/lib/vault/project-memory-path";
 import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
 import { NativeConnection } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
@@ -1398,8 +1398,27 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     folderSurface?.root === browseListing?.root && folderSurface?.folder === currentFolder
     ? folderSurface?.surface : undefined;
   const connectHref = webAssistant ? "/connect" : allowFolderPicker ? "https://texttext.app/connect" : undefined;
-  const notebookOpen = !selected && (isProjectMemoryNotebook(currentFolder) || isUserNotebook(currentFolder));
-  const instructionsFolder = notebookForFolder(selected ? folderForItem(selected.path) : currentFolder);
+  const projectScope = JSON.stringify([listing?.root, sharingWorkspaceId, nativeConnection?.accountId]);
+  const [projectNotebooks, setProjectNotebooks] = useState<{ scope: string; paths: string[] }>();
+  const canReadProjectNotebooks = Boolean(sharingWorkspaceId && access?.isOwner);
+  useEffect(() => {
+    if (!canReadProjectNotebooks) return;
+    const controller = new AbortController();
+    void vaultRequest<{ paths?: string[] }>("notebookList", {}, controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) setProjectNotebooks({ scope: projectScope,
+          paths: Array.isArray(result.paths) ? result.paths : [] });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setProjectNotebooks({ scope: projectScope, paths: [] });
+      });
+    return () => controller.abort();
+  }, [projectScope, currentFolder, canReadProjectNotebooks]);
+  const notebookPaths = canReadProjectNotebooks && projectNotebooks?.scope === projectScope ? projectNotebooks.paths : [];
+  const notebookOpen = !selected && (notebookPaths.includes(currentFolder) || isUserNotebook(currentFolder));
+  const sourceFolder = selected ? folderForItem(selected.path) : currentFolder;
+  const instructionsFolder = notebookPaths.filter(path => sourceFolder === path || sourceFolder.startsWith(path + "/"))
+    .sort((left, right) => right.length - left.length)[0] ?? notebookForFolder(sourceFolder);
   const instructionsAvailable = !inputDisabled && Boolean(sharingWorkspaceId && access?.isOwner);
   const instructionsVisible = !inputDisabled && (instructionsAvailable || Boolean(allowFolderPicker && !sharingWorkspaceId));
   const instructionContext = JSON.stringify([listing?.root, sharingWorkspaceId, nativeConnection?.accountId, instructionsFolder]);
@@ -1907,7 +1926,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(selectedFolder); setFolderDesignOpen(false); }, true)}>← {selectedFolderName}</button>}
           {!sidebarOpen && <button ref={sidebarReopenButton} type="button" className="vault-sidebar-open"
             aria-controls="vault-sidebar" aria-expanded={false} onClick={() => setSidebarVisible(true)}>Show folders</button>}
-          <div><p>{contextParent}</p><h2 title={selected?.path || destinationFolder.trim() || contextTitle}>{contextTitle}</h2></div>
+          <div><p>{!selected && notebookPaths.includes(currentFolder) ? "Project notebook" : contextParent}</p><h2 title={selected?.path || destinationFolder.trim() || contextTitle}>{contextTitle}</h2></div>
         </div>
         <div className="vault-context-actions">
           {selectedStory ? <button className="vault-primary-action" disabled={busy || !canPublish} title={canPublish ? "Review public access for this story" : "Connect your workspace to publish this story"} onClick={openPublish}>Publish</button>

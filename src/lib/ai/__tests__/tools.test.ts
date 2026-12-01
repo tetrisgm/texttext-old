@@ -11,6 +11,9 @@ import {
 
 const EXPECTED_NAMES = [
   "get_workspace",
+  "recall",
+  "remember",
+  "bind_project",
   "list_folders",
   "list_items",
   "read_item",
@@ -27,6 +30,7 @@ const EXPECTED_NAMES = [
   "create_item_type",
   "update_item_type",
   "save_item_as_look",
+  "make_view",
   "set_folder_template",
   "retire_document_template",
   "set_item_template",
@@ -89,6 +93,9 @@ const DESTRUCTIVE_TOOLS = new Set([
 ]);
 
 const IDEMPOTENT_WRITES = new Set([
+  "remember",
+  "bind_project",
+  "make_view",
   "trash_folder_tree",
   "restore_folder_tree",
   "promote_page",
@@ -145,7 +152,7 @@ describe("workspace tool contract", () => {
     expect(
       WORKSPACE_TOOL_NAMES.some((name) => name.includes("permanent")),
     ).toBe(false);
-    expect(WORKSPACE_TOOL_NAMES.some((name) => name.includes("member"))).toBe(
+    expect(WORKSPACE_TOOL_NAMES.some((name) => /^(?:add|list|remove|set)_members?/.test(name))).toBe(
       false,
     );
   });

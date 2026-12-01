@@ -5,11 +5,13 @@ import { isDecisionTemplate, type DecisionHistory, type DecisionReference } from
 import { readVaultPublicationFromPack } from "@/lib/vault/publication";
 import { folderPagePath, isFolderPage } from "@/local-vault/folder-page";
 import { renameDirectoryExclusively } from "./exclusive-directory-rename";
+import { validVaultFolderPath } from "@/lib/vault/folder-identity";
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
+import { projectIdentity, projectUUID, readProjectBindings, saveProjectBinding, type ProjectBinding } from "./project-bindings";
 import { applyFolderMoveIntent, type FolderMoveIntent } from "./folder-move-operation";
 import { assertFolderDestinationAvailable, folderDirectoryIdentity, snapshotFolderTree, verifyFolderParents } from "./folder-move-filesystem";
-import { initializeFolderMarker, reconcileFolderIdentities, type FolderIdentity } from "./folder-identities";
+import { initializeFolderMarker, readFolderMarker, reconcileFolderIdentities, type FolderIdentity } from "./folder-identities";
 import { folderMovePlanHash, reviewedFolderMoveManifest, type planFolderMove } from "./folder-move-plan";
 import { detachDocumentAsset } from "@/lib/vault/asset-detachment";
 import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asset-command";
@@ -136,11 +138,11 @@ type FolderTrashIntent = ({ kind: "trash_folder_tree" } | { kind: "restore_folde
   workspaceId: string; operationId: string; requestHash: string;
   audit: NonNullable<VaultWrite["audit"]>; record: FolderTrashRecord;
 };
-interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true; finderParentId?: string | null }
+interface FolderIntent { kind: "create_folder"; workspaceId: string; operationId: string; relativePath: string; requestHash: string; audit: NonNullable<VaultWrite["audit"]>; project?: true; finderParentId?: string | null; binding?: Omit<ProjectBinding, "folderId">; adoptFolderId?: string }
 export interface VaultMutationReceipt {
   workspaceId: string; operationId: string;
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
-  actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move";
+  actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move" | "vault.project.bind";
   boardMoves?: string[];
   trashedItemIds?: string[];
   result: VaultWriteResult | VaultEntryResult | VaultFolderResult | VaultFolderTrashResult;
@@ -2985,6 +2987,24 @@ async function requireNoFolderIntroduction(layout: Layout, relativePath: string)
   }
 }
 const PROJECT_FOLDER_MARKER = ".texttext-project";
+async function readLegacyProjectMarker(folder: string): Promise<string | null> {
+  try {
+    const handle = await fs.open(path.join(folder, PROJECT_FOLDER_MARKER), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size !== 64) return null;
+      const bytes = Buffer.alloc(64);
+      const result = await handle.read(bytes, 0, bytes.length, 0);
+      if (result.bytesRead !== bytes.length) return null;
+      const marker = bytes.toString("utf8");
+      return /^[0-9a-f]{64}$/.test(marker) ? marker : null;
+    } finally { await handle.close(); }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ELOOP" || code === "EISDIR") return null;
+    throw error;
+  }
+}
 async function projectFolderStatus(parent: string, name: string, operationId?: string) {
   const occupant = (await fs.readdir(parent)).find((entry) => entry.toLowerCase() === name.toLowerCase());
   if (!occupant) return "missing";
@@ -2992,16 +3012,8 @@ async function projectFolderStatus(parent: string, name: string, operationId?: s
   const folder = path.join(parent, name);
   const info = await fs.lstat(folder);
   if (!info.isDirectory() || info.isSymbolicLink()) return "conflict";
-  const marker = path.join(folder, PROJECT_FOLDER_MARKER);
-  const markerInfo = await fs.lstat(marker).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!markerInfo?.isFile() || markerInfo.size !== (operationId?.length ?? 64)) return "conflict";
-  const markerId = await fs.readFile(marker, "utf8");
-  const matches = operationId === undefined
-    ? /^[0-9a-f]{64}$/.test(markerId) && projectMemoryFolderName(markerId) === name
-    : markerId === operationId;
+  const markerId = await readLegacyProjectMarker(folder);
+  const matches = operationId === undefined ? markerId !== null && projectMemoryFolderName(markerId) === name : markerId === operationId;
   return matches ? "ready" : "conflict";
 }
 
@@ -3010,6 +3022,7 @@ async function requireProvisionedProjectMemoryFolder(layout: Layout, input: Vaul
   if (!child || !isReservedProjectMemoryFolder(folder)) return;
   const actor = input.audit?.actorUserId;
   if (!actor) throw new Error("Automatic project memory requires an authenticated owner.");
+  if (await boundProjectNotebookPath(layout, actor, path.posix.dirname(input.relativePath))) return;
   const operationId = folder === PROJECT_MEMORY_INBOX ? projectMemoryFolderOperationId(input.workspaceId, actor) : undefined;
   if (await projectFolderStatus(layout.workspace, folder, operationId) !== "ready") {
     throw new Error("Provision the project memory folder with create_folder before saving to it.");
@@ -3026,6 +3039,168 @@ export async function readVaultProjectFolder(input: VaultLocation & { operationI
     const status = await projectFolderStatus(layout.workspace, input.relativePath, input.operationId);
     if (status !== "missing") return status;
     return await maybeRead(path.join(layout.receipts, `${input.operationId}.json`)) ? "conflict" : "missing";
+  });
+}
+
+type ProjectFolder = { status: "ready" | "missing" | "conflict"; relativePath: string; projectId: string; recordProjectId: string; folderId?: string };
+const bindingIO = (layout: Layout) => ({ ...layout, read: maybeRead, write: atomicWrite });
+
+async function projectBindingFor(layout: Layout, workspaceId: string, ownerId: string, locator: string, name?: string): Promise<ProjectFolder> {
+  const projectId = projectIdentity(workspaceId, ownerId, locator);
+  const ownerBindings = await readProjectBindings(bindingIO(layout), ownerId);
+  const binding = ownerBindings.find(row => row.projectId === projectId || row.locator === locator);
+  const legacyOperation = projectMemoryFolderOperationId(workspaceId, ownerId, locator);
+  const legacyPath = projectMemoryFolderName(legacyOperation);
+  const destination = name ?? legacyPath;
+  const result = { projectId, relativePath: destination, recordProjectId: projectUUID.test(locator) || locator.startsWith("remote/")
+    ? projectId : locator };
+  if (binding) {
+    const match = (await manifestSnapshot(layout)).folderIdentities.find(row => row.itemId === binding.folderId);
+    if (!match) return { ...result, status: "conflict", folderId: binding.folderId };
+    return { ...result, status: "ready", ...binding, relativePath: match.relativePath };
+  }
+  // Pre-upgrade markers become bindings only when their original operation was
+  // committed. A copied marker or a look-alike name does not own the project.
+  const receipt = await maybeRead(path.join(layout.receipts, `${legacyOperation}.json`));
+  if (receipt) {
+    const saved = JSON.parse(receipt.toString()) as Receipt<VaultFolderResult>;
+    if (saved.result.status !== "folder_created" || saved.result.relativePath !== legacyPath || saved.mutation?.actorUserId !== ownerId) {
+      return { ...result, status: "conflict" };
+    }
+    const snapshot = await manifestSnapshot(layout);
+    const matches = [];
+    for (const folder of snapshot.folderIdentities) {
+      const slash = folder.relativePath.lastIndexOf("/");
+      const parent = path.join(layout.workspace, folder.relativePath.slice(0, slash < 0 ? 0 : slash));
+      const leaf = folder.relativePath.slice(slash + 1);
+      if (await readLegacyProjectMarker(path.join(parent, leaf)) === legacyOperation) matches.push(folder);
+    }
+    if (matches.length !== 1) return { ...result, status: "conflict" };
+    const match = matches[0];
+    const recordProjectId = locator;
+    await saveProjectBinding(bindingIO(layout), ownerId, { projectId, locator, recordProjectId, folderId: match.itemId });
+    return { status: "ready", relativePath: match.relativePath, projectId, recordProjectId, folderId: match.itemId };
+  }
+  const names = new Set((await fs.readdir(layout.workspace)).map(entry => entry.normalize("NFC").toLowerCase()));
+  const available = [destination, ...(name ? [`${name.slice(0, 65).trimEnd()} (${projectId.slice(0, 8)})`] : [])]
+    .find(candidate => !names.has(candidate.normalize("NFC").toLowerCase()));
+  return available ? { ...result, relativePath: available, status: "missing" } : { ...result, status: "conflict" };
+}
+
+export async function resolveVaultProjectBinding(input: VaultLocation & { ownerId: string; locator: string; name?: string; authorize: () => Promise<void> }) {
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await input.authorize();
+    await recover(layout);
+    const resolved = await projectBindingFor(layout, input.workspaceId, input.ownerId, input.locator, input.name);
+    await input.authorize();
+    return resolved;
+  });
+}
+
+/** Read-only physical-ID check, also safe from a commit authorization callback
+ * already inside the vault lock. Scanning here would recursively lock. */
+export async function vaultProjectFolderMatches(input: VaultLocation & { relativePath: string; folderId: string }) {
+  if (!validVaultFolderPath(input.relativePath)) return false;
+  const layout = await setup(input);
+  const directory = await existingFolder(layout, input.relativePath).catch(() => null);
+  return directory !== null && await matchesClaimedFolderMarker({ ...layout, directory, id: input.folderId, read: maybeRead });
+}
+
+/** Resolve the closest bound notebook without acquiring the writer lock.
+ * Used for existing preferences inside guarded mutation callbacks. */
+export async function vaultProjectNotebookPath(input: VaultLocation & { ownerId: string; relativePath: string }) {
+  if (!validVaultFolderPath(input.relativePath)) return null;
+  return boundProjectNotebookPath(await setup(input), input.ownerId, input.relativePath);
+}
+
+async function boundProjectNotebookPath(layout: Layout, ownerId: string, inputPath: string) {
+  const bindings = await readProjectBindings(bindingIO(layout), ownerId);
+  if (!bindings.length) return null;
+  const ids = new Set(bindings.map(binding => binding.folderId));
+  const components = inputPath.split("/");
+  for (let length = components.length; length > 0; length -= 1) {
+    const relativePath = components.slice(0, length).join("/");
+    const directory = await existingFolder(layout, relativePath).catch(() => null);
+    if (!directory) continue;
+    const id = await readFolderMarker(directory);
+    if (id && ids.has(id) && await matchesClaimedFolderMarker({ ...layout, directory, id, read: maybeRead })) return relativePath;
+  }
+  return null;
+}
+
+export async function listVaultProjectBindings(input: VaultLocation & { ownerId: string; authorize: () => Promise<void> }) {
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await input.authorize();
+    await recover(layout);
+    const identities = (await manifestSnapshot(layout)).folderIdentities;
+    const paths = new Map(identities.map(folder => [folder.itemId, folder.relativePath]));
+    const bindings = await readProjectBindings(bindingIO(layout), input.ownerId);
+    const notebooks = new Set(bindings.flatMap(({ folderId }) => paths.get(folderId) ?? []));
+    for (const { relativePath } of identities) {
+      if (relativePath.includes("/") || !/^Project Memory [a-f0-9]{24}$/.test(relativePath) || notebooks.has(relativePath)) continue;
+      const marker = await maybeRead(path.join(layout.workspace, relativePath, PROJECT_FOLDER_MARKER));
+      const legacyOperation = marker?.toString("utf8");
+      if (!legacyOperation || !/^[a-f0-9]{64}$/.test(legacyOperation) || projectMemoryFolderName(legacyOperation) !== relativePath) continue;
+      const receipt = await maybeRead(path.join(layout.receipts, `${legacyOperation}.json`));
+      const saved = receipt && JSON.parse(receipt.toString()) as Receipt<VaultFolderResult>;
+      if (saved && saved.mutation?.actorUserId === input.ownerId && saved.result.status === "folder_created"
+          && saved.result.relativePath === relativePath) notebooks.add(relativePath);
+    }
+    await input.authorize();
+    return [...notebooks].sort();
+  });
+}
+
+export async function bindVaultProject(input: VaultLocation & {
+  ownerId: string; locator: string; name?: string; folderId?: string;
+  audit: NonNullable<VaultWrite["audit"]>;
+  authorize: (path: string) => Promise<void>;
+}): Promise<ProjectFolder> {
+  if (!input.onReceipt) throw new Error("Vault mutation requires its audit sink");
+  if (input.ownerId !== input.audit.actorUserId) throw new Error("Only the workspace owner can bind a project.");
+  if (input.name) {
+    validatePortableFolderPath(input.name);
+    if (input.name.includes("/")) throw new Error("Use a single project folder name.");
+  }
+  const layout = await setup(input);
+  return locked(layout, async () => {
+    await recover(layout);
+    const binding = await projectBindingFor(layout, input.workspaceId, input.ownerId, input.locator, input.name);
+    if (binding.status === "ready") {
+      await input.authorize(binding.relativePath);
+      if (input.folderId && input.folderId !== binding.folderId) throw new Error("The project already belongs to another folder.");
+      return binding;
+    }
+    if (input.receiptOnly) throw new Error("No completed project binding.");
+    if (binding.status === "conflict") throw new Error("The project folder is unavailable.");
+    const identities = input.folderId ? (await manifestSnapshot(layout)).folderIdentities : [];
+    const claimed = identities.find(row => row.itemId === input.folderId);
+    if (input.folderId && (!claimed || claimed.relativePath.split("/").some(isReservedProjectMemoryFolder))) {
+      throw new Error("Choose a current ordinary folder.");
+    }
+    const relativePath = claimed?.relativePath ?? binding.relativePath;
+    const bindings = await readProjectBindings(bindingIO(layout), input.ownerId);
+    if (claimed && identities.some(row => bindings.some(binding => binding.folderId === row.itemId) &&
+        (relativePath === row.relativePath || relativePath.startsWith(row.relativePath + "/") || row.relativePath.startsWith(relativePath + "/")))) {
+      throw new Error("This folder overlaps another project notebook.");
+    }
+    await input.authorize(relativePath);
+    const operationId = hash(json(["bind-project", input.ownerId, binding.projectId]));
+    const requestHash = hash(json(["bind-project", relativePath, input.ownerId, binding.projectId, input.folderId ?? null]));
+    const pendingDir = await directory(layout.pending, operationId);
+    const intent: FolderIntent = {
+      kind: "create_folder", workspaceId: input.workspaceId, operationId, relativePath, requestHash, audit: input.audit,
+      project: true, binding: { locator: input.locator, projectId: binding.projectId, recordProjectId: binding.recordProjectId },
+      adoptFolderId: claimed?.itemId,
+    };
+    await atomicWrite(path.join(pendingDir, "intent.json"), json(intent));
+    await syncDirectory(layout.pending);
+    const published = await applyFolder(layout, intent, pendingDir);
+    await manifestSnapshot(layout);
+    if (published.status !== "folder_created" || !published.folderId) throw new Error("Project folder identity was not recorded.");
+    return { ...binding, status: "ready", relativePath, folderId: published.folderId };
   });
 }
 
@@ -3051,7 +3226,14 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
   if ((await fs.readdir(parent)).some(entry => entry !== name && entry.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase())) throw new Error("Folder destination is occupied");
   const createMarker = (target: string, value: string) => createExclusive(target, Buffer.from(value));
   let folderId: string;
-  if (intent.project) {
+  if (intent.adoptFolderId) {
+    if (!await matchesClaimedFolderMarker({ ...layout, directory: path.join(parent, name), id: intent.adoptFolderId, read: maybeRead })) {
+      await fs.rm(pendingDir, { recursive: true });
+      await syncDirectory(layout.pending);
+      throw new Error("Project folder identity changed.");
+    }
+    folderId = intent.adoptFolderId;
+  } else if (intent.project) {
     const status = await projectFolderStatus(parent, name, intent.operationId);
     if (status === "conflict") throw new Error("Project folder destination is occupied.");
     if (status === "missing") {
@@ -3060,7 +3242,12 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
       const staged = await directory(pendingDir, "project");
       await atomicWrite(path.join(staged, PROJECT_FOLDER_MARKER), intent.operationId);
       await initializeFolderMarker(staged, undefined, createMarker);
-      await fs.rename(staged, path.join(parent, name));
+      if (intent.binding && !await renameDirectoryExclusively(staged, path.join(parent, name))) {
+        await fs.rm(pendingDir, { recursive: true });
+        await syncDirectory(layout.pending);
+        throw new Error("Project folder destination is occupied.");
+      }
+      if (!intent.binding) await fs.rename(staged, path.join(parent, name));
       await syncDirectory(pendingDir);
     }
     folderId = await initializeFolderMarker(path.join(parent, name), undefined, createMarker);
@@ -3074,10 +3261,12 @@ async function applyFolder(layout: Layout, intent: FolderIntent, pendingDir: str
     folderId = await initializeFolderMarker(target, undefined, createMarker);
   }
   await syncDirectory(parent);
+  if (intent.binding) await saveProjectBinding(bindingIO(layout), intent.audit.actorUserId, { ...intent.binding, folderId });
   const result: VaultFolderResult = { status: "folder_created", relativePath: intent.relativePath,
-    ...("finderParentId" in intent && { folderId }) };
+    ...(("finderParentId" in intent || intent.binding) && { folderId }) };
   const receipt: Receipt<VaultFolderResult> = { requestHash: intent.requestHash, result,
-    mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit, result } };
+    mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit, result,
+      ...(intent.adoptFolderId && { actionName: "vault.project.bind" as const }) } };
   await atomicWrite(receiptPath, json(receipt));
   await deliverReceipt(layout, receipt);
   await fs.rm(pendingDir, { recursive: true });

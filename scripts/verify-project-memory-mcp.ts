@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { lstat } from "node:fs/promises";
+import { lstat, mkdir, rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { POST } from "@/app/api/mcp/route";
 import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
 import { POST as postNativeCommand } from "@/app/api/app/commands/route";
+import { GET as getNotebookInstructions } from "@/app/api/agent/notebook-instructions/route";
 import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/vault/[workspaceId]/items/[itemId]/collaboration/route";
 import * as Y from "yjs";
 import { decideWorkspaceWriteProposal } from "@/lib/ai/write-proposals.server";
@@ -14,7 +15,7 @@ import { createApiToken } from "@/lib/api-tokens";
 import { closeDatabaseConnections, db } from "@/lib/db/client";
 import { blogs, users } from "@/lib/db/schema";
 import { MCP_PROTOCOL_VERSION } from "@/lib/mcp/protocol";
-import { readVaultTextpack, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
+import { readProjectMemoryPreference, readVaultTextpack, saveProjectMemoryPreference, setAccountProjectMemory, writeVaultTextpack } from "@/lib/store";
 import { emptyDocumentSnapshot, type DocumentSnapshot } from "@/lib/documents/model";
 import { documentText } from "@/lib/collab/document";
 import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "@/lib/presentation/item-type-blueprint";
@@ -65,7 +66,8 @@ async function main() {
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
       const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
-      if (!mcp && !command && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      const notebooks = incoming.method === "GET" && pathname === "/api/agent/notebook-instructions";
+      if (!mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -79,7 +81,8 @@ async function main() {
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
           params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
         })
-        : command ? await (pathname === "/api/agent/commands" ? postAgentCommand : postNativeCommand)(request) : await POST(request);
+        : notebooks ? await getNotebookInstructions(request)
+          : command ? await (pathname === "/api/agent/commands" ? postAgentCommand : postNativeCommand)(request) : await POST(request);
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch {
@@ -196,6 +199,56 @@ async function main() {
     assert.deepEqual(active.decisions.map(record => record.id), [replacement.itemId]);
     assert.deepEqual(active.tasks.map(record => [record.id, record.status]), [[task.itemId, "in-progress"]]);
     assert.equal(active.last_session_note?.id, session.itemId);
+
+    // A real stable-folder binding survives an external move, a replacement at
+    // the old path, and reopening via both the checkout UUID and remote digest.
+    const chosen = await write<{ relativePath: string }>("create_folder", {
+      name: "Release notebook", parent_path: "", idempotency_key: "binding-directory",
+    });
+    const catalog = await write<{ folders: { id: string; path: string }[] }>("list_folders", {});
+    const folderId = catalog.folders.find(folder => folder.path === chosen.relativePath)!.id;
+    const locator = "remote/" + "b".repeat(64);
+    const binding = await callCommand<{ project_id: string; folder_id: string }>("agent", freshToken, "bind_project", {
+      project_id: locator, folder_id: folderId,
+    });
+    assert.equal(binding.folder_id, folderId);
+    assert.match(binding.project_id, /^[0-9a-f-]{36}$/);
+    const markerRecord = await write<SavedRecord>("remember", {
+      project_id: binding.project_id, type: "decision", topic_key: "verify-notebook-binding",
+      statement: "Keep this decision through a folder move.", idempotency_key: "binding-decision",
+    });
+    const bindingRoot = process.env.TEXTTEXT_VAULT_ROOT!;
+    const projectTarget = { root: bindingRoot, workspaceId: workspace.id, ownerId: owner.id, folderPath: chosen.relativePath };
+    const paused = await saveProjectMemoryPreference(projectTarget, { memoryPaused: true, expectedRevision: null });
+    const newPath = "Archive/Renamed release notebook";
+    await mkdir(path.join(bindingRoot, workspace.id, "Archive"));
+    await rename(path.join(bindingRoot, workspace.id, chosen.relativePath), path.join(bindingRoot, workspace.id, newPath));
+    await mkdir(path.join(bindingRoot, workspace.id, chosen.relativePath));
+    const pausedRecall = await fresh<RecalledProject>("recall", { project_id: locator });
+    assert.equal(pausedRecall.project.status, "paused");
+    assert.deepEqual(pausedRecall.decisions, []);
+    const renamedTarget = { ...projectTarget, folderPath: newPath };
+    assert.deepEqual(await readProjectMemoryPreference(renamedTarget), paused);
+    await saveProjectMemoryPreference(renamedTarget, { memoryPaused: false, expectedRevision: paused.revision });
+    for (const project_id of [locator, binding.project_id]) {
+      const afterMove = await fresh<RecalledProject>("recall", { project_id });
+      assert.equal(afterMove.project.folder_path, newPath);
+      assert.deepEqual(afterMove.decisions.map(decision => decision.id), [markerRecord.itemId]);
+    }
+    assert.deepEqual((await isolated<RecalledProject>("recall", { project_id: binding.project_id })).decisions, []);
+    const notebookList = new URL(`/api/agent/notebook-instructions?workspaceId=${workspace.id}&list=1`, url);
+    const notebookResult = await fetch(notebookList, { headers: { Authorization: `Bearer ${appToken}` } });
+    assert.equal(notebookResult.status, 200);
+    const { paths } = await notebookResult.json() as { paths: string[] };
+    assert(paths.includes(newPath));
+    assert(!paths.includes(chosen.relativePath));
+    assert.equal((await fetch(notebookList, { headers: { Authorization: `Bearer ${otherToken}` } })).status, 404);
+    const revisedBinding = await write<SavedRecord>("remember", {
+      project_id: locator, type: "decision", topic_key: "verify-notebook-binding",
+      statement: "Revise the same decision at its new location.", idempotency_key: "binding-decision-update", if_match_hash: markerRecord.revision,
+    });
+    assert.equal(revisedBinding.itemId, markerRecord.itemId);
+    assert(revisedBinding.relativePath.startsWith(newPath + "/"));
 
     const provisioned = await Promise.all([
       write<{ relativePath: string }>("create_folder", project),

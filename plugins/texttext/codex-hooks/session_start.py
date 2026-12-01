@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from project_locator import checkout_directory, normalized_remote, project_marker, folder_name
+
 
 GITHUB_ORIGIN = re.compile(
     r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
@@ -60,9 +62,13 @@ def has_ambiguous_origin(origin):
     repositories = set()
     for url in origin.splitlines():
         match = GITHUB_ORIGIN.fullmatch(url)
-        if not match or match[2] in (".", ".."):
-            return False
-        repositories.add(tuple(component.lower() for component in match.groups()))
+        if match and match[2] not in (".", ".."):
+            repositories.add(("github", *(component.lower() for component in match.groups())))
+        else:
+            remote = normalized_remote(url)
+            if not remote:
+                return False
+            repositories.add((remote[0],))
     return len(repositories) > 1
 
 
@@ -91,7 +97,7 @@ def inbox_context(run, cli):
             and inbox.get("status") in ("ready", "missing")):
         return None
     return (
-        "TextText found multiple GitHub origins. The project is unresolved. "
+        "TextText found multiple repository origins. The project is unresolved. "
         "Do not choose an origin or read project records. If the user settles an "
         "agreed decision or task change, read the inbox instructions in the "
         f"installed project-memory skill at {json.dumps(str(SKILL_PATH))}. "
@@ -163,7 +169,7 @@ def record(row, folder):
     return fields, incomplete
 
 
-def brief(result, project_id, folder, status, cli):
+def brief(result, project_id, folder, status, cli, project_name=None):
     intro = (
         f"Use project {project_id}. For project work, read the project-memory skill "
         f"at {json.dumps(str(SKILL_PATH))} and use {json.dumps(cli)}. Save settled changes "
@@ -177,6 +183,8 @@ def brief(result, project_id, folder, status, cli):
         "last_session_note": None, "incomplete": True,
     }
     incomplete = result.get("incomplete") is True
+    if project_name:
+        data["project_name"] = project_name
     if status == "ready":
         data["folder_path"] = folder
     else:
@@ -226,8 +234,11 @@ def brief(result, project_id, folder, status, cli):
     return intro + "\n" + encoded(data)
 
 
-def memory_context(project_id, run, cli):
-    result = command(run, cli, "recall", project_id=project_id)
+def memory_context(project_id, run, cli, project_name=None):
+    args = {"project_id": project_id}
+    if project_name:
+        args["project_name"] = project_name
+    result = command(run, cli, "recall", **args)
     project = result.get("project") or {}
     if not valid_workspace(result) or project.get("project_id") != project_id:
         return "unavailable (invalid project response).", None
@@ -245,7 +256,7 @@ def memory_context(project_id, run, cli):
         return "unavailable (invalid project folder).", None
     return (
         "active." if status == "ready" else "active (first save creates the notebook).",
-        brief(result, project_id, folder, status, cli),
+        brief(result, project_id, folder, status, cli, project_name),
     )
 
 
@@ -268,16 +279,38 @@ def load(event):
     if not cli:
         return "unavailable (account helper missing).", None
     run = bounded_runner(cwd)
+    directory, is_git = checkout_directory(run, cwd)
     try:
-        origin = run("git", "config", "--local", "--get-all", "remote.origin.url")
-        project_id = resolve_project(run, origin)
+        marker = project_marker(directory)
+    except FAILURES:
+        return "unresolved (invalid TextText project marker).", None
+    try:
+        origin = run("git", "config", "--local", "--get-all", "remote.origin.url") if is_git else ""
+    except FAILURES:
+        origin = ""
+    try:
+        github_id = resolve_project(run, origin) if GITHUB_ORIGIN.fullmatch(origin) else None
     except FAILURES:
         return "unresolved (GitHub project could not be verified).", None
+    if marker:
+        project_id, name, repository_id = marker
+        # GitHub forks inherit committed files. Only an exact repository check
+        # authorizes a marker there. Without a repository field use numeric identity.
+        if repository_id is not None and github_id != f"github.com/id/{repository_id}":
+            return "unresolved (project marker belongs to another repository).", None
+        if repository_id is None and github_id:
+            marker = None
     try:
-        if project_id:
-            return memory_context(project_id, run, cli)
+        if marker:
+            return memory_context(marker[0], run, cli, marker[1])
+        if github_id:
+            display_name = folder_name(GITHUB_ORIGIN.fullmatch(origin).group(2))
+            return memory_context(github_id, run, cli, display_name)
+        remote = normalized_remote(origin) if origin and "\n" not in origin else None
+        if remote:
+            return memory_context(remote[0], run, cli, remote[1])
         if has_ambiguous_origin(origin):
-            return "unresolved (multiple GitHub origins).", inbox_context(run, cli)
+            return "unresolved (multiple repository origins).", inbox_context(run, cli)
         return "unresolved (no supported project origin).", None
     except FAILURES as error:
         return status_for_command_failure(error), None

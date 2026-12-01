@@ -513,10 +513,11 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (response.status === 204) throw new DOMException("Request canceled", "AbortError");
       return response.json();
     }
-    if (["notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].includes(method)) {
+    if (["notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave"].includes(method)) {
       const query = new URLSearchParams({ workspaceId });
       if (typeof params.folderPath === "string") query.set("folderPath", params.folderPath);
-      const write = method !== "notebookInstructionsRead";
+      if (method === "notebookList") query.set("list", "1");
+      const write = method === "notebookInstructionsSave" || method === "notebookMemorySave";
       const payload = method === "notebookMemorySave" ? { memoryPaused: params.memoryPaused, expectedRevision: params.expectedRevision }
         : { text: params.text, expectedRevision: params.expectedRevision };
       const response = await request(`/api/agent/notebook-instructions?${query}`, {

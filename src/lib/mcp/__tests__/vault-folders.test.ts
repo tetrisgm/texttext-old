@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createVaultFolder, listVaultTextpacks, writeVaultTextpack } from "@/sync/engine/store";
+import { createVaultFolder, listVaultProjectBindings, listVaultTextpacks, writeVaultTextpack } from "@/sync/engine/store";
 import { buildTextpack } from "@/lib/github/textpack";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { vaultToolDefinitions } from "../vault-contract";
 import { parseWorkspaceToolInput } from "@/lib/ai/tools";
+import { projectMemoryFolderName, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { notebookForFolder } from "@/lib/vault/project-memory-path";
 const readInstructions = vi.hoisted(() => vi.fn());
 const onBeforeWrite = vi.hoisted(() => vi.fn());
@@ -22,6 +23,10 @@ vi.mock("@/lib/store", async () => {
       accountEnabled: authority.projectMemory, paused: authority.pausedFolders.some(folder => notebookForFolder(folderPath) === folder),
     }),
     readVaultProjectFolder: engine.readVaultProjectFolder,
+    resolveVaultProjectBinding: engine.resolveVaultProjectBinding,
+    vaultProjectFolderMatches: engine.vaultProjectFolderMatches,
+    bindVaultProject: (input: Parameters<typeof engine.bindVaultProject>[0] & { actorType: "external_agent" | "human" }) =>
+      engine.bindVaultProject({ ...input, audit: { actorUserId: input.ownerId, actorType: input.actorType }, onReceipt: async () => {} }),
     readVaultTextpack: engine.readVaultTextpack,
     readVaultTextpackIdentity: engine.readVaultTextpackIdentity,
     writeVaultTextpack: (input: Parameters<typeof engine.writeVaultTextpack>[0] & { actorUserId: string; actorType: "external_agent" | "human" }) => {
@@ -319,7 +324,7 @@ describe("canonical durable folder creation", () => {
     expect((scoped.structuredContent?.project as { folder_path: string }).folder_path).not.toBe(folderPath);
   });
 
-  it("fails closed for a foreign path, a removed marker, and callers outside owner scope", async () => {
+  it("refuses a foreign path and follows the original physical project folder after a move", async () => {
     vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
     const { callTool } = await import("../registry");
     const project = { project_id: "github.com/acme/project" };
@@ -345,8 +350,13 @@ describe("canonical durable folder creation", () => {
     expect((await callTool("create_folder", project, { authInfo: task })).isError).toBe(true);
     await fs.rename(folder, folder + " moved");
     await fs.mkdir(folder);
+    const moved = await callTool("get_workspace", project, { authInfo });
+    expect(moved.structuredContent).toMatchObject({ project: { status: "ready", folder_path: folderPath + " moved" } });
+    expect((await callTool("create_folder", project, { authInfo })).structuredContent?.relativePath).toBe(folderPath + " moved");
+    await fs.rm(path.join(folder + " moved", ".texttext-folder-id"));
+    await fs.rm(folder + " moved", { recursive: true });
     expect((await callTool("get_workspace", project, { authInfo })).structuredContent).toMatchObject({ project: { status: "conflict" } });
-    expect((await callTool("create_folder", project, { authInfo })).isError).toBe(true);
+
 
     authority.owner = "another-account";
     authority.grants = [{}];
@@ -356,6 +366,49 @@ describe("canonical durable folder creation", () => {
     const otherAccount = await callTool("get_workspace", project, { authInfo });
     expect(otherAccount.structuredContent).toMatchObject({ project: { status: "missing" } });
     expect((otherAccount.structuredContent?.project as { folder_path: string }).folder_path).not.toBe(folderPath);
+  });
+  it("binds a named checkout by UUID and resolves aliases by stable ID after a move and same-name replacement", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { callTool } = await import("../registry");
+    const locator = "remote/" + "a".repeat(64);
+    const ordinary = await callTool("create_folder", { name: "Release notes", parent_path: "", idempotency_key: "existing" }, { authInfo });
+    const before = (await listVaultTextpacks(input())).folderIdentities[0];
+    expect(ordinary.structuredContent?.relativePath).toBe(before.relativePath);
+    authority.projectMemory = false;
+    const bound = await callTool("bind_project", { folder_id: before.itemId, project_id: locator }, { authInfo });
+    expect(bound.structuredContent, JSON.stringify(bound.content)).toMatchObject({ status: "project_bound",
+      project_id: expect.stringMatching(/^[0-9a-f-]{36}$/), folder_id: before.itemId, folder_path: before.relativePath });
+    const uuid = bound.structuredContent!.project_id;
+    expect((await callTool("bind_project", { folder_id: before.itemId, project_id: "github.com/id/543" }, { authInfo })).isError).toBe(true);
+    expect((await callTool("bind_project", { folder_id: before.itemId, project_id: uuid }, { authInfo })).structuredContent)
+      .toEqual(bound.structuredContent);
+    authority.projectMemory = true;
+    await fs.mkdir(path.join(root, "workspace", "Archive"));
+    await fs.rename(path.join(root, "workspace", before.relativePath), path.join(root, "workspace", "Archive", "Releases"));
+    await fs.mkdir(path.join(root, "workspace", before.relativePath));
+    const ready = { project: { canonical_project_id: uuid, folder_id: before.itemId, folder_path: "Archive/Releases", status: "ready" } };
+    expect((await callTool("get_workspace", { project_id: uuid }, { authInfo })).structuredContent).toMatchObject(ready);
+    expect((await callTool("get_workspace", { project_id: locator }, { authInfo })).structuredContent).toMatchObject(ready);
+    expect(await listVaultProjectBindings({ ...input(), ownerId: "actor", authorize: beforeCommit })).toEqual(["Archive/Releases"]);
+    expect(await listVaultProjectBindings({ ...input(), ownerId: "other", authorize: beforeCommit })).toEqual([]);
+  });
+
+  it("preserves previous hashed project receipts and gives distinct notebooks readable collision names", async () => {
+    vi.stubEnv("TEXTTEXT_VAULT_ROOT", root);
+    const { callTool } = await import("../registry");
+    const original = "github.com/id/188";
+    const operationId = projectMemoryFolderOperationId("workspace", audit.actorUserId, original);
+    const legacyPath = projectMemoryFolderName(operationId);
+    await createVaultFolder({ ...input(), operationId, relativePath: legacyPath, project: true });
+    const lookup = await callTool("get_workspace", { project_id: original }, { authInfo });
+    expect(lookup.structuredContent).toMatchObject({ project: { project_id: original, folder_path: legacyPath, status: "ready" } });
+    const metadata = (lookup.structuredContent!.project as { canonical_project_id: string });
+    expect((await callTool("get_workspace", { project_id: metadata.canonical_project_id }, { authInfo })).structuredContent)
+      .toMatchObject({ project: { folder_path: legacyPath, status: "ready" } });
+    for (const [id, suffix] of [["github.com/id/189", ""], ["github.com/id/190", " ("]] as const) {
+      const result = await callTool("create_folder", { project_id: id, project_name: "Readable notebook" }, { authInfo });
+      expect(result.structuredContent?.relativePath).toMatch(suffix ? /^Readable notebook \([a-f0-9]{8}\)$/ : /^Readable notebook$/);
+    }
   });
   it("creates a discoverable empty directory and retries the same durable result", async () => {
     const first = await createVaultFolder(input());
