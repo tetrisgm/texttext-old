@@ -1,16 +1,19 @@
 import { Children, isValidElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   current: { sub: "first-user" } as { sub: string } | null,
   accountId: null as string | null,
   enabled: false,
+  macRelease: null as { version: string; buildNumber: number } | null,
   provision: vi.fn(async (user: { sub: string }) => { fixture.accountId ??= user.sub + "-id"; }),
   setPreference: vi.fn(async (_id: string, enabled: boolean) => { fixture.enabled = enabled; }),
   revalidate: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: fixture.revalidate }));
+vi.mock("@/lib/app-release", () => ({ getAdvertisedVersion: async () => fixture.macRelease }));
 vi.mock("@/lib/session", () => ({ getCurrentUser: async () => fixture.current }));
 vi.mock("@/lib/store", () => ({
   AccountLinkRequiredError: class extends Error {},
@@ -42,6 +45,7 @@ describe("project memory from Connect", () => {
     fixture.current = { sub: "first-user" };
     fixture.accountId = null;
     fixture.enabled = false;
+    fixture.macRelease = null;
   });
 
   it("renders account-specific controls at request time", () => {
@@ -70,6 +74,16 @@ describe("project memory from Connect", () => {
     await expect(action()).rejects.toThrow(/same account/);
     expect(fixture.provision).not.toHaveBeenCalled();
     expect(fixture.setPreference).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { sub: "first-user" }])("explains unavailable Mac downloads with working alternatives for %j", async current => {
+    fixture.current = current;
+    const html = renderToStaticMarkup(await ConnectPage());
+    expect(html).toContain("The public Mac download is currently unavailable.");
+    expect(html).toContain('href="/start"');
+    expect(html).toContain('href="/docs/ai#remote-client"');
+    fixture.macRelease = { version: "0.211", buildNumber: 1345 };
+    expect(renderToStaticMarkup(await ConnectPage())).not.toContain("The public Mac download is currently unavailable.");
   });
 
   it("keeps the combined Codex action an explicit, idempotent opt-in", async () => {

@@ -15,6 +15,7 @@ import { ConnectPanel, ProjectMemoryInstruction } from "@/components/ConnectPane
 import { CodexMemorySetup } from "@/components/CodexMemorySetup";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
 import { getCurrentUser } from "@/lib/session";
+import { getAdvertisedVersion } from "@/lib/app-release";
 import { rootDomainUrl } from "@/lib/site-url";
 import "@/styles/connect.css";
 
@@ -45,8 +46,19 @@ async function updateProjectMemory(subject: string, accountId: string | null, en
   revalidatePath("/connect");
 }
 
+function PublicMacSetupNotice() {
+  return (
+    <p className="connect-sub">
+      Automatic project memory in Codex requires an existing standalone TextText Mac install.
+      The public Mac download is currently unavailable.{" "}
+      <Link href="/start">Open the web workspace</Link> or{" "}
+      <Link href="/docs/ai#remote-client">connect to hosted MCP</Link>.
+    </p>
+  );
+}
+
 export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
-  const user = await getCurrentUser();
+  const [user, macRelease] = await Promise.all([getCurrentUser(), getAdvertisedVersion()]);
   const origin = rootDomainUrl().origin;
 
   if (!user) {
@@ -57,6 +69,7 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
           <p className="connect-lede">
             Give Claude Code or Codex CLI access to your project notes. A new session can pick up a decision where the last one left off.
           </p>
+          {!macRelease && <PublicMacSetupNotice />}
           <form action="/api/auth/signin" method="get">
             <input type="hidden" name="callbackUrl" value="/connect#connect-native-cli" />
             <button className="ac-btn ac-btn-filled" type="submit">
@@ -102,6 +115,7 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
         <p className="connect-lede">
           Work in Claude Code or Codex CLI and keep the decisions, sources, and next steps in your workspace.
         </p>
+        {!macRelease && <PublicMacSetupNotice />}
         {sharedWorkspace && sharedFolder && <SharedProjectMemoryControls workspaceId={sharedWorkspace} folderId={sharedFolder}
           accountId={accountId ?? undefined} activityId={sharedActivity}
           connections={tokens.filter(token => !token.authorizationExpired && token.kind !== "app")
