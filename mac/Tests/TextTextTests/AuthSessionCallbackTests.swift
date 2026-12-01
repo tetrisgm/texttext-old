@@ -9,38 +9,33 @@ final class AuthSessionCallbackTests: XCTestCase {
     private let state = "s0Zx8Kq1LmNpQrTuVwXy"
 
     @MainActor
-    func testAccountGateOffersExplicitPendingRetryAndCancel() throws {
+    func testAccountGateOffersOnlyCancelWhileBrowserSignInIsPending() throws {
         let gate = AccountGateWindowController()
         let stack = try XCTUnwrap(gate.window?.contentView?.subviews.compactMap { $0 as? NSStackView }.first)
         let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }
         let initial = try XCTUnwrap(buttons.first { $0.title.hasPrefix("Continue") })
-        let retry = try XCTUnwrap(buttons.first { $0.title == "Try sign-in again" })
         let cancel = try XCTUnwrap(buttons.first { $0.title == "Cancel" })
         var actions: [String] = []
         gate.onSignIn = { actions.append("continue") }
-        gate.onRetrySignIn = { actions.append("retry") }
         gate.onCancelSignIn = { actions.append("cancel") }
 
         XCTAssertFalse(initial.isHidden)
-        XCTAssertTrue(retry.isHidden)
         XCTAssertTrue(cancel.isHidden)
         XCTAssertTrue(initial.sendAction(initial.action, to: initial.target))
 
         gate.setSignInState(.presenting)
         XCTAssertTrue(initial.isHidden)
         XCTAssertEqual(initial.keyEquivalent, "")
-        XCTAssertFalse(retry.isHidden)
         XCTAssertFalse(cancel.isHidden)
+        XCTAssertEqual(buttons.filter { !$0.isHidden }.map(\.title), ["Cancel"])
         XCTAssertTrue(stack.arrangedSubviews.compactMap { $0 as? NSTextField }
-            .contains { $0.stringValue.contains("cancel and try again") })
-        XCTAssertTrue(retry.sendAction(retry.action, to: retry.target))
+            .contains { $0.stringValue.contains("Complete sign-in in the browser, or cancel.") })
         XCTAssertTrue(cancel.sendAction(cancel.action, to: cancel.target))
-        XCTAssertEqual(actions, ["continue", "retry", "cancel"])
+        XCTAssertEqual(actions, ["continue", "cancel"])
 
         gate.setSignInState(.idle)
         XCTAssertFalse(initial.isHidden)
         XCTAssertEqual(initial.keyEquivalent, "\r")
-        XCTAssertTrue(retry.isHidden)
         XCTAssertTrue(cancel.isHidden)
     }
 
@@ -116,24 +111,73 @@ final class AuthSessionCallbackTests: XCTestCase {
                        "TextText on Ramine's Mac")
     }
 
-    func testExplicitRetryRejectsLateCompletionFromHiddenSession() throws {
-        var attempts = AuthSessionAttempts()
-        let hidden = try XCTUnwrap(attempts.begin(restartActive: false))
-        XCTAssertNil(attempts.begin(restartActive: false))
-        let retry = try XCTUnwrap(attempts.begin(restartActive: true))
-        XCTAssertNotEqual(hidden, retry)
-        XCTAssertFalse(attempts.finish(hidden), "Old cancellation or token reply must not clear the new session")
-        XCTAssertTrue(attempts.isCurrent(retry))
-        XCTAssertTrue(attempts.finish(retry))
-        XCTAssertFalse(attempts.finish(retry), "A completed callback must not commit credentials twice")
+    private final class FakeBrowserSession: BrowserSignInSession {
+        let completion: (URL?, Error?) -> Void
+        private(set) var starts = 0
+        private(set) var cancellations = 0
+
+        init(completion: @escaping (URL?, Error?) -> Void) {
+            self.completion = completion
+        }
+
+        func start() -> Bool { starts += 1; return true }
+        func cancel() { cancellations += 1 }
+    }
+
+    @MainActor
+    func testRepeatedBeginsShareOneBrowserSessionUntilExplicitCancel() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: nil)
+        let origin = try XCTUnwrap(URL(string: "https://texttext.test"))
+        var sessions: [FakeBrowserSession] = []
+        let controller = AuthSessionController(store: store, makeSession: { _, _, completion in
+            let session = FakeBrowserSession(completion: completion)
+            sessions.append(session)
+            return session
+        })
+
+        for _ in 0..<8 { controller.begin(serverOrigin: origin) }
+        XCTAssertEqual(sessions.map(\.starts), [1])
+        XCTAssertTrue(controller.isPresenting)
+
+        controller.cancel()
+        XCTAssertFalse(controller.isPresenting)
+        XCTAssertEqual(sessions.map(\.cancellations), [1])
+
+        controller.begin(serverOrigin: origin)
+        XCTAssertEqual(sessions.map(\.starts), [1, 1])
+        let browserFailure = NSError(domain: "FakeBrowserSession", code: 1)
+        sessions[0].completion(nil, browserFailure)
+        // The completion and its possible state update each hop to the main queue.
+        for _ in 0..<2 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        XCTAssertTrue(controller.isPresenting)
+        XCTAssertNil(store.loadCredentials())
+
+        let failed = expectation(description: "Current browser failure is shown")
+        controller.onChange = {
+            if case .failed = controller.state { failed.fulfill() }
+        }
+        sessions[1].completion(nil, browserFailure)
+        await fulfillment(of: [failed], timeout: 2)
+        controller.onChange = nil
+        XCTAssertEqual(sessions.map(\.starts), [1, 1])
+
+        controller.begin(serverOrigin: origin)
+        XCTAssertEqual(sessions.map(\.starts), [1, 1, 1])
+        controller.cancel()
     }
 
     func testCancelOrSignOutRejectsQueuedTokenReply() throws {
         var attempts = AuthSessionAttempts()
-        let cancelled = try XCTUnwrap(attempts.begin(restartActive: false))
+        let cancelled = try XCTUnwrap(attempts.begin())
         attempts.cancel()
         XCTAssertFalse(attempts.finish(cancelled), "Sign-out must not be reversed by a late token reply")
-        let next = try XCTUnwrap(attempts.begin(restartActive: false))
+        let next = try XCTUnwrap(attempts.begin())
         XCTAssertFalse(attempts.finish(cancelled))
         XCTAssertTrue(attempts.isCurrent(next))
     }

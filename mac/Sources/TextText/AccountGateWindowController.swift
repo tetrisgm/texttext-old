@@ -5,7 +5,6 @@ import AppKit
 final class AccountGateWindowController: NSWindowController {
     var onSignIn: (() -> Void)?
     var onOtherSignIn: (() -> Void)?
-    var onRetrySignIn: (() -> Void)?
     var onCancelSignIn: (() -> Void)?
 
     #if TEXTTEXT_STORE
@@ -14,7 +13,6 @@ final class AccountGateWindowController: NSWindowController {
     #else
     private lazy var continueButton = NSButton(title: "Continue to sign in", target: self, action: #selector(beginSignIn))
     #endif
-    private lazy var retryButton = NSButton(title: "Try sign-in again", target: self, action: #selector(retrySignIn))
     private lazy var cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelSignIn))
     private let status = NSTextField(wrappingLabelWithString: "")
 
@@ -47,7 +45,7 @@ final class AccountGateWindowController: NSWindowController {
         #if TEXTTEXT_STORE
         buttons.append(otherButton)
         #endif
-        buttons.append(contentsOf: [retryButton, cancelButton])
+        buttons.append(cancelButton)
         for button in buttons { button.bezelStyle = .rounded }
 
         status.font = .systemFont(ofSize: 12)
@@ -87,7 +85,6 @@ final class AccountGateWindowController: NSWindowController {
         #if TEXTTEXT_STORE
         otherButton.isHidden = pending
         #endif
-        retryButton.isHidden = !pending
         cancelButton.isHidden = !pending
 
         let presentation = AuthSessionController.presentation(for: state)
@@ -98,6 +95,5 @@ final class AccountGateWindowController: NSWindowController {
 
     @objc private func beginSignIn() { onSignIn?() }
     @objc private func beginOtherSignIn() { onOtherSignIn?() }
-    @objc private func retrySignIn() { onRetrySignIn?() }
     @objc private func cancelSignIn() { onCancelSignIn?() }
 }

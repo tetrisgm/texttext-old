@@ -8,8 +8,8 @@ struct AuthSessionAttempts {
     private(set) var current: Int?
     private var sequence = 0
 
-    mutating func begin(restartActive: Bool) -> Int? {
-        guard current == nil || restartActive else { return nil }
+    mutating func begin() -> Int? {
+        guard current == nil else { return nil }
         sequence += 1
         current = sequence
         return sequence
@@ -27,6 +27,13 @@ struct AuthSessionAttempts {
     mutating func cancel() { current = nil }
 }
 
+protocol BrowserSignInSession: AnyObject {
+    func start() -> Bool
+    func cancel()
+}
+
+extension ASWebAuthenticationSession: BrowserSignInSession {}
+
 /// Sign in the way an app on this platform is supposed to.
 ///
 /// ASWebAuthenticationSession is a system browser sheet, not an embedded web
@@ -40,6 +47,9 @@ struct AuthSessionAttempts {
 /// LinkController stays for the CLI and anything headless, where there is no
 /// one at a keyboard and a device code is the right answer.
 final class AuthSessionController: NSObject {
+    typealias SessionFactory = (URL, ASWebAuthenticationPresentationContextProviding,
+                                @escaping (URL?, Error?) -> Void) -> any BrowserSignInSession
+
     enum State {
         case idle
         case presenting
@@ -56,7 +66,7 @@ final class AuthSessionController: NSObject {
         switch state {
         case .idle: return nil
         case .presenting:
-            return Presentation(headline: "Finish signing in", hint: "Complete sign-in in the browser, or cancel and try again.", failed: false)
+            return Presentation(headline: "Finish signing in", hint: "Complete sign-in in the browser, or cancel.", failed: false)
         case .failed(let message):
             return Presentation(headline: message, hint: "Try again to open a fresh sign-in.", failed: true)
         }
@@ -73,13 +83,25 @@ final class AuthSessionController: NSObject {
     static let callbackScheme = "texttext-app"
 
     private let store: StateStore
+    private let makeSession: SessionFactory
     private let queue = DispatchQueue(label: "app.texttext.mac.authsession", qos: .userInitiated)
-    private var session: ASWebAuthenticationSession?
+    private var session: (any BrowserSignInSession)?
     private var attempts = AuthSessionAttempts()
     private weak var anchorWindow: NSWindow?
 
-    init(store: StateStore) {
+    init(store: StateStore, makeSession: @escaping SessionFactory = AuthSessionController.systemSession) {
         self.store = store
+        self.makeSession = makeSession
+    }
+
+    private static func systemSession(url: URL, context: ASWebAuthenticationPresentationContextProviding,
+                                      completion: @escaping (URL?, Error?) -> Void) -> any BrowserSignInSession {
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme,
+                                                 completionHandler: completion)
+        session.presentationContextProvider = context
+        // Reuse the person's browser session so sign-in can continue from an existing account.
+        session.prefersEphemeralWebBrowserSession = false
+        return session
     }
 
     var isPresenting: Bool {
@@ -134,29 +156,17 @@ final class AuthSessionController: NSObject {
     }
 
     /// Open the sheet. Call on the main thread.
-    func begin(serverOrigin: URL, restartActive: Bool = false, presentationWindow: NSWindow? = nil) {
+    func begin(serverOrigin: URL, presentationWindow: NSWindow? = nil) {
+        guard let attempt = attempts.begin() else { return }
         let state = Self.makeState()
         let device = "TextText on \(Host.current().localizedName ?? "this Mac")"
         guard let url = Self.authorizeURL(serverOrigin: serverOrigin, state: state, device: device) else {
-            setState(.failed("Could not build the sign-in URL"))
+            finishFailed("Could not build the sign-in URL", attempt: attempt)
             return
         }
 
-        guard let attempt = attempts.begin(restartActive: restartActive) else { return }
-        // Fence the old callback before cancelling it. An explicit retry must
-        // recover a hidden browser session instead of silently doing nothing.
-        session?.cancel()
-        session = nil
-        anchorWindow = presentationWindow ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible })
-        if restartActive {
-            NSApp.activate(ignoringOtherApps: true)
-            anchorWindow?.makeKeyAndOrderFront(nil)
-        }
-        setState(.presenting)
-
-        let session = ASWebAuthenticationSession(
-            url: url, callbackURLScheme: Self.callbackScheme
-        ) { [weak self] callbackURL, error in
+        anchorWindow = presentationWindow ?? NSApp?.keyWindow ?? NSApp?.mainWindow ?? NSApp?.windows.first(where: { $0.isVisible })
+        let session = makeSession(url, self) { [weak self] callbackURL, error in
             DispatchQueue.main.async {
                 guard let self, self.attempts.isCurrent(attempt) else { return }
                 if let error = error as? ASWebAuthenticationSessionError,
@@ -176,11 +186,9 @@ final class AuthSessionController: NSObject {
                 self.claim(code: code, serverOrigin: serverOrigin, attempt: attempt)
             }
         }
-        session.presentationContextProvider = self
-        // Deliberately NOT ephemeral: reusing the Safari session is why this is
-        // usually one tap instead of a password.
-        session.prefersEphemeralWebBrowserSession = false
         self.session = session
+        setState(.presenting)
+        guard attempts.isCurrent(attempt) else { return }
 
         if !session.start() {
             finishFailed("Could not open the sign-in sheet", attempt: attempt)

@@ -1793,10 +1793,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         showMainWindow()
     }
 
-    private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true, restartActive: Bool = false) {
-        // An ordinary click leaves the current browser attempt valid.
-        guard !linkController.isLinking, restartActive || !authSession.isPresenting else { return }
-        if restartActive && !authSession.isPresenting { return }
+    private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
+        guard !linkController.isLinking, !authSession.isPresenting else { return }
         showMainWindow()
         #if TEXTTEXT_STORE
         if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
@@ -1806,7 +1804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         nativeAppleSignIn.cancel()
         #endif
-        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil), restartActive: restartActive,
+        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil),
                           presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window ?? webWindow?.window)
     }
 
@@ -3216,7 +3214,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         let controller = AccountGateWindowController()
         controller.onSignIn = { [weak self] in self?.signIn() }
         controller.onOtherSignIn = { [weak self] in self?.signIn(preferNativeApple: false) }
-        controller.onRetrySignIn = { [weak self] in self?.signIn(preferNativeApple: false, restartActive: true) }
         controller.onCancelSignIn = { [weak self] in self?.authSession.cancel() }
         controller.setSignInState(authSession.state)
         return controller
