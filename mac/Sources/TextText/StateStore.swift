@@ -1,5 +1,6 @@
 import Foundation
 import TextTextFileProviderKit
+import TextTextWorkspaceCore
 
 /// All on-disk app state, partyparty-faithful:
 ///   <app group container>/TextText/           (0700)
@@ -55,10 +56,14 @@ final class StateStore {
         if let override = ProcessInfo.processInfo.environment["TEXTTEXT_STATE_DIR"], !override.isEmpty {
             baseDir = URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
         } else if let groupContainer {
-            // The group container is the only directory both editions can read,
-            // so state lives there whenever there is one.
-            baseDir = groupContainer.appendingPathComponent("TextText", isDirectory: true)
-            migrateFromLegacy = baseDir != legacyDir
+            let groupBase = groupContainer.appendingPathComponent("TextText", isDirectory: true)
+            if localOrigin == nil, groupBase != legacyDir,
+               Self.retainLegacyPlacement(from: legacyDir, insteadOf: groupBase, fileManager: fm) {
+                baseDir = legacyDir
+            } else {
+                baseDir = groupBase
+                migrateFromLegacy = baseDir != legacyDir
+            }
         } else {
             baseDir = legacyDir
         }
@@ -131,6 +136,63 @@ final class StateStore {
         components.host = host
         components.port = origin.port
         return components.url
+    }
+
+    // A group entitlement correction can expose an occupied, unrelated group
+    // profile to an app already using Application Support. In that case the
+    // active credential, cache and recovery journal must stay together.
+    private static func retainLegacyPlacement(from legacy: URL, insteadOf destination: URL,
+                                              fileManager fm: FileManager) -> Bool {
+        let legacy = legacy.standardizedFileURL.resolvingSymlinksInPath()
+        let marker = legacy.appendingPathComponent(".keep-legacy-state-v1", isDirectory: true)
+        if marker.resolvingSymlinksInPath().path == marker.path,
+           (try? marker.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { return true }
+        guard fm.fileExists(atPath: destination.appendingPathComponent("credentials.json").path)
+                || fm.fileExists(atPath: destination.appendingPathComponent("VaultDeviceState").path),
+              let configBytes = stateRecord(at: legacy.appendingPathComponent("vault.json"), maxBytes: 1_048_576),
+              let config = try? JSONDecoder().decode(LocalVaultConfiguration.self, from: configBytes),
+              config.rootPath.hasPrefix("/"), let selectedRoot = try? config.resolvingRoot() else { return false }
+
+        let scoped = selectedRoot.startAccessingSecurityScopedResource()
+        defer { if scoped { selectedRoot.stopAccessingSecurityScopedResource() } }
+        let sourceState = LocalVaultDeviceState.directory(root: selectedRoot, base: legacy)
+        let destinationState = LocalVaultDeviceState.directory(root: selectedRoot, base: destination)
+        let journal = "sync/state.json"
+        guard !fm.fileExists(atPath: destinationState.appendingPathComponent(journal).path),
+              isRegularStateFile(sourceState.appendingPathComponent(journal)),
+              let credentialBytes = stateRecord(at: legacy.appendingPathComponent("credentials.json"), maxBytes: 65_536),
+              let ownerBytes = stateRecord(at: sourceState.appendingPathComponent(LocalVaultAccountRootOwnership.fileName), maxBytes: 4096) else {
+            return false
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let credential = try? decoder.decode(Credentials.self, from: credentialBytes), !credential.token.isEmpty,
+              let accountId = credential.accountId, (try? LocalVaultAccountIdentity.validate(accountId)) != nil,
+              let owner = try? decoder.decode(LocalVaultAccountRootOwnership.Owner.self, from: ownerBytes),
+              (owner.version == 1 || owner.version == 2), owner.accountId == accountId,
+              owner.rootHash == sourceState.lastPathComponent,
+              let binding = try? PortableWorkspaceBinding.read(root: selectedRoot), binding == owner.binding,
+              let origin = URL(string: credential.serverOrigin),
+              let credentialBinding = try? LocalVaultSyncBinding(origin: origin, workspaceId: binding.workspaceId),
+              (try? PortableWorkspaceBinding.normalized(credentialBinding)) == binding else { return false }
+
+        // Remember the placement even after sign-out removes credentials. An
+        // old credential in the other profile must not sign the user back in.
+        try? fm.createDirectory(at: marker, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return true
+    }
+
+    private static func isRegularStateFile(_ url: URL) -> Bool {
+        url.resolvingSymlinksInPath().path == url.path &&
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private static func stateRecord(at url: URL, maxBytes: Int) -> Data? {
+        guard isRegularStateFile(url),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxBytes,
+              let bytes = try? Data(contentsOf: url), bytes.count <= maxBytes else { return nil }
+        return bytes
     }
 
     /// Carry state forward the first time this app runs against the group

@@ -1,5 +1,6 @@
 import XCTest
 import TextTextFileProviderKit
+import TextTextWorkspaceCore
 @testable import TextTextApp
 
 /// The two editions must land on the same bytes. These pin the resolution order
@@ -125,6 +126,98 @@ final class StateStoreLocationTests: XCTestCase {
         XCTAssertEqual(reopened.loadCredentials()?.token, newerCredential.token)
         XCTAssertEqual(try Data(contentsOf: reopened.accountURL), newerCache)
         for (name, bytes) in sources { XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent(name)), bytes) }
+    }
+
+    func testOccupiedGroupKeepsTheCompleteVerifiedLegacyProfileAcrossSignOut() throws {
+        let fm = try XCTUnwrap(fixtureFileManager)
+        let fixture = try makeLegacyJournal()
+        let container = try makeContainer()
+        let group = container.appendingPathComponent("TextText", isDirectory: true)
+        let otherJournal = group.appendingPathComponent("VaultDeviceState/another-root/sync/state.json")
+        try fm.createDirectory(at: otherJournal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let groupCredentials = group.appendingPathComponent("credentials.json")
+        let occupiedCredential = try credentialBytes(token: "older-group", account: "account-b")
+        try occupiedCredential.write(to: groupCredentials)
+        try Data("unrelated recovery".utf8).write(to: otherJournal)
+
+        let legacyCredentials = fixture.base.appendingPathComponent("credentials.json")
+        let originalCredential = try Data(contentsOf: legacyCredentials)
+        let originalConfig = try Data(contentsOf: fixture.base.appendingPathComponent("vault.json"))
+        let store = StateStore(fileManager: fm, groupContainer: container, cliCredentialsURL: legacyCredentials, stateOrigin: nil)
+        XCTAssertEqual(store.baseDir, fixture.base)
+        XCTAssertEqual(store.loadCredentials()?.token, "active-legacy")
+        XCTAssertEqual(try Data(contentsOf: legacyCredentials), originalCredential)
+        XCTAssertEqual(try Data(contentsOf: fixture.base.appendingPathComponent("vault.json")), originalConfig)
+        XCTAssertEqual(try Data(contentsOf: fixture.journal), fixture.contents)
+        XCTAssertFalse(fm.fileExists(atPath: LocalVaultDeviceState.directory(root: fixture.workspace, base: group).path))
+
+        store.deleteCredentials()
+        let signedOut = StateStore(fileManager: fm, groupContainer: container, cliCredentialsURL: legacyCredentials, stateOrigin: nil)
+        XCTAssertEqual(signedOut.baseDir, fixture.base)
+        XCTAssertNil(signedOut.loadCredentials())
+        XCTAssertFalse(fm.fileExists(atPath: legacyCredentials.path))
+        XCTAssertEqual(try Data(contentsOf: groupCredentials), occupiedCredential)
+        XCTAssertEqual(try Data(contentsOf: otherJournal), Data("unrelated recovery".utf8))
+        XCTAssertEqual(try Data(contentsOf: fixture.journal), fixture.contents)
+    }
+
+    func testVerifiedLegacyJournalIsCopiedIntoAGenuinelyNewGroup() throws {
+        let fixture = try makeLegacyJournal()
+        let container = try makeContainer()
+        let group = container.appendingPathComponent("TextText", isDirectory: true)
+        let store = StateStore(fileManager: fixtureFileManager, groupContainer: container, cliCredentialsURL: nil, stateOrigin: nil)
+        XCTAssertEqual(store.baseDir, group)
+        XCTAssertEqual(store.loadCredentials()?.token, "active-legacy")
+        let copied = LocalVaultDeviceState.directory(root: fixture.workspace, base: group).appendingPathComponent("sync/state.json")
+        XCTAssertEqual(try Data(contentsOf: copied), fixture.contents)
+        XCTAssertEqual(try Data(contentsOf: fixture.journal), fixture.contents)
+    }
+
+    func testMismatchedLegacyCredentialDoesNotSelectItsJournalOverExistingGroup() throws {
+        let fixture = try makeLegacyJournal()
+        try credentialBytes(token: "unmatched", account: "account-c").write(to: fixture.base.appendingPathComponent("credentials.json"))
+        let container = try makeContainer()
+        let group = container.appendingPathComponent("TextText", isDirectory: true)
+        try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+        let current = try credentialBytes(token: "group", account: "account-b")
+        try current.write(to: group.appendingPathComponent("credentials.json"))
+        let store = StateStore(fileManager: fixtureFileManager, groupContainer: container, cliCredentialsURL: nil, stateOrigin: nil)
+        XCTAssertEqual(store.baseDir, group)
+        XCTAssertEqual(store.loadCredentials()?.token, "group")
+        XCTAssertEqual(try Data(contentsOf: fixture.journal), fixture.contents)
+    }
+
+    private func makeLegacyJournal() throws -> (base: URL, workspace: URL, journal: URL, contents: Data) {
+        let fm = try XCTUnwrap(fixtureFileManager)
+        let base = StateStore.legacyBaseDir(fileManager: fm)
+        let workspace = root.appendingPathComponent("Linked workspace", isDirectory: true)
+        let state = LocalVaultDeviceState.directory(root: workspace, base: base)
+        let journal = state.appendingPathComponent("sync/state.json")
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try fm.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let origin = try XCTUnwrap(URL(string: "https://texttext.test"))
+        let binding = try LocalVaultSyncBinding(origin: origin, workspaceId: "workspace-a")
+        try PortableWorkspaceBinding.bindVerified(root: workspace, binding: binding)
+        let bindingObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(binding))
+        let owner = try JSONSerialization.data(withJSONObject: [
+            "version": 2, "binding": bindingObject, "accountId": "account-a", "rootHash": state.lastPathComponent,
+        ])
+        try owner.write(to: state.appendingPathComponent(LocalVaultAccountRootOwnership.fileName))
+        let contents = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "binding": bindingObject, "accountId": "account-a", "outbox": ["draft": "keep"],
+        ])
+        try contents.write(to: journal)
+        let config = LocalVaultConfiguration(rootPath: workspace.path, bookmarkData: nil)
+        try JSONEncoder().encode(config).write(to: base.appendingPathComponent("vault.json"))
+        try credentialBytes(token: "active-legacy", account: "account-a").write(to: base.appendingPathComponent("credentials.json"))
+        return (base, workspace, journal, contents)
+    }
+
+    private func credentialBytes(token: String, account: String) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try encoder.encode(Credentials(token: token, serverOrigin: "https://texttext.test",
+            tokenName: "Fixture", linkedAt: Date(timeIntervalSince1970: 42), accountId: account))
     }
 
     func testCarriesLegacyStateForwardOnce() throws {
