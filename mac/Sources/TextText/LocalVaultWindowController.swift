@@ -121,7 +121,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     var onVerifyAccount: (() -> Bool)?
     var onRemoteFilesChanged: (() -> Void)?
     var onSignIn: (() -> Void)?
-    var onSignOut: (() -> Void)?
+    var onSignOut: ((@escaping (Result<Void, Error>) -> Void) -> Void)?
     var onSettings: (() -> Void)?
 
     init(entry: URL, root initialRoot: URL? = nil,
@@ -1073,7 +1073,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             return
         }
         if method == "signIn" { onSignIn?(); reply(id, result: .success([:])); return }
-        if method == "signOut" { onSignOut?(); reply(id, result: .success([:])); return }
+        if method == "signOut" {
+            guard let onSignOut else { reply(id, result: .failure(VaultBridgeError("Sign-out is unavailable. Your account is unchanged."))); return }
+            onSignOut { [weak self] result in self?.reply(id, result: result.map { [:] }) }
+            return
+        }
         if method == "settings" { onSettings?(); reply(id, result: .success([:])); return }
         if method == "connection" { reply(id, result: .success(connection?.status ?? ["connected": false, "available": credentials() != nil])); return }
         if method == "connect" {

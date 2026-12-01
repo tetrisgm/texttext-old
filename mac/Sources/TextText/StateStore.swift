@@ -310,16 +310,52 @@ final class StateStore {
         return true
     }
 
-    /// Sign out: the credential goes; the local folder and its files stay.
-    /// (Server-side revoke is best effort and may not exist yet.)
-    func deleteCredentials() {
+    /// Remove only this unchanged local session. Unknown directories at a
+    /// session-file path must never be recursively deleted as cleanup.
+    @discardableResult
+    func deleteCredentials() -> Bool {
         Self.credentialLock.lock(); defer { Self.credentialLock.unlock() }
-        try? FileManager.default.removeItem(at: credentialsURL)
-        if let cliCredentialsURL,
-           cliCredentialsURL.standardizedFileURL != credentialsURL.standardizedFileURL {
-            try? FileManager.default.removeItem(at: cliCredentialsURL)
+        return removeSessionFiles()
+    }
+
+    @discardableResult
+    func deleteCredentials(ifMatches expected: Credentials?) -> Bool {
+        Self.credentialLock.lock(); defer { Self.credentialLock.unlock() }
+        let current = loadCredentials()
+        guard current?.token == expected?.token,
+              current?.serverOrigin == expected?.serverOrigin else { return false }
+        return removeSessionFiles()
+    }
+
+    private func removeSessionFiles() -> Bool {
+        var paths = [accountURL]
+        if let cliCredentialsURL, cliCredentialsURL.standardizedFileURL != credentialsURL.standardizedFileURL {
+            paths.append(cliCredentialsURL)
         }
-        try? FileManager.default.removeItem(at: accountURL)
+        paths.append(credentialsURL)
+        do {
+            // Inspect every target before changing any of them. Delete the
+            // principal last so a failed cleanup never advertises full logout.
+            for path in paths { _ = try Self.sessionFileExists(at: path) }
+            for path in paths { try Self.removeSessionFileIfPresent(at: path) }
+            for path in paths where try Self.sessionFileExists(at: path) { return false }
+            return true
+        } catch { return false }
+    }
+
+    private static func sessionFileExists(at url: URL) throws -> Bool {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let kind = attributes[.type] as? FileAttributeType,
+                  kind == .typeRegular || kind == .typeSymbolicLink else { throw CocoaError(.fileWriteNoPermission) }
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return false
+        }
+    }
+
+    private static func removeSessionFileIfPresent(at url: URL) throws {
+        if try sessionFileExists(at: url) { try FileManager.default.removeItem(at: url) }
     }
 
     private func mirrorCredentialsForCLI(_ data: Data) {
@@ -345,7 +381,7 @@ final class StateStore {
             // Never leave a previous device token behind after relinking. The
             // app remains linked through its authoritative state store, while
             // the CLI fails closed until a later successful handoff.
-            try? fm.removeItem(at: cliCredentialsURL)
+            try? Self.removeSessionFileIfPresent(at: cliCredentialsURL)
         }
     }
 

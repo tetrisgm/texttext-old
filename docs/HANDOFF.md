@@ -14,7 +14,7 @@ The immediate work is caller-proven retirement of the obsolete Mac architecture 
 
 Source `2b339ed6` removes the uncalled legacy Finder registration/rebuild and remote Spotlight lifecycle (80 focused tests). The [bridge dispatch receipt](verification/2026-12-01-mac-bridge-dispatch.md) records the subsequent 111-operation inventory, unchanged supported routing and 77 focused tests. Both remain source-only; canonical Spotlight publishing remains open.
 
-The [sign-in persistence correction](verification/2026-12-01-mac-auth-persistence.md) checks the authoritative credential before advertising Linked or updating CLI handoff, removes legacy workspace warming from new sign-ins, and sends actual cancellation to the Store Apple controller. Developer ID 55 focused tests and Store 36 focused tests passed. Source-only; no live authorization ran.
+The [sign-in persistence correction](verification/2026-12-01-mac-auth-persistence.md) checks the authoritative credential before advertising Linked or updating CLI handoff, removes legacy workspace warming from new sign-ins, and sends actual cancellation to the Store Apple controller. Developer ID 55 focused tests and Store 36 focused tests passed. Source-only; no live authorization ran. The [sign-out correction](verification/2026-12-01-mac-signout-safety.md) waits for checked deletion, rejects stale-account logout and preserves unknown directories (60 Developer ID and 27 Store tests).
 
 ## Desktop boundary and release gates
 

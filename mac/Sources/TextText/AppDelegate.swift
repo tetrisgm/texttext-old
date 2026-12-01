@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private var workspaceMetadataRefreshGeneration: UInt64 = 0
     private var workspaceMetadataAppliedGeneration: UInt64 = 0
     private var healthReporter: AppHealthReporter?
+    private var accountActionFailure: String?
     // MARK: Lifecycle
 
     private var installationPolicy: AppInstallationPolicy {
@@ -1150,6 +1151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     /// Switch the app to its signed-in workspace after credentials are saved.
     private func handleSignedIn(_ credentials: Credentials) {
+        accountActionFailure = nil
         accountGateWindow?.close()
         accountGateWindow = nil
         warmMainWindow()
@@ -1165,6 +1167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
         guard !needsWorkspaceRepair, !authSession.isPresenting else { return }
+        accountActionFailure = nil
         showMainWindow()
         #if TEXTTEXT_STORE
         if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
@@ -1178,33 +1181,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                           presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window)
     }
 
-    private func signOut() {
-        guard !needsWorkspaceRepair else { return }
+    func signOut(completion: @escaping (Result<Void, Error>) -> Void = { _ in }) {
+        guard !needsWorkspaceRepair else { completion(.failure(CancellationError())); return }
+        let expected = store.loadCredentials()
         if let localVaultWindow {
             localVaultWindow.flushForSignOut { [weak self, weak localVaultWindow] saved in
-                guard let self, let localVaultWindow, self.localVaultWindow === localVaultWindow else { return }
+                guard let self, let localVaultWindow, self.localVaultWindow === localVaultWindow else {
+                    completion(.failure(CancellationError())); return
+                }
                 guard saved else {
-                    let alert = NSAlert()
-                    alert.messageText = "Save this document before signing out"
-                    alert.informativeText = "TextText could not finish saving the open document. Resolve the save warning and try again."
-                    alert.runModal()
+                    self.failSignOut("TextText could not finish saving the open document. Resolve its save warning and try again.", completion: completion)
                     return
                 }
-                self.finishSignOut()
+                self.finishSignOut(expected: expected, completion: completion)
             }
             return
         }
-        finishSignOut()
+        finishSignOut(expected: expected, completion: completion)
     }
 
-    private func finishSignOut() {
-        // Local-only by design: the server-side revoke route may not exist
-        // yet; degrade gracefully. The folder and its files stay put.
+    private func failSignOut(_ message: String, completion: (Result<Void, Error>) -> Void) {
+        accountActionFailure = message
+        appendActivity(message)
+        completion(.failure(NSError(domain: "TextTextAccount", code: 1, userInfo: [NSLocalizedDescriptionKey: message])))
+    }
+
+    private func finishSignOut(expected: Credentials?, completion: (Result<Void, Error>) -> Void) {
         authSession.cancel()
         #if TEXTTEXT_STORE
         nativeAppleSignIn.cancel()
         #endif
-        store.deleteCredentials()
+        guard store.deleteCredentials(ifMatches: expected) else {
+            // A concurrent account change or partial filesystem failure must
+            // fence this window against the credential that actually remains.
+            localVaultWindow?.credentialsChanged()
+            failSignOut("TextText could not remove this Mac's saved session. Your local files are kept. Resolve the session storage problem and try signing out again.", completion: completion)
+            return
+        }
+        accountActionFailure = nil
+        completion(.success(()))
         if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
         appendActivity("Signed out; local files kept")
         if let localVaultWindow {
@@ -1438,6 +1453,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return
         }
         let signedIn = store.loadCredentials() != nil
+        if accountActionFailure != nil {
+            let failure = NSMenuItem(title: "Sign-out needs attention", action: nil, keyEquivalent: "")
+            failure.isEnabled = false
+            menu.addItem(failure)
+        }
         menu.addItem(item("Open TextText", #selector(showMainWindowAction)))
         menu.addItem(item("Open workspace folder…", #selector(openLocalVaultAction)))
         menu.addItem(item("New note", #selector(newNoteAction)))
@@ -1492,7 +1512,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return self?.store.loadCredentials()?.accountId != nil
         }
         controller.onSignIn = { [weak self] in self?.signIn() }
-        controller.onSignOut = { [weak self] in self?.signOut() }
+        controller.onSignOut = { [weak self] completion in
+            guard let self else { completion(.failure(CancellationError())); return }
+            self.signOut(completion: completion)
+        }
         controller.onSettings = { [weak self] in self?.showStatusWindow() }
         controller.onSelectedFolder = { [weak self, weak controller] in
             guard let self, let controller else { return }
@@ -1614,7 +1637,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 DispatchQueue.main.async { self?.drainPendingExternalImports() }
             }
             localVaultWindow?.onSignIn = { [weak self] in self?.signIn() }
-            localVaultWindow?.onSignOut = { [weak self] in self?.signOut() }
+            localVaultWindow?.onSignOut = { [weak self] completion in
+                guard let self else { completion(.failure(CancellationError())); return }
+                self.signOut(completion: completion)
+            }
             localVaultWindow?.onSettings = { [weak self] in self?.showStatusWindow() }
             return
         }
@@ -1710,6 +1736,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         #endif
 
+        if let accountActionFailure {
+            accountLine = "Sign-out needs attention"
+            signInHint = accountActionFailure
+            signInFailed = false
+        }
         statusWindow.refresh(StatusModel(
             accountLine: accountLine,
             signInHint: signInHint,
