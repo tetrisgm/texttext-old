@@ -7,9 +7,12 @@ import WebKit
 final class LegacyDraftsWindowController: NSWindowController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let entry: URL
     let webView: WKWebView
-    init(entry: URL, dataStore: WKWebsiteDataStore = .default()) {
+    init(entry: URL, dataStore: WKWebsiteDataStore = .default(), captureRecoveryScript: String? = nil) {
         self.entry = entry
         let config = WKWebViewConfiguration(); config.websiteDataStore = dataStore
+        if let script = captureRecoveryScript {
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 720), configuration: config)
         let window = NSWindow(contentRect: webView.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Older TextText drafts"; window.contentView = webView; window.minSize = NSSize(width: 600, height: 420)

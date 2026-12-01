@@ -18,6 +18,7 @@ import TextTextWorkspaceCore
 final class StateStore {
     private static let credentialLock = NSRecursiveLock()
     let baseDir: URL
+    let legacyCaptureBaseDirs: [URL]
     private let cliCredentialsURL: URL?
     private let localOrigin: URL?
     private let localStateSuffix: String
@@ -66,6 +67,16 @@ final class StateStore {
             }
         } else {
             baseDir = legacyDir
+        }
+
+        // Recovery reads known app-owned locations only. An isolated/dev
+        // profile must never inspect the person's production capture records.
+        if ProcessInfo.processInfo.environment["TEXTTEXT_STATE_DIR"] != nil || localOrigin != nil {
+            legacyCaptureBaseDirs = [baseDir]
+        } else {
+            legacyCaptureBaseDirs = [baseDir, legacyDir] + (groupContainer.map {
+                [$0.appendingPathComponent("TextText", isDirectory: true)]
+            } ?? [])
         }
 
         try? fm.createDirectory(at: baseDir, withIntermediateDirectories: true,

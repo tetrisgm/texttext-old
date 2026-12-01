@@ -63,6 +63,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private let accountReviewSession: URLSession?
     private var accountFence: (() -> Void)?
     private var legacyDraftsWindow: LegacyDraftsWindowController?
+    private var legacyRecoveryGeneration = UUID()
     /// Internal deterministic fixture dependencies; normal callers use nil.
     struct TestDependencies {
         var session: URLSession = .shared
@@ -250,6 +251,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        legacyRecoveryGeneration = UUID()
         legacyDraftsWindow?.close(); legacyDraftsWindow = nil
         nativeSaveBarrier.cancel()
         collaboration?.cancelAll(); collaboration = nil
@@ -358,11 +360,25 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         emit("texttext:vault-sync-status", value: connection?.status ?? [:])
         connection?.connectAutomatically()
     }
-    func recoverOlderDrafts() {
-        if legacyDraftsWindow == nil {
-            legacyDraftsWindow = LegacyDraftsWindowController(entry: entry.deletingLastPathComponent().appendingPathComponent("legacy-recovery.html"))
+    func recoverOlderDrafts(captureBaseDirs: [URL] = []) {
+        // Explicit reopening refreshes the read-only snapshot. Disk reads stay
+        // off the UI thread and cannot present after a root/account transition.
+        let generation = UUID()
+        legacyRecoveryGeneration = generation
+        let requestedRoot = root, requestedAccount = credentials()
+        io.async { [weak self] in
+            let captures = LegacyCaptureRecovery.read(baseDirectories: captureBaseDirs)
+            let script = try? captures.installationScript()
+            DispatchQueue.main.async {
+                guard let self, self.legacyRecoveryGeneration == generation, self.root == requestedRoot else { return }
+                let current = self.credentials()
+                guard requestedAccount.map({ account in current.map { account.sameAccount(as: $0) } ?? false }) ?? (current == nil) else { return }
+                self.legacyDraftsWindow?.close()
+                self.legacyDraftsWindow = LegacyDraftsWindowController(
+                    entry: self.entry.deletingLastPathComponent().appendingPathComponent("legacy-recovery.html"), captureRecoveryScript: script)
+                self.legacyDraftsWindow?.present()
+            }
         }
-        legacyDraftsWindow?.present()
     }
     func accountIdentityVerificationStatus(verified: Bool) {
         emit("texttext:vault-sync-status", value: ["connected": false, "available": true, "onlineReady": false,

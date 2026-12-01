@@ -86,6 +86,7 @@ final class StateStoreLocationTests: XCTestCase {
         }
         let store = StateStore(fileManager: fixtureFileManager, groupContainer: container, cliCredentialsURL: nil)
         XCTAssertEqual(store.baseDir.standardizedFileURL, override.standardizedFileURL)
+        XCTAssertEqual(store.legacyCaptureBaseDirs, [store.baseDir])
     }
 
     func testConstructorMigratesOwnedLegacyCredentialsAndCacheWithoutOverwritingNewerState() throws {

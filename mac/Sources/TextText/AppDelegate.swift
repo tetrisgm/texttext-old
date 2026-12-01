@@ -1526,7 +1526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     @objc private func showMainWindowAction() { showMainWindow() }
-    @objc private func recoverOlderDraftsAction() { localVaultWindow?.recoverOlderDrafts() }
+    @objc private func recoverOlderDraftsAction() { localVaultWindow?.recoverOlderDrafts(captureBaseDirs: store.legacyCaptureBaseDirs) }
     @objc private func reviewSavedWorkAction() { localVaultWindow?.reviewSavedWork() }
 
     @objc private func toggleMainWindowAction() {

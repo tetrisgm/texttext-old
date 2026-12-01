@@ -2,8 +2,8 @@ import * as Y from "yjs";
 import { documentSnapshotFromYDoc, hasDocumentSnapshot } from "@/lib/collab/document";
 import { documentSnapshotSchema } from "@/lib/documents/model";
 
-export type LegacyRecoveryRecord = { storage: "localStorage" | "indexedDB"; database?: string; store?: string; key: string; raw: string };
-export type LegacyRecoveryBundle = { version: 1; createdAt: string; records: LegacyRecoveryRecord[] };
+export type LegacyRecoveryRecord = { storage: "localStorage" | "indexedDB" | "captureOutbox"; database?: string; store?: string; key: string; raw: string };
+export type LegacyRecoveryBundle = { version: 1; createdAt: string; records: LegacyRecoveryRecord[]; warnings?: string[] };
 const prefixes = ["texttext:vault-item-draft:", "texttext:vault-draft:", "texttext:workspace-draft:v1:", "texttext:file-collaboration:v1:", "texttext:file-collaboration:v2:"];
 export const isLegacyRecoveryKey = (key: string) => prefixes.some(prefix => key.startsWith(prefix));
 const LIMIT = 8 * 1024 * 1024;
@@ -94,11 +94,35 @@ export async function collectLegacyRecovery(storage: Storage, database: IDBFacto
   return { version: 1, createdAt: new Date().toISOString(), records };
 }
 
+export type NativeCaptureRecovery = { records: LegacyRecoveryRecord[]; warnings?: string[] };
+
+/** Native supplies only read-only outbox copies. Preserve their exact raw text,
+ * including unfamiliar formats, alongside browser drafts in one export. */
+export function withCapturedDrafts(bundle: LegacyRecoveryBundle, captures?: NativeCaptureRecovery): LegacyRecoveryBundle {
+  if (!captures) return bundle;
+  const records = [...bundle.records];
+  let bytes = records.reduce((sum, record) => sum + new TextEncoder().encode(record.raw).byteLength, 0);
+  for (const record of captures.records) {
+    if (record.storage !== "captureOutbox" || typeof record.raw !== "string" || typeof record.key !== "string")
+      throw new Error("Saved captures use an unfamiliar recovery format. Their originals remain on this Mac.");
+    const size = new TextEncoder().encode(record.raw).byteLength;
+    if (records.length >= 1024 || size > LIMIT || (bytes += size) > 128 * 1024 * 1024)
+      throw new Error("These drafts exceed the recovery viewer's limit. The originals remain saved.");
+    records.push(record);
+  }
+  const warnings = [...(bundle.warnings ?? []), ...(captures.warnings ?? [])];
+  return { ...bundle, records, ...(warnings.length ? { warnings } : {}) };
+}
+
 /** Preview a copy only. The exact raw record always remains in the export. */
 export function legacyRecoveryText(record: LegacyRecoveryRecord): { title: string; body: string } | null {
   try {
     if (record.raw.length > LIMIT) return null;
     let value = JSON.parse(record.raw);
+    if (record.storage === "captureOutbox") {
+      return typeof value?.title === "string" && typeof value?.body === "string"
+        ? { title: value.title, body: value.body || (typeof value.raw === "string" ? value.raw : "") } : null;
+    }
     if (record.database === "texttext-file-collaboration") {
       if (typeof value.raw !== "string") return null;
       value = JSON.parse(value.raw);
