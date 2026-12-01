@@ -1,0 +1,22 @@
+# Canonical settings and private interface cleanup
+
+Oracle serves `texttext-oracle-20261201T153017Z-f27460af`, confirmed through the uncached build marker. The official `release/ship.sh --web-only` path took the SQL backup, applied 56 ordered migrations and passed authenticated create, edit, retry, search, capture, audit, Trash, restore and interrupted-upload recovery checks. The preceding release remains intact. The first attempt stopped before migrations or switching because of backup storage; [manual duplicate archive cleanup](2026-12-01-oracle-incoming-storage.md) resolved that prerequisite without lowering the space guard.
+
+## Delivered
+
+- The private SQL home, personalized reader, category interface and preference/starter routes are removed. Current owner and collaborator links use the canonical file workspace. Public profiles, published readers, capability editing, sign-in and supported exports remain.
+- The obsolete SQL feed tick, discovery and connection mutation endpoints and their unused client wrappers are removed. Canonical subscription TextPacks, scheduled ingestion, ordinary article files, OPML and per-viewer state remain. [Removed controls and retained capabilities](2026-12-01-private-sql-reader-retirement.md) and [reading architecture](../reading-architecture.md) distinguish the SQL-only controls without exact replacements.
+- Account Settings is linked from the current account menu with the account and workspace pinned. Owners can manage the selected workspace name and instructions; connected app and sign-in links retain the account boundary.
+- Account deletion fences every owned workspace and linked credential before resumable file cleanup. Delayed uploads cannot recreate media. Unrelated browser drafts survive. Actual deletion used disposable database, vault and media fixtures only. [Backend](2026-12-01-file-account-deletion.md) · [Settings](2026-12-01-canonical-account-settings.md).
+- Four unsupported reading commands are no longer advertised by the in-app assistant. Natural-language article search uses canonical search, including folder context. `add_feed` still stages owner approval. The hosted catalog remains 37 tools; this removal makes no wire-token reduction claim.
+- Verified Codex OAuth offers optional private project memory alongside ordinary authorization. [Live consent and first save](2026-12-01-codex-setup-actions.md#optional-private-memory-during-oauth) passed earlier; the raw visible scope label is now removed. Cold four-action setup remains open.
+
+## Qualification and live checks
+
+The frozen production source passed every standard browser stage, fresh Next route type generation and TypeScript, and 5,603 Vitest tests across 622 files; 149 tests in 38 files were skipped. The initial clean run found a browser test's missing prior-build dependency. Its temporary bundle now cleans up on focused exits. A later epoch-adoption fixture failure was reproduced by a controlled inter-key pause that created an extra valid Undo group. Two atomic browser inputs now preserve the strict Undo, Redo, caret, recovery, awareness and remote-text assertions. Three standard trials and both IME branches passed. [Fixture changes](https://github.com/tetrisgm/TextText/compare/7ccbea79...f27460af).
+
+The browser prefix passed at `67717416`; epoch adoption, remaining browser stages and the full unit suite passed at `f27460af`. An identical-source comparison calibrated the check before verifying that the intervening changes touched only the two browser fixtures. No production source changed between those runs. Packaging then passed fresh bootstrap, migration retry and the production PDF worker check.
+
+An isolated Chromium session using the existing app credential opened the live account Settings and owner workspace controls. Its read-only deletion overview loaded; a wrong account returned 404, the wrong-account page exposed no deletion button, and an anonymous session was redirected to sign-in. No deletion request was sent. Signed installed 1349 read both project documents at their independently fetched canonical hashes; the two-item inventory, paths and revisions were unchanged afterward.
+
+Independent anonymous requests returned 404 for retired home, tick and discovery routes. Historical feed GET retained its missing-handle 400 validation. Sign-in returned 200 and the configured provider list remained `nodemailer`. [Fresh paired recovery](2026-12-01-current-paired-restore.md#post-cleanup-pair).
