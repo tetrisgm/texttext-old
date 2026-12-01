@@ -262,6 +262,18 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         present()
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
+        if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
+            alert.messageText = "Capture is still waiting"
+            alert.informativeText = "The capture form has not received this text. Keep it open to try again, or cancel this pending capture. Canceling does not delete any saved document."
+            alert.addButton(withTitle: "Keep capture")
+            alert.addButton(withTitle: "Cancel pending capture")
+            alert.beginSheetModal(for: window) { [weak self] answer in
+                guard let self else { return }
+                if answer == .alertSecondButtonReturn { _ = self.cancelPendingCapture(id: pending.id) }
+                else if self.pendingCaptureLaunch?.id == pending.id { self.deliverCaptureLaunch() }
+            }
+            return
+        }
         alert.messageText = "Keep editing"
         alert.informativeText = "Return to the document and check its save status. If Save a recovery copy is available, use it before closing TextText."
         alert.addButton(withTitle: "Return to Document")
@@ -664,7 +676,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         title.font = .boldSystemFont(ofSize: 20)
         let detail = NSTextField(wrappingLabelWithString: "Files already saved remain on this Mac. Recent typing may not have reached storage. Reopen the editor to recover available drafts.")
         let reopen = NSButton(title: "Reopen editor", target: self, action: #selector(reopenStoppedEditor))
-        let stack = NSStackView(views: [title, detail, reopen])
+        var controls: [NSView] = [title, detail, reopen]
+        if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
+            let cancel = NSButton(title: "Cancel pending capture", target: self, action: #selector(cancelPendingCaptureAction(_:)))
+            cancel.identifier = NSUserInterfaceItemIdentifier(pending.id.uuidString)
+            controls.append(cancel)
+        }
+        let stack = NSStackView(views: controls)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 16
@@ -707,6 +725,17 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if pendingCaptureLaunch == nil { pendingCaptureLaunch = launch }
         deliverCaptureLaunch()
     }
+    @objc private func cancelPendingCaptureAction(_ sender: NSButton) {
+        guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw) else { return }
+        if cancelPendingCapture(id: id) { sender.isEnabled = false }
+    }
+    @discardableResult
+    func cancelPendingCapture(id: UUID) -> Bool {
+        guard pendingCaptureLaunch?.id == id else { return false }
+        cancelCaptureLaunch()
+        return true
+    }
+
     private func cancelCaptureLaunch() {
         captureLaunchGeneration = UUID()
         captureLaunchTask?.cancel(); captureLaunchTask = nil; pendingCaptureLaunch = nil

@@ -21,3 +21,10 @@ Actual global keyboard activation, current-folder creation, link enrichment, acc
 Final guarded source: six Store Swift tests passed with zero failures/skips (`/private/tmp/texttext-native-capture-final-guards.log`), including immediate close refusal for undelivered clipboard text. Seven final TypeScript tests passed; the fresh final type check passed (`/private/tmp/texttext-native-capture-final-types.log`) and the final local UI bundle is `/private/tmp/texttext-native-capture-qualified-Q8Z69Z`. All owned jobs terminated. `git diff --check` passed, and the exact pre-existing owner package pin was restored after SwiftPM resolution and excluded from this commit.
 
 Subsequent [caller-proven runtime retirement](2026-12-01-legacy-capture-runtime-retirement.md) removes the remaining old private panel/drain/Undo graph and preserves historical receipts through read-only export. This supersedes the earlier quarantine note above; installed acceptance remains open.
+
+
+## Pending-capture cancellation
+
+A nonempty undelivered clipboard request initially had no native cancellation control if the capture form never loaded. Source now offers Keep capture or Cancel pending capture on an explicit failed close, and an inline Cancel pending capture button in renderer recovery. Both bind the original request UUID; a stale sheet/control cannot clear a newer request. Cancellation invalidates its delivery generation and does not acknowledge any document as saved, delete a file, or automatically retry Quit. It explicitly abandons only that pending in-memory launch. The existing document durability barrier still applies afterward.
+
+Nine focused Store tests passed, zero failures/skips (`/private/tmp/texttext-pending-capture-cancel-final.log`). The actual hidden recovery view button cancels its original request; re-enabling that stale fixture control does not cancel a newly queued request. Existing save-barrier and renderer tests also passed. All jobs terminated; the owner package pin was restored and `git diff --check` passed. Native visible sheet and installed Quit behavior remain unverified.
