@@ -360,7 +360,10 @@ async function verifyBrowser(browser, localVaultIndex) {
   if (process.argv.includes("--finder-selection-only")) {
     const workspaceRoot = "/test/Workspace";
     await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === null, "no selected file");
-    await page.getByRole("button", { name: "Offline note Notes Open →", exact: true }).click();
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: "Open folder Notes", exact: true }).click();
+    await main.getByRole("heading", { name: "Notes", exact: true }).waitFor();
+    await main.getByRole("button", { name: "Offline note Notes Open →", exact: true }).click();
     await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === initial.path, "selected TextPack");
     await page.getByRole("button", { name: "Workspace home", exact: true }).click();
     await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === null, "cleared Finder selection");
