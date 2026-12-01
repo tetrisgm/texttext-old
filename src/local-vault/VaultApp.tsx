@@ -461,7 +461,8 @@ function VaultEditor({ onPersistenceState, documentReferences, onOpenReference, 
     finally { setCopying(false); }
   };
   const display = useMemo(() => mapStrings(external, assets.forward), [external, assets]);
-  const post = useMemo(() => asPost(display, initial.path), [display, initial.path]);
+  // Keep object URLs in the display projection, outside the writable editor snapshot.
+  const post = useMemo(() => asPost(external, initial.path), [external, initial.path]);
   const displayTemplate = templates.find((candidate) => candidate.id === external.presentation.template.id && candidate.version === external.presentation.template.version) ?? initialTemplate;
   const experience = templateExperience(displayTemplate);
   const decisionStatus = isDecisionTemplate(external.presentation.template.id, displayTemplate) &&
