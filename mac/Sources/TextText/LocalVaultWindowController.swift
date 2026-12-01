@@ -58,6 +58,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private(set) var lastFlushDurability: [String: Any]?
     private var switchingWorkspace = false
     private var loaded = false
+    private(set) var rendererUnavailable = false
+    private var rendererRecoveryGeneration = UUID()
+    private var rendererRecoveryPending = false
     private let nativeSaveBarrier = NativeSaveBarrier()
     private var passageExitDecision: NativePassageExitDecision = .stayOpen
     private enum UnconfirmedPassageChoice { case retry, continueLocally, cancel }
@@ -250,6 +253,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     func presentSaveFailure() {
+        guard !rendererUnavailable else { return }
         present()
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
@@ -260,6 +264,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        rendererRecoveryGeneration = UUID()
         legacyRecoveryGeneration = UUID()
         legacyDraftsWindow?.close(); legacyDraftsWindow = nil
         nativeSaveBarrier.cancel()
@@ -340,6 +345,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func credentialsChanged() {
+        rendererRecoveryGeneration = UUID()
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
         if !same {
@@ -461,6 +467,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
+        guard !rendererUnavailable else { completion(false); return }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
         nativeSaveBarrier.request(timeout: timeout, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
@@ -618,9 +625,62 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func newDocument() { emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !rendererUnavailable else { return }
         loaded = true
         sendPendingOpen()
     }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        loaded = false
+        rendererUnavailable = true
+        rendererRecoveryGeneration = UUID()
+        lastFlushDurability = nil
+        // Invalidate the ticket before late JavaScript completions arrive. A
+        // crashed editor cannot provide evidence that recent typing was saved.
+        nativeSaveBarrier.cancel()
+        agent?.stop()
+        let panel = NSView(frame: webView.frame)
+        let title = NSTextField(labelWithString: "The editor stopped")
+        title.font = .boldSystemFont(ofSize: 20)
+        let detail = NSTextField(wrappingLabelWithString: "Files already saved remain on this Mac. Recent typing may not have reached storage. Reopen the editor to recover available drafts.")
+        let reopen = NSButton(title: "Reopen editor", target: self, action: #selector(reopenStoppedEditor))
+        let stack = NSStackView(views: [title, detail, reopen])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: panel.centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: panel.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -32)
+        ])
+        // Replace content in place, without activating the app or opening a
+        // modal sheet. Sync remains owned by the native connection.
+        window?.contentView = panel
+    }
+
+    @objc private func reopenStoppedEditor() {
+        guard rendererUnavailable, !rendererRecoveryPending else { return }
+        rendererRecoveryPending = true
+        let generation = rendererRecoveryGeneration
+        let retiredSession = collaboration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.rendererRecoveryPending = false }
+            // Retire pending collaboration work before relinquishing
+            // the old page's session. Its persisted recovery journal is kept.
+            await retiredSession?.retireAndWait()
+            guard self.rendererUnavailable, self.rendererRecoveryGeneration == generation else { return }
+            self.collaboration = nil
+            self.rendererUnavailable = false
+            self.window?.contentView = self.webView
+            self.webView.loadFileURL(self.entry, allowingReadAccessTo: self.entry.deletingLastPathComponent())
+        }
+    }
+
     private func sendPendingOpen() {
         guard loaded, let request = pendingOpen else { return }
         pendingOpen = nil
@@ -674,6 +734,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             pendingOpen = nil
             pendingItemLink = nil
         }
+        rendererRecoveryGeneration = UUID()
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
