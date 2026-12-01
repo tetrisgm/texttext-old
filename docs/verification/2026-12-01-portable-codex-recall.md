@@ -32,7 +32,7 @@ The first signed-out startup assertion failed before the fixture had captured th
 
 ## Default transport and public plugin
 
-Commit `12d4fbd6` enables native-first routing. The trusted hook uses hosted Codex OAuth only when its native helper is absent. A failing or unsigned native helper, account opt-out, and notebook pause keep their existing outcomes. Explicit `native` and `hosted` overrides remain supported. The 29 hook tests and the static Codex integration check passed.
+Commit `12d4fbd6` enables native-first routing. The trusted hook uses hosted Codex OAuth only when its native helper is absent. Native helper failures, native sign-out, account opt-out, and notebook pause keep their existing outcomes. Explicit `native` and `hosted` overrides remain supported. The 29 hook tests and the static Codex integration check passed.
 
 Official Codex 0.172.0 installed public plugin `0.2.0+codex.20261201051712` from the normal GitHub marketplace commands in a fresh Mac profile. The installed hook, hosted transport, project-memory skill and manifest matched the source bytes. The served checker found all seven skills. On ARM64 Linux, a separate fresh profile installed the same bytes from the pinned local marketplace. On the Mac a process sandbox hid only the installed helper from the fixture and left the app installed. On Linux the helper was absent.
 
