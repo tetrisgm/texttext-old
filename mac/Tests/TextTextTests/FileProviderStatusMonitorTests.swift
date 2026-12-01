@@ -84,6 +84,27 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         XCTAssertNotNil(legacy.item(withTitle: "View")?.submenu?.item(withTitle: "Reload"))
     }
 
+    @MainActor
+    func testColdCanonicalStatusMenuOffersWorkspaceAndNoSQLCaptureHandlers() throws {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: temporary),
+                               groupContainer: temporary, cliCredentialsURL: nil)
+        let app = AppDelegate(store: store)
+        let menu = NSMenu()
+        app.updateStatusMenu(menu, legacy: false)
+
+        for title in ["Open TextText", "Open workspace folder…", "New note", "Sign in"] {
+            XCTAssertNotNil(menu.item(withTitle: title))
+        }
+        let selectors = Set(menu.items.compactMap(\.action).map(NSStringFromSelector))
+        for selector in ["quickCaptureAction", "newBookmarkAction", "captureClipboardAction",
+                         "undoLastQuickCaptureAction", "reviewFailedCapturesAction"] {
+            XCTAssertFalse(selectors.contains(selector))
+        }
+    }
+
     func testWakeAndFocusNotificationsCoalesceIntoOneRecovery() {
         XCTAssertTrue(AppDelegate.shouldRunBackgroundRecovery(
             lastRunUptime: nil, nowUptime: 10))

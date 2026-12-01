@@ -2744,6 +2744,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        updateStatusMenu(menu, legacy: usesLegacyWorkspace)
+    }
+
+    func updateStatusMenu(_ menu: NSMenu, legacy: Bool) {
         menu.removeAllItems()
         if accountGateWindow != nil {
             menu.addItem(item("Open TextText", #selector(showMainWindowAction)))
@@ -2752,10 +2756,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             menu.addItem(item("Quit \(appName)", #selector(quit)))
             return
         }
-        if localVaultWindow != nil {
+        if !legacy {
+            let signedIn = store.loadCredentials() != nil
             menu.addItem(item("Open TextText", #selector(showMainWindowAction)))
             menu.addItem(item("Open workspace folder…", #selector(openLocalVaultAction)))
-            menu.addItem(item(store.loadCredentials() == nil ? "Sign in" : "Sign out", store.loadCredentials() == nil ? #selector(signInAction) : #selector(signOutAction)))
+            menu.addItem(item("New note", #selector(newNoteAction)))
+            menu.addItem(item(signedIn ? "Sign out" : "Sign in", signedIn ? #selector(signOutAction) : #selector(signInAction)))
             menu.addItem(.separator())
             menu.addItem(item("Quit \(appName)", #selector(quit)))
             return
