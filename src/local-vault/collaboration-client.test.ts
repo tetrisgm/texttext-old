@@ -1446,6 +1446,31 @@ describe("durable file collaboration client", () => {
     expect(server.pushes).toHaveLength(0);
   });
 
+  it("releases a clean native checkpoint after watched replacement reconciliation is exhausted", async () => {
+    const server = new Server(), journal = new Journal();
+    let replaced = false;
+    const reconcileCheckpoint = vi.fn(async () => false);
+    const editor = new FileCollaborationClient({ server: "https://texttext.test", workspaceId: "workspace",
+      itemId: "item-1", journal, request: server.request, reconcileCheckpoint,
+      checkpoint: async () => {
+        if (replaced) throw Object.assign(new Error("Finder replaced the file."), { code: "local_changed" });
+      },
+    });
+    clients.push(editor);
+    await editor.start();
+    expect(await editor.flushLocal()).toBe(true);
+    replaced = true;
+    editor.notifyExternalFileChange();
+    expect(await editor.flushLocal()).toBe(false);
+    expect(reconcileCheckpoint).toHaveBeenCalledTimes(3);
+    expect(editor.status).toBe("stale-file");
+    expect(editor.hasPendingChanges).toBe(false);
+    expect(editor.recoveryJournal?.retired).toBeUndefined();
+    await editor.discardCleanJournalDurably();
+    expect(journal.load(editor.journalKey)).toBeNull();
+    expect(server.pushes).toHaveLength(0);
+  });
+
   it("reopens a clean note when its native editing session closes", async () => {
     const server = new Server(), journal = new Journal();
     let closed = false;

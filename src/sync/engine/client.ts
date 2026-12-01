@@ -671,8 +671,8 @@ export class FileCollaborationClient {
         if ((error as { code?: string } | null)?.code === "session_closed" && clean) {
           this.frozen = true; this.canEdit = false; this.cancelWork();
           this.report("stale-session", "Reopening this note…");
-        } else if ((error as { code?: string } | null)?.code === "local_changed" && clean) {
-          this.notifyExternalFileChange();
+        } else if ((error as { code?: string } | null)?.code === "local_changed" && clean && !this.hasUnreadableJournal) {
+          this.markExternalFileStale();
         } else this.fatal(new Error("This note needs to be reopened. Your edits are saved for recovery."));
       }
     }
@@ -690,6 +690,9 @@ export class FileCollaborationClient {
       this.retire("The file changed outside shared editing. Your pending edits are kept for recovery.");
       return;
     }
+    this.markExternalFileStale();
+  }
+  private markExternalFileStale(): void {
     this.frozen = true; this.canEdit = false; this.cancelWork();
     this.report("stale-file", "Refreshing the file changed outside TextText…");
   }

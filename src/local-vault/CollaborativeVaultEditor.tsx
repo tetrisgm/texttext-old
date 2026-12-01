@@ -304,7 +304,11 @@ export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, do
     updateArticle(document => applyStoryDetails(document, details));
     return publishFlush();
   }, [publishFlush, updateArticle]);
-  useEffect(() => { registerFlush(flush, () => file.current, publishFlush, saveStoryDetails, async () => clientRef.current?.flushLocalResult() ?? null, undefined, idleAfterRefusedOpen); }, [flush, publishFlush, registerFlush, saveStoryDetails, idleAfterRefusedOpen]);
+  const detachedLocalFile = config.localFiles && waitingForExternalSync && !client;
+  useEffect(() => {
+    registerFlush(flush, () => file.current, publishFlush, saveStoryDetails,
+      async () => clientRef.current?.flushLocalResult() ?? null, detachedLocalFile ? "local-file" : undefined, idleAfterRefusedOpen);
+  }, [flush, publishFlush, registerFlush, saveStoryDetails, detachedLocalFile, idleAfterRefusedOpen]);
   const reset = useCallback(async (recovered = false, waitForSync = false) => {
     const epoch = viewEpochRef.current, key = viewKey;
     const current = () => mountedRef.current && viewEpochRef.current === epoch && viewKeyRef.current === key;
@@ -336,7 +340,10 @@ export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, do
           else await shared.discardCleanJournalDurably();
         })) throw new Error("Save or recover the pending edits before reopening.");
         assertCurrent();
-        if (sessionRef.current === handle) sessionRef.current = null;
+        if (sessionRef.current === handle) {
+          sessionRef.current = null;
+          nativeSessionRef.current = null;
+        }
         if (clientRef.current === shared) clientRef.current = null;
       }
       assertCurrent();
