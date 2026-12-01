@@ -33,10 +33,6 @@ const settingsSource = readFileSync(
   ),
   "utf8",
 );
-const mcpConnectionsSource = readFileSync(
-  new URL("../../../components/workspace/McpConnections.tsx", import.meta.url),
-  "utf8",
-);
 const gettingStartedSource = readFileSync(
   new URL("../getting-started/page.tsx", import.meta.url),
   "utf8",
@@ -130,13 +126,6 @@ describe("the agentic writing guide", () => {
     expect(settingsSource).toContain("Connect an external agent");
     expect(connectPageSource).not.toContain("CLAUDE_PLUGIN_INSTALL_COMMAND");
     expect(connectPageSource).not.toContain("CODEX_PLUGIN_INSTALL_COMMAND");
-  });
-
-  it("does not offer a loopback preset through the hosted connection form", () => {
-    expect(mcpConnectionsSource).not.toContain('name: "Paper"');
-    expect(mcpConnectionsSource).not.toContain("127.0.0.1:29979");
-    expect(mcpConnectionsSource).toContain('name: "Linear"');
-    expect(mcpConnectionsSource).toContain('type="password"');
   });
 
   it("scopes proposal controls and guarded audience tools to real paths", () => {

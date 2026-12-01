@@ -499,15 +499,12 @@ together.
 
 ## Settings and connection inventory
 
-Workspace Settings is the source of truth for what TextText itself is connected
-to. It inventories:
-
-- the workspace Anthropic or OpenAI key, provider, and model
-- native Codex connection when the actual app reports a usable runtime
-- hosted machine-client and MCP bearer tokens, with revoke controls
-- outbound MCP servers, enabled state, tools, exact `@mcp` shortcut, and remove
-  control
-- account sign-in methods
+The file workspace exposes AI provider and model configuration. Account
+settings links to Connect for hosted clients and to Ways to sign in for account
+identities. Native Codex setup appears when the app reports a usable runtime.
+The old outbound MCP manager and connection gallery were retired with the
+private SQL workspace. Stored outbound registrations can still be resolved by
+the assistant for guarded calls.
 
 Disconnect is capability-specific. Removing a provider key does not sign the
 person out of another app. Disconnecting native Codex stops TextText using that
@@ -552,7 +549,7 @@ checks in the [sandbox receipt](agent-runtime-sandbox-verification-2026-09-25.md
 | Native bridge | `native-client.ts`, `native-turn.ts`, `native-turn-fence.ts`, `useNativeAssistant.ts`, Swift files named above |
 | Attachments | `attachments.ts`, `office-attachment-text.ts`, `native-ocr.ts` |
 | Provenance | `artifact-proof.ts`, cloud response cleanup, assistant conversation UI |
-| Settings inventory | `WorkspaceSettings.tsx`, `McpConnections.tsx`, provider/token/sign-in action files |
+| Settings inventory | `WebAiSettings.tsx`, `/connect`, `/account/sign-in-methods` |
 | Durable schema | `src/lib/db/schema.ts` plus the three 2026-08-24 migrations |
 
 ## Safe change recipes

@@ -98,10 +98,9 @@ and parsing; it never fabricates a candidate.
   own heartbeat: the front page and any reading folder call
   `POST /api/workspace/reading/tick` when sources look stale, in bounded
   passes; nothing arrives while nobody opens the workspace, by design.
-- **Digest**: `blogs.reading_digest_hour` (UTC). The tick sends one email to
-  the owner the first time the workspace is touched after that hour: alerts
-  first (new matches are kept), then the day's articles by source;
-  `reading_digest_sent_on` is the once-per-day key.
+- **Historical digest**: the retired SQL tick used `blogs.reading_digest_hour`
+  (UTC) and `reading_digest_sent_on` to send at most once a day. The standalone
+  endpoint can still send a digest on demand.
 - **Export**: `GET /api/workspace/reading/export` (JSON or CSV, all or kept,
   bounded to 5,000 rows).
 - **Retired Feedbin-compatible API** (historical reference): base URL `https://texttext.app/api/feedbin/v2`,
@@ -163,8 +162,11 @@ endpoint, a self-hosted Apprise API, or `https://` receiving
   `updateNotificationChannel`, `removeNotificationChannel`) with
   `notifications.*` audit rows; each dispatch writes one
   `notifications.dispatch` row with the delivered count.
-- Settings, Notifications: add, pause, test, remove, and per-event
-  checkboxes. Outbound only: nothing new listens.
+- The former Notifications settings UI was retired with the private SQL workspace.
+  The owner-only `/api/workspace/notifications` endpoint still lists channels
+  and supports add, update, remove and test. The standalone historical
+  `/api/workspace/reading/digest` endpoint still reads and updates the saved
+  digest hour and supports sending a digest on demand.
 
 ## What it costs to open (added 2026-09-18)
 
