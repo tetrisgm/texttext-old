@@ -5,16 +5,8 @@ const source = readFileSync(
   new URL("../AgentInstructionsSettings.tsx", import.meta.url),
   "utf8",
 );
-const workspaceSettings = readFileSync(
-  new URL("../WorkspaceSettings.tsx", import.meta.url),
-  "utf8",
-);
-
 describe("agent instruction settings UI", () => {
-  it("keeps durable instructions visible, editable, and removable in Settings", () => {
-    expect(workspaceSettings).toContain(
-      "<AgentInstructionsSettings handle={blog.handle} />",
-    );
+  it("keeps durable instructions visible, editable, and removable", () => {
     expect(source).toContain("Standing instructions");
     expect(source).toContain("Reusable skills");
     expect(source).toContain("Save instructions");

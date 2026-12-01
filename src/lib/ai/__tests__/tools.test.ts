@@ -67,9 +67,6 @@ const EXPECTED_NAMES = [
   "search_reading",
   "keep_item",
   "add_feed",
-  "hide_summary",
-  "set_reading_preference",
-  "clear_reading_preferences",
   "run_command",
 ] as const;
 
@@ -90,7 +87,6 @@ const DESTRUCTIVE_TOOLS = new Set([
   "remove_item_asset",
   "retire_document_template",
   "empty_trash",
-  "clear_reading_preferences",
 ]);
 
 const IDEMPOTENT_WRITES = new Set([
@@ -102,8 +98,6 @@ const IDEMPOTENT_WRITES = new Set([
   "promote_page",
   "supersede_decision",
   "move_folder_tree",
-  "hide_summary",
-  "set_reading_preference",
   "revert_agent_change",
   "organize_items",
   "delete_items",
@@ -128,7 +122,6 @@ const CONFIRMED_TOOLS = new Set([
   "trash_folder_tree",
   "restore_folder_tree",
   "move_folder_tree",
-  "clear_reading_preferences",
   "empty_trash",
   "delete_items",
   "delete_folder",

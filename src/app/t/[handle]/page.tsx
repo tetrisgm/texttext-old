@@ -1,19 +1,10 @@
 import type { CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
-import {
-  BlogHomeShell,
-} from "@/components/BlogHomeEditorControls";
-import { BlogHomeWorkspaceShell } from "@/components/PostWorkspaceShell";
-import { FolderPage } from "@/components/FolderPage";
-// Turbopack gives every client component this page references one shared
-// chunk list, the union of the page's client graph. A static import of the
-// reader put react-markdown and the presence chunk on every home load even
-// though only the single-post layout renders it. Dynamic keeps the server
-// render for that layout and loads the reader only when it is used.
+import { BlogHomeShell } from "@/components/BlogHomeEditorControls";
 const UnifiedDocumentReader = dynamic(() =>
   import("@/components/document/UnifiedDocumentReader").then(
     (module) => module.UnifiedDocumentReader,
@@ -22,45 +13,18 @@ const UnifiedDocumentReader = dynamic(() =>
 import { PostCard } from "@/components/PostCard";
 import { getBlogEditAccess } from "@/lib/blog-edit-auth";
 import { getCurrentUser } from "@/lib/session";
-import { getSharedPostsForUser } from "@/lib/shares";
-import { resolveFolderAccess, resolveWorkspaceAccess } from "@/lib/permissions";
+import { resolveWorkspaceAccess } from "@/lib/permissions";
+import { blogFeedAlternateTypes } from "@/lib/feed-links";
 import {
-  poolPostsForFolder,
-  postFromPoolPost,
-  workspacePoolFromParts,
-} from "@/lib/pool/selectors";
-import {
-  blogAtomHref,
-  blogFeedAlternateTypes,
-  blogFeedHref,
-  blogJsonFeedHref,
-} from "@/lib/feed-links";
-import {
-  getWorkspacePoolPosts,
-  getBlogEditRecord,
-  getAccessibleFolderCounts,
-  getAccessibleFolderPosts,
-  getAccessibleFolders,
   getBlog,
-  getFolderCounts,
-  getFolderPosts,
-  getFolders,
   getDocumentTemplate,
   getFolderCollectionLayout,
-  getTrashedFolders,
-  getTrashedPosts,
-  getPost,
-  getPostSlugAliases,
   getPostStoreContext,
   getPublicPostLocations,
-  getWorkspaceWikiLinkSources,
-  listDocumentTemplates,
   listVaultTextpacks,
 } from "@/lib/store";
 import { activeVaultGrants, roleForVaultFolder, roleForVaultItem } from "@/lib/vault/grants";
 import { validVaultItemId } from "@/lib/vault/folder-identity";
-import { workspaceWikiLinkMetadata, withPinnedTemplates } from "@/lib/pool/server";
-import { listWorkspaceReadingSources } from "@/lib/reading/sources.server";
 import {
   formatArticleDate,
   isVideoFile,
@@ -76,95 +40,24 @@ import { legacyTemplateId } from "@/lib/documents/legacy";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 import { requireBuiltinTemplate } from "@/lib/presentation/templates";
 import { resolveCover } from "@/lib/cover";
-import {
-  blogHomePath,
-  blogPostPath,
-  workspacePublicBaseUrl,
-  workspacePublicPostPath,
-} from "@/lib/public-paths";
+import { blogPostPath, workspacePublicBaseUrl, workspacePublicPostPath } from "@/lib/public-paths";
 import { isPublicOriginRequest } from "@/lib/public-origin";
 import { publicSocialMetadata } from "@/lib/public-metadata";
 import { publishedPublicLocations } from "@/lib/agent-surface";
-import {
-  WORKSPACE_ASSISTANT_STATE_COOKIE,
-  WORKSPACE_ASSISTANT_WIDTH_COOKIE,
-  parseAssistantStateCookie,
-  parseAssistantWidthCookie,
-} from "@/lib/workspace-assistant-prefs";
-import {
-  WORKSPACE_SIDEBAR_COOKIE,
-  parseWorkspaceSidebarCollapsed,
-  WORKSPACE_SIDEBAR_WIDTH_COOKIE,
-  parseWorkspaceSidebarWidth,
-} from "@/lib/workspace-sidebar-state";
-import {
-  SHARED_FOLDER_PATH,
-  STARRED_FOLDER_PATH,
-  TRASH_FOLDER_PATH,
-} from "@/lib/workspace-paths";
 
 interface Props {
   params: Promise<{ handle: string }>;
   searchParams?: Promise<BlogHomeQuery>;
 }
 
-/**
- * The nine reads behind the signed-in workspace pool, issued as one parallel
- * wave. Kept as a function so the render can start it optimistically (once the
- * JWT names the owner) without waiting for the authoritative identity check.
- */
-async function loadWorkspacePoolParts(
-  handle: string,
-  blogId: string,
-  viewer: Awaited<ReturnType<typeof getCurrentUser>>,
-) {
-  const [
-    folders,
-    counts,
-    posts,
-    wikiLinkSources,
-    slugAliases,
-    trashedFolders,
-    trashedPosts,
-    sharedEntries,
-    templates,
-    readingSources,
-  ] = await Promise.all([
-    getFolders(handle),
-    getFolderCounts(handle),
-    getWorkspacePoolPosts(handle),
-    getWorkspaceWikiLinkSources(handle),
-    getPostSlugAliases(handle),
-    getTrashedFolders(handle),
-    getTrashedPosts(handle),
-    getSharedPostsForUser(viewer),
-    listDocumentTemplates(blogId),
-    listWorkspaceReadingSources(handle, viewer?.userId ?? null),
-  ]);
-  return {
-    folders,
-    counts,
-    posts,
-    wikiLinkSources,
-    slugAliases,
-    trashedFolders,
-    trashedPosts,
-    sharedEntries,
-    templates,
-    readingSources,
-  };
-}
 type BlogHomeQuery = {
+  card?: string | string[];
   date?: string | string[];
   folder?: string | string[];
   layout?: string | string[];
   item?: string | string[];
-  /** The news ordering and the chosen channel, which the Home reads back. */
-  news?: string | string[];
-  pane?: string | string[];
   q?: string | string[];
   tag?: string | string[];
-  topic?: string | string[];
   view?: string | string[];
 };
 
@@ -217,26 +110,6 @@ async function canonicalVaultHomeHref(input: {
     }
   }
   return `${base}${params.size ? `?${params.toString()}` : ""}`;
-}
-
-function queryHomeLayout(value: string | undefined): BlogHomeLayout | null {
-  if (
-    value === "single" ||
-    value === "timeline" ||
-    value === "grid" ||
-    value === "index"
-  ) {
-    return value;
-  }
-  return null;
-}
-
-function isDefaultBlogName(name: string): boolean {
-  const normalized = name.trim().replace(/\s+/g, " ").toLowerCase();
-  return (
-    !normalized ||
-    normalized === "untitled blog"
-  );
 }
 
 function postTitle(post: Post): string {
@@ -406,18 +279,6 @@ function BlogEmptyState({ layout }: { layout: BlogHomeLayout }) {
   return <p className="blog-home-empty">{copy}</p>;
 }
 
-function WorkspaceRootLanding({ blog }: { blog: Blog }) {
-  return (
-    <main className="workspace-root-page" aria-labelledby="workspace-root-title">
-      <div className="workspace-root-inner">
-        <span className="workspace-root-eyebrow">Workspace</span>
-        <h1 id="workspace-root-title">{blog.name}</h1>
-        <p>Open Blog to start writing.</p>
-      </div>
-    </main>
-  );
-}
-
 async function PublicBlogHome({ blog }: { blog: Blog }) {
   const layout = collectionPageLayout(
     await getFolderCollectionLayout(blog.handle, "blog"),
@@ -536,376 +397,52 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export async function BlogHomeForHandle({
   handle,
-  redirectClaimed = true,
   searchParams,
 }: {
   handle: string;
-  redirectClaimed?: boolean;
   searchParams?: Promise<BlogHomeQuery>;
-}) {
-  const queryPromise: Promise<BlogHomeQuery> =
-    searchParams ?? Promise.resolve({});
-  const accessPromise = getBlogEditAccess(handle);
-  const [blog, query, cookieStore, viewer, editRecord] = await Promise.all([
+}): Promise<never> {
+  const [blog, query] = await Promise.all([
     getBlog(handle),
-    queryPromise,
-    cookies(),
-    getCurrentUser(),
-    getBlogEditRecord(handle),
+    searchParams ?? Promise.resolve({}),
   ]);
   if (!blog) notFound();
-  const access = await accessPromise;
-  // Public-origin homes and document routes keep their public readers. Current
-  // workspace and file grantees use the canonical file-backed workspace below.
-  if (access.isOwner && access.blogId) {
-    redirect(await canonicalVaultHomeHref({
-      workspaceId: access.blogId, userId: access.ownerId, fullAccess: true, query,
-    }));
-  }
-  // Fire the workspace pool while the authoritative identity check inside
-  // getBlogEditAccess is still in flight. The JWT's embedded userId names the
-  // owner in the ordinary case; if the identity table disagrees, the result is
-  // discarded below and nothing from it renders.
-  const optimisticPoolParts =
-    editRecord?.ownerId && viewer?.userId === editRecord.ownerId
-      ? loadWorkspacePoolParts(handle, editRecord.id, viewer)
-      : null;
-  // A discarded optimistic fetch must not surface as an unhandled rejection.
-  optimisticPoolParts?.catch(() => {});
-  // The Blog folder's saved look depends only on the handle. Start it with
-  // the pool rather than after it: one fewer round trip before first byte,
-  // which on Vercel to Neon is the whole cost of this page.
-  const previewHomeLayout = queryHomeLayout(queryValue(query.layout));
-  const homeLayoutPromise = getFolderCollectionLayout(handle, "blog");
-  homeLayoutPromise.catch(() => {});
-  // The owner needs no collaborator-grant resolution: every place the result
-  // is consulted short-circuits on ownership.
-  const workspaceAccess =
-    viewer && !access.isOwner
-      ? await resolveWorkspaceAccess({ handle, user: viewer, fresh: true })
-      : null;
-  const requestedFolderPath = queryValue(query.folder);
-  const vaultRoot = process.env.TEXTTEXT_VAULT_ROOT;
-  const vaultGrants = viewer && !access.isOwner && access.blogId && vaultRoot && workspaceAccess?.userId
-    ? await activeVaultGrants({ root: vaultRoot, workspaceId: access.blogId, userId: workspaceAccess.userId })
-    : [];
-  const canonicalAccess = access.isOwner || Boolean(workspaceAccess?.canView) || vaultGrants.length > 0;
-  if (!access.canEdit && access.blogId && canonicalAccess) {
+
+  const access = await getBlogEditAccess(handle);
+  const root = process.env.TEXTTEXT_VAULT_ROOT;
+  if (root && access.isOwner && access.blogId) {
     redirect(await canonicalVaultHomeHref({
       workspaceId: access.blogId,
-      userId: workspaceAccess?.userId ?? access.ownerId,
+      userId: access.ownerId,
+      fullAccess: true,
+      query,
+    }));
+  }
+
+  const viewer = await getCurrentUser();
+  const workspaceAccess = viewer && !access.isOwner
+    ? await resolveWorkspaceAccess({ handle, user: viewer, fresh: true })
+    : null;
+  const vaultGrants = root && access.blogId && workspaceAccess?.userId && !access.isOwner
+    ? await activeVaultGrants({
+        root,
+        workspaceId: access.blogId,
+        userId: workspaceAccess.userId,
+      })
+    : [];
+  if (root && access.blogId && (workspaceAccess?.canView || vaultGrants.length > 0)) {
+    redirect(await canonicalVaultHomeHref({
+      workspaceId: access.blogId,
+      userId: workspaceAccess?.userId ?? null,
       fullAccess: Boolean(workspaceAccess?.canView),
       grants: vaultGrants,
       query,
     }));
   }
-  const requestedFolderAccess =
-    viewer && !access.isOwner && requestedFolderPath
-      ? await resolveFolderAccess({ handle, folderPath: requestedFolderPath, user: viewer })
-      : null;
-  if (!access.canEdit && !workspaceAccess?.canView && !requestedFolderAccess?.canView) {
-    redirect(workspacePublicBaseUrl(handle));
-  }
-  // The desktop app tags its web view with this cookie (set natively before
-  // the first request). It drops you straight into the workspace, so the
-  // folder sidebar starts OPEN there unless you've explicitly collapsed it,
-  // and the feeds footer is chrome the app doesn't need.
-  const inTextTextApp = cookieStore.get("wr_app")?.value === "1";
-  const sidebarCookie = cookieStore.get(WORKSPACE_SIDEBAR_COOKIE)?.value;
-  const initialSidebarCollapsed = parseWorkspaceSidebarCollapsed(sidebarCookie);
-  // First paint of the assistant rail matches what this browser last
-  // resolved, so opening a document never pops the rail in afterwards.
-  const initialAssistantState =
-    parseAssistantStateCookie(
-      cookieStore.get(WORKSPACE_ASSISTANT_STATE_COOKIE)?.value,
-    ) ?? undefined;
-  const initialAssistantWidth =
-    parseAssistantWidthCookie(
-      cookieStore.get(WORKSPACE_ASSISTANT_WIDTH_COOKIE)?.value,
-    ) ?? undefined;
-  const initialSidebarWidth = parseWorkspaceSidebarWidth(
-    cookieStore.get(WORKSPACE_SIDEBAR_WIDTH_COOKIE)?.value,
-  );
-  if (redirectClaimed && blog.username) {
-    const redirectParams = new URLSearchParams();
-    for (const key of [
-      "date",
-      "folder",
-      "layout",
-      // The news channel and its ordering: a link to a channel that lands on
-      // For You is a broken link, and this redirect is on the path every
-      // shared workspace URL takes.
-      "news",
-      "pane",
-      "q",
-      "tag",
-      "topic",
-      "view",
-    ] as const) {
-      const value = queryValue(query[key]);
-      if (value) redirectParams.set(key, value);
-    }
-    const suffix = redirectParams.toString()
-      ? `?${redirectParams.toString()}`
-      : "";
-    redirect(`${blogHomePath(blog)}${suffix}`);
-  }
-  const canEdit = access.canEdit;
-  const initialPool = await (async () => {
-    if (!canEdit || !access.blogId) return null;
-    const parts = await (optimisticPoolParts ??
-      loadWorkspacePoolParts(handle, access.blogId, viewer));
-    return withPinnedTemplates(workspacePoolFromParts({
-      blog,
-      blogId: access.blogId,
-      folders: parts.folders,
-      counts: parts.counts,
-      posts: parts.posts,
-      trashedFolders: parts.trashedFolders,
-      trashedPosts: parts.trashedPosts,
-      sharedEntries: parts.sharedEntries,
-      templates: parts.templates,
-      readingSources: parts.readingSources,
-      ...workspaceWikiLinkMetadata(parts.wikiLinkSources, parts.slugAliases),
-    }));
-  })();
-  const canManageSharing = access.isOwner || Boolean(workspaceAccess?.canManage);
-  const hasBlogWorkspaceContent =
-    canEdit || Boolean(workspaceAccess?.canEditContent) ||
-    (requestedFolderPath === "blog" && Boolean(requestedFolderAccess?.canEditContent));
-  // ?layout= previews a page layout without saving it, for everyone. What
-  // persists is the look on the folder.
-  const layout =
-    previewHomeLayout ?? collectionPageLayout(await homeLayoutPromise);
-  // The blog home lists ONLY the Blog folder: notes and bookmarks live in
-  // their own folder views and never mix into the cards, even for the owner.
-  const [posts, folders, counts] = initialPool
-    ? [
-        poolPostsForFolder(initialPool, "blog").map((post) =>
-          postFromPoolPost(post),
-        ),
-        initialPool.folders,
-        initialPool.counts,
-      ] as const
-    : await Promise.all([
-        getFolderPosts(handle, "blog", {
-          publishedOnly: !hasBlogWorkspaceContent,
-        }),
-        canEdit
-          ? getFolders(handle)
-          : getAccessibleFolders(handle, viewer),
-        canEdit
-          ? getFolderCounts(handle)
-          : getAccessibleFolderCounts(handle, viewer),
-      ]);
-  // Category chip source: a blog SUBFOLDER (has a slash in its path) a post
-  // is filed under. The root "blog" folder is not a category, so it is
-  // omitted. Only populated for the owner (folders loads only then).
-  const categoryNameByFolderId = new Map(
-    folders
-      .filter((folder) => folder.mode === "blog" && folder.path.includes("/"))
-      .map((folder) => [folder.id, folder.name]),
-  );
-  const categoryLabelFor = (post: (typeof posts)[number]): string | null =>
-    post.folderId ? categoryNameByFolderId.get(post.folderId) ?? null : null;
-  // A non-blog ?folder= opens that folder's workspace view. Guests only get
-  // folders returned by getAccessibleFolders, so no other workspace content
-  // leaks through this route.
-  const requestedFolder = requestedFolderPath;
-  const activeFolder = requestedFolder
-    ? folders.find((folder) => folder.path === requestedFolder) ?? null
-    : null;
-  const activeSpecialFolder =
-    requestedFolder === TRASH_FOLDER_PATH ||
-    requestedFolder === SHARED_FOLDER_PATH ||
-    requestedFolder === STARRED_FOLDER_PATH
-      ? requestedFolder
-      : null;
-  const folderItemsPromise = activeFolder
-    ? initialPool
-      ? Promise.resolve(
-          poolPostsForFolder(initialPool, activeFolder.path).map((post) =>
-            postFromPoolPost(post),
-          ),
-        )
-      : canEdit
-        ? getFolderPosts(handle, activeFolder.path)
-        : getAccessibleFolderPosts(handle, activeFolder.path, viewer)
-    : Promise.resolve<Post[]>([]);
-  const activeFolderAccessPromise =
-    activeFolder && requestedFolderAccess && activeFolder.path === requestedFolderPath
-      ? Promise.resolve(requestedFolderAccess)
-      : activeFolder && !canEdit
-      ? resolveFolderAccess({
-          handle,
-          folderId: activeFolder.id,
-          user: viewer,
-        })
-      : Promise.resolve(null);
-  const [folderItems, activeFolderAccess] = await Promise.all([
-    folderItemsPromise,
-    activeFolderAccessPromise,
-  ]);
-  // The single layout leads with the newest published post; an owner's
-  // unpublished drafts never displace what visitors see.
-  const singlePost = initialPool
-    ? undefined
-    : posts.find((post) => post.status === "published") ?? posts[0];
-  const singleReaderPostRaw =
-    singlePost && layout === "single"
-      ? (await getPost(handle, singlePost.slug)) ?? singlePost
-      : singlePost;
-  // `starred` is personal metadata; never expose it to a non-owner (matches the
-  // explicit strip on the standalone /[slug] page). No leak today, but keep the
-  // guarantee explicit rather than relying on the reader not emitting it.
-  const singleReaderPost =
-    singleReaderPostRaw && !canEdit
-      ? { ...singleReaderPostRaw, starred: undefined }
-      : singleReaderPostRaw;
-  const singleReaderTemplate = singleReaderPost
-    ? (access.blogId
-        ? await getDocumentTemplate(
-            access.blogId,
-            singleReaderPost.template ??
-              singleReaderPost.document?.presentation.template ?? {
-                id: legacyTemplateId(singleReaderPost.type),
-                version: 1,
-              },
-          )
-        : null) ?? requireBuiltinTemplate(legacyTemplateId(singleReaderPost.type))
-    : null;
-  const feedHref = blogFeedHref(blog);
-  const isUnnamedBlog = isDefaultBlogName(blog.name);
-  const editableBlogName = isUnnamedBlog ? "" : blog.name;
-  const showNamingCeremony = canEdit && isUnnamedBlog;
-  const feedLinks = [
-    { href: feedHref, label: "RSS" },
-    { href: blogAtomHref(blog), label: "Atom" },
-    { href: blogJsonFeedHref(blog), label: "JSON Feed" },
-  ];
 
-  const home = (
-    <BlogHomeShell
-      handle={handle}
-      blogName={blog.name}
-      initialName={editableBlogName}
-      tagline={blog.tagline}
-      canEdit={canEdit}
-      publicPath={blogHomePath(blog)}
-      initialNamingCeremony={showNamingCeremony}
-      style={blogStyle(blog)}
-    >
-      {posts.length === 0 && !canEdit && (
-        <BlogEmptyState layout={layout} />
-      )}
-
-      {singleReaderPost && singleReaderTemplate && layout === "single" && (
-        <BlogSingleHome
-          blog={blog}
-          post={singleReaderPost}
-          template={singleReaderTemplate}
-        />
-      )}
-
-      {posts.length > 0 && layout === "timeline" && (
-        <BlogTimeline
-          blog={blog}
-          posts={posts}
-        />
-      )}
-
-      {posts.length > 0 && layout === "grid" && (
-        <div className="tv-grid">
-          {posts.map((post) => (
-            <PostCard
-              key={post.slug}
-              blog={blog}
-              handle={handle}
-              post={post}
-              owner={canEdit}
-              categoryLabel={categoryLabelFor(post)}
-              showTypeChip={false}
-            />
-          ))}
-        </div>
-      )}
-
-      {posts.length > 0 && layout === "index" && (
-        <BlogIndex blog={blog} posts={posts} />
-      )}
-
-      {posts.length > 0 && !inTextTextApp && (
-        <footer className="blog-home-footer" aria-label="Feeds">
-          <span className="blog-home-footer-label">Feeds</span>
-          {feedLinks.map((feed) => (
-            <Link
-              key={feed.href}
-              className="blog-home-footer-link"
-              href={feed.href}
-              aria-label={`${blog.name} ${feed.label} feed`}
-            >
-              {feed.label}
-            </Link>
-          ))}
-        </footer>
-      )}
-    </BlogHomeShell>
-  );
-
-  const showWorkspaceShell =
-    canEdit || hasBlogWorkspaceContent || folders.length > 0;
-
-  return showWorkspaceShell ? (
-    <BlogHomeWorkspaceShell
-      blog={blog}
-      activeFolder={activeFolder?.path ?? activeSpecialFolder}
-      canCommentPost={Boolean(viewer && (canEdit || activeFolderAccess?.canComment))}
-      canManageFolders={canEdit}
-      canManageSharing={canManageSharing}
-      counts={counts}
-      folders={folders}
-      homePath={blogHomePath(blog)}
-      initialSidebarCollapsed={initialSidebarCollapsed}
-      initialAssistantState={initialAssistantState}
-      initialAssistantWidth={initialAssistantWidth}
-      initialSidebarWidth={initialSidebarWidth}
-      initialHomePane={queryValue(query.pane) === "news" ? "news" : queryValue(query.pane) === "bookmarks" ? "bookmarks" : queryValue(query.pane) === "headlines" ? "headlines" : queryValue(query.pane) === "profile" ? "profile" : queryValue(query.pane) === "notes" ? "notes" : "home"}
-      initialSearchQuery={
-        queryValue(query.date) ??
-        queryValue(query.tag) ??
-        queryValue(query.q) ??
-        ""
-      }
-      initialSearchSource={
-        queryValue(query.date)
-          ? "date"
-          : queryValue(query.tag)
-            ? "tag"
-            : "query"
-      }
-      initialSettingsOpen={queryValue(query.view) === "settings"}
-      initialPool={initialPool}
-    >
-      {activeFolder ? (
-        <FolderPage
-          blog={blog}
-          folder={activeFolder}
-          handle={handle}
-          items={folderItems}
-          canCreateItems={canEdit || Boolean(activeFolderAccess?.canEditContent)}
-          canEditItems={
-            !initialPool && (canEdit || Boolean(activeFolderAccess?.canEditContent))
-          }
-        />
-      ) : initialPool ? (
-        <WorkspaceRootLanding blog={blog} />
-      ) : (
-        home
-      )}
-    </BlogHomeWorkspaceShell>
-  ) : (
-    home
-  );
+  // SQL-only scoped grants cannot authorize portable file IDs. Keep this
+  // entrypoint fail-closed until the collaborator has a current vault grant.
+  redirect(workspacePublicBaseUrl(handle));
 }
 
 export default async function BlogHome({ params, searchParams }: Props) {

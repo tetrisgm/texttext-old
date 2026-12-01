@@ -111,11 +111,6 @@ export function tickReading(handle: string, limit = 3): Promise<{
   });
 }
 
-export const READING_PREFERENCES_CHANGED = "texttext:reading-preferences-changed";
-function changedPreferences(handle: string) {
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(READING_PREFERENCES_CHANGED, { detail: { handle } }));
-}
-
 export const READING_ITEMS_CHANGED = "texttext:reading-items-changed";
 export type ReadingItemsChange = { handle: string; ids: string[]; read?: boolean; keep?: boolean };
 function changedItems(change: ReadingItemsChange) {
@@ -137,60 +132,6 @@ export async function setReadingItemsKept(handle: string, ids: string[], keep: b
     body: JSON.stringify({ handle, action: keep ? "keep" : "unkeep", ids }),
   });
   changedItems({ handle, ids, keep });
-  return result;
-}
-
-export type StarterOutcome =
-  | { applied: false; reason: "already_applied" | "has_sources" | "no_folder" }
-  | { applied: true; added: number; failed: number; remaining: number };
-
-/** Give a workspace that follows nothing its starter sources, a few per call. */
-export function applyStarterFeedsRequest(handle: string): Promise<{ outcome: StarterOutcome; total: number }> {
-  return request(`/api/workspace/reading/starter?handle=${encodeURIComponent(handle)}`, {
-    method: "POST",
-    body: JSON.stringify({ handle }),
-  });
-}
-
-export type { HomeNews, HomeTopic, HomeUnit } from "./home.server";
-
-export function fetchReadingHome(input: { handle: string; mode: "forYou" | "latest"; topic: string | null; offset?: number; limit?: number }): Promise<import("./home.server").HomeNews> {
-  const params = new URLSearchParams({ handle: input.handle, mode: input.mode });
-  if (input.topic) params.set("topic", input.topic);
-  if (input.offset) params.set("offset", String(input.offset));
-  if (input.limit) params.set("limit", String(input.limit));
-  return request(`/api/workspace/reading/home?${params.toString()}`);
-}
-
-export function markSummariesSeenRequest(handle: string, seen: Array<{ id: string; revision: number }>): Promise<{ ok: true; count: number }> {
-  return request(`/api/workspace/reading/home?handle=${encodeURIComponent(handle)}`, { method: "POST", body: JSON.stringify({ handle, action: "seen", seen }) });
-}
-
-export function setSummaryHiddenRequest(handle: string, id: string, hidden: boolean): Promise<{ ok: true }> {
-  return request(`/api/workspace/reading/home?handle=${encodeURIComponent(handle)}`, { method: "POST", body: JSON.stringify({ handle, action: "hide", id, hidden }) });
-}
-
-export type ReadingPreferenceView = { id: string; kind: "topic_more" | "topic_less" | "source_less" | "source_hidden" | "article_hidden"; target: string; label: string; createdAt: string };
-
-export function fetchReadingPreferences(handle: string): Promise<{ rules: ReadingPreferenceView[]; hidden: number }> {
-  return request(`/api/workspace/reading/preferences?handle=${encodeURIComponent(handle)}`);
-}
-
-export async function setReadingPreferenceRequest(handle: string, input: { kind: ReadingPreferenceView["kind"]; target: string; label: string }): Promise<{ rule: ReadingPreferenceView }> {
-  const result = await request<Awaited<ReturnType<typeof setReadingPreferenceRequest>>>(`/api/workspace/reading/preferences?handle=${encodeURIComponent(handle)}`, { method: "POST", body: JSON.stringify({ handle, action: "set", ...input }) });
-  changedPreferences(handle);
-  return result;
-}
-
-export async function removeReadingPreferenceRequest(handle: string, id: string): Promise<{ removed: boolean }> {
-  const result = await request<Awaited<ReturnType<typeof removeReadingPreferenceRequest>>>(`/api/workspace/reading/preferences?handle=${encodeURIComponent(handle)}`, { method: "POST", body: JSON.stringify({ handle, action: "remove", id }) });
-  changedPreferences(handle);
-  return result;
-}
-
-export async function clearReadingPreferencesRequest(handle: string): Promise<{ rules: number; hidden: number }> {
-  const result = await request<Awaited<ReturnType<typeof clearReadingPreferencesRequest>>>(`/api/workspace/reading/preferences?handle=${encodeURIComponent(handle)}`, { method: "POST", body: JSON.stringify({ handle, action: "clear" }) });
-  changedPreferences(handle);
   return result;
 }
 

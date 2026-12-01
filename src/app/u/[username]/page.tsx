@@ -55,7 +55,6 @@ export default async function UsernameBlogHome({
   return (
     <BlogHomeForHandle
       handle={blog.handle}
-      redirectClaimed={false}
       searchParams={searchParams}
     />
   );

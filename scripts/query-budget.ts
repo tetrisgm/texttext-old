@@ -36,7 +36,6 @@ async function main() {
   const { db, queriesIssued, closeDatabaseConnections } = await import("../src/lib/db/client");
   const schema = await import("../src/lib/db/schema");
   const store = await import("../src/lib/store");
-  const home = await import("../src/lib/reading/home.server");
   const overview = await import("../src/lib/reading/overview.server");
   const list = await import("../src/lib/reading/list.server");
   const { desc, eq, isNull, sql } = await import("drizzle-orm");
@@ -75,9 +74,6 @@ async function main() {
     }
   };
 
-  await spent("Home, For You", () => home.readingHome({ handle, user }));
-  await spent("Home, a channel", () => home.readingHome({ handle, user, topic: "channel:Technology" }));
-  await spent("Home, Latest", () => home.readingHome({ handle, user, mode: "latest" }));
   await spent("Reading overview", () => overview.readingOverview({ handle, user }));
   await spent("Reading list, one page", () =>
     list.listReadingItems({
