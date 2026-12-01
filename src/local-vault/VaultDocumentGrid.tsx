@@ -503,8 +503,9 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
       for (let start = 0; start < visible.length && active; start += batchSize) {
         await Promise.all(visible.slice(start, start + batchSize).map(async item => {
           if (!active) return;
+          const metadataOnly = template?.collection.layout === "board";
           try {
-            let preview = await requestPreview(item.path, () => active, template?.collection.layout === "board");
+            let preview = await requestPreview(item.path, () => active, metadataOnly);
             const reference = preview?.document?.presentation.template;
             const checkPortable = template?.collection.layout === "board" && isPortableFolderDesign(template.id);
             if (active && preview && reference && (checkPortable && reference.id !== template.id ||
@@ -522,9 +523,16 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
               setPreviewState(previous => ({ listing, values: { ...(previous.listing === listing ? previous.values : previewLabels(listing)), [item.path]: preview } }));
             }
           } catch {
+            let title = previewLabels(listing)[item.path]?.title || item.title?.trim();
+            if (active && !title && !metadataOnly) {
+              try {
+                // A rich read can fail while the current listing's metadata is still readable.
+                title = (await requestPreview(item.path, () => active, true))?.title.trim();
+              } catch { /* Keep the preview unavailable when metadata is also unreadable. */ }
+            }
             if (active) setPreviewState(previous => ({ listing, values: {
               ...(previous.listing === listing ? previous.values : previewLabels(listing)),
-              [item.path]: { title: previewLabels(listing)[item.path]?.title || fallbackTitle(item), excerpt: "Preview unavailable. Open this file to read it." },
+              [item.path]: { title: title || "Untitled", excerpt: "Preview unavailable. Open this file to read it." },
             } }));
           }
         }));
