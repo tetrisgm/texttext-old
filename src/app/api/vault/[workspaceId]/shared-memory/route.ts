@@ -56,11 +56,11 @@ export async function GET(request: Request, params: Params) {
     const connectionId = search.get("connection"), activityId = search.get("activity");
     if (activityId && !z.guid().safeParse(activityId).success) return unavailable();
     if (connectionId && !z.uuid().safeParse(connectionId).success) return unavailable();
-    const settings = await readSharedMemoryControls(actor.project, actor.userId, connectionId ?? undefined);
     const owner = actor.project.ownerId === actor.userId;
     const private_records = owner ? await privateRecords(actor.project, request.signal) : undefined;
     const undo = activityId ? await previewOwnSharedUndo(actor.project, actor.userId, activityId) : undefined;
     if (!await actor.authorize()) return unavailable();
+    const settings = await readSharedMemoryControls(actor.project, actor.userId, connectionId ?? undefined);
     return Response.json({ ...settings, folder_id: actor.project.folderId, folder_path: actor.project.relativePath,
       is_owner: owner, ...(private_records && { private_records }), ...(activityId && { undo }) }, { headers });
   } catch { return unavailable(); }

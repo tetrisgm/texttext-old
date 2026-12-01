@@ -25,11 +25,11 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     const page = mode === "ranked" ? await searchVaultTextpacks(authorized, visible, query, request.signal, mode)
       : await searchVaultTextpacks(authorized, visible, query, request.signal);
     const paths = new Map(visible.map(item => [item.relativePath, item]));
-    if (mode === "ranked") {
+    if (mode === "ranked" || !authorized.fullAccess) {
       const checks = await Promise.all(page.items.map(async item => {
         const entry = paths.get(item.path);
         const latest = entry && await readVaultTextpackIdentity({ ...authorized, itemId: entry.itemId });
-        return latest?.revision === entry?.revision && latest?.relativePath === item.path;
+        return latest?.relativePath === item.path && (mode !== "ranked" || latest.revision === entry?.revision);
       }));
       page.items = page.items.filter((_, i) => checks[i]);
       if (checks.includes(false)) page.truncated = true;
@@ -37,6 +37,9 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
     const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
     if (current instanceof Response) return current;
     if (request.signal.aborted) return new Response(null, { status: 204, headers });
+    if (mode === "literal" && authorized.fullAccess && !current.fullAccess) {
+      return Response.json({ ...page, items: [], truncated: true }, { headers });
+    }
     return Response.json({ ...page, items: page.items.filter(item => {
       const entry = paths.get(item.path);
       return entry && (current.fullAccess || canSeeVaultItem(current.grants, entry.itemId, item.path));

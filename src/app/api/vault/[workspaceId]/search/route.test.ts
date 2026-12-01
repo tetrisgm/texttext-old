@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), list: vi.fn(), search: vi.fn(), visible: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), list: vi.fn(), search: vi.fn(), identity: vi.fn(), visible: vi.fn() }));
 vi.mock("@/app/api/vault/scoped-auth", () => ({ authorizeVaultWorkspaceOrScoped: mocks.auth, canSeeVaultItem: mocks.visible }));
-vi.mock("@/lib/store", () => ({ listVaultTextpacks: mocks.list, searchVaultTextpacks: mocks.search, VaultBusyError: class extends Error {} }));
+vi.mock("@/lib/store", () => ({ listVaultTextpacks: mocks.list, searchVaultTextpacks: mocks.search, readVaultTextpackIdentity: mocks.identity, VaultBusyError: class extends Error {} }));
 import { GET } from "./route";
 
 const context = { params: Promise.resolve({ workspaceId: "workspace-1" }) };
@@ -19,6 +19,7 @@ describe("vault content search", () => {
     vi.resetAllMocks();
     mocks.auth.mockResolvedValue(identity);
     mocks.list.mockResolvedValue({ items });
+    mocks.identity.mockResolvedValue(items[0]);
     mocks.visible.mockImplementation((_grants, itemId) => itemId === "shared");
     mocks.search.mockResolvedValue({ items: [{ path: "Bookmarks/Shared.textpack", title: "Shared", snippet: "Deep text" }], truncated: false, skippedCount: 0 });
   });
@@ -46,6 +47,13 @@ describe("vault content search", () => {
     expect((await (await GET(request(), context)).json()).items).toEqual([]);
     mocks.auth.mockResolvedValueOnce(identity).mockResolvedValueOnce(new Response(null, { status: 404 }));
     expect((await GET(request(), context)).status).toBe(404);
+  });
+  it("does not disclose a literal match that moved beyond the folder grant before the response", async () => {
+    mocks.identity.mockResolvedValue({ itemId: "shared", relativePath: "Private/Shared.textpack" });
+    const response = await GET(request(), context);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ items: [], truncated: true });
+    expect(mocks.identity).toHaveBeenCalledWith(expect.objectContaining({ itemId: "shared" }));
   });
   it("rejects unauthorized and invalid searches without scanning", async () => {
     mocks.auth.mockResolvedValueOnce(new Response(null, { status: 401 }));

@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { actionAudit, apiTokens, oauthRefreshTokenFamilies, sharedProjectMemoryConnections,
   sharedProjectMemoryFolders, sharedProjectMemoryPreferences } from "@/lib/db/schema";
 import { activeVaultGrants, roleForVaultFolder } from "./grants";
-import { getVaultWorkspaceIdentity, resolveVaultProjectBinding, resolveVaultProjectBindingId, vaultProjectFolderUnpublished } from "@/lib/store";
+import { getVaultWorkspaceIdentity, resolveVaultProjectBinding, resolveVaultProjectBindingId, vaultProjectFolderMatches, vaultProjectFolderUnpublished } from "@/lib/store";
 import { ACTIVITY_WRITE, readActivityRecord } from "./activity-record";
 import { projectUUID } from "@/sync/engine/project-bindings";
 import { hasItemAgentScope } from "@/lib/item-agent-access";
@@ -108,7 +108,7 @@ async function ownsConnection(userId: string, connectionId: string, write: boole
 
 export async function readSharedMemoryControls(project: SharedProject, userId: string, connectionId?: string) {
   const authority = await roleForProject(project, userId);
-  if (!authority) throw new SharedMemoryUnavailable();
+  if (!authority || !await vaultProjectFolderMatches(project)) throw new SharedMemoryUnavailable();
   return { ...await sharedMemorySettings(project, userId, connectionId, authority.fence), canSave: authority.role === "editor" };
 }
 
