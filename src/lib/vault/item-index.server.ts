@@ -96,3 +96,86 @@ export async function readIndexedVaultItems(input: {
   }
   return { rows, incomplete };
 }
+
+type RankedHit = { path: string; title: string; snippet: string };
+type IndexSources = Parameters<typeof readIndexedVaultItems>[0];
+
+/**
+ * Rank only the caller's authorized manifest candidates. The index has no
+ * path authority: the input path and revision are rechecked before disclosure.
+ */
+export async function rankIndexedVaultItems(input: IndexSources & { query: string }): Promise<{
+  items: RankedHit[]; truncated: boolean; skippedCount: number;
+}> {
+  if (!db) throw new Error("TextText requires DATABASE_URL");
+  input.signal?.throwIfAborted();
+  const candidates = input.candidates.slice(0, MAX_CANDIDATES);
+  if (input.query.length > 500) throw new Error("Ranked search accepts queries up to 500 characters.");
+  const query = input.query.replaceAll("\0", "");
+  if (!candidates.length || !query.trim()) return { items: [], truncated: false, skippedCount: 0 };
+  const tupleData = JSON.stringify(candidates.map(({ itemId, revision }) => ({ item_id: itemId, revision })));
+  const scope = sql`jsonb_to_recordset(${tupleData}::jsonb) as eligible(item_id text, revision text)`;
+  const cold = await db.execute<{ item_id: string }>(sql`
+    SELECT eligible.item_id FROM ${scope}
+    LEFT JOIN vault_item_index i ON i.workspace_id = ${input.workspaceId}::uuid
+      AND i.item_id = eligible.item_id AND i.revision = eligible.revision
+    WHERE i.item_id IS NULL
+  `);
+  if (cold.rows.length) {
+    const ids = new Set(cold.rows.map(row => row.item_id));
+    await readIndexedVaultItems({ ...input, candidates: candidates.filter(item => ids.has(item.itemId)) });
+  }
+  input.signal?.throwIfAborted();
+
+  // Match the existing GIN expression exactly. The ranking query returns only
+  // the best 101 candidates, and computes snippets after applying that limit.
+  const matches = await db.execute<{
+    item_id: string | null; revision: string | null; title: string | null; snippet: string | null;
+    missing: number; partial: boolean;
+  }>(sql`
+    WITH eligible AS MATERIALIZED (SELECT * FROM ${scope}),
+    terms AS (SELECT plainto_tsquery('simple'::regconfig, ${query}) AS value),
+    coverage AS (
+      SELECT count(*) FILTER (WHERE i.projection IS NULL)::int AS missing,
+        coalesce(bool_or(i.projection ->> 'truncated' = 'true'), false) AS partial
+      FROM eligible
+      LEFT JOIN vault_item_index i ON i.workspace_id = ${input.workspaceId}::uuid
+        AND i.item_id = eligible.item_id AND i.revision = eligible.revision
+    ),
+    hits AS MATERIALIZED (
+      SELECT i.item_id, i.revision, i.projection,
+        ts_rank_cd(to_tsvector('simple'::regconfig, coalesce(i.projection ->> 'markdown', '')), terms.value) AS rank
+      FROM vault_item_index i
+      JOIN eligible ON eligible.item_id = i.item_id AND eligible.revision = i.revision
+      CROSS JOIN terms
+      WHERE i.workspace_id = ${input.workspaceId}::uuid
+        AND to_tsvector('simple'::regconfig, coalesce(i.projection ->> 'markdown', '')) @@ terms.value
+      ORDER BY rank DESC, i.item_id COLLATE "C"
+      LIMIT 101
+    )
+    SELECT coverage.*, hits.item_id, hits.revision, left(hits.projection ->> 'title', 300) AS title,
+      left(replace(replace(ts_headline('simple'::regconfig, coalesce(hits.projection ->> 'body', ''),
+        terms.value, 'MaxWords=30, MinWords=10'), '<b>', ''), '</b>', ''), 240) AS snippet
+    FROM coverage CROSS JOIN terms LEFT JOIN hits ON true
+    ORDER BY hits.rank DESC, hits.item_id COLLATE "C"
+  `);
+  const byId = new Map(candidates.map(item => [item.itemId, item]));
+  const coverage = matches.rows[0];
+  let skippedCount = coverage?.missing ?? 0;
+  let truncated = input.candidates.length > candidates.length || matches.rows.length > 100 ||
+    skippedCount > 0 || Boolean(coverage?.partial);
+  const items: RankedHit[] = [];
+  for (const hit of matches.rows) {
+    input.signal?.throwIfAborted();
+    const candidate = hit.item_id ? byId.get(hit.item_id) : undefined;
+    if (!candidate || candidate.revision !== hit.revision) continue;
+    const current = await input.current(candidate.itemId);
+    if (current?.revision !== candidate.revision || current.relativePath !== candidate.relativePath) {
+      truncated = true;
+      skippedCount++;
+      continue;
+    }
+    if (items.length < 100) items.push({ path: candidate.relativePath, title: hit.title ?? "", snippet: hit.snippet ?? "" });
+  }
+  return { items, truncated, skippedCount };
+}

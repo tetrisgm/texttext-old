@@ -1,4 +1,4 @@
-import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
+import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, rankIndexedVaultItems, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
 import { ACTIVITY_UNDO, ACTIVITY_WRITE, DECISION_CORRECTION, vaultActivityReceiptId } from "./vault/activity-record";
 export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, projectNotebookPath, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
@@ -406,8 +406,20 @@ export function readVaultItemIndex(input: Omit<VaultLocation, "onReceipt">, cand
 }
 
 /** Search authorized candidates, falling back to the file scan for incomplete projections. */
-export async function searchVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, items: readonly (Omit<VaultIndexCandidate, "revision"> & { revision?: string })[], query: string, signal?: AbortSignal) {
+export async function searchVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, items: readonly (Omit<VaultIndexCandidate, "revision"> & { revision?: string })[], query: string, signal?: AbortSignal, mode: "literal" | "ranked" = "literal") {
   if (!db) throw new Error(NO_DATABASE);
+  if (mode === "ranked") {
+    const candidates = items.filter((item): item is VaultIndexCandidate => typeof item.revision === "string");
+    const result = await rankIndexedVaultItems({ ...input, candidates, query, signal,
+      read: itemId => readVaultTextpack({ ...input, itemId }),
+      current: itemId => readVaultTextpackIdentity({ ...input, itemId }),
+    });
+    if (candidates.length !== items.length) {
+      result.truncated = true;
+      result.skippedCount += items.length - candidates.length;
+    }
+    return result;
+  }
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return { items: [], truncated: false, skippedCount: 0 };
   if (items.every((item): item is VaultIndexCandidate => typeof item.revision === "string")) {

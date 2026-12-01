@@ -645,20 +645,31 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   if (name === "search" && !terms.length) return error("Enter a search query.");
   const items = [];
   if (name === "search") {
+    const ranked = args.mode === "ranked";
     const candidates = searchFolder === undefined ? visible : visible.filter((item) => item.relativePath.startsWith(searchFolder + "/"));
-    const found = await searchVaultTextpacks(location, candidates, String(args.query));
+    const query = String(args.query);
+    const found = ranked ? await searchVaultTextpacks(location, candidates, query, undefined, "ranked")
+      : await searchVaultTextpacks(location, candidates, query);
     let remainingPreviewBytes = 64 * 1024 * 1024;
     let previewSkipped = false;
     for (const hit of found.items) {
       const entry = candidates.find((item) => item.relativePath === hit.path);
       if (!entry) continue;
       const current = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
-      if (!current || current.relativePath !== hit.path || current.revision !== entry.revision || !await allowedNow(current)) continue;
+      if (!current || current.relativePath !== hit.path || current.revision !== entry.revision) {
+        previewSkipped ||= ranked;
+        continue;
+      }
+      if (!await allowedNow(current)) continue;
       const preview = await readVaultPreview({ ...location, itemId: entry.itemId, metadataOnly: true, maxBytes: remainingPreviewBytes });
       if (preview) remainingPreviewBytes -= preview.sourceBytes;
       else previewSkipped = true;
       const after = await readVaultTextpackIdentity({ ...location, itemId: entry.itemId });
-      if (!preview || !after || after.revision !== current.revision || after.relativePath !== current.relativePath || !await allowedNow(after)) continue;
+      if (!preview || !after || after.revision !== current.revision || after.relativePath !== current.relativePath) {
+        previewSkipped ||= ranked;
+        continue;
+      }
+      if (!await allowedNow(after)) continue;
       items.push({ ...hit, ...summary(entry.itemId, after.relativePath, after.revision, preview.title, preview.document, Boolean(preview.publishedAt)),
         url: workspaceLink(location.workspaceId, { item: entry.itemId }),
         ...(preview.publishedAt && { published_url: publicationLink(location.workspaceId, entry.itemId) }) });

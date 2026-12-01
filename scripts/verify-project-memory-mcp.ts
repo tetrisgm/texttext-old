@@ -8,6 +8,7 @@ import { POST } from "@/app/api/mcp/route";
 import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
 import { POST as postNativeCommand } from "@/app/api/app/commands/route";
 import { GET as listWorkspaceItems } from "@/app/api/vault/[workspaceId]/items/route";
+import { GET as searchWorkspaceItems } from "@/app/api/vault/[workspaceId]/search/route";
 import { POST as postBoardStatus } from "@/app/api/vault/[workspaceId]/items/[itemId]/board-status/route";
 import { changeVaultGrant, inviteVaultGrant } from "@/lib/vault/grants";
 import { GET as getNotebookInstructions } from "@/app/api/agent/notebook-instructions/route";
@@ -68,11 +69,12 @@ async function main() {
       const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const listing = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/items$/);
+      const search = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/search$/);
       const boardStatus = incoming.method === "POST" && pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/board-status$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
       const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
       const notebooks = incoming.method === "GET" && pathname === "/api/agent/notebook-instructions";
-      if (!listing && !boardStatus && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      if (!listing && !search && !boardStatus && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -84,6 +86,7 @@ async function main() {
       });
       const response = listing
         ? await listWorkspaceItems(request, { params: Promise.resolve({ workspaceId: listing[1] }) })
+        : search ? await searchWorkspaceItems(request, { params: Promise.resolve({ workspaceId: search[1] }) })
         : boardStatus ? await postBoardStatus(request, { params: Promise.resolve({ workspaceId: boardStatus[1], itemId: boardStatus[2] }) })
         : collaboration
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
@@ -301,6 +304,29 @@ async function main() {
     assert.deepEqual(await fresh("create_item", record), created);
     const found = await fresh<{ results: Item[] }>("search", { query: "archive machine-readable", folder_path: ready.folder_path });
     assert.deepEqual(found.results.map(item => item.id), [created.itemId]);
+    const searchArgs = { query: "achine", folder_path: ready.folder_path };
+    const literal = await fresh<{ results: Item[] }>("search", searchArgs);
+    assert.deepEqual(literal.results.map(item => item.id), [created.itemId]);
+    assert.deepEqual(await fresh("search", { ...searchArgs, mode: "literal" }), literal);
+    assert.deepEqual((await fresh<{ results: Item[] }>("search", { ...searchArgs, mode: "ranked" })).results, []);
+    assert.deepEqual((await callCommand<{ results: Item[] }>("agent", freshToken, "search", {
+      ...searchArgs, query: "archive", mode: "ranked",
+    })).results.map(item => item.id), [created.itemId]);
+    await fresh("search", { ...searchArgs, mode: "semantic" }, true);
+    const searchUrl = new URL(`/api/vault/${workspace.id}/search`, url);
+    searchUrl.searchParams.set("folder", ready.folder_path);
+    searchUrl.searchParams.set("q", "achine");
+    const webSearch = async (mode?: string) => {
+      if (mode) searchUrl.searchParams.set("mode", mode);
+      const response = await fetch(searchUrl, { headers: { Authorization: `Bearer ${appToken}` }, signal: AbortSignal.timeout(8_000) });
+      return { status: response.status, body: await response.json() };
+    };
+    const webLiteral = await webSearch();
+    assert.equal(webLiteral.status, 200);
+    assert.equal(webLiteral.body.items[0].path, created.relativePath);
+    assert.deepEqual(await webSearch("literal"), webLiteral);
+    assert.deepEqual(await webSearch("ranked"), { status: 200, body: { items: [], truncated: false, skippedCount: 0 } });
+    assert.equal((await webSearch("semantic")).status, 400);
     const original = (await fresh<{ item: Item }>("read_item", { id: created.itemId })).item;
     assert.equal(original.body, record.body);
     assert.equal(original.path, created.relativePath);

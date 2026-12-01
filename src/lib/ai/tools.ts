@@ -654,6 +654,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       "Search item titles, excerpts, and bodies you can access, and return matches with snippets.",
     inputSchema: z
       .object({
+        mode: z.enum(["literal", "ranked"]).optional().describe("Defaults to literal substring matching. Ranked matches whole tokens in indexed Markdown and orders by relevance."),
         query: z.string().trim().min(1).max(500),
         folder_path: z.string().min(1).max(1024).refine(validFolderAgentPath, "Use a workspace-relative folder path.")
           .optional().describe("Limit search to this exact folder path and its subfolders."),
