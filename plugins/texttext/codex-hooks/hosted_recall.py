@@ -65,12 +65,19 @@ def isolated_servers(result):
     if any((config.get("features") or {}).get(feature) is not False for feature in ("hooks", "plugins", "apps")):
         raise HostedRecallError("unavailable (Codex child features could not be isolated).")
     servers = config.get("mcp_servers")
-    if not isinstance(servers, dict) or not isinstance(servers.get(SERVER), dict):
-        raise HostedRecallError("on request (configure the TextText MCP connection).")
+    if not isinstance(servers, dict):
+        raise HostedRecallError("unavailable (Codex MCP server configuration could not be isolated).")
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", name) for name in servers):
+        raise HostedRecallError("unavailable (Codex MCP server configuration could not be isolated).")
+    overrides = {name: {"enabled": False} for name in servers if name != SERVER}
+    if SERVER not in servers:
+        # Plugins are disabled in the child. Register only our bundled URL
+        # for this thread so Codex can use its normal name-and-URL OAuth lookup.
+        return {**overrides, SERVER: {"url": ORIGIN, "auth": "oauth"}}
     target = servers[SERVER]
     # Only Codex-managed OAuth is eligible. Reject credential/header helper or
     # alternate routing settings without inspecting any values they may hold.
-    if (target.get("url") != ORIGIN or target.get("enabled") is not True
+    if (not isinstance(target, dict) or target.get("url") != ORIGIN or target.get("enabled") is not True
             or target.get("environment_id") != "local"
             or any(target.get(key) is not None for key in (
                 "command", "bearer_token_env_var", "http_headers", "env_http_headers", "http_headers_helper",
@@ -78,12 +85,10 @@ def isolated_servers(result):
             or target.get("auth") not in (None, "oauth")
             or (target.get("oauth") or {}).get("client_secret") is not None):
         raise HostedRecallError("on request (configure canonical TextText MCP with Codex OAuth).")
-    if any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", name) for name in servers):
-        raise HostedRecallError("unavailable (Codex MCP server configuration could not be isolated).")
-    return {name: {"enabled": False} for name in servers if name != SERVER}
+    return overrides
 
 
-def call(codex, deadline, name, args):
+def call(codex, deadline, name, args, *, scope_cwd=None):
     if (name != "recall" or "workspace_id" in args) and (name != "get_workspace" or args != {"project_inbox": True}):
         raise ValueError("Only private recall and the private inbox lookup are supported")
     env = {**os.environ, CHILD_ENV: "1"}
@@ -101,9 +106,13 @@ def call(codex, deadline, name, args):
                     "capabilities": {"experimentalApi": True},
                 })
                 rpc.send("initialized", {})
-                others = isolated_servers(rpc.request("config/read", {"includeLayers": False, "cwd": directory}))
+                overrides = isolated_servers(rpc.request("config/read", {"includeLayers": False, "cwd": directory}))
+                if scope_cwd is not None:
+                    # Respect explicit checkout configuration without launching
+                    # a server or loading plugins from the checkout.
+                    isolated_servers(rpc.request("config/read", {"includeLayers": False, "cwd": scope_cwd}))
                 thread = rpc.request("thread/start", {
-                    "cwd": directory, "ephemeral": True, "config": {"mcp_servers": others},
+                    "cwd": directory, "ephemeral": True, "config": {"mcp_servers": overrides},
                 })["thread"]["id"]
                 status = rpc.request("mcpServerStatus/list", {
                     "threadId": thread, "serverName": SERVER, "detail": "toolsAndAuthOnly",

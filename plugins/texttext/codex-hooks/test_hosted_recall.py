@@ -20,7 +20,7 @@ CONFIG = {
         "other.tool": {"command": "do-not-start", "enabled": True},
     },
 }
-CONFIGURED = ["initialize", "initialized", "config/read", "thread/start", "mcpServerStatus/list"]
+CONFIGURED = ["initialize", "initialized", "config/read", "config/read", "thread/start", "mcpServerStatus/list"]
 
 FAKE_CODEX = r"""
 import json, os, sys, time
@@ -44,15 +44,19 @@ for raw in sys.stdin:
         print("x" * (256 * 1024 + 1), flush=True)
         continue
     if method == "thread/start":
-        assert params["config"] == {"mcp_servers": {"side": {"enabled": False}, "other.tool": {"enabled": False}}}
+        expected = {"side": {"enabled": False}, "other.tool": {"enabled": False}}
+        if "texttext" not in fixture["config"]["mcp_servers"]:
+            expected["texttext"] = {"url": "https://texttext.app/api/mcp", "auth": "oauth"}
+        assert params["config"] == {"mcp_servers": expected}
         assert params["ephemeral"] and params["cwd"] == str(Path.cwd())
     if method == "mcpServerStatus/list":
         assert params["threadId"] == "ephemeral-id" and params["serverName"] == "texttext"
     if method == "mcpServer/tool/call":
         assert params["threadId"] == "ephemeral-id" and params["server"] == "texttext"
         assert params["tool"] == "recall" and "workspace_id" not in params["arguments"]
+    scoped = method == "config/read" and Path(params["cwd"]) == root
     result = {
-        "initialize": {}, "config/read": {"config": fixture["config"]},
+        "initialize": {}, "config/read": {"config": fixture.get("scope_config", fixture["config"]) if scoped else fixture["config"]},
         "thread/start": {"thread": {"id": "ephemeral-id"}},
         "mcpServerStatus/list": {"data": [{"name": "texttext", "authStatus": fixture["status"]}]},
         "mcpServer/tool/call": fixture["reply"],
@@ -214,6 +218,30 @@ print(json.dumps(fixture["reply"]["structuredContent"]))
         self.assertIsNone(self.hook(TEXTTEXT_CODEX_MEMORY_CHILD="1"))
         self.assertEqual(self.methods(), CONFIGURED[:3])
         self.assert_child_exited()
+
+    def test_plugin_connector_uses_only_canonical_ephemeral_registration(self):
+        self.fixture["config"] = CONFIG | {"mcp_servers": {
+            name: value for name, value in CONFIG["mcp_servers"].items() if name != "texttext"
+        }}
+        self.assertIn("active (hosted recall)", self.hook()["systemMessage"])
+        self.assertEqual(self.methods(), CONFIGURED + ["mcpServer/tool/call"])
+        self.assert_child_exited()
+
+    def test_explicit_checkout_overrides_are_never_replaced(self):
+        self.fixture["config"] = CONFIG | {"mcp_servers": {
+            name: value for name, value in CONFIG["mcp_servers"].items() if name != "texttext"
+        }}
+        for override in ({"enabled": False}, {"url": "https://other.invalid/mcp"},
+                         {"http_headers": {"X-Fixture": "example"}}):
+            with self.subTest(override=override):
+                self.fixture["scope_config"] = CONFIG | {"mcp_servers": {
+                    "texttext": CONFIG["mcp_servers"]["texttext"] | override}}
+                result = self.hook()
+                self.assertIn("on request", result["systemMessage"])
+                self.assertNotIn("hookSpecificOutput", result)
+                self.assertEqual(self.methods(), CONFIGURED[:4])
+                self.assert_child_exited()
+                (self.root / "calls").unlink()
 
     def test_output_overrun_exits_before_any_tool_call(self):
         self.fixture["oversize"] = "config/read"

@@ -1,6 +1,6 @@
 {
   "name": "texttext",
-  "version": "0.2.0+codex.20261201051712",
+  "version": "0.2.0+codex.20261201054400",
   "description": "Recall private project memory and work with TextText documents through the Mac helper or hosted MCP.",
   "author": {
     "name": "TextText",
@@ -13,10 +13,16 @@
   "keywords": ["documents", "notes", "publishing", "collaboration", "writing"],
   "skills": "./skills",
   "hooks": "./codex-hooks/session-start.json",
+  "mcpServers": {
+    "texttext": {
+      "url": "https://texttext.app/api/mcp",
+      "auth": "oauth"
+    }
+  },
   "interface": {
     "displayName": "TextText",
     "shortDescription": "Create and maintain durable documents",
-    "longDescription": "Capture, find, and safely edit durable documents through the TextText Mac app or a separately connected TextText MCP. With project memory enabled, the trusted hook recalls private context through the Mac helper, or through hosted Codex OAuth when the helper is absent.",
+    "longDescription": "Capture, find, and safely edit durable documents through the TextText Mac app or the TextText MCP after signing in. With project memory enabled, the trusted hook recalls private context through the Mac helper, or through hosted Codex OAuth when the helper is absent.",
     "developerName": "TextText",
     "category": "Productivity",
     "capabilities": ["Interactive", "Write"],

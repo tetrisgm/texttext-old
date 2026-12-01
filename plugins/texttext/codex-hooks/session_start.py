@@ -360,7 +360,7 @@ def load(event):
             return "on request (standalone Codex CLI unavailable).", None
 
         def request(name, **args):
-            return hosted_call(codex, deadline, name, args)
+            return hosted_call(codex, deadline, name, args, scope_cwd=cwd)
     run = bounded_runner(cwd, deadline)
     directory, is_git = checkout_directory(run, cwd)
     try:

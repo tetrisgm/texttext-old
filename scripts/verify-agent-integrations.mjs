@@ -152,8 +152,9 @@ assert(
 );
 
 assert(
-  !codexManifest.keywords?.includes("mcp"),
-  "Codex local plugin must not advertise a bundled MCP integration",
+  JSON.stringify(codexManifest.mcpServers) ===
+    JSON.stringify({ texttext: { url: hostedMcpUrl, auth: "oauth" } }),
+  "Codex must declare only the canonical hosted OAuth connector without credentials",
 );
 assert(
   Array.isArray(codexManifest.interface?.defaultPrompt) &&
@@ -165,7 +166,7 @@ assert(
 
 assert(
   !existsSync(join(root, bundledMcpConfigPath)),
-  "local plugin must not bundle hosted MCP or start an authenticated server",
+  "the shared plugin root must not register MCP for other clients",
 );
 
 for (const skillName of skillNames) {

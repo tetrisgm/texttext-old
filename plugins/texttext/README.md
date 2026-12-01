@@ -42,13 +42,9 @@ codex plugin add texttext@texttext
 ```
 
 On a Mac with the signed-in TextText helper, restart Codex and ask it to list
-your workspace. On standalone Codex without the helper, connect TextText
-through Codex OAuth.
-
-```sh
-codex mcp add texttext --url https://texttext.app/api/mcp
-codex mcp login texttext
-```
+your workspace. The Codex plugin also registers the hosted `texttext`
+connector. On standalone Codex without the helper, run
+`codex mcp login texttext` and authorize workspace access.
 
 For a remote shell, add `--no-browser` to the login command and follow its
 authorization and callback instructions. The hook uses the hosted connection
