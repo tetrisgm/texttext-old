@@ -39,11 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let store: StateStore
     // Window and account transitions keep the runtime chosen for this launch.
     private let workspaceRuntime: WorkspaceRuntime
+    private let revealCodexSetup: (AppDelegate) -> Void
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
-         bundledVaultEntry: URL? = LocalVaultWindowController.entryURL) {
+         bundledVaultEntry: URL? = LocalVaultWindowController.entryURL,
+         revealCodexSetup: @escaping (AppDelegate) -> Void = { $0.showMainWindow() }) {
         self.store = store
+        self.revealCodexSetup = revealCodexSetup
         if let entry = localVaultWindow?.entry ?? bundledVaultEntry {
             workspaceRuntime = .canonical(entry: entry)
         } else {
@@ -353,6 +356,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self, selector: #selector(systemDidResume(_:)),
             name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
 
+        deliverPendingLaunchURLs()
+    }
+
+    func deliverPendingLaunchURLs() {
         let pendingURLs = pendingLaunchURLBatches ?? []
         pendingLaunchURLBatches = nil
         for urls in pendingURLs { handleOpenURLs(urls) }
@@ -370,7 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         for url in urls where url.scheme == "texttext-app" {
 #if !TEXTTEXT_STORE
             if AuthSessionController.isCodexSetupURL(url) {
-                if store.loadCredentials() == nil { signIn(preferNativeApple: false) }
+                if store.loadCredentials() == nil { revealCodexSetup(self) }
                 continue
             }
 #endif
