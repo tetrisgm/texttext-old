@@ -32,6 +32,7 @@ final class LocalVaultAgentController {
     private let connectedWrite: LocalVaultAgentConnectedWrite?
     private let connectedPassage: LocalVaultAgentPassage?
     private var hostedTools: [UUID: Task<Void, Never>] = [:]
+    private var issuedPassage: LocalVaultAgentPassage.StopHandle?
     private let root: URL
     private let files: DispatchQueue
     private let makeServer: (() throws -> any LocalVaultAgentServer)?
@@ -79,7 +80,6 @@ final class LocalVaultAgentController {
         var cancelRequested = false
         var interruptSent = false
         var passageStarted = false
-        var issuedPassage: LocalVaultAgentPassage.Run?
         var passageStopPending = false
         var passageStopMessage: String?
     }
@@ -208,7 +208,7 @@ final class LocalVaultAgentController {
     }
 
     func send(taskID: String, prompt: String, path: String? = nil, folderPath: String? = nil, customizing: Bool = false, imageURL: String? = nil, passage: LocalVaultAgentPassageSelection? = nil) throws {
-        guard server != nil, let disabledMCPServers, !busy else {
+        guard server != nil, let disabledMCPServers, !busy, issuedPassage == nil else {
             throw VaultAgentError("Connect the agent and wait for its current reply first.")
         }
         guard Self.validTaskID(taskID) else {
@@ -313,15 +313,15 @@ final class LocalVaultAgentController {
         task.cancelRequested = true
         task.fileFence.cancel()
         hostedTools.values.forEach { $0.cancel() }
-        if let run = task.issuedPassage, let connectedPassage {
+        if let stop = beginPassageStop() {
             task.passageStopPending = true
             let instanceID = task.instanceID
             Task { [weak self] in
-                let confirmed = await connectedPassage.stopIssued(run)
+                let confirmed = await stop.value
                 guard let self, var current = self.activeTask, current.instanceID == instanceID else { return }
                 current.passageStopPending = false
                 current.passageStopMessage = confirmed ? "Stopped. Accepted text is kept."
-                    : "The request was cancelled. Check the document for any accepted text."
+                    : "The request was cancelled, but Stop could not be confirmed. Check the document and try closing it again."
                 self.activeTask = current
                 self.onFilesChanged?()
                 self.finishCancelledTask(taskID: taskID, instanceID: instanceID)
@@ -367,9 +367,29 @@ final class LocalVaultAgentController {
         update("disconnected")
     }
 
+    private func beginPassageStop() -> Task<Bool, Never>? {
+        guard let issued = issuedPassage else { return nil }
+        let stop = issued.start()
+        Task { [weak self] in
+            if await stop.value, self?.issuedPassage === issued { self?.issuedPassage = nil }
+        }
+        return stop
+    }
+
+    var hasUnconfirmedPassage: Bool { issuedPassage != nil }
+
+    func fencePassageForExit() async -> Bool {
+        guard activeTask?.passage != nil || issuedPassage != nil else { return true }
+        activeTask?.fileFence.cancel()
+        hostedTools.values.forEach { $0.cancel() }
+        guard let stop = beginPassageStop() else { return true }
+        return await stop.value
+    }
+
     func stop() {
         activeTask?.fileFence.cancel()
         hostedTools.values.forEach { $0.cancel() }
+        _ = beginPassageStop()
         if let loginID { try? request("account/login/cancel", ["loginId": loginID]) }
         loginID = nil; attemptedLogin = false; disconnecting = false
         generation = UUID(); pendingProposals.removeAll(); deadline?.cancel(); deadline = nil
@@ -411,6 +431,7 @@ final class LocalVaultAgentController {
               task.instanceID == instanceID else { return }
         task.fileFence.cancel()
         hostedTools.values.forEach { $0.cancel() }
+        _ = beginPassageStop()
         activeTask = nil
         busy = false
         pendingProposals.removeAll()
@@ -734,8 +755,11 @@ final class LocalVaultAgentController {
                 guard let self, self.activeTask?.instanceID == taskInstanceID, self.activeTask?.cancelRequested == false else {
                     throw CancellationError()
                 }
-                self.activeTask?.issuedPassage = run
-                return try await connectedPassage.write(run)
+                let issued = LocalVaultAgentPassage.StopHandle(operation: try connectedPassage.captureStop(run))
+                self.issuedPassage = issued
+                let result = try await connectedPassage.write(run)
+                if self.issuedPassage === issued { self.issuedPassage = nil }
+                return result
             }
         } else if isConnectedWrite, let connectedWrite {
             hostedOperation = {

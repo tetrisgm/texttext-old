@@ -44,3 +44,17 @@ final class NativeSaveBarrier {
         return true
     }
 }
+
+
+enum NativePassageExitDecision: Equatable {
+    case stayOpen, continueExit, confirmLocalExit
+
+    static func afterSave(_ saved: Bool, remoteStopConfirmed: Bool) -> Self {
+        guard saved else { return .stayOpen }
+        return remoteStopConfirmed ? .continueExit : .confirmLocalExit
+    }
+
+    func mayLeave(localExitConfirmed: Bool = false) -> Bool {
+        self == .continueExit || self == .confirmLocalExit && localExitConfirmed
+    }
+}

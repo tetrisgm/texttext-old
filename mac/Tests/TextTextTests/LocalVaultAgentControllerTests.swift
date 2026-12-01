@@ -320,7 +320,7 @@ final class LocalVaultAgentControllerTests: XCTestCase {
         let changed = LocalVaultAgentPassage(workspaceId: "workspace", accountId: "account", resolveRevision: { _, _, _ in
             String(repeating: "b", count: 64)
         }, send: { _ in XCTFail("Stale passage was dispatched."); return .failure(.notFound) },
-           stop: { _, _ in .failure(.notFound) })
+           captureStop: { _ in { .failure(.notFound) } })
         let (root, controller, _) = try await fixture(connectedPassage: changed)
         defer { controller.stop(); try? FileManager.default.removeItem(at: root) }
         _ = try LocalVaultAgentFiles.perform("create_file", arguments: ["title": "Selection", "body": "A😀Z"],
@@ -330,12 +330,10 @@ final class LocalVaultAgentControllerTests: XCTestCase {
                 access: .item(path: "Selection.textpack"), retryKey: "call")
             XCTFail("An old editor revision was accepted.")
         } catch { XCTAssertTrue(error.localizedDescription.contains("Select it again")) }
-        let verified = LocalVaultAgentPassage(workspaceId: "workspace", accountId: "11111111-1111-4111-8111-111111111111",
-            resolveRevision: { _, _, _ in revision }, send: changed.send, stop: changed.stop)
-        let roundTrip = try await verified.prepare(selection: parsed, replacement: "Replacement", root: root,
-            access: .item(path: "Selection.textpack"), retryKey: "fixed-native-call")
-        // Node createHash over the server's JSON.stringify of the exact actor and retry key.
-        XCTAssertEqual(roundTrip.streamId, "c6546f57efeb3e24089ac16e113720b9c3e42807a4a457bdb4ce7619bd484847")
+        // Node createHash over the server's JSON.stringify of the exact actor and native key.
+        let key = "native-passage:fixture-item:" + TextTextStableDigest.sha256Hex(Data("fixed-native-call".utf8))
+        XCTAssertEqual(try LocalVaultAgentPassage.streamId(accountId: "11111111-1111-4111-8111-111111111111", key: key),
+            "090c44134a287a50a328b3b918b94b0d22fb8262ec259969073e4850efaf88af")
         XCTAssertThrowsError(try controller.send(taskID: "folder", prompt: "Edit", folderPath: "", passage: parsed))
         XCTAssertThrowsError(try controller.send(taskID: "look", prompt: "Edit", path: "Selection.textpack", customizing: true, passage: parsed))
     }
@@ -361,13 +359,13 @@ final class LocalVaultAgentControllerTests: XCTestCase {
                     return .success(.init(message: String(decoding: result, as: UTF8.self)))
                 }
                 return await withCheckedContinuation { interruptedRequest = $0 }
-            }, stop: { id, stream in
-                stops.append((id, stream))
-                if stops.count == 1 { return .failure(.http(404, "No durable cursor yet")) }
+            }, captureStop: { run in {
+                stops.append((run.itemId, run.streamId))
+                if stops.count == 1 { return .failure(.network("Stop reply lost")) }
                 interruptedRequest?.resume(returning: .failure(.network("Cancelled")))
                 interruptedRequest = nil
                 return .success(())
-            })
+            } })
         let (root, controller, server) = try await fixture(connectedPassage: adapter)
         defer {
             interruptedRequest?.resume(returning: .failure(.network("Fixture stopped")))
@@ -412,6 +410,55 @@ final class LocalVaultAgentControllerTests: XCTestCase {
         XCTAssertEqual(stops.map { $0.1 }, [stream, stream])
         XCTAssertEqual(payloads.count, 3)
         XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: file.path).hash, file.hash)
+    }
+
+    @MainActor
+    func testNativePassageTeardownFencesUnderCapturedAccountBeforeLateWriteReturns() async throws {
+        let revision = String(repeating: "a", count: 64)
+        let selection = try XCTUnwrap(LocalVaultAgentPassageSelection.parse(
+            ["field": "body", "start": 0, "end": 1, "text": "A", "baseRevision": revision]))
+        var credential = "issued-account", usedCredential: String?, stopped: LocalVaultAgentPassage.Run?
+        var heldWrite: CheckedContinuation<Result<TextTextAgentCommandReply, TextTextSyncError>, Never>?
+        var stopReceipt: CheckedContinuation<Result<Void, TextTextSyncError>, Never>?
+        let adapter = LocalVaultAgentPassage(workspaceId: "workspace", accountId: credential, resolveRevision: { _, _, _ in revision },
+            send: { _ in await withCheckedContinuation { heldWrite = $0 } }, captureStop: { run in
+                let captured = credential
+                return {
+                    usedCredential = captured
+                    stopped = run
+                    return await withCheckedContinuation { stopReceipt = $0 }
+                }
+            })
+        let (root, controller, server) = try await fixture(connectedPassage: adapter)
+        defer {
+            heldWrite?.resume(returning: .failure(.network("Fixture stopped")))
+            stopReceipt?.resume(returning: .failure(.network("Fixture stopped")))
+            controller.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        _ = try LocalVaultAgentFiles.perform("create_file", arguments: ["title": "Selection", "body": "AZ"],
+            root: root, access: .folder(path: ""))
+        try await start("native-passage", threadID: "edit-thread", turnID: "edit-turn",
+            controller: controller, server: server, path: "Selection.textpack", passage: selection)
+        server.emitNotification("item/tool/call", params: ["threadId": "edit-thread", "turnId": "edit-turn",
+            "namespace": "texttext", "tool": "write_passage", "callId": "write",
+            "arguments": ["replacement_text": "New"]], id: AnyHashable(924))
+        try await eventually { heldWrite != nil }
+        credential = "replacement-account"
+        var closeAcknowledged = false
+        let close = Task { closeAcknowledged = await controller.fencePassageForExit() }
+        try await eventually { stopReceipt != nil }
+        controller.stop()
+        XCTAssertFalse(closeAcknowledged)
+        XCTAssertEqual(usedCredential, "issued-account")
+        XCTAssertTrue(stopped?.key.hasPrefix("native-passage:" + (stopped?.itemId ?? "") + ":") == true)
+        stopReceipt?.resume(returning: .success(()))
+        stopReceipt = nil
+        await close.value
+        XCTAssertTrue(closeAcknowledged)
+        XCTAssertNotNil(heldWrite, "The wire request can still be outstanding after the exact durable stop.")
+        heldWrite?.resume(returning: .failure(.network("Late write unwound")))
+        heldWrite = nil
     }
 
     @MainActor

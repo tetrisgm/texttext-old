@@ -40,6 +40,7 @@ struct LocalVaultAgentPassage {
     struct Run: Sendable {
         let itemId: String
         let streamId: String
+        let key: String
         let revision: String
         let total: Int
         let request: String
@@ -49,7 +50,41 @@ struct LocalVaultAgentPassage {
     let accountId: String
     let resolveRevision: (String, String, String) async throws -> String
     let send: (String) async throws -> Result<TextTextAgentCommandReply, TextTextSyncError>
-    let stop: (String, String) async throws -> Result<Void, TextTextSyncError>
+    let captureStop: (Run) throws -> StopHandle.Operation
+
+    @MainActor
+    final class StopHandle {
+        typealias Operation = @MainActor () async throws -> Result<Void, TextTextSyncError>
+        private let operation: Operation
+        private var flight: Task<Bool, Never>?
+
+        init(operation: @escaping Operation) { self.operation = operation }
+
+        func start() -> Task<Bool, Never> {
+            if let flight { return flight }
+            let task = Task {
+                let confirmed = await Self.fence(operation)
+                if !confirmed { self.flight = nil }
+                return confirmed
+            }
+            flight = task
+            return task
+        }
+
+        private static func fence(_ operation: Operation) async -> Bool {
+            // This retries delivery of one idempotent fence, even when no write
+            // has reached the server yet. It does not wait for a cursor.
+            for delay in [0, 100, 250, 500] {
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                switch try? await operation() {
+                case .success: return true
+                case .failure(.http(503, _)), .failure(.network): continue
+                default: return false
+                }
+            }
+            return false
+        }
+    }
 
     func prepare(selection: LocalVaultAgentPassageSelection, replacement: String, root: URL,
                  access: LocalVaultAgentAccess, retryKey: String) async throws -> Run {
@@ -65,15 +100,19 @@ struct LocalVaultAgentPassage {
               try await resolveRevision(itemId, path, file.hash) == selection.baseRevision else {
             throw VaultAgentError("The selected passage changed. Select it again before editing.")
         }
-        let key = TextTextStableDigest.sha256Hex(Data(retryKey.utf8))
-        let streamId = TextTextStableDigest.sha256Hex(try JSONSerialization.data(withJSONObject: ["external-passage", accountId, key]))
+        let key = "native-passage:\(itemId):" + TextTextStableDigest.sha256Hex(Data(retryKey.utf8))
+        let streamId = try Self.streamId(accountId: accountId, key: key)
         let arguments = try JSONSerialization.data(withJSONObject: [
             "workspace_id": workspaceId, "id": itemId, "expected_path": path,
             "start": selection.start, "end": selection.end, "expected_text": selection.text,
             "replacement_text": replacement, "if_match_hash": selection.baseRevision, "idempotency_key": key,
         ])
-        return Run(itemId: itemId, streamId: streamId, revision: selection.baseRevision,
+        return Run(itemId: itemId, streamId: streamId, key: key, revision: selection.baseRevision,
                    total: replacement.utf16.count, request: String(decoding: arguments, as: UTF8.self))
+    }
+
+    static func streamId(accountId: String, key: String) throws -> String {
+        TextTextStableDigest.sha256Hex(try JSONSerialization.data(withJSONObject: ["external-passage", accountId, key]))
     }
 
     func write(_ run: Run) async throws -> String {
@@ -116,19 +155,6 @@ struct LocalVaultAgentPassage {
             }
         }
         throw Self.unconfirmed
-    }
-
-    func stopIssued(_ run: Run) async -> Bool {
-        // A cancelled transport may race publication of the first durable chunk.
-        for delay in [0, 100, 250, 500] {
-            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-            switch try? await stop(run.itemId, run.streamId) {
-            case .success: return true
-            case .failure(.http(404, _)), .failure(.http(503, _)), .failure(.network): continue
-            default: return false
-            }
-        }
-        return false
     }
 
     private static let unconfirmed = VaultAgentError(

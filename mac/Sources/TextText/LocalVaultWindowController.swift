@@ -48,6 +48,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var switchingWorkspace = false
     private var loaded = false
     private let nativeSaveBarrier = NativeSaveBarrier()
+    private var passageExitDecision: NativePassageExitDecision = .stayOpen
+    private enum UnconfirmedPassageChoice { case retry, continueLocally, cancel }
+    private var passageExitConfirmation: (id: UUID, task: Task<UnconfirmedPassageChoice, Never>)?
     private var windowClosePending = false
     private var windowCloseApproved = false
     private var inputFences = Set<UUID>()
@@ -385,20 +388,62 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
-        nativeSaveBarrier.request(operation: { [weak self] finish in
+        let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
+        nativeSaveBarrier.request(timeout: timeout, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
                 guard let self else { _ = finish(false); return }
+                let remoteStopConfirmed = await self.agent?.fencePassageForExit() != false
                 do {
                     let value = try await self.webView.callAsyncJavaScript(
                         "return await window.texttextFlushForNativeClose?.() ?? {ok:false,durability:{outcome:'pending'}}",
                         arguments: [:], in: nil, contentWorld: .page
                     )
                     let decision = Self.nativeFlushDecision(value)
+                    let previous = self.passageExitDecision
+                    self.passageExitDecision = .afterSave(decision.acknowledged, remoteStopConfirmed: remoteStopConfirmed)
                     if finish(decision.acknowledged) { self.lastFlushDurability = decision.durability }
+                    else { self.passageExitDecision = previous }
                 } catch { _ = finish(false) }
             }
-        }, completion: completion)
+        }, completion: { [weak self] saved in
+            guard let self, saved else { completion(false); return }
+            let decision = self.passageExitDecision
+            guard decision == .confirmLocalExit else { completion(decision.mayLeave()); return }
+            self.confirmUnconfirmedPassageExit { [weak self] choice in
+                if choice == .retry, let self { self.flushForSignOut(completion) }
+                else { completion(decision.mayLeave(localExitConfirmed: choice == .continueLocally)) }
+            }
+        })
     }
+
+    private func confirmUnconfirmedPassageExit(_ completion: @escaping (UnconfirmedPassageChoice) -> Void) {
+        if passageExitConfirmation == nil {
+            guard let window, window.attachedSheet == nil else { completion(.cancel); return }
+            let alert = NSAlert()
+            alert.messageText = "Remote Stop could not be confirmed"
+            alert.informativeText = "Your local edits are saved. Accepted text is kept, and the passage could still change on the server."
+            alert.addButton(withTitle: "Retry Stop")
+            alert.addButton(withTitle: "Continue Locally")
+            alert.addButton(withTitle: "Cancel")
+            let task = Task<UnconfirmedPassageChoice, Never> {
+                switch await alert.beginSheetModal(for: window) {
+                case .alertFirstButtonReturn: return .retry
+                case .alertSecondButtonReturn: return .continueLocally
+                default: return .cancel
+                }
+            }
+            passageExitConfirmation = (UUID(), task)
+        }
+        guard let confirmation = passageExitConfirmation else { completion(.cancel); return }
+        Task { [weak self] in
+            let choice = await confirmation.task.value
+            if self?.passageExitConfirmation?.id == confirmation.id {
+                self?.passageExitConfirmation = nil
+            }
+            completion(choice)
+        }
+    }
+
     func editHistory(_ direction: String) {
         emit(direction == "redo" ? "texttext:document-redo" : "texttext:document-undo", value: [:])
     }
@@ -874,8 +919,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         resolveRevision: resolveRevision, send: { argumentsJSON in
                             try await authenticatedAPI().agentRunCommand(name: "write_passage", argumentsJSON: argumentsJSON,
                                 agentName: "Codex", agentIntent: "Edit the selected passage in TextText")
-                        }, stop: { itemId, streamId in
-                            try await authenticatedAPI().stopAgentPassage(workspaceId: binding.workspaceId, itemId: itemId, streamId: streamId)
+                        }, captureStop: { run in
+                            // Capture only the issued stop, under the verified
+                            // account that admitted the write. A later account
+                            // or workspace must never lend it credentials.
+                            let api = try authenticatedAPI()
+                            return {
+                                await api.stopAgentPassage(workspaceId: binding.workspaceId, itemId: run.itemId,
+                                    streamId: run.streamId, nativeKey: run.key, accountId: accountId)
+                            }
                         })
                     workspaceProposalTool = { tool, folder, arguments, retryKey in
                         try await adapter.workspaceTool(tool, folder: folder, arguments: arguments, retryKey: retryKey)

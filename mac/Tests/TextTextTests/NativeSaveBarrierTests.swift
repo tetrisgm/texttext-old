@@ -1,8 +1,38 @@
 import XCTest
+import TextTextFileProviderKit
 @testable import TextTextApp
 
 @MainActor
 final class NativeSaveBarrierTests: XCTestCase {
+    @MainActor
+    func testDeniedAndOfflinePassageStopsNeverClaimConfirmation() async {
+        for error in [TextTextSyncError.http(401, "Revoked"), .http(403, "No edit access"),
+                      .http(404, "Item removed"), .network("Offline"), .http(503, "Busy")] {
+            var calls = 0
+            let stop = LocalVaultAgentPassage.StopHandle { calls += 1; return .failure(error) }
+            async let first = stop.start().value
+            async let second = stop.start().value
+            let results = await (first, second)
+            XCTAssertFalse(results.0)
+            XCTAssertFalse(results.1)
+            let retries: Bool
+            switch error { case .network, .http(503, _): retries = true; default: retries = false }
+            XCTAssertEqual(calls, retries ? 4 : 1)
+            XCTAssertEqual(NativePassageExitDecision.afterSave(true, remoteStopConfirmed: results.0), .confirmLocalExit)
+        }
+    }
+
+    func testUnconfirmedPassageExitNeedsLocalSaveAndExplicitConsent() {
+        XCTAssertEqual(NativePassageExitDecision.afterSave(false, remoteStopConfirmed: true), .stayOpen)
+        XCTAssertFalse(NativePassageExitDecision.afterSave(false, remoteStopConfirmed: false).mayLeave(localExitConfirmed: true))
+        XCTAssertTrue(NativePassageExitDecision.afterSave(true, remoteStopConfirmed: true).mayLeave())
+        let unconfirmed = NativePassageExitDecision.afterSave(true, remoteStopConfirmed: false)
+        XCTAssertEqual(unconfirmed, .confirmLocalExit)
+        XCTAssertFalse(unconfirmed.mayLeave())
+        XCTAssertFalse(unconfirmed.mayLeave(localExitConfirmed: false))
+        XCTAssertTrue(unconfirmed.mayLeave(localExitConfirmed: true))
+    }
+
     func testConcurrentCloseRequestsShareOnePersistenceOperation() {
         var expire: (@MainActor () -> Void)?
         let barrier = NativeSaveBarrier(schedule: { _, action in expire = action; return {} })

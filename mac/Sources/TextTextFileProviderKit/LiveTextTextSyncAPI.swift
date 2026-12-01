@@ -447,13 +447,14 @@ public final class LiveTextTextSyncAPI: TextTextSyncAPI, @unchecked Sendable {
             agentName: agentName, agentIntent: agentIntent, expectedWorkspaceId: expectedWorkspaceId)
     }
 
-    public func stopAgentPassage(workspaceId: String, itemId: String, streamId: String) async -> Result<Void, TextTextSyncError> {
+    public func stopAgentPassage(workspaceId: String, itemId: String, streamId: String, nativeKey: String, accountId: String) async -> Result<Void, TextTextSyncError> {
         let path = "/api/vault/\(escape(workspaceId))/items/\(escape(itemId))/passage"
         guard streamId.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              let body = try? JSONEncoder().encode(["streamId": streamId]) else {
+              nativeKey.utf8.count <= 220,
+              let body = try? JSONEncoder().encode(["streamId": streamId, "nativeKey": nativeKey]) else {
             return .failure(.rejected("Choose a current passage edit."))
         }
-        switch await send("POST", path, headers: ["Content-Type": "application/json"], body: body, timeout: 3) {
+        switch await send("POST", path, headers: ["Content-Type": "application/json", "X-TextText-Account": accountId], body: body, timeout: 3) {
         case .success(let reply) where reply.status == 200: return .success(())
         case .success(let reply): return .failure(reply.httpError)
         case .failure(let error): return .failure(error)
