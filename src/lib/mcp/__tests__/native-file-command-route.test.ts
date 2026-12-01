@@ -81,12 +81,20 @@ describe("native file command response and human attribution", () => {
     const created = await command("create_item", { title: "Native note", body: "Human body", kind: "note", idempotency_key: "create" });
     expect(created.item.id).toMatch(/^[a-f0-9-]{36}$/); expect(created.itemId).toBe(created.item.id);
     expect(created.item.hash).toBe(created.revision); expect(created.item.title).toBe("Native note");
+    const { listVaultTextpacks } = await import("@/sync/engine/store");
+    const manifest = () => listVaultTextpacks({ root, workspaceId: "workspace" });
+    const initial = (await manifest()).items.find(item => item.itemId === created.item.id);
+    expect(initial).toMatchObject({ revision: created.revision, lifecycle: expect.any(String) });
+    expect(initial).not.toHaveProperty("restoreFromRevision");
     const first = await command("read_item", { id: created.item.id });
     expect(first.markdown).toContain("Human body"); expect(first.item.hash).toBe(created.item.hash);
     const append = { id: created.item.id, markdown: "Native append", if_match_hash: first.item.hash, idempotency_key: "append" };
     const written = await command("append_to_item", append);
     expect(written.item.id).toBe(created.item.id); expect(written.item.title).toBe("Native note");
     expect(await command("append_to_item", append)).toEqual(written);
+    expect((await manifest()).items.find(item => item.itemId === created.item.id)).toMatchObject({
+      revision: written.revision, lifecycle: initial?.lifecycle,
+    });
     const read = await command("read_item", { id: created.item.id });
     expect(read.markdown).toContain("Human body\n\nNative append");
     expect(mocks.presence).not.toHaveBeenCalled();

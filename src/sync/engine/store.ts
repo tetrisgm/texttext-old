@@ -71,6 +71,8 @@ export interface VaultWrite extends VaultLocation {
   feedSnapshot?: { sourceId: string; sourcePath: string; sourceRevision: string };
   beforeCommit?: (relativePath: string) => Promise<void>;
   projectMemoryCreation?: boolean;
+  /** Server-generated creation. Raw file uploads keep their exact supplied bytes. */
+  initialLifecycle?: true;
   folderDefaultCreation?: { titleDefault: boolean; bodyDefault: boolean; fieldsDefault: boolean };
   /** Former implicit filing destination, accepted only when replaying a saved creation. */
   historicalCreationPath?: string;
@@ -126,6 +128,7 @@ interface Intent {
   audit?: VaultWrite["audit"];
   deletedRevision?: string;
   lifecycleMismatch?: boolean;
+  initialLifecycle?: { lifecycle: string; marker: string };
   collaboration?: VaultCollaborationState;
   boardMoves?: string[];
   sharedMemoryProjectId?: string;
@@ -228,6 +231,25 @@ async function maybeRead(file: string): Promise<Buffer | null> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+/** Restores supersede the initial generation. Keep creation-only records in a
+ * separate namespace so older servers can still read the restore records. */
+async function readVaultLifecycle(layout: Layout, itemId: string, includeInitial = true) {
+  const name = `${segment(itemId)}.json`;
+  const restored = await maybeRead(path.join(layout.control, "lifecycles", name));
+  if (restored) {
+    const saved = JSON.parse(restored.toString()) as { lifecycle: string; marker: string; restoreFromRevision: string };
+    segment(saved.lifecycle);
+    if (!/^[a-f0-9]{64}$/.test(saved.restoreFromRevision) || typeof saved.marker !== "string") throw new Error("Invalid restore lifecycle");
+    return saved;
+  }
+  const initial = includeInitial && await maybeRead(path.join(layout.control, "initial-lifecycles", name));
+  if (!initial) return null;
+  const saved = JSON.parse(initial.toString()) as { lifecycle: string; marker: string };
+  segment(saved.lifecycle);
+  if (saved.marker !== json({ version: 1, generation: saved.lifecycle })) throw new Error("Invalid initial lifecycle");
+  return { lifecycle: saved.lifecycle, marker: saved.marker, restoreFromRevision: undefined };
 }
 
 /** Server root is trusted; reject symlinks in every managed descendant. */
@@ -560,6 +582,10 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
     await atomicWrite(path.join(history, `${intent.revision}.textpack`), bytes);
     if (revision !== intent.revision) await atomicWrite(target, bytes);
     await rememberTemplateRetirement(layout, intent.relativePath, intent.itemId, bytes);
+    if (intent.initialLifecycle) {
+      const lifecycles = await directory(layout.control, "initial-lifecycles");
+      await atomicWrite(path.join(lifecycles, `${intent.itemId}.json`), json(intent.initialLifecycle));
+    }
     await atomicWrite(path.join(layout.items, `${segment(intent.itemId)}.json`), json({
       itemId: intent.itemId, relativePath: intent.relativePath,
       revision: intent.revision,
@@ -1186,20 +1212,28 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       if (saved.itemId !== input.itemId && saved.relativePath.normalize("NFC").toLowerCase() === input.relativePath.normalize("NFC").toLowerCase()) throw new Error("TextPack path belongs to another item");
     }
     // A restored file is a new lifecycle. Never merge a pre-delete archive into it.
-    const lifecycleFile = path.join(layout.control, "lifecycles", `${input.itemId}.json`);
-    const lifecycle = await maybeRead(lifecycleFile);
+    const lifecycle = await readVaultLifecycle(layout, input.itemId);
     let lifecycleMismatch = false;
     let lifecycleMarker: string | undefined;
     if (lifecycle) {
-      const expected = JSON.parse(lifecycle.toString()) as { marker: string };
       const marker = unzipSync(input.bytes, { filter: entry => entry.name === "texttext-lifecycle.json" })["texttext-lifecycle.json"];
-      if (typeof expected.marker !== "string") throw new Error("Invalid file lifecycle");
-      lifecycleMarker = expected.marker;
-      lifecycleMismatch = !marker || strFromU8(marker) !== expected.marker;
+      lifecycleMarker = lifecycle.marker;
+      lifecycleMismatch = !marker || strFromU8(marker) !== lifecycle.marker;
     }
     // Compare against the exact last shared archive, including assets. Resolve
     // the merge before committing the intent so restart replay is deterministic.
     let committedBytes = input.bytes;
+    const initialLifecycle = input.initialLifecycle && input.baseRevision === null && !deletedRevision && !lifecycle
+      ? { lifecycle: input.operationId, marker: json({ version: 1, generation: input.operationId }) }
+      : undefined;
+    if (initialLifecycle) {
+      // This is materialized output. Keep the incoming request fingerprint so
+      // a retry can still recover a pre-marker creation receipt unchanged.
+      const entries = unzipSync(committedBytes);
+      entries["texttext-lifecycle.json"] = strToU8(initialLifecycle.marker);
+      committedBytes = zipSync(entries, { level: 0, mtime: new Date(1980, 0, 1) });
+      validatePack(committedBytes, input.itemId);
+    }
     let committedBase = input.baseRevision;
     if (input.baseRevision !== null && !deletedRevision && !lifecycleMismatch) {
       const target = await targetPath(layout, input.relativePath);
@@ -1245,6 +1279,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
     await atomicWrite(path.join(pendingDir, "payload.textpack"), committedBytes);
     const intent: Intent = { itemId: input.itemId, operationId: input.operationId,
       relativePath: input.relativePath, baseRevision: committedBase, revision: hash(committedBytes), requestHash,
+      ...(initialLifecycle && { initialLifecycle }),
       ...(input.folderIntroductionId !== undefined && { folderIntroductionId: input.folderIntroductionId }),
       ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
       ...(input.sharedMemoryProjectId && { sharedMemoryProjectId: input.sharedMemoryProjectId }),
@@ -1303,8 +1338,7 @@ export async function writeVaultBinaryEntry(input: VaultLocation & {
     if (input.receiptOnly) throw new Error("No completed receipt exists for this approved operation.");
     const item = await collaborationItem(layout, input.itemId);
     if (!item) throw new Error("Binary entry file is missing or deleted");
-    const lifecycleRaw = await maybeRead(path.join(layout.control, "lifecycles", `${input.itemId}.json`));
-    const lifecycle = lifecycleRaw ? (JSON.parse(lifecycleRaw.toString()) as { lifecycle?: string }).lifecycle ?? null : null;
+    const lifecycle = (await readVaultLifecycle(layout, input.itemId))?.lifecycle ?? null;
     if (lifecycle !== input.expectedLifecycle) throw new VaultBinaryEntryConflictError();
     const pack = openPack(item.bytes, item.relativePath, item.revision, input.itemId);
     const name = pack.prefix + input.entryPath;
@@ -3842,6 +3876,10 @@ async function manifestSnapshot(layout: Layout, includeModifiedDates = false) {
     const pageIds = new Map<string, string | null>();
     const items: { itemId: string; relativePath: string; revision: string; lifecycle?: string; restoreFromRevision?: string }[] = [];
     const tombstones: { itemId: string; relativePath: string; revision: string; deleted: true; lifecycle?: string; restoreFromRevision?: string }[] = [];
+    const initialLifecycles = new Set(await fs.readdir(path.join(layout.control, "initial-lifecycles")).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }));
     for (const name of (await fs.readdir(layout.items)).sort()) {
       const raw = await maybeRead(path.join(layout.items, name));
       if (!raw) continue;
@@ -3849,14 +3887,9 @@ async function manifestSnapshot(layout: Layout, includeModifiedDates = false) {
       segment(item.itemId);
       // Ambiguous external replacements are neither a selected move nor a deletion.
       if (ambiguousIds.has(item.itemId)) continue;
-      const lifecycleRaw = await maybeRead(path.join(layout.control, "lifecycles", `${item.itemId}.json`));
-      let generation: { lifecycle?: string; restoreFromRevision?: string } = {};
-      if (lifecycleRaw) {
-        const saved = JSON.parse(lifecycleRaw.toString());
-        segment(saved.lifecycle);
-        if (!/^[a-f0-9]{64}$/.test(saved.restoreFromRevision)) throw new Error("Invalid restore lifecycle");
-        generation = { lifecycle: saved.lifecycle, restoreFromRevision: saved.restoreFromRevision };
-      }
+      const saved = await readVaultLifecycle(layout, item.itemId, initialLifecycles.has(`${item.itemId}.json`));
+      const generation = saved ? { lifecycle: saved.lifecycle,
+        ...(saved.restoreFromRevision && { restoreFromRevision: saved.restoreFromRevision }) } : {};
       if (item.deleted && item.revision) {
         tombstones.push({ itemId: item.itemId, relativePath: item.relativePath, revision: item.revision, deleted: true, ...generation });
         continue;

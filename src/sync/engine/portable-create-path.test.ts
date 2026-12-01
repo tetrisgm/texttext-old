@@ -4,7 +4,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { buildTextpack } from '@/lib/github/textpack';
 import { emptyDocumentSnapshot } from '@/lib/documents/model';
-import { readVaultTextpack, writeVaultTextpack } from './store';
+import { deleteVaultTextpack, listVaultTextpacks, readVaultTextpack, restoreVaultTextpack, writeVaultTextpack } from './store';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { mirrorTombstone } from './mirror-tombstone';
 const roots:string[]=[];
 afterEach(async()=>{for(const root of roots.splice(0))await fs.rm(root,{recursive:true,force:true});});
 async function fixture(){const root=await fs.mkdtemp(path.join(os.tmpdir(),'texttext-portable-create-'));roots.push(root);return root;}
@@ -88,4 +90,47 @@ test("a prepared template creation pins its revision and rechecks source and des
   await expect(writeVaultTextpack({ ...creation,
     beforeCommit: async () => { throw Error("Destination revoked"); } })).rejects.toThrow("Destination revoked");
   expect(Buffer.from((await readVaultTextpack(newItem))!.bytes)).toEqual(Buffer.from(newItem.bytes));
+});
+
+test("initial generation survives creation retry and exact Trash, while a newer generation is retained", async () => {
+  const root = await fixture();
+  const legacy = input(root, "legacy", "Legacy.textpack");
+  const oldReceipt = await writeVaultTextpack(legacy);
+  expect(await writeVaultTextpack({ ...legacy, initialLifecycle: true })).toEqual(oldReceipt);
+  expect((await readVaultTextpack(legacy))?.bytes).toEqual(Buffer.from(legacy.bytes));
+
+  const paths = ["Root.textpack", "Notes/Child.textpack", "Notes/Moved.textpack"];
+  for (const [index, relativePath] of paths.entries()) {
+    const creation = input(root, `item-${index}`, relativePath, `create-${index}`);
+    const original = { ...unzipSync(creation.bytes), "Document.textbundle/assets/preserved.txt": strToU8("fixture asset") };
+    const request = { ...creation, bytes: zipSync(original), initialLifecycle: true as const };
+    const first = await writeVaultTextpack(request);
+    expect(first.status).toBe("written");
+    const active = (await listVaultTextpacks(request)).items.find(item => item.itemId === request.itemId)!;
+    expect(active).toEqual({ itemId: request.itemId, relativePath, revision: first.revision, lifecycle: request.operationId });
+    const { ["texttext-lifecycle.json"]: marker, ...contents } = unzipSync((await readVaultTextpack(request))!.bytes);
+    expect(JSON.parse(strFromU8(marker))).toEqual({ version: 1, generation: request.operationId });
+    expect(contents).toEqual(original);
+    expect(await writeVaultTextpack(request)).toEqual(first);
+
+    const trash = { ...request, basePath: relativePath, baseRevision: active.revision, operationId: `trash-${index}` };
+    await deleteVaultTextpack(trash);
+    const tombstone = (await listVaultTextpacks(request)).tombstones.find(item => item.itemId === request.itemId)!;
+    expect(tombstone).toEqual({ ...active, deleted: true });
+    const observed = {
+      remotePresent: true, remoteDeleted: true, remoteAuthoritative: true, editorOwned: false, recoveryBlocked: false,
+      localPresent: true, localUnique: true, localIdentityVerified: true, localHash: active.revision, baselineHash: active.revision,
+      localPath: relativePath, baselinePath: relativePath, remotePath: tombstone.relativePath, baselineRevision: active.revision,
+      remoteRevision: tombstone.revision, localLifecycle: active.lifecycle!, remoteLifecycle: tombstone.lifecycle!,
+    };
+    expect(mirrorTombstone(observed).action).toBe("remove-local");
+    if (index === 0) {
+      const restoreId = "restore-generation";
+      const restored = await restoreVaultTextpack({ ...trash, relativePath, operationId: restoreId });
+      await deleteVaultTextpack({ ...trash, baseRevision: restored.revision!, operationId: "trash-restored-generation" });
+      const newer = (await listVaultTextpacks(request)).tombstones.find(item => item.itemId === request.itemId)!;
+      expect(newer).toMatchObject({ lifecycle: restoreId, restoreFromRevision: active.revision });
+      expect(mirrorTombstone({ ...observed, remoteRevision: newer.revision, remoteLifecycle: newer.lifecycle! }).action).toBe("retain-conflict");
+    }
+  }
 });

@@ -31,6 +31,43 @@ final class LocalVaultSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), bytes)
     }
 
+    func testInitialLifecycleKeepsCleanDownloadsRemovableAfterRemoteTrash() async throws {
+        let transport = FakeVaultTransport()
+        let fixtures = [
+            (itemId, "Root.textpack"),
+            ("e2222222-2222-4222-8222-222222222222", "Notes/Child.textpack"),
+            ("e3333333-3333-4333-8333-333333333333", "Notes/Moved.textpack"),
+        ]
+        var installed: [Data] = []
+        for (index, fixture) in fixtures.enumerated() {
+            let generation = "create-\(index)"
+            let incoming = try pack("New note", id: fixture.0)
+            let archive = try Archive(data: incoming, accessMode: .update)
+            let marker = Data(#"{"version":1,"generation":"\#(generation)"}"#.utf8)
+            try archive.addEntry(with: "texttext-lifecycle.json", type: .file, uncompressedSize: Int64(marker.count)) {
+                position, size in marker.subdata(in: Int(position)..<Int(position) + size)
+            }
+            let bytes = try XCTUnwrap(archive.data)
+            installed.append(bytes)
+            // The fake publishes the same active manifest shape for any positive generation.
+            await transport.restore(itemId: fixture.0, path: fixture.1, data: bytes, lifecycle: generation)
+        }
+        let first = try await engine(transport).sync()
+        XCTAssertEqual(first.downloaded, fixtures.count)
+        for (index, fixture) in fixtures.enumerated() {
+            XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(fixture.1)), installed[index])
+            try await transport.delete(itemId: fixture.0, path: fixture.1,
+                baseRevision: TextTextStableDigest.sha256Hex(installed[index]), operationId: "trash-\(index)")
+        }
+        let report = try await engine(transport).sync()
+        XCTAssertEqual(report.downloaded, fixtures.count)
+        XCTAssertTrue(report.conflicts.isEmpty)
+        XCTAssertTrue(report.errors.isEmpty)
+        for (_, path) in fixtures {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
+        }
+    }
+
     func testUnauthorizedPendingUploadStopsPassAndRetainsExactOperation() async throws {
         try putLocal(pack("Pending work"))
         let remote = FakeVaultTransport()

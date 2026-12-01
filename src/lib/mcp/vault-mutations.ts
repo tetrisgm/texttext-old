@@ -91,7 +91,7 @@ export async function mutateVaultTool(name: string, args: Record<string, unknown
     const markdown = frontmatter
       ? rawMarkdown!.replace(frontmatter[0], `---\ntextTextId: ${itemId}\n${frontmatter[1].split(/\r?\n/).filter(line => !/^textTextId\s*:/.test(line)).join("\n")}\n---\n`)
       : `---\ntextTextId: ${itemId}\ntitle: ${JSON.stringify(document.content.title)}\n---\n\n${document.content.body}`;
-    return writeVaultTextpack({ ...location, itemId, operationId, relativePath, baseRevision: null,
+    return writeVaultTextpack({ ...location, itemId, operationId, relativePath, baseRevision: null, initialLifecycle: true,
       ...(historicalFolder ? { historicalCreationPath: `${historicalFolder}/${filename}` } : {}),
       bytes: buildTextpack("Document", { document, markdown, template }), projectMemoryCreation: context.projectMemoryCreation, actorUserId: context.actorUserId, actorType: context.actorType ?? "external_agent",
       ...(typeof args.template_id === "string" ? { templateCreation: { id: args.template_id,
