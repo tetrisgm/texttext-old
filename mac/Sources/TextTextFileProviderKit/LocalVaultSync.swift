@@ -124,6 +124,7 @@ public actor LocalVaultSync {
         let baselineHash: String
         let remoteRevision: String
         let remoteLifecycle: String?
+        var formerDeletionRevision: String? = nil
         let location: String
         let fingerprints: [StableFileSnapshot.Fingerprint]
     }
@@ -132,6 +133,7 @@ public actor LocalVaultSync {
         public let paths: [String]
         public let ineligible: Int
         public let individualPaths: [String]
+        public let reDeletedPaths: [String]
     }
     private struct BinaryPending: Codable, Equatable {
         var itemId: String
@@ -1901,7 +1903,7 @@ public actor LocalVaultSync {
         guard let remote, remote.isDeleted, remote.relativePath == entry.path,
               remote.revision == entry.remoteRevision, remote.lifecycle == entry.remoteLifecycle,
               let conflict = state.conflicts[id], conflict.localHash == entry.hash,
-              conflict.remoteRevision == entry.remoteRevision, conflict.remotePath == entry.path,
+              conflict.remoteRevision == (entry.formerDeletionRevision ?? entry.remoteRevision), conflict.remotePath == entry.path,
               conflict.paths.contains(entry.location),
               state.baselines[id]?.path == entry.path, state.baselines[id]?.localHash == entry.baselineHash,
               state.outbox[id] == nil, state.binaryOutbox?[id] == nil, state.sharedRenames?[id] == nil,
@@ -1909,6 +1911,12 @@ public actor LocalVaultSync {
               try LocalVaultDeviceState.deletionSnapshot(root: root, itemId: id) == nil,
               try !namingProtection(id).protected,
               try !FileManager.default.fileExists(atPath: LocalVaultDocumentStore(root: root).url(for: entry.path).path) else { return false }
+        if let formerRevision = entry.formerDeletionRevision {
+            // Keep receipts valid only while the manifest still links the
+            // retained deletion to the exact synced successor generation.
+            guard remote.restoreFromRevision == formerRevision, let lifecycle = remote.lifecycle,
+                  state.lifecycles?[id] == lifecycle, state.baselines[id]?.revision == remote.revision else { return false }
+        }
         return try LocalVaultDocumentStore(root: root).conflictArtifactFingerprints(location: entry.location) == entry.fingerprints
     }
 
@@ -1930,23 +1938,31 @@ public actor LocalVaultSync {
         for (id, conflict) in state.conflicts.sorted(by: { $0.key < $1.key }) {
             if let path, conflict.remotePath != path && state.baselines[id]?.path != path { continue }
             guard !liveIds.contains(id) else { ineligible += 1; continue }
-            guard let baseline = state.baselines[id], let remote = byId[id], remote.isDeleted,
-                  let location = conflict.paths.first(where: { ($0 as NSString).lastPathComponent.hasPrefix("local-") }),
-                  let fingerprints = try? store.conflictArtifactFingerprints(location: location) else { ineligible += 1; continue }
+            guard let baseline = state.baselines[id], let remote = byId[id], remote.isDeleted else { ineligible += 1; continue }
+            if let existing = state.archivedConflicts?[id],
+               (try? conflictCanRemainArchived(existing, remote: remote)) == true { continue }
+            guard let location = conflict.paths.first(where: { ($0 as NSString).lastPathComponent.hasPrefix("local-") }),
+                  let fingerprints = try? store.conflictArtifactFingerprints(location: location),
+                  let tombstone = try? store.verifiedConflictTombstone(location: location), tombstone.isDeleted,
+                  tombstone.itemId == id, tombstone.relativePath == remote.relativePath,
+                  tombstone.revision == conflict.remoteRevision else { ineligible += 1; continue }
+            let reDeleted = tombstone.revision != remote.revision || tombstone.lifecycle != remote.lifecycle
+            // Within one lifecycle, a different revision is not a restore.
+            if reDeleted, (remote.lifecycle == nil || tombstone.lifecycle == remote.lifecycle) {
+                ineligible += 1; continue
+            }
             let entry = ArchivedConflict(id: id, path: remote.relativePath, hash: conflict.localHash, baselineHash: baseline.localHash,
-                                         remoteRevision: remote.revision, remoteLifecycle: remote.lifecycle, location: location, fingerprints: fingerprints)
-            guard (try? conflictCanRemainArchived(entry, remote: remote)) == true else { ineligible += 1; continue }
-            if state.archivedConflicts?[id] == entry { continue }
-            guard let tombstone = try? store.verifiedConflictTombstone(location: location), tombstone.isDeleted,
-                  tombstone.itemId == id, tombstone.relativePath == entry.path, tombstone.revision == entry.remoteRevision,
-                  tombstone.lifecycle == entry.remoteLifecycle,
+                                         remoteRevision: remote.revision, remoteLifecycle: remote.lifecycle,
+                                         formerDeletionRevision: reDeleted ? tombstone.revision : nil,
+                                         location: location, fingerprints: fingerprints)
+            guard (try? conflictCanRemainArchived(entry, remote: remote)) == true,
                   let copy = try? store.verifiedConflictCopy(location: location, path: entry.path, itemId: id, hash: entry.hash),
                   (try? store.conflictArtifactFingerprints(location: location)) == fingerprints else {
                 ineligible += 1; continue
             }
             if let copyId {
                 if copy.id == copyId { eligible.append(entry) }
-            } else if entry.hash != entry.baselineHash {
+            } else if reDeleted || entry.hash != entry.baselineHash {
                 individualPaths.insert(entry.path)
             } else {
                 eligible.append(entry)
@@ -1955,7 +1971,8 @@ public actor LocalVaultSync {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let scope = [accountId, state.binding.origin.absoluteString, state.binding.workspaceId, path ?? "", copyId ?? ""]
         let revision = TextTextStableDigest.sha256Hex(try encoder.encode(scope) + encoder.encode(eligible))
-        return (eligible, ConflictArchiveReview(revision: revision, paths: eligible.map(\.path).sorted(), ineligible: ineligible, individualPaths: individualPaths.sorted()))
+        return (eligible, ConflictArchiveReview(revision: revision, paths: eligible.map(\.path).sorted(), ineligible: ineligible,
+            individualPaths: individualPaths.sorted(), reDeletedPaths: eligible.filter { $0.formerDeletionRevision != nil }.map(\.path).sorted()))
     }
 
     public func reviewConflictArchive(expectedRevision: String? = nil, path: String? = nil, copyId: String? = nil, beforeAcknowledge: @Sendable () async throws -> Void)

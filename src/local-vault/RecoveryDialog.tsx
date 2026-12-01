@@ -16,7 +16,7 @@ type TrashPage = { items: TrashItem[]; folders?: TrashFolder[]; truncated: boole
 type TrashFolderRestore = TrashFolder & { operationId: string };
 type RecoveryEntry = { id: string; path: string; kind: "deleted" | "revision" | "conflict"; savedAt: string; hash: string };
 type RecoveryPage = { entries: RecoveryEntry[]; truncated: boolean; replacements?: ReplacementRecoveryEntry[]; folderRenames?: FolderRenameRecoveryEntry[]; folderSyncMoves?: FolderSyncMoveRecoveryEntry[]; savedFileMoves?: SavedFileMoveRecoveryEntry[]; savedFileMovesTruncated?: boolean; pathCollisions?: PathCollisionEntry[]; warning?: string; assets?: RecoveryAssetEntry[]; assetsTruncated?: boolean };
-type ArchiveReview = { revision: string; paths: string[]; ineligible: number; individualPaths: string[] };
+type ArchiveReview = { revision: string; paths: string[]; ineligible: number; individualPaths: string[]; reDeletedPaths?: string[] };
 type RecoveryFile = VaultFile & { data: string };
 const labels = { deleted: "Deleted file", revision: "Saved revision", conflict: "Conflict copy" };
 
@@ -162,12 +162,13 @@ export function RecoveryDialog({ path, workspaceRoot = "", localOnly = false, ca
       {archive && <>
         <p>{archive.paths.length} removed {archive.paths.length === 1 ? "item" : "items"} can stay in recovery without a sync warning. Their files will remain available here.</p>
         {archive.individualPaths?.length > 0 && <>
-          <p>These copies differ from their last synced versions. Open each copy to review its retained edits.</p>
+          <p>These copies have retained edits or were removed again after a restore. Open each copy to review it individually.</p>
           <ul>{archive.individualPaths.map(item => <li key={item}>
             <button type="button" disabled={archiveBusy || restoring} onClick={() => onOpenConflict?.(item)}>Review {item}</button>
           </li>)}</ul>
         </>}
         {archive.ineligible > 0 && <p>{archive.ineligible} {archive.ineligible === 1 ? "conflict still needs" : "conflicts still need"} individual review.</p>}
+        {!!archive.reDeletedPaths?.length && <p>This item was restored and then removed again. You’re reviewing a copy from the earlier removal. Keeping it here preserves the copy and both removal records.</p>}
         {archive.paths.length > 0 && <><details><summary>Review {archive.paths.length} {archive.paths.length === 1 ? "item path" : "item paths"}</summary>
           <ul>{archive.paths.map((item, index) => <li key={index}>{item}</li>)}</ul></details>
           <button type="button" disabled={archiveBusy || restoring} onClick={() => void reviewArchive(true)}>Keep {archive.paths.length} {archive.paths.length === 1 ? "item" : "items"} in recovery</button></>}

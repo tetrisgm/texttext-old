@@ -32,7 +32,9 @@ try {
         return { path: name, hash: prepared ? replacement.preparedHash : replacement.displacedHash, data: "fixture",
           markdown: "---\\ntextTextId: removed-item\\ntitle: Earlier edit\\n---\\n\\n" + (prepared ? "Attempted save" : "Captured edit") };
       }
-      if (method === "reviewConflictArchive" || method === "acknowledgeConflictArchive") return { revision, paths: [name], ineligible: 1, individualPaths: [] };
+      if (method === "reviewConflictArchive" || method === "acknowledgeConflictArchive") return {
+        revision, paths: [name], ineligible: 1, individualPaths: [], reDeletedPaths: params.copyId ? [name] : [],
+      };
       throw Error(method);
     });
     const root = createRoot(document.getElementById("root"));
@@ -73,6 +75,7 @@ try {
   await scoped.getByRole("button", { name: /Notes\/Removed.textpack/ }).click();
   await page.getByText("Unique text").waitFor();
   await page.getByRole("button", { name: "Review this retained conflict" }).click();
+  await page.getByText("This item was restored and then removed again.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Keep 1 item in recovery" }).click();
   await page.getByText("Kept 1 item in recovery.").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.method === "acknowledgeConflictArchive").at(-1).params),

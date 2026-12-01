@@ -841,6 +841,76 @@ final class LocalVaultSyncTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: savedOriginal), edited)
     }
 
+    func testRestoredAndRemovedConflictRequiresFreshLinkedIndividualReview() async throws {
+        let (previous, device) = try prepareQueuedOwnedFixture()
+        defer { queuedFixtureAccount = nil; _ = LocalVaultDeviceState.exchangeConfiguredBase(previous); try? FileManager.default.removeItem(at: device) }
+        let baseline = try pack("Last synced restored version")
+        let formerCloud = try pack("Cloud version before its first deletion")
+        let edited = try pack("Retained local edits")
+        let baselineRevision = TextTextStableDigest.sha256Hex(baseline)
+        let formerRevision = TextTextStableDigest.sha256Hex(formerCloud)
+        let lifecycle = String(repeating: "a", count: 64)
+        try putLocal(baseline)
+        let transport = FakeVaultTransport()
+        await transport.setArchiveOwner(true)
+        let sync = try engine(transport)
+        _ = try await sync.sync()
+        try putLocal(edited)
+        await transport.set(itemId: itemId, path: path, data: formerCloud)
+        try await transport.delete(itemId: itemId, path: path, baseRevision: formerRevision, operationId: "first-trash")
+        let conflict = try await sync.sync()
+        let preserved = root.appendingPathComponent(try XCTUnwrap(conflict.conflicts.first))
+        let sidecar = preserved.deletingLastPathComponent().appendingPathComponent("remote-deletion.json")
+        let originalTombstone = try Data(contentsOf: sidecar)
+        try FileManager.default.moveItem(at: root.appendingPathComponent(path), to: device.appendingPathComponent("removed.textpack"))
+        let copies = try await sync.retainedConflictCopies(path: path)
+        let copy = try XCTUnwrap(copies.first)
+        let originalReview = try await sync.reviewConflictArchive(path: path, copyId: copy.id, beforeAcknowledge: {})
+        _ = try await sync.reviewConflictArchive(expectedRevision: originalReview.revision, path: path, copyId: copy.id, beforeAcknowledge: {})
+
+        await transport.restore(itemId: itemId, path: path, data: baseline, lifecycle: lifecycle)
+        let restored = try await sync.sync()
+        XCTAssertEqual(restored.attentionPaths, [path])
+        try await transport.delete(itemId: itemId, path: path, baseRevision: baselineRevision, operationId: "second-trash")
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: baselineRevision,
+            lifecycle: lifecycle, restoreFromRevision: String(repeating: "b", count: 64))
+        let reopened = try await sync.sync()
+        XCTAssertEqual(reopened.attentionPaths, [path])
+        let unrelated = try await sync.reviewConflictArchive(path: path, copyId: copy.id, beforeAcknowledge: {})
+        XCTAssertEqual(unrelated.paths, [])
+        XCTAssertEqual(unrelated.ineligible, 1)
+
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: baselineRevision,
+            lifecycle: lifecycle, restoreFromRevision: formerRevision)
+        let bulk = try await sync.reviewConflictArchive(beforeAcknowledge: {})
+        XCTAssertEqual(bulk.paths, [])
+        XCTAssertEqual(bulk.individualPaths, [path])
+        let exact = try await sync.reviewConflictArchive(path: path, copyId: copy.id, beforeAcknowledge: {})
+        XCTAssertEqual(exact.paths, [path])
+        XCTAssertEqual(exact.reDeletedPaths, [path])
+        XCTAssertNotEqual(exact.revision, originalReview.revision)
+
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: baselineRevision,
+            lifecycle: String(repeating: "c", count: 64), restoreFromRevision: formerRevision)
+        do {
+            _ = try await sync.reviewConflictArchive(expectedRevision: exact.revision, path: path, copyId: copy.id, beforeAcknowledge: {})
+            XCTFail("Accepting a newer lifecycle requires fresh inspection")
+        } catch LocalVaultSyncFailure.changed {}
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: baselineRevision,
+            lifecycle: lifecycle, restoreFromRevision: formerRevision)
+        _ = try await sync.reviewConflictArchive(expectedRevision: exact.revision, path: path, copyId: copy.id, beforeAcknowledge: {})
+        let settled = try await sync.sync()
+        XCTAssertTrue(settled.attentionPaths.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: sidecar), originalTombstone)
+        XCTAssertEqual(try Data(contentsOf: preserved), edited)
+
+        await transport.replaceArchiveTombstone(id: itemId, path: path, revision: baselineRevision,
+            lifecycle: lifecycle, restoreFromRevision: String(repeating: "d", count: 64))
+        let changed = try await sync.sync()
+        XCTAssertEqual(changed.attentionPaths, [path])
+        XCTAssertEqual(changed.uploaded, 0)
+    }
+
     func testRemovedConflictReviewRefusesPendingDocumentAndBinaryWork() async throws {
         let (previous, device) = try prepareQueuedOwnedFixture()
         defer { queuedFixtureAccount = nil; _ = LocalVaultDeviceState.exchangeConfiguredBase(previous); try? FileManager.default.removeItem(at: device) }
@@ -1740,8 +1810,9 @@ actor FakeVaultTransport: LocalVaultSyncTransport {
     func finderCatalog() -> LocalVaultFinderCatalog {
         .init(items: manifest(), folders: [], identities: [], structureRevision: archiveOwner ? String(repeating: "a", count: 64) : nil)
     }
-    func replaceArchiveTombstone(id: String, path: String, revision: String) {
-        tombstones[id] = .init(itemId: id, relativePath: path, revision: revision, deleted: true)
+    func replaceArchiveTombstone(id: String, path: String, revision: String, lifecycle: String? = nil, restoreFromRevision: String? = nil) {
+        tombstones[id] = .init(itemId: id, relativePath: path, revision: revision, deleted: true,
+                               lifecycle: lifecycle, restoreFromRevision: restoreFromRevision)
     }
     func setWritable(_ value: Bool) { writable = value }
     func canWrite(itemId: String, path: String, existing: Bool) async -> Bool { writable }
