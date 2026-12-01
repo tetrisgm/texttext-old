@@ -959,6 +959,16 @@
   gap: 10px;
   justify-items: start;
 }
+/* The explicit OAuth choice can wrap at narrow widths or large text sizes. */
+.connect-link-actions .connect-oauth-memory-approval {
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding-block: 0.5rem;
+  white-space: normal;
+  text-align: left;
+  line-height: var(--ac-lh-footnote);
+}
 .connect-link-done {
   margin: 0;
   color: var(--ac-label);

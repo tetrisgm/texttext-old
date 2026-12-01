@@ -140,7 +140,7 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
         <button className="ac-btn ac-btn-filled" type="submit" name="decision" value="approve">
           Authorize
         </button>
-        {offerPrivateMemory && <button className="ac-btn ac-btn-gray" type="submit" name="decision" value="approve-private-memory">
+        {offerPrivateMemory && <button className="ac-btn ac-btn-gray connect-oauth-memory-approval" type="submit" name="decision" value="approve-private-memory">
           Authorize and enable private project memory
         </button>}
       </form>
