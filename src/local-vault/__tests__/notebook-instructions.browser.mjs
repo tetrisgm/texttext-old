@@ -23,7 +23,7 @@ const fixture = `
     }
     setVaultTransport(async (method, params) => {
       window.calls.push({ method, params });
-      if (method === "list") return { root: localOnly ? "/fixture/local" : "vault:workspace", folders: ["Projects/Release", "Projects/Design"], items: [] };
+      if (method === "list") return { root: localOnly ? "/fixture/local" : "vault:workspace", folders: ["Projects/Release", "Projects/Design"], folderIdentities: [{ itemId: "folder_release", relativePath: "Projects/Release" }, { itemId: "folder_design", relativePath: "Projects/Design" }], items: [] };
       if (method === "workspaceAccess") return { fullAccess: true, isOwner: !collaborator, canEditContent: true, canCreateContent: true, canComment: true, canManageShares: !collaborator, grants: [] };
       if (method === "agentStatus") return { state: "ready" };
       if (method === "agentSend") {
@@ -51,6 +51,10 @@ const fixture = `
         if ((records.get(path)?.revision ?? null) !== params.expectedRevision) throw new VaultError("Instructions changed. Review the current revision.", "409");
         records.set(path, record);
         return readRules(path);
+      }
+      if (method === "saveRecordView") {
+        if (!window.recordRetry) { window.recordRetry = true; throw new Error("Response was interrupted."); }
+        return { status: "written" };
       }
       if (method === "connection") return { connected: false };
       if (method === "templates" || method === "folderViews") return { files: [] };
@@ -110,6 +114,21 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "Agents");
   assert.deepEqual(await page.evaluate(() => window.calls.find(call => call.params?.connections === true).params),
     { folderPath: "Projects/Release", connections: true });
+  await page.getByRole("button", { name: "Choose project layout", exact: true }).click();
+  await page.getByRole("button", { name: "New from records", exact: true }).click();
+  const recordQuery = page.getByRole("form", { name: "Record query" });
+  await recordQuery.getByLabel("Layout").selectOption("board");
+  await recordQuery.getByLabel("Source folder").selectOption("folder_design");
+  await recordQuery.getByLabel("Workflow status").fill("in-progress");
+  await recordQuery.getByRole("button", { name: "Save record view" }).click();
+  await recordQuery.getByText("Response was interrupted.").waitFor();
+  await recordQuery.getByRole("button", { name: "Save record view" }).click();
+  await recordQuery.waitFor({ state: "hidden" });
+  const viewCalls = await page.evaluate(() => window.calls.filter(call => call.method === "saveRecordView"));
+  assert.equal(viewCalls.length, 2);
+  assert.deepEqual(viewCalls[1], viewCalls[0]);
+  assert.deepEqual(viewCalls[0].params.command.query, { record_type: "task", source_folder_id: "folder_design", workflow_status: "in-progress" });
+  assert.equal(viewCalls[0].params.folderId, "folder_release");
   let dialog = await openRules();
   await dialog.getByText("Source · Inherited from account default").waitFor();
   await dialog.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();

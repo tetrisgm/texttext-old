@@ -1,5 +1,5 @@
-import { FOLDER_RECORD_QUERY_FIELD } from "@/lib/documents/folder-record-query";
-import { isStandardAgentBoard } from "@/lib/presentation/agent-folder-view";
+import { FOLDER_RECORD_QUERY_FIELD, readFolderRecordQuery } from "@/lib/documents/folder-record-query";
+import { defaultAgentFolderView, isStandardAgentBoard } from "@/lib/presentation/agent-folder-view";
 import { safeTemplateFilename } from "@/lib/presentation/template-library";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { DecisionActions } from "./DecisionHistory";
@@ -12,6 +12,7 @@ import { folderForItem } from "./folders";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
 import type { CollectionRenderSpec, TemplateDefinition } from "@/lib/presentation/schema";
+import { RecordViewForm } from "./RecordViewForm";
 import { VaultDocumentGrid } from "./VaultDocumentGrid";
 import type { NoteColor } from "@/lib/note-colors";
 import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
@@ -21,7 +22,7 @@ import { writePayload } from "./model";
 import { useVaultTemplates } from "./LocalTemplateLibrary";
 import { latestTemplateVersions } from "./template-versions";
 
-export function FolderPresentation({ listing, folder, childFolders, onOpenFolder, busy, editable = true, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onSurface }: {
+export function FolderPresentation({ listing, folder, childFolders, onOpenFolder, busy, editable = true, canSaveRecordView = false, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onSurface }: {
   listing: VaultListing; folder: string; busy: boolean; editable?: boolean; onOpen: (path: string) => void; onEditNote?: (path: string) => void; onCreateNote?: (pastedText?: string) => void; onCreateCard?: (title: string, body: string, tags: string[], images: File[], color: NoteColor, onCreated: () => void, icon?: string) => void; onQuickSaveBookmark?: (address: string) => Promise<void>; onAskBookmarkAgent?: (path: string, question: string) => void; onAskGalleryAgent?: (path: string, task: string, imageAssetId?: string) => void; onCustomize?: (path: string) => void;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   childFolders?: readonly string[];
@@ -30,8 +31,9 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
   onSurface?: (surface: CollectionRenderSpec["surface"]) => void;
   onCreateDecision?: (template: TemplateDefinition) => void;
   runFolderDefaultSave?: (save: () => Promise<void>) => Promise<void>;
-  designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
+  canSaveRecordView?: boolean; designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
+  const [recordEditor, setRecordEditor] = useState<{ folderId: string | null; base: FolderView | null } | null>(null);
   const [view, setView] = useState<FolderView | null>(null);
   type QueryProjection = { itemIds: string[]; incomplete: boolean; viewHash?: string };
   const [queryView, setQueryView] = useState<(QueryProjection & { folder: string }) | null>(null);
@@ -64,6 +66,8 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [listing, folder]);
+  const destinationId = listing.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId ?? null;
+  const closeRecordEditor = () => { setRecordEditor(null); onCloseDesign?.(); };
   const keep = async () => {
     if (!editable || !draft || saving || loading || busy) return;
     setSaving(true); setError("");
@@ -168,7 +172,21 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
     return runFolderDefaultSave ? runFolderDefaultSave(save) : save();
   };
   return <section aria-label="Folder presentation">
-    {designOpen && <div className="vault-folder-design-controls">
+    {designOpen && canSaveRecordView && (!folder || destinationId) && !recordEditor &&
+      <div className="vault-folder-design-controls"><button type="button" disabled={busy || loading || saving} onClick={() => {
+        setDraft(null);
+        setRecordEditor({ folderId: destinationId, base: view });
+      }}>{hasQuery ? "Edit record query" : "New from records"}</button></div>}
+    {designOpen && canSaveRecordView && recordEditor && <RecordViewForm
+      destination={folder} folderId={recordEditor.folderId} folders={listing.folderIdentities ?? []}
+      revision={recordEditor.base?.hash ?? null}
+      initial={initialRecordView(recordEditor.base)}
+      onClose={() => setRecordEditor(null)}
+      onSaved={() => {
+        closeRecordEditor();
+        window.dispatchEvent(new Event("texttext:vault-changed"));
+      }} />}
+    {designOpen && !recordEditor && <div className="vault-folder-design-controls">
       {editable && <label>Default for new items <select aria-label="Default for new items" disabled={busy || loading || saving || Boolean(defaultError)} value={choice} onChange={(event) => setDefaultChoice(event.target.value)}>
         <option value="">No folder default</option>
         {collectionDefault && <option value={collectionDefaultKey}>{collectionDefault.name} (folder design)</option>}
@@ -218,4 +236,15 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
     <VaultDocumentGrid standardBoard={view && !draft && isStandardAgentBoard(savedTemplate) ? { adoptViewHash: hasQuery ? undefined : view.hash } : undefined} queryItemIds={hasQuery ? query?.itemIds ?? [] : undefined} readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
       emptyMessage={hasQuery ? query ? "No matching records." : "" : editable ? "This folder has no documents yet." : "No shared files in this folder."} />
   </section>;
+}
+
+function initialRecordView(view: FolderView | null) {
+  try {
+    const query = readFolderRecordQuery(view?.document.content.fields[FOLDER_RECORD_QUERY_FIELD]);
+    const collection = view?.template.collection;
+    const renderLayout = collection?.views.find(item => item.id === collection.defaultView)?.layout ?? collection?.layout;
+    const layout = view?.template.id === defaultAgentFolderView("gallery").id ? "gallery"
+      : view?.template.id === defaultAgentFolderView("reader").id ? "reader" : renderLayout === "board" ? "board" : "list";
+    return query ? { query, layout } as const : undefined;
+  } catch { return undefined; }
 }

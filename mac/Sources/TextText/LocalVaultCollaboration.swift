@@ -191,6 +191,25 @@ final class LocalVaultCollaboration {
             }
             return request
         }
+        if method == "saveRecordView" {
+            guard Set(params.keys) == ["folderId", "command"],
+                  params["folderId"] is NSNull || (params["folderId"] as? String).map({ $0.utf8.count <= 128 }) == true,
+                  params["command"] is [String: Any] else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose a destination and record query.")
+            }
+            let body = try JSONSerialization.data(withJSONObject: params)
+            guard body.count <= 8192 else {
+                throw LocalVaultCollaborationError(code: "413", message: "The record query is too large.")
+            }
+            let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId).appendingPathComponent("folder-view")
+            var request = URLRequest(url: endpoint, timeoutInterval: 35)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            return request
+        }
         if method == "folderQuery" {
             guard Set(params.keys) == ["folder"], let folder = params["folder"] as? String,
                   folder.utf8.count <= 1000, !folder.contains("\\"),

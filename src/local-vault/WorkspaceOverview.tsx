@@ -10,9 +10,9 @@ import type { GalleryCommentsAccess } from "./VaultGalleryLightbox";
 import { folderForItem } from "./folders";
 import { folderPageFor } from "./folder-page";
 import { FolderPageIntroduction } from "./FolderPageIntroduction";
-export function WorkspaceOverview({ listing, folder, busy, native, canCreate = true, sharedView = false, canReadFolderDesign = false, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onOpenFolder, folders, onSurface }: {
+export function WorkspaceOverview({ listing, folder, busy, native, canCreate = true, sharedView = false, canReadFolderDesign = false, canSaveRecordView, designOpen = false, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, onCustomize, onCloseDesign, runFolderDefaultSave, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, onCreateDecision, onOpenFolder, folders, onSurface }: {
   listing: VaultListing; folder: string; busy: boolean; native: boolean; canCreate?: boolean; sharedView?: boolean; canReadFolderDesign?: boolean;
-  designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
+  canSaveRecordView?: boolean; designOpen?: boolean; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
   onCreateDecision?: (template: TemplateDefinition) => void;
@@ -37,7 +37,7 @@ export function WorkspaceOverview({ listing, folder, busy, native, canCreate = t
   return <div className="vault-overview">
     {page && <FolderPageIntroduction key={JSON.stringify([listing.root, page.path, page.metadataRevision])} page={page} folderTitle={folder} busy={busy} native={native} onOpen={onOpen} />}
     {sharedView && !canReadFolderDesign ? <VaultDocumentGrid key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} childFolders={children} onOpenFolder={onOpenFolder} busy={busy} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} emptyMessage="No shared files in this folder." /> :
-      <FolderPresentation onSurface={onSurface} key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} busy={busy} editable={canCreate}
+      <FolderPresentation onSurface={onSurface} key={`${listing.root}:${folder}`} listing={childrenListing} folder={folder} busy={busy} editable={canCreate} canSaveRecordView={canSaveRecordView}
         childFolders={children} onOpenFolder={onOpenFolder}
         designOpen={designOpen} onOpen={onOpen} onEditNote={onEditNote} onCreateNote={canCreate ? onCreateNote : undefined} onCreateCard={canCreate ? onCreateCard : undefined} onQuickSaveBookmark={canCreate ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} onCustomize={onCustomize} onCloseDesign={onCloseDesign} runFolderDefaultSave={runFolderDefaultSave} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={!sharedView || canCreate ? onMoveBoardCard : undefined} decisionActions={decisionActions} onCreateDecision={onCreateDecision} />}
   </div>;

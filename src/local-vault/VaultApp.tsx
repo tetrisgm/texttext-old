@@ -2278,7 +2278,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
                 setNativePublishRefresh(value => value + 1);
               }} /></div>}
       </DocumentBoundary> : visibleListing?.root && !allowFolderPicker && !access ? <div className="vault-empty" role="status">Loading workspace permissions…</div>
-      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folders={folders} folder={currentFolder} busy={busy} native={allowFolderPicker} canCreate={canCreate} sharedView={!capabilities.fullAccess} canReadFolderDesign={canViewVaultFolder(access, destinationFolder.trim())} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} decisionActions={decisionActions}
+      : browseListing?.root ? <div aria-hidden={templatePicker || Boolean(captureMode) || searchOpen || undefined}><WorkspaceOverview listing={browseListing} folders={folders} folder={currentFolder} busy={busy} native={allowFolderPicker} canCreate={canCreate} sharedView={!capabilities.fullAccess} canReadFolderDesign={canViewVaultFolder(access, destinationFolder.trim())} canSaveRecordView={Boolean(access?.isOwner && sharingWorkspaceId)} preferredBookmarkPath={preferredBookmarkPath} galleryCommentsAccess={galleryCommentsAccess} decisionActions={decisionActions}
         onMoveBoardCard={sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId) ? async move => {
           if (!capabilities.edit(move.path)) throw new Error("Editing permission is required.");
           const nativeScope = nativeConnection?.accountId && nativeWorkspaceId ? {

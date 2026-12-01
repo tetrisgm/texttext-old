@@ -614,6 +614,15 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
       return { ...pack.file, data: btoa(binary) };
     }
+    if (method === "saveRecordView") {
+      const response = await request(`/api/vault/${encodeURIComponent(workspaceId)}/folder-view`, {
+        method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      if (!response.ok) throw await failure(response);
+      manifest = null;
+      return response.json();
+    }
     if (method === "folderViews") {
       const response = await request(`${base}?folderViews=${encodeURIComponent(String(params.folder ?? ""))}`, { credentials: "same-origin", cache: "no-store" });
       if (!response.ok) throw await failure(response);
