@@ -247,7 +247,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
 
         setupStatusItem()
-        if localVaultWindow == nil && accountGateWindow == nil { configureQuickCapture() }
         // The Share extension's durable inbox belongs to every app window mode.
         // A file-based workspace must still drain captures, and signed-out
         // startup keeps them queued until handleSignedIn retries the drain.
@@ -260,13 +259,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         } else if accountGateWindow != nil, canonicalFinderAllowed {
             canonicalFinderDomain.suspend()
         }
-        if localVaultWindow == nil && accountGateWindow == nil {
+        if usesLegacyWorkspace {
+            configureQuickCapture()
             seedCachedWorkspaceIfNeeded()
             configureSpotlightIndexing()
             syncFileProviderDomain()
-        }
 
-        if usesLegacyWorkspace {
             let agent = CaptureAgent(store: store)
             agent.onActivity = { [weak self] message in self?.appendActivity(message) }
             let listener = ChangeListener(store: store)
@@ -649,13 +647,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private var usesLegacyWorkspace: Bool {
         Self.usesLegacyBackgroundSync(
             bundledVaultEntry: LocalVaultWindowController.entryURL,
-            hasLocalVaultWindow: localVaultWindow != nil
+            hasLocalVaultWindow: localVaultWindow != nil,
+            hasAccountGateWindow: accountGateWindow != nil
         )
     }
 
-    static func usesLegacyBackgroundSync(bundledVaultEntry: URL?, hasLocalVaultWindow: Bool) -> Bool {
-        // The signed-out account gate has no editor window yet.
-        bundledVaultEntry == nil && !hasLocalVaultWindow
+    static func usesLegacyBackgroundSync(
+        bundledVaultEntry: URL?, hasLocalVaultWindow: Bool, hasAccountGateWindow: Bool = false
+    ) -> Bool {
+        // A packaged launch can remain inactive without either window.
+        bundledVaultEntry == nil && !hasLocalVaultWindow && !hasAccountGateWindow
     }
 
     static func shouldRunBackgroundRecovery(
@@ -1928,7 +1929,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     /// for the whole session. When identity is already cached, just (re)drive the
     /// domain - this also makes "Sync Now"/wake a recovery lever.
     private func seedCachedWorkspaceIfNeeded(attempt: Int = 0) {
-        guard let credentials = store.loadCredentials() else { return }
+        guard usesLegacyWorkspace, let credentials = store.loadCredentials() else { return }
         if credentials.accountId == nil { refreshWorkspaceMetadataAfterRemoteChange(); return }
         guard store.cachedWorkspace() == nil else {
             syncFileProviderDomain()
@@ -1997,7 +1998,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             }
             return
         }
-        guard localVaultWindow == nil, accountGateWindow == nil else { return }
+        guard usesLegacyWorkspace else { return }
         guard Self.fileProviderDomainWritesAllowed(
             environment: ProcessInfo.processInfo.environment
         ) else {

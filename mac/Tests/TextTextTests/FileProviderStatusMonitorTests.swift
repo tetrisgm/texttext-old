@@ -46,6 +46,21 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         XCTAssertFalse(AppDelegate.usesLegacyBackgroundSync(bundledVaultEntry: nil, hasLocalVaultWindow: true))
     }
 
+    func testLegacyStartupServicesRequireMissingBundleAndNoWorkspaceOrAccountGate() {
+        let entry = URL(fileURLWithPath: "/fixture/LocalVault/index.html")
+        for bundledEntry in [entry, nil] {
+            for hasWorkspace in [false, true] {
+                for hasAccountGate in [false, true] {
+                    XCTAssertEqual(AppDelegate.usesLegacyBackgroundSync(
+                        bundledVaultEntry: bundledEntry,
+                        hasLocalVaultWindow: hasWorkspace,
+                        hasAccountGateWindow: hasAccountGate
+                    ), bundledEntry == nil && !hasWorkspace && !hasAccountGate)
+                }
+            }
+        }
+    }
+
     @MainActor
     func testColdCanonicalMenuOffersWorkspaceActionsAndKeepsUnavailableActionsDisabled() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
