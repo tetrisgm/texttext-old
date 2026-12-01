@@ -22,7 +22,9 @@ extension DocumentStore {
         title: String, body: String?, folder: String?, kind: String?,
         sourceURL: String? = nil, key: String,
         customDocumentJSON: String? = nil, customTemplateJSON: String? = nil,
-        assets: [TextTextTextBundlePackage.MaterializedAsset] = []
+        assets: [TextTextTextBundlePackage.MaterializedAsset] = [],
+        additionalFingerprint: String? = nil, distributedFilename: Bool = false,
+        preparePack: ((String, URL) throws -> URL)? = nil
     ) throws -> URL {
         guard !key.isEmpty, key.utf8.count <= 512 else {
             throw TextTextCLIError.invalidDocument("creation retry key must contain 1 to 512 bytes")
@@ -49,6 +51,11 @@ extension DocumentStore {
                                     "folder": folder.map { $0 as Any } ?? NSNull(),
                                     "kind": kind.map { $0 as Any } ?? NSNull(),
                                     "sourceURL": sourceURL.map { $0 as Any } ?? NSNull()]
+        if let additionalFingerprint {
+            guard additionalFingerprint.utf8.count <= 1024 else { throw TextTextCLIError.invalidDocument("invalid creation fingerprint") }
+            payload["additionalFingerprint"] = additionalFingerprint
+        }
+        if distributedFilename { payload["distributedFilename"] = true }
         if customDocumentJSON != nil || customTemplateJSON != nil {
             payload["documentJSON"] = customDocumentJSON.map { $0 as Any } ?? NSNull()
             payload["templateJSON"] = customTemplateJSON.map { $0 as Any } ?? NSNull()
@@ -88,11 +95,11 @@ extension DocumentStore {
             // unpublished orphan. A new attempt never overwrites it.
             let id = UUID().uuidString.lowercased()
             stage = journal.appendingPathComponent(id + ".textpack")
-            let target = try prepareCreation(title: title, body: body, folder: folder,
+            let target = try preparePack?(id, stage) ?? prepareCreation(title: title, body: body, folder: folder,
                                             kind: kind, sourceURL: sourceURL,
                                             itemId: id, preparedOutput: stage,
                                             customDocumentJSON: customDocumentJSON, customTemplateJSON: customTemplateJSON,
-                                            assets: assets)
+                                            assets: assets, distributedFilename: distributedFilename)
             intent = CreationIntent(version: privateJournal ? 3 : 2, fingerprint: fingerprint, itemId: id,
                                     destination: relativePath(of: target),
                                     preparedHash: TextTextStableDigest.sha256Hex(try Data(contentsOf: stage)))
@@ -107,7 +114,8 @@ extension DocumentStore {
         try synchronizeCreationDirectory(journal)
         let target = root.appendingPathComponent(intent.destination).standardizedFileURL
         let requestedDirectory = folder.map { root.appendingPathComponent($0, isDirectory: true) } ?? root
-        let requestedTarget = requestedDirectory.appendingPathComponent(DocumentCreation.filename(for: title) + ".textpack").standardizedFileURL
+        let stem = DocumentCreation.filename(for: title) + (distributedFilename ? " " + intent.itemId : "")
+        let requestedTarget = requestedDirectory.appendingPathComponent(stem + ".textpack").standardizedFileURL
         guard !intent.destination.hasPrefix("/"), target.resolvingSymlinksInPath().path.hasPrefix(canonicalRoot),
               target == requestedTarget, target.pathExtension == "textpack" else {
             throw TextTextCLIError.invalidDocument("invalid creation destination")
