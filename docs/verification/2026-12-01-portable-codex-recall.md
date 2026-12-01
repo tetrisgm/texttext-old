@@ -16,4 +16,10 @@ The official standalone Codex 0.172.0 CLI installed the candidate from a local m
 
 The signed-out control completed all three events without private content. After normal hosted OAuth approval with read-only scope in isolated Chromium, a direct MCP call matched the existing decision in the retained opted-in test workspace. Each of three plugin-dispatched events then included that exact decision in the next request to the loopback response fixture. Each event started one child app-server, each child exited, and the unrelated MCP sentinel never launched. The unrelated connector remained configured in the OAuth profile and was disabled only for the parent process by its launch argument. The child had to isolate it independently. Both arms used zero paid model requests. Cleanup revoked the one temporary app token, exact OAuth family and its access token, and removed the isolated profile.
 
-The candidate remains unpublished. A model's first eligible save through the hosted connection, fresh Linux lifecycle, managed cloud, and the cold four-action setup remain separate acceptance checks.
+## First hosted model save
+
+One fresh standalone Codex 0.172.0 session on macOS used GPT-6.2 Sol at low effort with the trusted installed candidate and ordinary read/write hosted OAuth approval. The startup hook completed with hosted recall. An ordinary turn settled one synthetic project decision without asking the model to save it. The model called hosted `remember` once. An independent `recall` saw exactly one matching decision. Replaying the model's exact `remember` arguments through the same OAuth connection returned the same item ID, and a further recall still counted one match. The canonical TextPack SHA-256 matched its indexed revision. The test file went to recoverable Trash. Both temporary app tokens, the OAuth family and its access token were revoked.
+
+The session used two model tool calls, 59,647 input tokens including 46,208 cached, and 323 output tokens. The lifecycle checks above used a loopback response fixture. This one hosted model trial does not enlarge the earlier 20-session confirmation.
+
+The candidate remains unpublished. Fresh Linux lifecycle, managed cloud, and cold four-action setup remain open.
