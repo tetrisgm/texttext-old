@@ -833,6 +833,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
               message.frameInfo.request.url?.standardizedFileURL == entry.standardizedFileURL,
               let body = message.body as? [String: Any], let id = body["id"] as? String, id.count <= 100,
               let method = body["method"] as? String else { return }
+        guard let operation = LocalVaultBridgeOperation(rawValue: method) else {
+            reply(id, result: .failure(VaultBridgeError("Unknown workspace operation.")))
+            return
+        }
+        let route = operation.route(connected: connection?.status["connected"] as? Bool == true,
+                                    hasRecoveryEngine: connection?.collaborationEngine != nil)
         let params = body["params"] as? [String: Any] ?? [:]
         if method == "finderSelection" {
             finderSelectionPath = params["workspaceRoot"] as? String == root?.path ? params["path"] as? String : nil
@@ -874,7 +880,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        if method == "saveRecordView" || ["activityList", "activityChange"].contains(method) || (["createFolder", "promotePage", "createFolderIntroduction"].contains(method) && connection?.status["connected"] as? Bool == true) || [ "cleanHostedRevision", "folderMoveReview", "folderTrashPreview", "folderTrash", "folderTrashRestore", "trashList", "trashRestore", "accountRead", "workspaceAccess", "collaborationConfig", "collaborationRead", "collaborationPush", "collaborationCancel", "collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover", "binaryManifest", "binaryRead", "binaryPatch", "presenceRead", "presenceJoin", "presenceUpdate", "presenceLeave", "shareList", "shareInvite", "shareRole", "shareRevoke", "commentsRead", "commentsAdd", "commentsResolve", "publicationRead", "publicationSet", "decisionHistory", "supersedeDecision", "notebookList", "notebookInstructionsRead", "notebookInstructionsSave", "notebookMemorySave", "folderQuery", "adoptBoardStatus", "stopAgentPassage", "feedDiscover", "feedRead", "feedEntry", "feedChildren", "feedKeep", "feedDismiss", "feedOpmlImport", "feedOpmlExport", "personalReadList", "personalReadSet"].contains(method) {
+        if route == .hosted {
 #if TEXTTEXT_STRESS_ACTOR
             // Read/push are the hosted collaboration transport. Checkpoint/open
             // are local durability operations and must remain available offline.
@@ -937,7 +943,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if method == "import" {
             importPanel(requestID: id, folder: params["folder"] as? String ?? "") { [weak self] result in self?.reply(id, result: result) }; return
         }
-        if method.hasPrefix("agent") {
+        if route == .agent {
             guard let root else { reply(id, result: .failure(VaultBridgeError("Open a folder first."))); return }
             if agent == nil {
                 var feedProposal: LocalVaultAgentController.FeedProposal?
@@ -1077,7 +1083,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             if method == "list", openError == nil { reply(id, result: .success(["root": "", "items": []])); return }
             reply(id, result: .failure(VaultBridgeError(openError ?? "Open a workspace folder first."))); return
         }
-        if method == "reviewConflictArchive" || method == "acknowledgeConflictArchive" || method == "folderSyncMoveRead" || method == "resolveFolderSyncMove" || method == "savedFileMoveRead" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" || (method == "recoveryList" && connection?.collaborationEngine != nil) {
+        if route == .syncRecovery {
             handleFolderSyncRecovery(id: id, method: method, params: params, root: root)
             return
         }
