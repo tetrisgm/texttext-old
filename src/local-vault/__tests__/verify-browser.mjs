@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
 import { chromium } from "playwright";
 import sharp from "sharp";
 import { createRequire } from "node:module";
+import { buildLocalVault } from "../../../scripts/build-local-vault.mjs";
 
 const require = createRequire(import.meta.url);
 require("tsx/cjs/api").register();
@@ -79,8 +81,7 @@ if (process.argv.includes("--story-link-replacement-only")) {
     markdown: `---\ntextTextId: "${crypto.randomUUID()}"\ntitle: "Story replacement"\nkind: "article"\n---\n\nLink`,
     documentJSON: JSON.stringify(document) });
 }
-const browser = await chromium.launch({ headless: true });
-try {
+async function verifyBrowser(browser, localVaultIndex) {
   const page = await browser.newPage();
   const failures = [], network = [];
   page.on("pageerror", (error) => failures.push(error.message));
@@ -304,7 +305,6 @@ try {
     window.fetch = (...arguments_) => { window.__networkAttempts.push(String(arguments_[0])); return Promise.reject(new Error("Offline test forbids fetch")); };
     window.webkit = { messageHandlers: { localVault: { postMessage: (request) => { void window.nativeVaultRequest(request); } } } };
   });
-  const localVaultIndex = process.env.TEXTTEXT_LOCAL_VAULT_INDEX || path.resolve("mac/build/LocalVault/index.html");
   await page.goto(pathToFileURL(path.resolve(localVaultIndex)).href);
   const moreActionsMenu = page.locator(".vault-context-menu-items");
   const openMoreActions = async () => {
@@ -355,7 +355,7 @@ try {
     }
     assert.deepEqual(failures, []);
     console.log("PASS 10 formatted-link selection replacements after command-palette roundtrip");
-    await browser.close(); process.exit(0);
+    return;
   }
   if (process.argv.includes("--finder-selection-only")) {
     const workspaceRoot = "/test/Workspace";
@@ -366,7 +366,7 @@ try {
     await waitForFixture(() => finderSelection?.workspaceRoot === workspaceRoot && finderSelection.path === null, "cleared Finder selection");
     assert.deepEqual(failures, []);
     console.log("Native bridge reports selection and clears it on returning Home.");
-    await browser.close(); process.exit(0);
+    return;
   }
   if (process.argv.includes("--home-loading-only")) {
     await page.getByRole("heading", { name: "Workspace home", exact: true }).waitFor();
@@ -397,7 +397,7 @@ try {
     await page.getByRole("button", { name: "Offline note Notes Open →", exact: true }).waitFor();
     assert.deepEqual(failures, []);
     console.log("Cold home placeholders, preview failure and automatic refresh recovery passed.");
-    await browser.close(); process.exit(0);
+    return;
   }
   if (process.argv.includes("--preview-labels-only")) {
     const home = page.getByRole("button", { name: "TextText", exact: true });
@@ -429,8 +429,7 @@ try {
     assert.deepEqual(failures, []);
     console.log("Home saved labels survive remount and invalidate after external edits.");
     await page.close();
-    await browser.close();
-    process.exit(0);
+    return;
   }
   if (process.argv.includes("--bookmark-conflict-only")) {
     const fixturePath = "Bookmarks/Summary.textpack";
@@ -684,7 +683,7 @@ try {
   await waitForFixture(() => files.get(initial.path).markdown.includes("[CLI append] [local append]"), "concurrent local and CLI appends saved");
   assert.equal(await body.evaluate(element => element === window.localAppendEditor && element.isConnected), true);
   assert.equal(await page.getByRole("button", { name: "Save my edits as a copy" }).count(), 0);
-  if (process.argv.includes("--local-append-only")) { console.log("PASS local editor and CLI concurrent append: both saved, editor retained, no recovery banner"); await browser.close(); process.exit(0); }
+  if (process.argv.includes("--local-append-only")) { console.log("PASS local editor and CLI concurrent append: both saved, editor retained, no recovery banner"); return; }
   await body.fill("Local first line\nAgent second line");
   await waitForFixture(() => files.get(initial.path).markdown.endsWith("Local first line\nAgent second line"), "reset append fixture");
   // A stale-base same-line edit must preserve disk and offer a separate copy.
@@ -985,7 +984,7 @@ try {
   if (process.argv.includes("--shell-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS workspace shell: navigation, editing, concurrent writes, assistant retargeting and saved-template creation");
-    await browser.close(); process.exit(0);
+    return;
   }
   await page.keyboard.press("Meta+k");
   await page.getByRole("dialog", { name: "Search and actions", exact: true }).getByRole("option", { name: "Capture", exact: true }).click();
@@ -1068,7 +1067,7 @@ try {
   assert.deepEqual(failures, []);
   if (process.argv.includes("--capture-reading-only")) {
     console.log("PASS document capture, annotation, retained highlights, and clean and dirty deletion recovery with zero network calls");
-    await browser.close(); process.exit(0);
+    return;
   }
   await page.getByRole("button", { name: "TextText", exact: true }).click();
   await openMoreActions();
@@ -1128,7 +1127,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.__networkAttempts), []);
   if (process.argv.includes("--image-import-only")) {
     console.log("PASS image import: original GIF bytes, PNG preview, folder design preview, lightbox, drop and paste");
-    await browser.close(); process.exit(0);
+    return;
   }
   await page.getByRole("button", { name: "TextText", exact: true }).click();
   for (let index = 0; index < 30; index++) files.set(`Large/Note ${index}.textpack`, { ...initial, path: `Large/Note ${index}.textpack` });
@@ -1290,7 +1289,7 @@ try {
   if (process.argv.includes("--folder-workspace-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS folder workspace: bounded pagination, saved designs, navigation and responsive light/dark layouts");
-    await browser.close(); process.exit(0);
+    return;
   }
   const sample = (path, kind, title, body, fields = {}, assets = []) => {
     const document = { schemaVersion: 1, content: { title, body, fields, tags: [], assets }, presentation: { template: { id: `texttext.${kind}`, version: 1 }, theme: {} } };
@@ -1562,7 +1561,7 @@ try {
   if (process.argv.includes("--bookmark-library-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS explicit bookmark design: search, highlights, private read state, tags, summary, filters and pagination");
-    await browser.close(); process.exit(0);
+    return;
   }
   await page.getByRole("button", { name: "+ Add link", exact: true }).click();
   const primaryQuickLink = page.getByRole("textbox", { name: "Web address to save" });
@@ -1662,7 +1661,7 @@ try {
   if (process.argv.includes("--bookmark-workflow-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS bookmark workflow: explicit design, private reading, capture commands, inline links, dropped links and narrow reader");
-    await browser.close(); process.exit(0);
+    return;
   }
   await chooseFolder("Blog");
   await chooseMoreAction("Choose folder design");
@@ -1975,7 +1974,7 @@ try {
   if (process.argv.includes("--publication-workflow-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS publication workflow: explicit saved design and article default, filtering, editor, assets and navigation");
-    await browser.close(); process.exit(0);
+    return;
   }
   await chooseMoreAction("Choose folder design");
   await page.getByLabel("Folder design", { exact: true }).selectOption("texttext.folder-image-library");
@@ -2295,7 +2294,7 @@ try {
   if (process.argv.includes("--gallery-workflow-only")) {
     assert.deepEqual(failures, []);
     console.log("PASS gallery workflow: explicit design, compact grid, light/dark and narrow layouts, search, metadata, viewer and original assets");
-    await browser.close(); process.exit(0);
+    return;
   }
   await page.keyboard.press("Meta+k");
   await page.getByRole("dialog", { name: "Search and actions", exact: true }).getByRole("option", { name: "Add images", exact: true }).click();
@@ -2970,4 +2969,22 @@ try {
   console.log("Narrow folder drawer, full-width editor, remembered collapse, keyboard escape and reduced-motion render passed.");
   console.log("Offline vault UI passed: file save, raw agent refresh, conflict copy, zero HTTP/fetch calls.");
   }
-} finally { await browser.close(); }
+}
+
+let bundleDirectory, browser;
+try {
+  let localVaultIndex = process.env.TEXTTEXT_LOCAL_VAULT_INDEX;
+  if (!localVaultIndex) {
+    bundleDirectory = await mkdtemp(path.join(tmpdir(), "texttext-vault-walkthrough-"));
+    await buildLocalVault({ output: bundleDirectory });
+    localVaultIndex = path.join(bundleDirectory, "index.html");
+  }
+  browser = await chromium.launch({ headless: true });
+  await verifyBrowser(browser, localVaultIndex);
+} finally {
+  try {
+    await browser?.close();
+  } finally {
+    if (bundleDirectory) await rm(bundleDirectory, { recursive: true, force: true });
+  }
+}
