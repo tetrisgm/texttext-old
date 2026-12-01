@@ -1,5 +1,6 @@
 import { strFromU8, unzipSync } from "fflate";
 import { readDocument, readTemplate } from "@/local-vault/model";
+import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 import { PROJECTION_BASELINE_ENTRY } from "@/lib/documents/projection-baseline";
 import { readVaultPublicationFromPack } from "./publication";
@@ -12,7 +13,9 @@ export type VaultIndexProjection = {
   templateId: string;
   templateVersion: number;
   published: boolean;
+  decisionTemplate: boolean;
   workflowStatusField?: string;
+  workflowCompleted?: string[];
   truncated: boolean;
 };
 
@@ -35,12 +38,19 @@ export function projectVaultItem(bytes: Uint8Array, path: string, revision: stri
   const file = { path, hash: revision, markdown, documentJSON: read("document.json"),
     templateJSON: read("template.json"), projectionJSON: read(PROJECTION_BASELINE_ENTRY) };
   const document = readDocument(file);
+  let decisionTemplate = isDecisionTemplate(document.presentation.template.id);
   let workflowStatusField: string | undefined;
+  let workflowCompleted: string[] | undefined;
   try {
     const template = readTemplate(file, document);
     const group = template.collection.layout === "board" ? template.collection.groupBy : undefined;
-    workflowStatusField = template.fields.find(field => field.type === "enum" && !field.multiple &&
-      (group ? group === `content.fields.${field.id}` : field.semantic === "status"))?.id;
+    decisionTemplate = isDecisionTemplate(document.presentation.template.id, template);
+    const status = template.fields.find(field => field.type === "enum" && !field.multiple &&
+      (group ? group === `content.fields.${field.id}` : field.semantic === "status"));
+    if (status?.type === "enum") {
+      workflowStatusField = status.id;
+      workflowCompleted = status.workflow?.completed;
+    }
   } catch { /* A document can remain searchable when its look is unavailable. */ }
   const trim = (text: string, limit: number) => text.slice(0, limit).replace(/[\u0000\uD800-\uDFFF]/gu, "");
   const fields: VaultIndexProjection["fields"] = {};
@@ -63,5 +73,6 @@ export function projectVaultItem(bytes: Uint8Array, path: string, revision: stri
   return { title: trim(document.content.title, 300), body: trim(document.content.body, MAX_TEXT_LENGTH),
     markdown: trim(markdown, MAX_TEXT_LENGTH), fields, templateId: document.presentation.template.id,
     templateVersion: document.presentation.template.version, published: Boolean(readVaultPublicationFromPack(bytes)),
-    ...(workflowStatusField && { workflowStatusField }), truncated };
+    decisionTemplate, ...(workflowStatusField && { workflowStatusField }),
+    ...(workflowCompleted && { workflowCompleted }), truncated };
 }

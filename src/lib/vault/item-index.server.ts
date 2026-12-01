@@ -65,7 +65,7 @@ export async function readIndexedVaultItems(input: {
       input.signal?.throwIfAborted();
       const previous = indexed.get(item.itemId);
       let projection = previous?.projection ?? null;
-      if (input.refresh || previous?.revision !== item.revision) {
+      if (input.refresh || previous?.revision !== item.revision || (projection && typeof projection.decisionTemplate !== "boolean")) {
         if (remainingReadBytes <= 0) return { rows, incomplete: true };
         const file = await input.read(item.itemId);
         if (file?.revision !== item.revision || file.relativePath !== item.relativePath) { incomplete = true; continue; }
