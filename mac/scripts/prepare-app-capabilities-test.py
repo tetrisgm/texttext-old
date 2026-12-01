@@ -2,6 +2,8 @@
 """Credential-free regression tests for Store app entitlement preparation."""
 
 import importlib.util
+from datetime import datetime, timedelta, timezone
+import hashlib
 import plistlib
 import subprocess
 import sys
@@ -15,6 +17,11 @@ if HELPER_SPEC is None or HELPER_SPEC.loader is None:
     raise RuntimeError(f"cannot load app capability helper at {HELPER_PATH}")
 HELPER = importlib.util.module_from_spec(HELPER_SPEC)
 HELPER_SPEC.loader.exec_module(HELPER)
+VALIDATOR_SPEC = importlib.util.spec_from_file_location(
+    "validate_provisioning_profiles", HELPER_PATH.with_name("validate-provisioning-profiles.py")
+)
+VALIDATOR = importlib.util.module_from_spec(VALIDATOR_SPEC)
+VALIDATOR_SPEC.loader.exec_module(VALIDATOR)
 
 PROFILE_GATED = HELPER.PROFILE_GATED
 STORE_REQUIRED = HELPER.STORE_REQUIRED
@@ -55,7 +62,73 @@ def assert_no_identity_placeholders(test, value):
         test.assertNotIn("TEXTTEXT_KEYCHAIN_GROUP", value)
 
 
+class ProvisioningProfileTests(unittest.TestCase):
+    certificate = b"fixture signing certificate"
+    fingerprint = hashlib.sha1(certificate).hexdigest()
+
+    def profile(self, bundle_id):
+        return {
+            "Platform": ["OSX"],
+            "TeamIdentifier": [TEAM],
+            "ProvisionsAllDevices": True,
+            "ExpirationDate": datetime.now(timezone.utc) + timedelta(days=1),
+            "DeveloperCertificates": [self.certificate],
+            "Entitlements": {
+                "com.apple.application-identifier": f"{TEAM}.{bundle_id}",
+                "com.apple.developer.team-identifier": TEAM,
+                "com.apple.security.application-groups": [f"{TEAM}.*"],
+                "keychain-access-groups": [f"{TEAM}.*"],
+            },
+        }
+
+    def validate(self, profile, bundle_id, **overrides):
+        expected = dict(app_id=f"{TEAM}.{bundle_id}", team=TEAM, certificate=self.fingerprint,
+                        profile_type="Developer_ID", app_group=APP_GROUP, keychain_group=KEYCHAIN_GROUP)
+        VALIDATOR.validate(profile, **(expected | overrides))
+
+    def test_matches_canonical_bundle_and_glob_grants(self):
+        for suffix in ("", ".share", ".fileprovider", ".quicklook"):
+            bundle_id = BUNDLE_ID + suffix
+            self.validate(self.profile(bundle_id), bundle_id)
+        self.validate(self.profile(BUNDLE_ID), BUNDLE_ID, keychain_group="", app_group="")
+
+    def test_rejects_legacy_share_app_id(self):
+        with self.assertRaisesRegex(ValueError, "app.texttext.mac.share"):
+            self.validate(self.profile("net.writeapp.write.mac.share"), BUNDLE_ID + ".share")
+
+    def test_rejects_uncovered_groups_stale_certificate_expiry_and_wrong_edition(self):
+        for message, overrides in (
+            ("application-groups", {"app_group": "group.app.texttext"}),
+            ("keychain-access-groups", {"keychain_group": "OTHERTEAM1.app.texttext.fp"}),
+            ("selected signing certificate", {"certificate": "0" * 40}),
+            ("expected a Dev profile", {"profile_type": "Dev"}),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.validate(self.profile(BUNDLE_ID), BUNDLE_ID, **overrides)
+        profile = self.profile(BUNDLE_ID)
+        profile["ExpirationDate"] = datetime.now(timezone.utc) - timedelta(days=1)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            self.validate(profile, BUNDLE_ID)
+
+    def test_resolves_the_selected_identity_by_name_or_fingerprint(self):
+        name = f"Developer ID Application: Fixture ({TEAM})"
+        identities = f'  1) {self.fingerprint.upper()} "{name}"\n    1 valid identities found\n'
+        for identity in (name, self.fingerprint.upper()):
+            self.assertEqual(VALIDATOR.certificate_fingerprint(identity, identities), self.fingerprint)
+        with self.assertRaisesRegex(ValueError, "one valid"):
+            VALIDATOR.certificate_fingerprint("unavailable", identities)
+
+
 class CapabilitySelectionTests(unittest.TestCase):
+    def test_provisioned_developer_id_app_declares_the_canonical_profile_identity(self):
+        entitlements = prepare_entitlements(
+            {}, mode="provisioned", edition="standalone", bundle_id=BUNDLE_ID, team=TEAM,
+            app_group=APP_GROUP, keychain_group=KEYCHAIN_GROUP,
+        )
+        self.assertEqual(entitlements["com.apple.application-identifier"], f"{TEAM}.{BUNDLE_ID}")
+        self.assertEqual(entitlements["com.apple.developer.team-identifier"], TEAM)
+        self.assertEqual(entitlements["com.apple.security.application-groups"], [APP_GROUP])
+
     def test_selects_local_store_only_for_unprovisioned_adhoc_builds(self):
         self.assertEqual(select_mode("store", False, "-"), "local-store")
         self.assertEqual(select_mode("store", True, "-"), "local-store")

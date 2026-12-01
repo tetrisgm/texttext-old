@@ -46,9 +46,8 @@ if [ -z "$APP_GROUP" ]; then
   echo "Refusing: a signed extension build requires a non-empty app group." >&2
   exit 1
 fi
-# Either shape: "group.x" (Developer ID) or "<team>.group.x" (Store, where the
-# provisioning profile only grants "<team>.*").
-if ! [[ "$APP_GROUP" =~ ^([A-Z0-9]{10}\.)?group\.[A-Za-z0-9.-]+$ ]]; then
+# Match the app group's exact signing team in both editions.
+if ! [[ "$TEAM" =~ ^[A-Z0-9]{10}$ && "$APP_GROUP" == "$TEAM".group.* ]]; then
   echo "Refusing: invalid extension app group: $APP_GROUP" >&2
   exit 1
 fi
@@ -152,19 +151,11 @@ embed_appex() { # returns nonzero on failure
     -e "s/TEXTTEXT_KEYCHAIN_GROUP/$KEYCHAIN_GROUP/g" \
     "$MAC/Extensions/$srcdir/$ent_tmpl" > "$ent"
 
-  # TestFlight rejects a bundle signed without an application identifier when
-  # its embedded profile carries one (error 90886); they have to agree. Each
-  # extension's identifier is the container app's plus its own suffix, and it
-  # is team-prefixed, so it is injected here rather than checked in. Only the
-  # Store edition has profiles that assert one.
+  # Each embedded profile asserts the canonical team-prefixed application ID.
   local appex_bundle_id
-  appex_bundle_id="$($PB -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)"
-  if [ "${TEXTTEXT_STORE:-0}" = "1" ] && [ -n "$TEAM" ] && [ -n "$appex_bundle_id" ]; then
-    "$PB" -c "Add :com.apple.application-identifier string $TEAM.$appex_bundle_id" "$ent" 2>/dev/null \
-      || "$PB" -c "Set :com.apple.application-identifier $TEAM.$appex_bundle_id" "$ent"
-    "$PB" -c "Add :com.apple.developer.team-identifier string $TEAM" "$ent" 2>/dev/null \
-      || "$PB" -c "Set :com.apple.developer.team-identifier $TEAM" "$ent"
-  fi
+  appex_bundle_id="$($PB -c 'Print :CFBundleIdentifier' "$plist")"
+  "$PB" -c "Add :com.apple.application-identifier string $TEAM.$appex_bundle_id" "$ent"
+  "$PB" -c "Add :com.apple.developer.team-identifier string $TEAM" "$ent"
 
   echo "   signing $name"
   codesign --force --options runtime --timestamp \

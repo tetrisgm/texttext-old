@@ -72,19 +72,14 @@ if [ -z "$SIGN_ID" ]; then
   [ -z "$SIGN_ID" ] && SIGN_ID="-"
 fi
 
-# macOS wants the group team-prefixed. A Store profile grants
-# "<team>.*", so an unprefixed "group.x" is outside what the profile allows:
-# codesign still signs it and the app then fails to spawn, which reads as a
-# mysterious launch failure rather than the entitlement mismatch it is.
-# Developer ID has shipped unprefixed for a while, so accept either shape and
-# require the prefix only where it is actually enforced.
+# Use the same team-prefixed macOS group in both editions. The profile's
+# "<team>.*" grant does not cover an unprefixed group.
 if [ -n "${TEXTTEXT_APP_GROUP:-}" ] \
   && ! [[ "$TEXTTEXT_APP_GROUP" =~ ^([A-Z0-9]{10}\.)?group\.[A-Za-z0-9.-]+$ ]]; then
   echo "Refusing: TEXTTEXT_APP_GROUP is not a valid application group: $TEXTTEXT_APP_GROUP" >&2
   exit 1
 fi
-# Derived here rather than at first use: a Store build has to prefix the app
-# group with it, and the group is stamped into Info.plist further down.
+# Resolve the signing team before stamping the app group into Info.plist.
 #
 # The profile is the authority, not the identity name. The parenthetical in
 # "Apple Distribution: Name (52WM463HR2)" is the team, but in
@@ -92,36 +87,28 @@ fi
 # app group with that produces a group no profile grants and an app macOS
 # refuses to spawn.
 if [ "$STORE" = "1" ]; then
-  TEAM_PROFILE="$MAC/profiles/TextText_App_${TEXTTEXT_STORE_PROFILE_SUFFIX:-AppStore}.provisionprofile"
+  PROFILE_SUFFIX="${TEXTTEXT_STORE_PROFILE_SUFFIX:-AppStore}"
 else
-  TEAM_PROFILE="$MAC/profiles/TextText_App_Developer_ID.provisionprofile"
+  PROFILE_SUFFIX=Developer_ID
 fi
+APP_PROFILE="$MAC/profiles/TextText_App_${PROFILE_SUFFIX}.provisionprofile"
 TEAM=""
-if [ -f "$TEAM_PROFILE" ]; then
-  TEAM="$(security cms -D -i "$TEAM_PROFILE" 2>/dev/null \
+if [ -f "$APP_PROFILE" ]; then
+  TEAM="$(security cms -D -i "$APP_PROFILE" 2>/dev/null \
     | plutil -extract Entitlements.com\\.apple\\.developer\\.team-identifier raw -o - - 2>/dev/null || true)"
 fi
 if [ -z "$TEAM" ]; then
   TEAM="$(printf '%s' "$SIGN_ID" | sed -n 's/.*(\([A-Z0-9]\{8,\}\))$/\1/p')"
 fi
-if [ "$STORE" = "1" ] && [ -n "${TEXTTEXT_APP_GROUP:-}" ] \
-  && ! [[ "$TEXTTEXT_APP_GROUP" =~ ^[A-Z0-9]{10}\.group\. ]]; then
-  if [ -z "$TEAM" ]; then
-    echo "Refusing: a Store build needs a team-prefixed app group and the team could not be read from: $SIGN_ID" >&2
-    exit 1
+if [ "$SIGN_ID" != "-" ]; then
+  if [[ "${TEXTTEXT_APP_GROUP:-}" == group.* ]] && [ -n "$TEAM" ]; then
+    export TEXTTEXT_APP_GROUP="$TEAM.$TEXTTEXT_APP_GROUP"
   fi
-  TEXTTEXT_APP_GROUP="$TEAM.$TEXTTEXT_APP_GROUP"
-  export TEXTTEXT_APP_GROUP
-  echo ">> Store edition: app group prefixed for the profile -> $TEXTTEXT_APP_GROUP"
-fi
-
-# A signed release with extension profiles but no group produces an appex that
-# codesign accepts but File Provider cannot launch. Development ad-hoc builds
-# may omit the group; a Developer ID build may not.
-FP_PROFILE="$MAC/profiles/TextText_FileProvider_Developer_ID.provisionprofile"
-if [ "$SIGN_ID" != "-" ] && [ -f "$FP_PROFILE" ] && [ -z "${TEXTTEXT_APP_GROUP:-}" ]; then
-  echo "Refusing: TEXTTEXT_APP_GROUP must be set for a signed File Provider build." >&2
-  exit 1
+  if [ "$STORE" = "1" ] || compgen -G "$MAC/profiles/TextText_*_${PROFILE_SUFFIX}.provisionprofile" >/dev/null; then
+    python3 "$MAC/scripts/validate-provisioning-profiles.py" --profiles "$MAC/profiles" \
+      --profile-type "$PROFILE_SUFFIX" --team "$TEAM" --bundle-id "$TEXTTEXT_BUNDLE_ID" \
+      --group "${TEXTTEXT_APP_GROUP:-}" --identity "$SIGN_ID"
+  fi
 fi
 
 echo ">> swift build (release)"
@@ -403,31 +390,6 @@ codesign_one() { # $1=path  $2=entitlements (optional)
 # real identity + TEXTTEXT_APP_GROUP), sign with the app-group entitlement; without
 # it, sign with empty entitlements so dev/ad-hoc builds still succeed (the File
 # Provider just cannot authenticate).
-# Each edition embeds its own profile. A Developer ID profile in a Store build
-# (or the reverse) is a signing failure at best and a rejected binary at worst.
-if [ "$STORE" = "1" ]; then
-  APP_PROFILE="$MAC/profiles/TextText_App_${TEXTTEXT_STORE_PROFILE_SUFFIX:-AppStore}.provisionprofile"
-else
-  APP_PROFILE="$MAC/profiles/TextText_App_Developer_ID.provisionprofile"
-fi
-if [ "$STORE" = "1" ] && [ "$SIGN_ID" != "-" ]; then
-  if [ ! -f "$APP_PROFILE" ]; then
-    echo "Refusing: the Mac App Store provisioning profile is missing." >&2
-    exit 1
-  fi
-  APPLE_SIGN_IN_ENTITLEMENT="$(security cms -D -i "$APP_PROFILE" 2>/dev/null \
-    | plutil -extract 'Entitlements.com\.apple\.developer\.applesignin' json -o - - 2>/dev/null || true)"
-  if [ "$APPLE_SIGN_IN_ENTITLEMENT" != '["Default"]' ]; then
-    echo "Refusing: the Mac App Store profile lacks Sign in with Apple." >&2
-    exit 1
-  fi
-  PROFILE_APP_ID="$(security cms -D -i "$APP_PROFILE" 2>/dev/null \
-    | plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -o - - 2>/dev/null || true)"
-  if [ "$PROFILE_APP_ID" != "$TEAM.$TEXTTEXT_BUNDLE_ID" ]; then
-    echo "Refusing: the Mac App Store profile is for a different App ID." >&2
-    exit 1
-  fi
-fi
 MAIN_ENT="$(mktemp -t texttext-main-ent)"
 APP_PROFILE_AVAILABLE=no
 if [ -f "$APP_PROFILE" ]; then
@@ -509,7 +471,8 @@ codesign_one "$APP/Contents/MacOS/TextText" "$MAIN_ENT"
 # Extensions are assembled and signed here, inside-out, so the main app's
 # signature (next line) seals them. No-op unless mac/profiles/ holds the
 # provisioning profiles and a real Developer ID identity is in use.
-"$MAC/scripts/embed-extensions.sh" "$APP" "$SIGN_ID" "${TEXTTEXT_APP_GROUP:-}" \
+TEXTTEXT_STORE_PROFILE_SUFFIX="$PROFILE_SUFFIX" \
+  "$MAC/scripts/embed-extensions.sh" "$APP" "$SIGN_ID" "${TEXTTEXT_APP_GROUP:-}" \
   "$TEXTTEXT_BUNDLE_ID" \
   "$("$PB" -c 'Print :CFBundleShortVersionString' "$STAGED")" \
   "$("$PB" -c 'Print :CFBundleVersion' "$STAGED")"

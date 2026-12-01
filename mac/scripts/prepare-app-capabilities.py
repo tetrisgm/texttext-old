@@ -103,10 +103,10 @@ def prepare_entitlements(
         _require_store_grants(result)
         if result.get("com.apple.developer.applesignin") != ["Default"]:
             raise ValueError("provisioned Store entitlement source must retain Sign in with Apple")
-        if not team or not bundle_id:
-            raise ValueError("provisioned Store entitlements require a team and bundle identifier")
-        result["com.apple.application-identifier"] = f"{team}.{bundle_id}"
-        result["com.apple.developer.team-identifier"] = team
+    if not team or not bundle_id:
+        raise ValueError("provisioned entitlements require a team and bundle identifier")
+    result["com.apple.application-identifier"] = f"{team}.{bundle_id}"
+    result["com.apple.developer.team-identifier"] = team
     return result
 
 
