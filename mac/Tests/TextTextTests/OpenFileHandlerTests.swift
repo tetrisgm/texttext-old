@@ -299,6 +299,29 @@ final class OpenFileHandlerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
 
+    func testColdBookmarkImportWaitsForVerifiedAccountAndFolderAndCreatesOneCopy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try XCTUnwrap(URL(string: "https://example.invalid/article"))
+        let origin = try XCTUnwrap(URL(string: "https://texttext.test"))
+        let owner = LocalVaultAccountCredential(origin: origin, token: "fixture-owner", accountId: "owner")
+        let other = LocalVaultAccountCredential(origin: origin, token: "fixture-other", accountId: "other")
+        var pending = PendingExternalImport(item: try XCTUnwrap(OpenFileHandler.externalBookmarkImport(for: source)), account: nil, root: nil)
+        XCTAssertNil(OpenFileHandler.externalBookmarkImport(for: URL(fileURLWithPath: "/tmp/file.md")))
+        XCTAssertNil(pending.destination(account: nil, root: root))
+        XCTAssertNil(pending.destination(account: owner, root: nil))
+        XCTAssertNil(pending.destination(account: other, root: root))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        let target = try XCTUnwrap(pending.destination(account: owner, root: root))
+        let first = try LocalVaultWindowController.writeExternalNote(pending.item, account: owner, root: target)
+        XCTAssertEqual(try LocalVaultWindowController.writeExternalNote(pending.item, account: owner, root: target), first)
+        let saved = try LocalVaultDocumentStore(root: root).read(path: first.lastPathComponent)
+        XCTAssertTrue(saved.contents.markdown.contains(source.absoluteString))
+        XCTAssertTrue(saved.contents.markdown.contains("kind: \"bookmark\"") || saved.contents.markdown.contains("kind: bookmark"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".textpack") }.count, 1)
+    }
+
     func testWarmMarkdownImportRetainsItsAccountAndRootAfterFilingRefusal() throws {
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = temporary.appendingPathComponent("Workspace")

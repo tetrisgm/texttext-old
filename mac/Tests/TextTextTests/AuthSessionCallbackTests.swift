@@ -182,6 +182,34 @@ final class AuthSessionCallbackTests: XCTestCase {
         XCTAssertTrue(attempts.isCurrent(next))
     }
 
+    @MainActor
+    func testDelegateTerminationCancelsBrowserSignInAndIgnoresLateCompletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: nil)
+        var sessions: [FakeBrowserSession] = []
+        let controller = AuthSessionController(store: store, makeSession: { _, _, completion in
+            let session = FakeBrowserSession(completion: completion)
+            sessions.append(session)
+            return session
+        })
+        let app = AppDelegate(store: store, bundledVaultEntry: nil, authSession: controller)
+        controller.onChange = nil // Keep the fake callback offscreen even if cancellation regresses.
+        controller.begin(serverOrigin: try XCTUnwrap(URL(string: "https://texttext.test")))
+        XCTAssertTrue(controller.isPresenting)
+        app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        let started = try XCTUnwrap(sessions.first)
+        XCTAssertEqual(started.cancellations, 1)
+        started.completion(nil, NSError(domain: "LateFakeBrowserCompletion", code: 1))
+        for _ in 0..<2 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        guard case .idle = controller.state else { return XCTFail("Late browser completion changed the terminated session") }
+        XCTAssertNil(store.loadCredentials())
+    }
+
     func testNativeSessionStatusAndFailureAreVisible() throws {
         XCTAssertNil(AuthSessionController.presentation(for: .idle))
         let pending = try XCTUnwrap(AuthSessionController.presentation(for: .presenting))

@@ -533,26 +533,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let store = DocumentStore(root: root)
         let file = try LocalVaultEditOriginJournal(root: root).recordingNativeSave {
             let url = try store.createWithRetryKey(title: item.title, body: item.body,
-                folder: "", kind: "note", key: item.idempotencyKey)
+                folder: "", kind: item.sourceURL == nil ? "note" : "bookmark", sourceURL: item.sourceURL, key: item.idempotencyKey)
             return try LocalVaultDocumentStore(root: root).read(path: store.relativePath(of: url))
         }
         return root.appendingPathComponent(file.path)
-    }
-    func captureURL(_ url: URL) {
-        guard let root else { chooseFolder { [weak self] result in if case .success = result { self?.captureURL(url) } }; return }
-        io.async { [weak self] in
-            do {
-                let files = DocumentStore(root: root)
-                let stem = url.host ?? "Bookmark"
-                let created = try LocalVaultEditOriginJournal(root: root).recordingNativeSave {
-                    let created = try files.create(title: stem, body: url.absoluteString, kind: "bookmark", sourceURL: url.absoluteString, distributedFilename: true)
-                    return try LocalVaultDocumentStore(root: root).read(path: files.relativePath(of: created))
-                }
-                DispatchQueue.main.async { _ = self?.openFile(root.appendingPathComponent(created.path)); self?.emit("texttext:vault-changed", value: [:]) }
-            } catch {
-                DispatchQueue.main.async { NSAlert(error: error).runModal() }
-            }
-        }
     }
     func fileShareInbox(_ records: [InboxRecord], reader: InboxReader, account: LocalVaultAccountCredential,
                         completion: @escaping ([String]) -> Void) {

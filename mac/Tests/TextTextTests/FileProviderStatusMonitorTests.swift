@@ -57,9 +57,55 @@ final class FileProviderStatusMonitorTests: XCTestCase {
         XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(edit.item(withTitle: "Undo"))))
         XCTAssertNil(file.item(withTitle: "Quick capture"))
         XCTAssertNil(view.item(withTitle: "Reload"))
-        let legacy = AppDelegate(store: store, bundledVaultEntry: nil).buildMainMenu()
-        XCTAssertNotNil(legacy.item(withTitle: "File")?.submenu?.item(withTitle: "Quick capture"))
-        XCTAssertNotNil(legacy.item(withTitle: "View")?.submenu?.item(withTitle: "Reload"))
+    }
+
+    @MainActor
+    func testMissingWorkspaceResourcesKeepStoredAccountsAndOpenEventsInNativeRepair() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: nil)
+        let source = root.appendingPathComponent("Pending.md")
+        let bytes = Data("Pending fixture bytes".utf8)
+        try bytes.write(to: source)
+        let application = NSApplication.shared
+
+        for signedIn in [false, true] {
+            if signedIn {
+                store.saveCredentials(Credentials(token: "fixture", serverOrigin: "https://texttext.test",
+                                                  tokenName: "Fixture", linkedAt: Date()))
+            }
+            var authAttempts = 0, setupReveals = 0
+            let auth = AuthSessionController(store: store, makeSession: { _, _, _ in
+                authAttempts += 1
+                fatalError("The repair runtime cannot start browser sign-in")
+            })
+            let app = AppDelegate(store: store, bundledVaultEntry: nil, authSession: auth,
+                                  revealCodexSetup: { _ in setupReveals += 1 })
+            app.warmMainWindow()
+            let repair = try XCTUnwrap(app.workspaceRepairWindow)
+            XCTAssertEqual(repair.window?.title, "Repair TextText")
+            XCTAssertFalse(try XCTUnwrap(repair.window).isVisible)
+            let appMenu = app.buildMainMenu()
+            let fileMenu = try XCTUnwrap(appMenu.item(withTitle: "File")?.submenu)
+            XCTAssertEqual(fileMenu.items.map(\.title), ["Close"])
+            XCTAssertNil(appMenu.item(withTitle: "View"))
+            let status = NSMenu()
+            app.menuNeedsUpdate(status)
+            XCTAssertEqual(status.items.map(\.title), ["Open TextText", "Quit \(appName)"])
+
+            let urls = try [source, XCTUnwrap(URL(string: "https://example.invalid/link")),
+                            XCTUnwrap(URL(string: "texttext-app://setup-codex")),
+                            XCTUnwrap(URL(string: "texttext-app://item/fixture"))]
+            app.application(application, open: urls)
+            app.deliverPendingLaunchURLs()
+            app.application(application, open: urls)
+            XCTAssertNil(app.pendingLaunchURLBatches)
+            XCTAssertTrue(app.workspaceRepairWindow === repair)
+            XCTAssertEqual(setupReveals, 0)
+            XCTAssertEqual(authAttempts, 0)
+            XCTAssertEqual(store.loadCredentials()?.token, signedIn ? "fixture" : nil)
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
     }
 
     @MainActor

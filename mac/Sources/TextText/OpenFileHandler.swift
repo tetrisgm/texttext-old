@@ -32,6 +32,15 @@ struct ExternalNoteImport: Equatable {
     let body: String
     let representation: TextTextFileRepresentation
     let idempotencyKey: String
+    let sourceURL: String?
+
+    init(title: String, body: String, representation: TextTextFileRepresentation, idempotencyKey: String, sourceURL: String? = nil) {
+        self.title = title
+        self.body = body
+        self.representation = representation
+        self.idempotencyKey = idempotencyKey
+        self.sourceURL = sourceURL
+    }
 
     var markdown: String {
         let encodedTitle: String
@@ -143,6 +152,13 @@ enum OpenFileHandler {
 
     static func externalNoteImport(for url: URL) throws -> ExternalNoteImport {
         try externalNoteImport(for: url, text: text(at: url))
+    }
+
+    static func externalBookmarkImport(for url: URL) -> ExternalNoteImport? {
+        guard !url.isFileURL, NativeItemDrop.accepts(url) else { return nil }
+        return ExternalNoteImport(title: url.host ?? "Bookmark", body: url.absoluteString,
+            representation: .textpack, idempotencyKey: "external-bookmark:\(UUID().uuidString.lowercased())",
+            sourceURL: url.absoluteString)
     }
 
     static func externalNoteImport(for url: URL, text: String) -> ExternalNoteImport {
