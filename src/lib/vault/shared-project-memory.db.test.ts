@@ -20,7 +20,7 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
   const workspaceId = randomUUID(), projectId = randomUUID(), ownerId = randomUUID();
   const alice = randomUUID(), bob = randomUUID(), viewer = randomUUID();
   const ids = [ownerId, alice, bob, viewer];
-  const credentials = new Map(ids.map(id => [id, randomUUID()]));
+  const credentials = new Map<string, string>(ids.map(id => [id, randomUUID()]));
   const email = (id: string) => `${id}@example.test`;
   const yes = async () => true;
   let folderId: string;
@@ -61,6 +61,7 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
     await database.insert(schema.apiTokens).values(ids.map(userId => ({ id: credentials.get(userId)!, userId,
       name: "Fixture", tokenHash: randomUUID(), scopes: userId === viewer ? "read" : "sync" })));
     const bound = await store.bindVaultProject({ ...loc(), ownerId, locator: projectId, name: "Shared Project", actorType: "human", authorize: async () => {} });
+    if (!bound.folderId) throw new Error("Fixture project has no stable folder identity");
     folderId = bound.folderId;
   });
   afterAll(async () => {

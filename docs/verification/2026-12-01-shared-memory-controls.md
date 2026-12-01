@@ -6,6 +6,6 @@ A scratch PostgreSQL fixture enabled the gate locally. A shared notebook needed 
 
 The fixture revoked an editor's folder grant inside a queued write's authorization check and confirmed that no new file appeared. Reinviting the same account required fresh opt-ins. Publishing the folder introduction blocked recall and save. Shared memory rejected session notes, private source records and a local file URL. Another agent's instruction appeared as attributed reference data. The shared hook recognized an explicitly selected workspace and a recall-only response, and left the owner-rule slot empty.
 
-The exact staged snapshot passed 35 tests in five files, 15 hook tests, TypeScript, lint, and migration order checking. The migration reapplied successfully and the scratch PostgreSQL server stopped.
+The staged snapshot passed 35 tests in five files, 15 hook tests, lint, and migration order checking. TypeScript found three typing errors in the scratch fixture that runtime tests did not catch. The follow-up corrected those declarations. TypeScript then exited successfully, and the corrected fixture and disabled-route tests passed. The migration reapplied successfully and the scratch PostgreSQL server stopped.
 
 Production offering and activation remain gated by the owner decision. Share-dialog review and collaborator-facing Undo still need product acceptance work before offering shared automatic memory. An actual second-account agent trial remains open. [Consent recommendation](../reviews/2026-12-01-claude-shared-memory.md)
