@@ -10,7 +10,6 @@ import {
   AGENT_CONNECTION_CHECK_PROMPT,
   AGENT_INTEGRATIONS,
   AGENT_WORKFLOWS,
-  CODEX_PLUGIN_INSTALL_COMMAND,
   hostedMcpUrl,
 } from "@/lib/agent-integrations";
 import type { ApiTokenSummary } from "@/lib/api-tokens";
@@ -356,13 +355,9 @@ export function ConnectPanel({
         </details>
         <details className="connect-provider" name="cli-provider">
           <summary>Codex CLI</summary>
-          <h3 className="connect-minor-title">Project memory on your Mac</h3>
-          <p className="connect-body">Sign in to the standalone TextText app with this account. Install the plugin in Terminal, then open Codex in your project.</p>
-          <CodeRecipe copyKey="codex-memory" copyLabel="Copy Codex project memory install command"
-            value={CODEX_PLUGIN_INSTALL_COMMAND} copiedKey={copiedKey} onCopy={copy} />
-          <p className="connect-body">Enable project memory below. In Codex, review and trust the TextText startup hook. Open a new chat in a GitHub checkout with GitHub CLI signed in and ask “What should I tackle next?”</p>
-          <h3 className="connect-minor-title">Connect directly to the hosted workspace</h3>
-          <p className="connect-body">For access from another computer, run this in Terminal and approve workspace access in your browser. If sign-in does not open, run <code>codex mcp login texttext</code>.</p>
+          <p className="connect-body">For startup recall with the Mac app or hosted OAuth, use <a href="#codex-project-memory">Codex project memory setup</a>.</p>
+          <h3 className="connect-minor-title">Connect on request without the plugin</h3>
+          <p className="connect-body">To use hosted tools on request, run this in Terminal and approve workspace access in your browser. If sign-in does not open, run <code>codex mcp login texttext</code>.</p>
           <CodeRecipe copyKey="codex-oauth"
             copyLabel="Copy Codex setup command"
             value={`codex mcp add texttext --url ${remoteMcpUrl}`}

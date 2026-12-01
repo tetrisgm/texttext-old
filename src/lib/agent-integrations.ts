@@ -9,6 +9,8 @@ export const CODEX_PLUGIN_INSTALL_COMMAND =
   "codex plugin marketplace add tetrisgm/TextText && codex plugin add texttext@texttext";
 export const CODEX_MEMORY_SETUP_COMMAND =
   `${CODEX_PLUGIN_INSTALL_COMMAND} && /usr/bin/open 'texttext-app://setup-codex'`;
+export const CODEX_HOSTED_MEMORY_SETUP_COMMAND =
+  `${CODEX_PLUGIN_INSTALL_COMMAND} && codex mcp login texttext`;
 
 export const TEXTTEXT_CLI_VERIFY_COMMAND =
   "if command -v texttext >/dev/null 2>&1; then texttext ls; else /Applications/TextText.app/Contents/Helpers/texttext ls; fi";
@@ -41,10 +43,10 @@ type AgentIntegration = {
 };
 
 /**
- * Claude Code and Codex on the same Mac use the CLI shipped in the standalone
- * app. Installing either plugin must not start MCP or ask for a workspace
- * token. Hosted MCP is a separate, explicit path for remote clients. The
- * sandboxed TestFlight app uses the API-key in-app assistant.
+ * Claude Code and Codex can use the CLI shipped in the standalone Mac app.
+ * The Codex plugin also registers the hosted OAuth connector. Users authorize
+ * it separately without a manual token. The sandboxed TestFlight app uses
+ * the API-key in-app assistant.
  */
 export const AGENT_INTEGRATIONS: readonly AgentIntegration[] = [
   {

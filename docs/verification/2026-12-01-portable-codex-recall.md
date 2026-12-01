@@ -38,4 +38,10 @@ Official Codex 0.172.0 installed public plugin `0.2.0+codex.20261201051712` from
 
 Both runs used ordinary read-only hosted OAuth and the trusted installed hook, with the transport override unset. Each recalled the exact private test decision at startup, resume and compact. Each produced three child app-servers that exited, zero unrelated connector launches, four loopback response requests and zero paid model requests. Both temporary app tokens, two OAuth families and their access tokens were revoked. The isolated directories were removed.
 
-Hosted Connect continues to show **On request** until it has a trusted observation of automatic activation. Managed Codex Cloud and cold four-action setup remain open.
+## Bundled Codex OAuth connector
+
+Commit `693bf454` declares the canonical HTTPS OAuth connector in the Codex manifest. Official standalone 0.172.0 installed the exact public GitHub package `0.2.0+codex.20261201054400`. A fresh profile with no user `texttext` entry and no model login discovered the plugin's connector under the name `texttext`. The normal `codex mcp login texttext --no-browser` command opened the approval flow with the default read/write scope. The fixture authorized it in isolated Chromium and returned the callback. It made no manual MCP registration or credential-store edits.
+
+An independent request used the parent's installed connector. The child kept plugins, hooks and apps disabled. Its temporary thread registered only the same name and canonical endpoint, and Codex applied the existing OAuth grant. With no native helper visible or transport override set, the installed hook recalled the exact private decision on startup, resume and compact. A trusted checkout's deliberate connector disable suppressed the next hook's recall. The configured unrelated sentinel never launched, all four child processes exited, and five loopback responses cost zero paid requests. The bootstrap app token and the OAuth family and access token were revoked. The 31 hook tests also covered noncanonical overrides, scope refusal, and child cleanup.
+
+Hosted Connect continues to show **On request** until it has a trusted observation of automatic activation. Managed Codex Cloud is outside this acceptance. The cold four-action setup [remains open](2026-12-01-codex-setup-actions.md#bundled-hosted-setup).
