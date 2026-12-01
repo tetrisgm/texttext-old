@@ -141,7 +141,9 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
     const { undoOwnSharedMemory, previewOwnSharedUndo } = await import("./shared-memory-undo.server");
     const extract = (receipt: unknown) => {
       const row = receipt as { undo_url: string; revision: string; itemId: string };
-      return { ...row, activityId: new URL(row.undo_url, "https://texttext.test").searchParams.get("sharedActivity")! };
+      const query = new URL(row.undo_url, "https://texttext.test").searchParams;
+      expect(query.get("account")).toBe(bob);
+      return { ...row, activityId: query.get("sharedActivity")! };
     };
     const fresh = extract(await command(bob, "remember", record("undo-create")));
     expect(await previewOwnSharedUndo(project, bob, fresh.activityId)).toMatchObject({ created: true, blocked: false });
@@ -163,12 +165,14 @@ describe.skipIf(process.env.TEXTTEXT_READING_DB_TEST !== "1")("default-off share
       ...record("undo-edit", "Agent revised wording"), if_match_hash: created.revision,
     }));
     const human = await store.mutateVaultDocument({ ...loc(), itemId: edited.itemId, operationId: randomUUID(),
-      expectedRevision: edited.revision, mutation: { appendBody: "Later human wording" }, actorUserId: bob, actorType: "human" });
+      expectedRevision: edited.revision, mutation: { appendBody: "Later human wording" }, actorUserId: alice, actorType: "human" });
     expect(human.status).toBe("written");
     expect(await previewOwnSharedUndo(project, bob, created.activityId)).toMatchObject({ created: true, blocked: true });
     await expect(undoOwnSharedMemory(project, bob, { activityId: created.activityId, expectedHash: human.revision! }, yes)).rejects.toThrow("later edits");
     expect(await undoOwnSharedMemory(project, bob, { activityId: edited.activityId, expectedHash: human.revision! }, yes)).toMatchObject({ status: "written" });
     const revised = await store.readVaultTextpack({ ...loc(), itemId: edited.itemId });
+    const viewerGrants = await grants.activeVaultGrants({ ...loc(), userId: viewer });
+    expect(grants.roleForVaultItem(viewerGrants, edited.itemId, revised!.relativePath)).toBe("viewer");
     const { openPack } = await import("@/local-vault/pack");
     const { readDocument } = await import("@/local-vault/model");
     const doc = readDocument(openPack(revised!.bytes, revised!.relativePath, revised!.revision, edited.itemId).file);

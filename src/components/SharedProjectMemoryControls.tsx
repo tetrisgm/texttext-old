@@ -11,12 +11,13 @@ type Change = { kind: "owner"; enabled: boolean } | { kind: "preference"; mode: 
   { kind: "connection"; connectionId: string; mode: Mode } | { kind: "undo"; activityId: string; expectedHash: string };
 type Connection = { id: string; name: string; canWrite: boolean };
 
-export function sharedMemorySettingsHref(base: string, workspaceId: string, folderId: string) {
+export function sharedMemorySettingsHref(base: string, workspaceId: string, folderId: string, accountId?: string) {
   try {
     const href = new URL("/connect", base);
     if (!["http:", "https:"].includes(href.protocol)) return null;
     href.searchParams.set("sharedWorkspace", workspaceId);
     href.searchParams.set("sharedFolder", folderId);
+    if (accountId) href.searchParams.set("account", accountId);
     href.hash = "shared-project-memory";
     return href.href;
   } catch { return null; }
@@ -35,10 +36,8 @@ export function SharedProjectMemoryControls({ workspaceId, folderId, accountId, 
   workspaceId: string; folderId: string; accountId?: string; activityId?: string; ownerOnly?: boolean; connections?: Connection[];
 }) {
   const [connectionId, selectConnection] = useState("");
-  const [state, setState] = useState<State | null>(null);
-  const [loadedConnection, setLoadedConnection] = useState("");
+  const [loaded, setLoaded] = useState<{ key: string; state: State | null } | null>(null);
   const [error, setError] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -46,6 +45,9 @@ export function SharedProjectMemoryControls({ workspaceId, folderId, accountId, 
   const query = new URLSearchParams({ folder: folderId,
     ...(connectionId && { connection: connectionId }), ...(activityId && { activity: activityId }) });
   const endpoint = `/api/vault/${encodeURIComponent(workspaceId)}/shared-memory?${query}`;
+  const requestKey = JSON.stringify([endpoint, accountId, reload]);
+  const state = loaded?.key === requestKey ? loaded.state : null;
+  const unavailable = loaded?.key === requestKey && loaded.state === null;
   useEffect(() => {
     const controller = new AbortController();
     void fetch(endpoint, { signal: controller.signal, credentials: "same-origin", cache: "no-store",
@@ -56,11 +58,11 @@ export function SharedProjectMemoryControls({ workspaceId, folderId, accountId, 
         return response.json() as Promise<State>;
       }).then(result => {
         if (controller.signal.aborted) return;
-        setState(result); setLoadedConnection(connectionId); setUnavailable(result === null);
+        setLoaded({ key: requestKey, state: result });
       })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Settings could not load."); });
     return () => controller.abort();
-  }, [endpoint, accountId, connectionId, reload]);
+  }, [endpoint, accountId, requestKey]);
 
   const save = async (change: Change) => {
     if (busy) return;
@@ -74,9 +76,8 @@ export function SharedProjectMemoryControls({ workspaceId, folderId, accountId, 
         throw Error(typeof body?.error === "string" ? body.error : "Shared memory settings could not be saved.");
       }
       setNotice(change.kind === "undo" ? "Save undone." : "Settings saved.");
-      setReload(value => value + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Settings could not be saved."); }
-    finally { setBusy(false); }
+    finally { setReload(value => value + 1); setBusy(false); }
   };
   if (!state || ownerOnly && !state.is_owner) {
     if (error) return <p role="alert">{error}</p>;
@@ -87,26 +88,31 @@ export function SharedProjectMemoryControls({ workspaceId, folderId, accountId, 
   const cannotEnable = Boolean(privateCount || privateRecords?.incomplete);
   return <section id="shared-project-memory" className="shared-project-memory" aria-label="Shared project memory">
     <h3>Shared project memory</h3>
-    {!ownerOnly && <p>{state.folder_path}</p>}
+    {!ownerOnly && <p>Project folder <strong>{state.folder_path}</strong></p>}
+    <p>People with access to this folder can read decisions, tasks, and instructions saved here.</p>
     {state.is_owner && <>
       {privateRecords && (privateCount > 0 || privateRecords.incomplete) && <p role="status">
-        {privateRecords.incomplete ? "Finish reviewing this folder before enabling shared memory." :
-          `${privateRecords.source} ${privateRecords.source === 1 ? "source" : "sources"} and ${privateRecords.session_note} ${privateRecords.session_note === 1 ? "session note" : "session notes"} are in this folder. Move private records before granting access.`}
+        {privateRecords.incomplete ? "TextText could not finish checking this folder for private records. Review its files before granting access." :
+          `${privateRecords.source} ${privateRecords.source === 1 ? "source" : "sources"} and ${privateRecords.session_note} ${privateRecords.session_note === 1 ? "session note" : "session notes"} are in this folder. People you give access to this folder can read these files. Move private records out before granting access.`}
       </p>}
+      <p>Allowing shared memory lets each person opt in for this folder and choose which of their connections can use it.</p>
       <button type="button" disabled={busy || !state.ownerEnabled && cannotEnable}
         onClick={() => void save({ kind: "owner", enabled: !state.ownerEnabled })}>
         {state.ownerEnabled ? "Pause shared memory" : "Allow shared memory"}
       </button>
     </>}
     {!ownerOnly && <>
+      <p>{state.ownerEnabled ? "Shared memory is allowed for this folder." : "Shared memory is off for this folder. The owner controls when it is available."}</p>
+      <p>Choose your own preference for this folder and set permissions for each agent connection you want to use here.</p>
       <Modes label="My preference" value={state.mode} disabled={busy} canWrite={state.canSave}
         onChange={mode => void save({ kind: "preference", mode })} />
       {connections.length > 0 && <label>Agent connection<select value={connectionId} disabled={busy} onChange={event => {
+        setError(""); setNotice("");
         selectConnection(event.target.value);
       }}><option value="">Choose a connection</option>
         {connections.map(connection => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
       </select></label>}
-      {selection && <Modes label="Connection permission" value={loadedConnection === connectionId ? state.connectionMode : "off"} disabled={busy || loadedConnection !== connectionId}
+      {selection && <Modes label="Connection permission" value={state.connectionMode} disabled={busy}
         canWrite={state.canSave && selection.canWrite}
         onChange={mode => void save({ kind: "connection", connectionId, mode })} />}
       {state.undo && <div>

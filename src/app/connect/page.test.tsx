@@ -13,6 +13,10 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: fixture.revalidate }));
+vi.mock("next/navigation", async importOriginal => ({
+  ...await importOriginal<typeof import("next/navigation")>(),
+  redirect: (href: string) => { throw new Error(href); },
+}));
 vi.mock("@/lib/app-release", () => ({ getAdvertisedVersion: async () => fixture.macRelease }));
 vi.mock("@/lib/session", () => ({ getCurrentUser: async () => fixture.current }));
 vi.mock("@/lib/store", () => ({
@@ -119,4 +123,22 @@ it("does not display account controls when opened from settings for another acco
   const html = renderToStaticMarkup(page);
   expect(html).toContain("Different account");
   expect(html).not.toContain("Project memory");
+});
+
+it("preserves a shared Undo destination across sign-in", async () => {
+  vi.stubEnv("TEXTTEXT_SHARED_PROJECT_MEMORY", "enabled");
+  try {
+    fixture.current = null;
+    const scope = {
+      account: "a1123456-1234-1234-1234-123456789abc",
+      sharedWorkspace: "b1123456-1234-1234-1234-123456789abc",
+      sharedFolder: "c1123456-1234-1234-1234-123456789abc",
+      sharedActivity: "d1123456-1234-1234-1234-123456789abc",
+    };
+    const callback = `/connect?${new URLSearchParams(scope)}#shared-project-memory`;
+    await expect(ConnectPage({ searchParams: Promise.resolve({ ...scope, extra: "unrelated" }) }))
+      .rejects.toThrow(`/signin?callbackUrl=${encodeURIComponent(callback)}`);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

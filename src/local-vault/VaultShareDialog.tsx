@@ -78,7 +78,7 @@ export function VaultShareDialog({ scope, workspaceURL, onClose, sharedMemory, n
     }
   };
   const sharedFolderId = sharedMemory && scope.scopeType === "folder" ? scope.folderId : undefined;
-  const settings = sharedFolderId && native && workspaceURL ? sharedMemorySettingsHref(workspaceURL, scope.workspaceId, sharedFolderId) : null;
+  const settings = sharedFolderId && native && workspaceURL ? sharedMemorySettingsHref(workspaceURL, scope.workspaceId, sharedFolderId, accountId) : null;
   return <div className="vault-sharing-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={dialog} className="vault-sharing-dialog" role="dialog" aria-modal="true" aria-label={`Share ${scope.label}`}>
       <header><div><p className="vault-eyebrow">{scope.scopeType === "folder" ? "Folder access" : "File access"}</p><h2>Share {scope.label}</h2></div><button type="button" aria-label="Close sharing" onClick={onClose}>Close</button></header>

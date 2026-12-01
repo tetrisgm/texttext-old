@@ -70,7 +70,8 @@ export async function executeSharedMemoryCommand(name: "recall" | "remember",
     const id = vaultActivityReceiptId(workspaceId, sharedMemoryOperationId(userId, record.project_id, args.idempotency_key));
     const activity = await ownSharedActivity(project, userId, id);
     const url = link(receipt.itemId);
-    const undoPath = `/connect?sharedWorkspace=${encodeURIComponent(workspaceId)}&sharedFolder=${encodeURIComponent(project.folderId)}&sharedActivity=${encodeURIComponent(id)}#shared-project-memory`;
+    const undoQuery = new URLSearchParams({ account: userId, sharedWorkspace: workspaceId, sharedFolder: project.folderId, sharedActivity: id });
+    const undoPath = `/connect?${undoQuery}#shared-project-memory`;
     const undo_url = activity ? (url?.startsWith("http") ? new URL(undoPath, url).href : undoPath) : undefined;
     return { ...receipt, ...summary, type: args.type, topic_key: args.topic_key, url, ...(undo_url && { undo_url }) };
   }

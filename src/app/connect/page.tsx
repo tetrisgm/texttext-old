@@ -60,15 +60,24 @@ function PublicMacSetupNotice() {
 export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
   const query = await searchParams;
   const expectedAccount = query?.account;
+  const shared = sharedProjectMemoryAvailable() ? query : undefined;
+  const sharedWorkspace = typeof shared?.sharedWorkspace === "string" && isUuid(shared.sharedWorkspace) ? shared.sharedWorkspace : undefined;
+  const sharedFolder = typeof shared?.sharedFolder === "string" && validVaultItemId(shared.sharedFolder) ? shared.sharedFolder : undefined;
+  const sharedActivity = typeof shared?.sharedActivity === "string" && isUuid(shared.sharedActivity) ? shared.sharedActivity : undefined;
   const [user, macRelease] = await Promise.all([getCurrentUser(), getAdvertisedVersion()]);
   const origin = rootDomainUrl().origin;
 
   if (expectedAccount !== undefined && (typeof expectedAccount !== "string" || !isUuid(expectedAccount))) notFound();
-  if (expectedAccount) {
-    if (!user) {
-      const back = `/connect?${new URLSearchParams({ account: expectedAccount })}`;
-      redirect(`/signin?callbackUrl=${encodeURIComponent(back)}`);
+  if (!user && (expectedAccount || (sharedWorkspace && sharedFolder))) {
+    const params = new URLSearchParams();
+    if (expectedAccount) params.set("account", expectedAccount);
+    if (sharedWorkspace && sharedFolder) {
+      params.set("sharedWorkspace", sharedWorkspace);
+      params.set("sharedFolder", sharedFolder);
+      if (sharedActivity) params.set("sharedActivity", sharedActivity);
     }
+    const back = `/connect?${params}${sharedWorkspace && sharedFolder ? "#shared-project-memory" : ""}`;
+    redirect(`/signin?callbackUrl=${encodeURIComponent(back)}`);
   }
   if (!user) {
     return (
@@ -118,10 +127,6 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
   const [tokenResult] = await Promise.allSettled([listApiTokensAction(expectedAccount)]);
   if (tokenResult.status === "fulfilled") tokens = tokenResult.value;
 
-  const shared = sharedProjectMemoryAvailable() && accountId ? query : undefined;
-  const sharedWorkspace = typeof shared?.sharedWorkspace === "string" && isUuid(shared.sharedWorkspace) ? shared.sharedWorkspace : undefined;
-  const sharedFolder = typeof shared?.sharedFolder === "string" && validVaultItemId(shared.sharedFolder) ? shared.sharedFolder : undefined;
-  const sharedActivity = typeof shared?.sharedActivity === "string" && isUuid(shared.sharedActivity) ? shared.sharedActivity : undefined;
   return (
     <div className="applecms connect-shell">
       <main className="connect-main connect-onboarding">
@@ -131,8 +136,8 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
           Work in Claude Code or Codex CLI and keep the decisions, sources, and next steps in your workspace.
         </p>
         {!macRelease && <PublicMacSetupNotice />}
-        {sharedWorkspace && sharedFolder && <SharedProjectMemoryControls workspaceId={sharedWorkspace} folderId={sharedFolder}
-          accountId={accountId ?? undefined} activityId={sharedActivity}
+        {accountId && sharedWorkspace && sharedFolder && <SharedProjectMemoryControls workspaceId={sharedWorkspace} folderId={sharedFolder}
+          accountId={accountId} activityId={sharedActivity}
           connections={tokens.filter(token => !token.authorizationExpired && token.kind !== "app")
             .map(token => ({ id: token.projectScopeConnectionId ?? token.id, name: token.name, canWrite: token.scopes?.split(/\s+/).includes("sync") ?? false }))} />}
         <ConnectPanel initialTokens={tokens} expectedAccountId={expectedAccount} origin={origin} memoryEnabled={memoryEnabled}>
