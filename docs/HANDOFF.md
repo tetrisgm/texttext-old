@@ -33,6 +33,8 @@ Claude Code/API/Artifact implementation tests and public Mac releases remain pau
 - Actual two-account Finder write/revocation, human save status, hot replacement, Shortcut capture/move/publish/unpublish and local recovery passed on prior builds. Temporary prior viewer access was revoked and the regular account restored. A separate 1358 cold-sign-in trial device still needs exact-identity cleanup; do not revoke by its reused display name. [1354/1355 receipt](verification/2026-12-01-private-mac-1354.md).
 - Ten-working-day dogfood began December 1 and is unfinished. Keep the working project record in TextText; do not claim the duration from protocol tests.
 
+Canonical Spotlight is the next capability adaptation. The remaining indexer is an uncalled legacy manifest adapter, and local search scans on demand. See the [capability row](plans/agent-notebook-blueprint-execution.md#capability-adaptation-after-mac-legacy-removal) for verified source anchors and required invalidation behavior. The existing live project record now includes source milestones through `f2cb1814`, with installed state and unfinished acceptance explicitly retained.
+
 ## Preserve and operations
 
 Owner package pin SHA-256: `eea669ec76b68673014c10c95b90e721c14d67c99de5756f5c8071c968306edb`. Preserve unrelated dirty/untracked files, the demo Finder domain, both prior profile bases, handoffs, markers, pending writes and recovery copies. Current mirror journal has 673 preserved conflicts and 673 acknowledgments, zero outbox; this does not describe the separate rejected capture record.
