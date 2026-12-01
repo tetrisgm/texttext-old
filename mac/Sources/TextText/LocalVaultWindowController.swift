@@ -58,6 +58,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var pendingItemLink: (link: TextTextItemLink, manageAccess: Bool)?
     private(set) var lastFlushDurability: [String: Any]?
     private var switchingWorkspace = false
+    private var captureLaunchGeneration = UUID()
+    private(set) var pendingCaptureLaunch: NativeCaptureLaunch?
+    private var captureLaunchTask: Task<Void, Never>?
     private var loaded = false
     private(set) var rendererUnavailable = false
     private var rendererRecoveryGeneration = UUID()
@@ -266,6 +269,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        cancelCaptureLaunch()
         onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
         legacyRecoveryGeneration = UUID()
@@ -353,6 +357,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
         if !same {
+            cancelCaptureLaunch()
             pendingItemLink = nil
             pendingOpen = nil
             window?.title = folderWindowTitle
@@ -481,7 +486,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
-        guard !rendererUnavailable else { completion(false); return }
+        guard !rendererUnavailable, pendingCaptureLaunch?.text.isEmpty != false else { completion(false); return }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
         nativeSaveBarrier.request(timeout: timeout, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
@@ -642,6 +647,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard !rendererUnavailable else { return }
         loaded = true
         sendPendingOpen()
+        deliverCaptureLaunch()
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
@@ -692,6 +698,36 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             self.rendererUnavailable = false
             self.window?.contentView = self.webView
             self.loadEditorDocument()
+        }
+    }
+
+    func requestCapture(_ launch: NativeCaptureLaunch) {
+        // Repeated shortcuts summon the existing draft rather than replacing
+        // accepted input. Keep the first request while the editor is loading.
+        if pendingCaptureLaunch == nil { pendingCaptureLaunch = launch }
+        deliverCaptureLaunch()
+    }
+    private func cancelCaptureLaunch() {
+        captureLaunchGeneration = UUID()
+        captureLaunchTask?.cancel(); captureLaunchTask = nil; pendingCaptureLaunch = nil
+    }
+    private func deliverCaptureLaunch() {
+        guard captureLaunchTask == nil, let launch = pendingCaptureLaunch else { return }
+        let generation = captureLaunchGeneration
+        captureLaunchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.captureLaunchGeneration == generation { self.captureLaunchTask = nil } }
+            for _ in 0..<200 {
+                guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id else { return }
+                if self.loaded && !self.rendererUnavailable {
+                    let epoch = self.pageBridge.epoch
+                    let accepted = try? await self.webView.callAsyncJavaScript(
+                        "return window.texttextCapture?.(request) ?? false", arguments: ["request": launch.payload.merging(["workspaceRoot": self.root?.path as Any? ?? NSNull()]) { _, next in next }], in: nil, contentWorld: .page)
+                    guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id else { return }
+                    if accepted as? Bool == true && !self.rendererUnavailable && self.pageBridge.epoch == epoch { self.pendingCaptureLaunch = nil; return }
+                }
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+            }
         }
     }
 
@@ -756,6 +792,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         rendererRecoveryGeneration = UUID()
         onSpotlightChange?(nil)
+        cancelCaptureLaunch()
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.

@@ -154,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         // loading, so the first time the window appears it is not a cold
         // start.
         warmMainWindow()
+        configureCanonicalHotKeys()
 
         installationPolicy.linkBundledCLIIfNeeded()
 
@@ -578,42 +579,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     // MARK: Quick capture
 
-    private func configureQuickCapture() {
-        do {
-            quickCaptureOutbox = try QuickCaptureOutbox(baseDirectory: store.baseDir)
-            refreshQuickCaptureFeedback()
-        } catch {
-            appendActivity(error.localizedDescription)
+    @objc private func canonicalCaptureAction() { presentCanonicalCapture(.mixed) }
+
+    private func configureCanonicalHotKeys() {
+        guard quickCaptureHotKey == nil, toggleWindowHotKey == nil else { return }
+        quickCaptureHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_C)) { [weak self] in self?.presentCanonicalCapture(.mixed) }
+        quickBookmarkHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_B)) { [weak self] in self?.presentCanonicalCapture(.bookmark, clipboard: true) }
+        clipboardCaptureHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_ANSI_V)) { [weak self] in self?.presentCanonicalCapture(.mixed, clipboard: true) }
+        toggleWindowHotKey = registerQuickCaptureHotKey(keyCode: UInt32(kVK_Space)) { [weak self] in self?.toggleMainWindowAction() }
+    }
+    private func presentCanonicalCapture(_ mode: NativeCaptureMode, clipboard: Bool = false) {
+        showMainWindow()
+        guard let window = localVaultWindow else { return }
+        let text = clipboard ? NSPasteboard.general.string(forType: .string) ?? "" : ""
+        guard let launch = NativeCaptureLaunch(mode: mode, text: text) else {
+            appendActivity("The copied text is too large for quick capture. Import it as a file instead.")
+            return
         }
-
-        // Cmd+Shift+Space summons the workspace window, the way a launcher
-        // opens on one chord. Quick capture moves to Cmd+Shift+C so the two
-        // do not share a key.
-        do {
-            quickCaptureHotKey = try GlobalHotKey(keyCode: UInt32(kVK_ANSI_C)) {
-                [weak self] in
-                DispatchQueue.main.async { self?.presentQuickCapture() }
-            }
-        } catch {
-            appendActivity(error.localizedDescription)
-        }
-
-        quickBookmarkHotKey = registerQuickCaptureHotKey(
-            keyCode: UInt32(kVK_ANSI_B)) { [weak self] in
-                self?.newBookmarkAction()
-            }
-        toggleWindowHotKey = registerQuickCaptureHotKey(
-            keyCode: UInt32(kVK_Space)) { [weak self] in
-                self?.toggleMainWindowAction()
-            }
-        clipboardCaptureHotKey = registerQuickCaptureHotKey(
-            keyCode: UInt32(kVK_ANSI_V)) { [weak self] in
-                self?.captureClipboardAction()
-            }
-
-        // A prior offline session may have left durable records. A returning
-        // signed-in app should file them without requiring another capture.
-        retryQuickCaptureDrain()
+        window.requestCapture(launch)
     }
 
     @objc private func quickCaptureAction() {
@@ -1755,6 +1738,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         review.target = self
         let older = file.addItem(withTitle: "Recover older drafts…", action: #selector(recoverOlderDraftsAction), keyEquivalent: "")
         older.target = self
+        let capture = file.addItem(withTitle: "Capture a link or note…", action: #selector(canonicalCaptureAction), keyEquivalent: "c")
+        capture.keyEquivalentModifierMask = [.command, .shift]
+        capture.target = self
         let newNote = file.addItem(withTitle: "New note", action: #selector(newNoteAction), keyEquivalent: "n")
         newNote.target = self
         file.addItem(.separator())

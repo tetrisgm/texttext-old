@@ -33,6 +33,8 @@ Claude Code/API/Artifact implementation tests and public Mac releases remain pau
 - Actual two-account Finder write/revocation, human save status, hot replacement, Shortcut capture/move/publish/unpublish and local recovery passed on prior builds. Temporary prior viewer access was revoked and the regular account restored. A separate 1358 cold-sign-in trial device still needs exact-identity cleanup; do not revoke by its reused display name. [1354/1355 receipt](verification/2026-12-01-private-mac-1354.md).
 - Ten-working-day dogfood began December 1 and is unfinished. Keep the working project record in TextText; do not claim the duration from protocol tests.
 
+Canonical capture hotkeys are now wired in source ([receipt](verification/2026-12-01-canonical-capture-hotkeys.md)); actual global keyboard and capture saves remain unverified. Retire the remaining uncalled legacy panel/drain graph without deleting old records.
+
 Canonical Spotlight is now wired in source through a serialized, account/root-fenced publisher ([receipt](verification/2026-12-01-canonical-spotlight-publisher.md)). Actual OS query and invalidation acceptance remain open. The existing live project record includes prior lifecycle milestones through `f2cb1814`, with installed state and unfinished acceptance retained.
 
 ## Preserve and operations

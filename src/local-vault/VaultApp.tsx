@@ -61,6 +61,7 @@ import { ArticleCapture, SavedArticleSource } from "./ArticleCapture";
 import { ArticleEnrichmentWorker } from "./ArticleEnrichmentWorker";
 import { queueArticleEnrichment } from "./article-enrichment";
 import { CaptureDialog, captureInput } from "./CaptureDialog";
+import { NativeCaptureHandoff } from "./native-capture";
 import { FeedSubscribeDialog, FeedSubscriptionReader } from "./VaultFeeds";
 import { PersonalReadingScope } from "./personal-reading";
 import { RecoveryDialog } from "./RecoveryDialog";
@@ -949,6 +950,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [templateQuery, setTemplateQuery] = useState("");
   const consumedTemplateIntent = useRef<{ query: string } | null>(null);
   const [captureMode, setCaptureMode] = useState<"bookmark" | "mixed" | null>(null);
+  const [captureInitialText, setCaptureInitialText] = useState("");
+  const nativeCaptureHandoff = useRef(new NativeCaptureHandoff());
+  useEffect(() => { if (captureMode === null) nativeCaptureHandoff.current.release(); }, [captureMode]);
   const [pendingCreationLook, setPendingCreationLook] = useState<{ kind: "bookmark" | "gallery"; template: TemplateDefinition; source: VaultFile } | null>(null);
   const [preferredBookmarkPath, setPreferredBookmarkPath] = useState("");
   const [importedGalleryPath, setImportedGalleryPath] = useState<string | null>(null);
@@ -1089,7 +1093,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       texttextFlushForNativeClose?: () => Promise<{ ok: boolean; idle: boolean; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
     };
     const flushApplication = async () => {
-      const ok = await flushRef.current(true) && await flushDocumentSessions();
+      if (!nativeCaptureHandoff.current.mayClose()) { setError("Save or cancel the capture before closing TextText."); return false; }
+      const ok = await flushRef.current(true) && await flushDocumentSessions() && nativeCaptureHandoff.current.mayClose();
       if (!ok) setError(nativeCloseSaveError);
       return ok;
     };
@@ -1458,6 +1463,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const rootTitle = (access && !access.fullAccess) ? "Shared files" : capabilities.fullAccess && canCreate ? "Workspace home" : "All files";
   const primaryAction = () => { createNote(focusedControl()); };
   const openCapture = (mode?: "bookmark" | "mixed") => { closeMoreActions(); void operate(async () => setCaptureMode(mode || "mixed")); };
+  useEffect(() => {
+    const nativeWindow = window as Window & { texttextCapture?: (request: unknown) => boolean };
+    const capture = (request: unknown) => nativeCaptureHandoff.current.accept(request,
+      { busy, hasDraft: captureMode !== null, root: listing?.root }, launch => {
+        closeMoreActions(); setCaptureInitialText(launch.text); setCaptureMode(launch.mode);
+      });
+    nativeWindow.texttextCapture = capture;
+    return () => { if (nativeWindow.texttextCapture === capture) delete nativeWindow.texttextCapture; };
+  }, [busy, captureMode, listing?.root]);
   const quickSaveBookmark = async (address: string) => {
     if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
     const input = captureInput(address, "");
@@ -2200,7 +2214,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         onSaveStoryDetails={selectedStory ? details => saveStoryDetailsRef.current(details) : undefined}
         onClose={() => setPublishing(null)} />}
       {movingFolder && <FolderMoveDialog source={movingFolder} native={allowFolderPicker} onClose={() => setMovingFolder(null)} />}
-      {captureMode && <CaptureDialog bookmarkOnly={captureMode === "bookmark"} onClose={() => { setCaptureMode(null); setPendingCreationLook(null); }} onSave={async (input) => {
+      {captureMode && <CaptureDialog initialText={captureInitialText} onDirtyChange={dirty => nativeCaptureHandoff.current.setDirty(dirty)} bookmarkOnly={captureMode === "bookmark"} onClose={() => { nativeCaptureHandoff.current.release(); setCaptureInitialText(""); setCaptureMode(null); setPendingCreationLook(null); }} onSave={async (input) => {
         if (!await flushRef.current()) throw new Error("Save or resolve the current document before capturing another item.");
         const folder = destinationFolder.trim();
         const look = pendingCreationLook?.kind === "bookmark" ? pendingCreationLook : undefined;
