@@ -6,6 +6,56 @@ import TextTextFileProviderKit
 import TextTextWorkspaceCore
 
 final class LocalShareInboxFilerTests: XCTestCase {
+    func testPendingShareClaimsVerifiedAccountBeforeFirstWorkspaceAndFilesOnce() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("Workspace")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let container = base.appendingPathComponent("InboxContainer")
+        let reader = InboxReader(containerURL: container)
+        let record = try InboxWriter(containerURL: container).write(InboxItem(kind: .note, title: "Pending share", text: "Keep this"))
+        let origin = URL(string: "https://texttext.test")!
+        let unverified = LocalVaultAccountCredential(origin: origin, token: "fixture-unverified")
+        let original = LocalVaultAccountCredential(origin: origin, token: "fixture-first", accountId: "owner")
+        let other = LocalVaultAccountCredential(origin: origin, token: "fixture-other", accountId: "another-owner")
+        let filer = LocalShareInboxFiler()
+
+        XCTAssertFalse(try filer.filePending(record, reader: reader, account: unverified, root: nil))
+        XCTAssertFalse(try filer.filePending(record, reader: reader, account: original, root: nil))
+        XCTAssertThrowsError(try filer.filePending(record, reader: reader, account: other, root: root))
+        XCTAssertEqual(try reader.completeItems().map(\.id), [record.id])
+        XCTAssertEqual(try reader.completeItems().first?.item, record.item)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        XCTAssertTrue(try filer.filePending(record, reader: reader, account: original, root: root))
+        XCTAssertFalse(try filer.filePending(record, reader: reader, account: original, root: root))
+        XCTAssertEqual(try reader.completeItems(), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".textpack") },
+                       ["Pending share.textpack"])
+    }
+
+    func testRefusedShareRetainsBytesAndCannotMoveToAnotherWorkspace() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = base.appendingPathComponent("Workspace")
+        let otherRoot = base.appendingPathComponent("Other")
+        for folder in [root, otherRoot] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let reader = InboxReader(containerURL: base)
+        let bytes = Data("original payload".utf8)
+        let record = try InboxWriter(containerURL: base).write(InboxItem(kind: .bookmark),
+            payload: InboxPayload(filename: "original.txt", data: bytes))
+        let account = LocalVaultAccountCredential(origin: URL(string: "https://texttext.test")!, token: "fixture", accountId: "owner")
+        let filer = LocalShareInboxFiler()
+
+        XCTAssertThrowsError(try filer.filePending(record, reader: reader, account: account, root: root))
+        XCTAssertThrowsError(try filer.filePending(record, reader: reader, account: account, root: otherRoot))
+        XCTAssertEqual(try reader.completeItems().map(\.id), [record.id])
+        XCTAssertEqual(try reader.completeItems().first?.item, record.item)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(record.payloadURL)), bytes)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: otherRoot.path), [])
+    }
+
     func testCaptureRetryAfterPublicationDoesNotDuplicateOrOverwrite() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }

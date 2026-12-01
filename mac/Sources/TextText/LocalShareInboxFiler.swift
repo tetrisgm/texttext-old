@@ -15,6 +15,64 @@ struct LocalShareInboxFiler {
         let folder: String? // Absent on records queued before root filing.
     }
 
+    private static let filingLock = NSLock()
+
+    private struct FilingAuthority: Codable {
+        let origin: URL
+        let accountId: String
+        var root: String?
+    }
+
+    static func hasLocalDestination(_ record: InboxRecord) -> Bool {
+        ["share-authority.json", "local-destination.json", "append-destination.json"].contains {
+            FileManager.default.fileExists(atPath: record.directoryURL.appendingPathComponent($0).path)
+        }
+    }
+
+    /// Claim the first verified account even if an editor folder has not opened
+    /// yet. A refused or interrupted attempt keeps both the claim and original
+    /// payload. This runs on the editor's serial file queue.
+    @discardableResult
+    func filePending(_ record: InboxRecord, reader: InboxReader,
+                     account: LocalVaultAccountCredential, root: URL?) throws -> Bool {
+        Self.filingLock.lock(); defer { Self.filingLock.unlock() }
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: record.directoryURL.path), let accountId = account.accountId else { return false }
+        let marker = record.directoryURL.appendingPathComponent("share-authority.json")
+        let canonicalRoot = root?.standardizedFileURL.resolvingSymlinksInPath()
+        var authority: FilingAuthority
+        let existing = manager.fileExists(atPath: marker.path)
+        if existing {
+            authority = try JSONDecoder().decode(FilingAuthority.self, from: Data(contentsOf: marker))
+            guard authority.origin == account.origin, authority.accountId == accountId,
+                  authority.root == nil || canonicalRoot == nil || authority.root == canonicalRoot?.path else {
+                throw TextTextCLIError.invalidDocument("The shared item is retained for its original account and workspace.")
+            }
+        } else {
+            // Earlier attempts saved a root but no account. Keep those records
+            // recoverable without assigning them to whichever account is open.
+            guard !Self.hasLocalDestination(record) else {
+                throw TextTextCLIError.invalidDocument("The shared item is retained for its previously selected workspace.")
+            }
+            authority = FilingAuthority(origin: account.origin, accountId: accountId)
+        }
+        let needsRoot = authority.root == nil && canonicalRoot != nil
+        if needsRoot { authority.root = canonicalRoot?.path }
+        if !existing || needsRoot {
+            try JSONEncoder().encode(authority).write(to: marker, options: .atomic)
+        }
+        guard let canonicalRoot else { return false }
+        if let binding = try PortableWorkspaceBinding.read(root: canonicalRoot) {
+            guard binding.origin == account.origin else {
+                throw TextTextCLIError.invalidDocument("The shared item is retained until its original workspace is available.")
+            }
+            try LocalVaultAccountRootOwnership.open(root: canonicalRoot, binding: binding, accountId: accountId)
+        }
+        _ = try file(record, root: canonicalRoot)
+        try reader.deleteConsumed(record)
+        return true
+    }
+
     func file(_ record: InboxRecord, root: URL) throws -> URL {
         let item = record.item
         if item.kind == .append { return try append(record, root: root) }

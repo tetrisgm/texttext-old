@@ -439,17 +439,25 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
         }
     }
-    func fileShareInbox(_ records: [InboxRecord], reader: InboxReader,
+    func fileShareInbox(_ records: [InboxRecord], reader: InboxReader, account: LocalVaultAccountCredential,
                         completion: @escaping ([String]) -> Void) {
-        guard let root else { completion(["Open a workspace to file shared items."]); return }
+        let selectedRoot = root
         io.async { [weak self] in
             var failures: [String] = []
             var filed = false
             for record in records {
+                let current = DispatchQueue.main.sync { [weak self] in
+                    guard let self, !self.switchingWorkspace, self.accountFence == nil,
+                          self.root == selectedRoot, self.connection?.requiresAccountReview != true,
+                          let active = self.credentials(), active.origin == account.origin,
+                          active.token == account.token else { return false }
+                    return active.accountId == nil || active.accountId == account.accountId
+                }
+                guard current else { break }
                 do {
-                    _ = try LocalShareInboxFiler().file(record, root: root)
-                    try reader.deleteConsumed(record)
-                    filed = true
+                    if try LocalShareInboxFiler().filePending(record, reader: reader, account: account, root: selectedRoot) {
+                        filed = true
+                    }
                 } catch { failures.append(error.localizedDescription) }
             }
             DispatchQueue.main.async {

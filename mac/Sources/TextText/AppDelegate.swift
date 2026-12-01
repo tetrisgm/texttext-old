@@ -1072,12 +1072,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func scheduleShareInboxDrain(containerURL: URL, delay: TimeInterval = 0.5) {
-        shareInboxDebounce?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.drainShareInbox(containerURL: containerURL)
+        shareInboxQueue.async { [weak self] in
+            guard let self else { return }
+            self.shareInboxDebounce?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.drainShareInbox(containerURL: containerURL) }
+            self.shareInboxDebounce = work
+            self.shareInboxQueue.asyncAfter(deadline: .now() + delay, execute: work)
         }
-        shareInboxDebounce = work
-        shareInboxQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Re-drive the share inbox after credentials arrive (called from sign-in).
@@ -1106,18 +1107,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             appendActivity("Sign in to file shared items")
             return
         }
-        let fileWindow = DispatchQueue.main.sync { self.localVaultWindow }
-        if let fileWindow {
+        if DispatchQueue.main.sync(execute: { !self.usesLegacyBackgroundSync }) {
+            guard let accountId = credentials.accountId else { return }
+            let account = LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
+                token: credentials.token, accountId: accountId)
             DispatchQueue.main.async { [weak self] in
-                fileWindow.fileShareInbox(records, reader: reader) { [weak self] failures in
+                self?.localVaultWindow?.fileShareInbox(records, reader: reader, account: account) { [weak self] failures in
                     for failure in failures { self?.appendActivity("Share inbox: \(failure)") }
                 }
             }
             return
         }
-        // File workspaces are the canonical capture destination. Their normal
-        // synchronizer uploads these files; the legacy server writer below is
-        // only for the older window mode.
+
         let client = ServerClient(
             origin: resolveServerOrigin(credentials: credentials),
             token: credentials.token)
@@ -1137,7 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
         let filer = InboxFiler()
         var filed = 0
-        for record in records {
+        for record in records where !LocalShareInboxFiler.hasLocalDestination(record) {
             do {
                 switch try filer.prepare(record) {
                 case let .create(folderMode, body, representation, idempotencyKey):
@@ -1715,6 +1716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             refreshLegacyAccountIdentityIfNeeded()
             refreshCanonicalFinderDomain()
             localVaultWindow.credentialsChanged()
+            retryShareInboxDrain()
             localVaultWindow.present()
             refreshUI()
             return
@@ -1851,6 +1853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     guard self.store.cacheVerifiedAccountId(verifiedAccountId, for: credentials) else { return }
                     self.localVaultWindow?.credentialsChanged()
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: true)
+                    if self.localVaultWindow != nil { self.retryShareInboxDrain() }
                     self.refreshCanonicalFinderDomain()
                 } else if current.accountId == nil {
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: false)
@@ -2889,6 +2892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.quickCaptureRetry?.cancel()
             self.healthReporter = nil
             self.webWindow?.hide()
+            self.retryShareInboxDrain()
             controller.present()
         }
         // Hold the picker/controller until completion, including on first use.
@@ -3177,6 +3181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     if !self.canonicalFinderDomain.signal() { self.refreshCanonicalFinderDomain() }
                 }
             }
+            localVaultWindow?.onSelectedFolder = { [weak self] in self?.retryShareInboxDrain() }
             localVaultWindow?.onSignIn = { [weak self] in self?.signIn() }
             localVaultWindow?.onSignOut = { [weak self] in self?.signOut() }
             localVaultWindow?.onSettings = { [weak self] in self?.showStatusWindow() }
