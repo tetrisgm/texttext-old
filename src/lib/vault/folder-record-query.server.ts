@@ -19,11 +19,17 @@ export async function queryVaultFolderRecords(location: QueryWorkspace, query: F
 }) {
   const folder = query.source_folder_id && manifest.folderIdentities.find(entry => entry.itemId === query.source_folder_id);
   if (query.source_folder_id && (!folder || !await options.allowsFolder(folder.relativePath))) return { items: [], incomplete: false };
-  const candidates = manifest.items.filter(item =>
-    (!folder || item.relativePath.startsWith(folder.relativePath + "/")) && options.allows(item));
-  const result = await readVaultItemIndex(location, candidates, options.signal);
   const modified = manifest.modifiedDates ?? {};
+  const modifiedDate = (id: string) => Number.isFinite(modified[id]) ? modified[id] : 0;
+  const order = (a: RecordCandidate, b: RecordCandidate) => modifiedDate(b.itemId) - modifiedDate(a.itemId) ||
+    (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0);
+  // The index has a bounded scan budget. Sort before handing it candidates,
+  // or a different filesystem enumeration changes which records are scanned,
+  // even when every identity, revision and modification date is unchanged.
+  const candidates = manifest.items.filter(item =>
+    (!folder || item.relativePath.startsWith(folder.relativePath + "/")) && options.allows(item)).sort(order);
+  const result = await readVaultItemIndex(location, candidates, options.signal);
   const items = result.rows.filter(row => matchesFolderRecordQuery(query, row)).map(({ itemId, relativePath, revision }) => ({ itemId, relativePath, revision }));
-  items.sort((a, b) => (modified[b.itemId] ?? 0) - (modified[a.itemId] ?? 0) || a.itemId.localeCompare(b.itemId));
+  items.sort(order);
   return { items, incomplete: result.incomplete };
 }
