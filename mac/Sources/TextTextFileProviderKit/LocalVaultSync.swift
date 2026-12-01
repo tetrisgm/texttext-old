@@ -1148,6 +1148,8 @@ public actor LocalVaultSync {
         return (.observedAbsent, .observedAbsent)
     }
 
+    private struct LiveProjectionAdvanced: Error {}
+
     private func protectedPathDecision(itemId id: String, localPaths: [String], remote: LocalVaultRemoteItem?) async throws -> LocalVaultMirrorSharedPathDecision {
         guard let mirrorPolicy else { throw LocalVaultMirrorPolicy.Failure.stale }
         let baseline = state.baselines[id], lifecycle = state.lifecycles?[id], pending = state.outbox[id], conflict = state.conflicts[id], savedRename = state.sharedRenames?[id]
@@ -1160,9 +1162,18 @@ public actor LocalVaultSync {
         func current() throws {
             try Task.checkCancellation()
             guard state.baselines[id] == baseline, state.lifecycles?[id] == lifecycle, state.outbox[id] == pending, state.conflicts[id] == conflict, state.sharedRenames?[id] == savedRename,
-                  sharedSessions[id]?.token == live?.token, sharedSessions[id]?.path == live?.path, sharedSessions[id]?.hash == live?.hash,
-                  sharedSessions[id]?.retired == live?.retired,
-                  try readSharedCheckpoint(itemId: id).map({ try encoder.encode($0) }) == checkpointBytes else { throw LocalVaultSyncFailure.changed }
+                  sharedSessions[id]?.token == live?.token, sharedSessions[id]?.path == live?.path,
+                  sharedSessions[id]?.retired == live?.retired else { throw LocalVaultSyncFailure.changed }
+            let currentCheckpoint = try readSharedCheckpoint(itemId: id)
+            let currentCheckpointBytes = try currentCheckpoint.map { try encoder.encode($0) }
+            if sharedSessions[id]?.hash != live?.hash || currentCheckpointBytes != checkpointBytes {
+                if let live, !live.retired, path == live.path, baseline?.path == live.path,
+                   remote?.relativePath == live.path, currentCheckpoint?.path == live.path,
+                   currentCheckpoint?.retiredReason == nil {
+                    throw LiveProjectionAdvanced()
+                }
+                throw LocalVaultSyncFailure.changed
+            }
             if let path, let metadata {
                 guard try uniqueSameIdentityPath(itemId: id, excluding: "") == path,
                       try namingMetadata(path, itemId: id).hash == metadata.hash else { throw LocalVaultSyncFailure.changed }
@@ -3081,7 +3092,14 @@ public actor LocalVaultSync {
                 }
                 try await send(pending, report: &report)
             } catch LocalVaultSharedFailure.protected { continue }
-            catch { try report.failed(error, message: "\(activePath): \(error.localizedDescription)", path: activePath) }
+            catch is LiveProjectionAdvanced {
+                // An editor can advance its checkpoint while the mirror is
+                // awaiting a same-path observation. Retry the fence without
+                // sending the person to recovery for an ordinary save.
+                try Task.checkCancellation()
+                report.failureOutcomes.append(.transient)
+                report.hasMore = true
+            } catch { try report.failed(error, message: "\(activePath): \(error.localizedDescription)", path: activePath) }
         }
         if report.downloaded > 0 { manifest = try await readSyncManifest(); _ = try await observeCatalog(manifest, report: &report) }
         for remote in manifest where !remote.isDeleted && !catalogHeldIDs.contains(remote.itemId) {

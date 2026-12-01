@@ -1770,6 +1770,46 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let reopened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: edited.hash)
         XCTAssertNil(reopened.checkpoint)
     }
+    func testSamePathLiveCheckpointAdvanceRetriesWithoutRecoveryAttention() async throws {
+        let original = try fixture(), transport = SharedTransport(), store = LocalVaultDocumentStore(root: root)
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let advance = SharedPathCheckpointAdvance()
+        let engine = try LocalVaultSync(root: root, binding: binding, transport: transport,
+            mirrorPolicy: makeTestMirrorPolicy(workspaceId: binding.workspaceId, beforeRequest: { try await advance.run($0) }))
+        _ = try await engine.sync()
+        let session = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: original.hash)
+        let initial = try checkpoint(original, pending: false)
+        let saved = try await engine.materializeSharedEditing(sessionToken: session.sessionToken, itemId: itemId, expectedHash: original.hash,
+            epoch: 1, seq: 0, acknowledgedRevision: original.hash, journalGeneration: 1, journal: initial.journal, pending: false,
+            markdown: original.contents.markdown, documentJSON: XCTUnwrap(original.contents.documentJSON))
+        let prior = await transport.uploadedBodies().count
+        let path = self.path, id = self.itemId
+        let next = try checkpoint(original, generation: 2)
+        let text = try changes(saved.document, body: "Original and a newer human save.")
+        await advance.install {
+            _ = try await engine.materializeSharedEditing(sessionToken: session.sessionToken, itemId: id,
+                expectedHash: saved.document.hash, epoch: 1, seq: 0, acknowledgedRevision: original.hash,
+                journalGeneration: 2, journal: next.journal, pending: true, markdown: text.0, documentJSON: text.1)
+        }
+
+        let raced = try await engine.sync()
+        XCTAssertEqual(raced.failureOutcomes, [.transient])
+        XCTAssertTrue(raced.hasMore)
+        XCTAssertTrue(raced.errors.isEmpty)
+        XCTAssertTrue(raced.attentionPaths.isEmpty)
+        XCTAssertTrue(try store.read(path: path).contents.markdown.contains("newer human save."))
+        let retained = try await engine.readSharedCheckpoint(itemId: id)
+        XCTAssertEqual(retained?.journalGeneration, 2)
+        XCTAssertEqual(retained?.pending, true)
+        let nextPass = try await engine.sync()
+        XCTAssertTrue(nextPass.errors.isEmpty)
+        XCTAssertTrue(nextPass.failureOutcomes.isEmpty)
+        XCTAssertFalse(nextPass.hasMore)
+        let after = await transport.uploadedBodies().count
+        XCTAssertEqual(after, prior, "The ordinary mirror must never upload a live shared projection.")
+        try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: id)
+    }
+
     func testColdOpenQueuesExactReplacementAndDoesNotRepeatAQueuedOperation() async throws {
         let original = try fixture(), transport = SharedTransport(), store = LocalVaultDocumentStore(root: root)
         let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
@@ -2218,4 +2258,14 @@ private actor SharedTransport: LocalVaultSyncTransport {
         return item.revision
     }
     func delete(itemId: String, path: String, baseRevision: String, operationId: String) async throws { items.removeValue(forKey: itemId); bytes.removeValue(forKey: itemId) }
+}
+
+private actor SharedPathCheckpointAdvance {
+    private var advance: (@Sendable () async throws -> Void)?
+    func install(_ advance: @escaping @Sendable () async throws -> Void) { self.advance = advance }
+    func run(_ script: String) async throws {
+        guard script.contains(".sharedPath("), let advance else { return }
+        self.advance = nil
+        try await advance()
+    }
 }

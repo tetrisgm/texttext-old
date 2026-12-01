@@ -96,6 +96,44 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testTransientPageAttentionClearsOnTheNextHealthyPage() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CredentialRefreshProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        CredentialRefreshProtocol.setExpectedToken("Bearer fixture-before")
+        let credential = LocalVaultAccountCredential(origin: URL(string: "https://texttext.test")!, token: "fixture-before", accountId: "account-a")
+        let retried = expectation(description: "a healthy page clears transient attention")
+        var pages = 0
+        let connection = testConnection(root: root, session: session, verifiedCredentials: { credential }, syncPass: { _ in
+            pages += 1
+            var report = LocalVaultSyncReport()
+            if pages == 1 {
+                report.errors = ["Transient reply unavailable"]
+                report.failureOutcomes = [.transient]
+                report.attentionPaths = ["Saved note.textpack"]
+                report.unvisitedItemCount = 1
+                report.hasMore = true
+            }
+            return report
+        })
+        defer { connection.stop() }
+        _ = try await connection.connect(startSync: false)
+        connection.onChange = { status, _ in
+            if pages == 2, status["onlineReady"] as? Bool == true,
+               status["mirrorPending"] as? Bool == false { retried.fulfill() }
+        }
+        connection.schedule()
+        await fulfillment(of: [retried], timeout: 5)
+        XCTAssertEqual(pages, 2)
+        XCTAssertEqual(connection.status["attentionPaths"] as? [String], [])
+        await connection.stopAndWait()
+    }
+
+    @MainActor
     func testCancelledPassCannotClearReplacementAfterTokenRefresh() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

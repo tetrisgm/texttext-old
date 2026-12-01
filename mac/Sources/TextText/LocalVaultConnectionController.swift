@@ -497,7 +497,7 @@ final class LocalVaultConnectionController {
                 // A failed item in a completed page cannot park unrelated
                 // work. The final page still reports accumulated failures and
                 // uses the normal stop/backoff rule when the suffix is empty.
-                self.earlierPageIssue = report.unvisitedItemCount > 0
+                self.earlierPageIssue = report.unvisitedItemCount > 0 && outcome != .transient
                     ? (outcome, firstError, self.attentionPaths) : nil
                 let canFinishSweep = report.unvisitedItemCount > 0 && [.storage, .conflict, .permission].contains(outcome)
                 let scheduledOutcome: LocalVaultMirrorScheduleOutcome = canFinishSweep ? .success : outcome
