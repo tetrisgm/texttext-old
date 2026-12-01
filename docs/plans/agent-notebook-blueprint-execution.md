@@ -65,3 +65,18 @@ The [independent crash review](../reviews/2026-12-01-claude-crash-refactoring.md
 - Review correction: stress actors are compile-gated. Their source size does not establish shipped binary bloat. Do not spend acceptance effort on a claimed binary reduction without a production caller/build measurement.
 
 Current verification boundary: no application launches, system sign-ins, desktop/browser tests or installs that reopen the app. Fake-session tests and source checks continue. Full installed end-to-end verification remains outstanding rather than replaced by those checks.
+
+## Capability adaptation after Mac legacy removal
+
+Removing an already-unreachable legacy implementation does not prove its user capability exists in the canonical app. Keep these explicit rather than silently treating removal as acceptance:
+
+| Capability | Canonical disposition and remaining proof |
+|---|---|
+| OS Spotlight content indexing | Old remote-manifest index lifecycle was already uncalled after runtime retirement. Existing selections must resolve verified stable IDs. A canonical file-workspace index publisher and create/edit/Trash/revoke invalidation remain open; do not claim new files are searchable in system Spotlight. |
+| Global capture launcher and hotkeys | Old QuickCapture setup has no current startup caller. CLI, registered Shortcuts and Share capture have separate acceptance. Adapt the launcher/hotkeys to canonical folder/document capture if retained; do not revive direct legacy SQL filing. |
+| Failed and pending old captures | Preserve records, source text, target and original workspace identity. The old review action is unreachable. Provide explicit local recovery and a verified destination before any retry; never silently file into whichever account is now signed in. |
+| Native drag-out export | Old web-window-only file promise/button was removed. Canonical download and native Share are separate. Dragging a canonical document to Finder or another editor needs its own implementation/acceptance if retained. No old export fixture establishes this. |
+| Multiple document windows | The canonical New window action currently summons the existing workspace window. Independent windows require explicit session/root ownership and save-safe close behavior; do not describe the menu label as proof. |
+| Save a linked page and feeds | Keep ordinary document/file capture and file-producing subscriptions. Retiring the unused local screenshot worker does not remove the linked-page tool contract; verify the supported capture path independently. |
+
+No owner decision has removed these capabilities from scope. Continue adapting them into folders/items and shared tools; list any remaining gap at delivery. The old remote web shell, duplicate navigation and category-specific storage are retired implementations, not additional product primitives to preserve.
