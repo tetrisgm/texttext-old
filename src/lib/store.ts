@@ -8780,7 +8780,9 @@ export function createVaultTemplate(input: Omit<Parameters<typeof createDirector
   return createDirectoryTemplate({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
 }
 
-export function setVaultFolderTemplate(input: Omit<Parameters<typeof setDirectoryFolderTemplate>[0], "audit" | "onReceipt"> & { actorUserId: string; actorType: "human" | "external_agent" }) {
+type AuthorizedFolderTemplate<T> = T extends unknown
+  ? Omit<T, "audit" | "onReceipt"> & { actorUserId: string; actorType: "human" | "external_agent" } : never;
+export function setVaultFolderTemplate(input: AuthorizedFolderTemplate<Parameters<typeof setDirectoryFolderTemplate>[0]>) {
   if (!db) throw new Error(NO_DATABASE);
   return setDirectoryFolderTemplate({ ...input, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
 }

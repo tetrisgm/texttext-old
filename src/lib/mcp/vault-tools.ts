@@ -294,7 +294,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       return json({ ...receipt, folder_path: args.folder_path, url: workspaceLink(location.workspaceId, { item: receipt.itemId }) });
     } catch (cause) { return error(cause instanceof Error ? cause.message : "The folder command could not finish."); }
   }
-  if (["list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template"].includes(name)) {
+  if (["list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view"].includes(name)) {
     if (name !== "list_document_templates" && !canWrite) return error("This connection is read-only.");
     const authorize = async (itemId: string, path: string, write: boolean) => {
       const currentPath = path || (await readVaultTextpackIdentity({ ...location, itemId }))?.relativePath;
@@ -315,7 +315,18 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
         const currentUser = await getUserIdBySub(sub as string), workspace = await getBlogEditRecord(blog.handle);
         if (itemScope || !withinFolder(folder) || !validFolderAgentPath(folder) || currentUser !== userId || workspace?.id !== location.workspaceId || workspace.ownerId !== userId && roleForVaultFolder(await activeVaultGrants({ ...location, userId }), folder) !== "editor") throw new Error("Folder editing is not allowed.");
       };
-      const action = () => executeVaultTemplateTool(name, args, { ...location, actorUserId: userId, actorType, canList: item => Boolean(allowed(item)), authorize, authorizeCreation, authorizeFolder });
+      const context = { ...location, actorUserId: userId, actorType, canList: (item: Parameters<typeof allowed>[0]) => Boolean(allowed(item)), authorize, authorizeCreation, authorizeFolder };
+      if (name === "make_view") {
+        const { makeVaultFolderView } = await import("./vault-views");
+        const result = await makeVaultFolderView(args as WorkspaceToolInput<"make_view">, {
+          ...context, authorizeFolder: async folder => {
+            if (auth?.revalidate && !await auth.revalidate(true)) throw new Error("Folder editing is not allowed.");
+            await authorizeFolder(folder);
+          },
+        });
+        return json({ ...result, url: workspaceLink(identity.id, { folder: result.folder_path, folderId: result.folder_id ?? undefined }) });
+      }
+      const action = () => executeVaultTemplateTool(name, args, context);
       if (name === "set_folder_template" && args.target === "collection" && typeof args.folder_path === "string") {
         const result = await action();
         return json({ ...result, folder_path: args.folder_path, url: workspaceLink(identity.id, { folder: args.folder_path }) });

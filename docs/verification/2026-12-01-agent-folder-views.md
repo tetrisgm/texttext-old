@@ -1,0 +1,9 @@
+# One-command agent folder views
+
+Verified on the Mac with the actual MCP and agent CLI command routes, disposable local PostgreSQL and file storage. The integration fixture made 81 MCP requests, including the existing project-memory and collaboration cases. TypeScript and 93 focused tests passed.
+
+- **Create and open.** One call created an empty project board from the standard validated workflow. The returned folder link contained the canonical folder ID. A CLI retry returned the original receipt. A fresh folder listing opened the board by that ID. The list, gallery and reader layouts also opened.
+- **Writeback.** An ordinary new card inherited the board's declared initial status. A guarded change moved it to In progress. Repeating the creation command preserved the card's identity, order and saved status. An existing ordinary note retained its original hash. A guarded switch to list preserved the folder and view IDs and their link.
+- **Authority.** An existing record supplied a custom workflow without a manual template-library step. A source from another folder, a folder with ambiguous workflows, a foreign account, and read-only access were refused. Changing the layout needed the saved view hash. A reused operation key could not change its arguments.
+
+The [loopback fixture](../../scripts/verify-project-memory-mcp.sh) verifies the command and file-backed result. Existing untyped notes remain visible as unsorted records. Explicit workflow adoption for those notes, indexed query views over multiple folders, and installed or hosted browser acceptance remain open.

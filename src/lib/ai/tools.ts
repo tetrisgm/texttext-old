@@ -802,6 +802,19 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       .strict(),
     mutability: "write",
   }),
+  make_view: defineTool("make_view", {
+    title: "Make a folder view",
+    description: "Save an editable folder presentation and return its stable link. Choose list, board, gallery, or reader. Boards use a compatible record's declared status field or the standard project workflow for new cards. A different saved design requires the current folder view hash.",
+    mutability: "write",
+    idempotent: true,
+    inputSchema: z.object({
+      folder_path: z.union([folderPath, z.literal("")]),
+      layout: z.enum(["list", "board", "gallery", "reader"]),
+      source_record_id: id.optional().describe("For a board, use this readable record's declared workflow. It must be in the destination folder."),
+      if_match_hash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
+      idempotency_key: z.string().trim().min(1).max(500),
+    }).strict().refine(value => !value.source_record_id || value.layout === "board", "A source record is only supported for boards."),
+  }),
   set_folder_template: defineTool("set_folder_template", {
     title: "Set folder look",
     description:

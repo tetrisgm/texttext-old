@@ -16,7 +16,7 @@ import { assetCommandPayload, type VaultAssetAttachment } from "@/lib/vault/asse
 import { extractFolderViewMetadata, FolderViewMetadataCache } from "@/local-vault/folder-view-metadata";
 import { buildTemplateRetirement, templateRetirementIdentity } from "@/lib/presentation/vault-template-retirement";
 import { isTemplateRetirementPath, parseTemplateRetirement, type TemplateRetirement } from "@/lib/presentation/template-retirement";
-import { createFolderViewPack, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
+import { boardItemDefault, createFolderViewPack, folderCollectionTemplate, readFolderView, readFolderItemDefault, folderViewPath, parseFolderCollectionDesign, FOLDER_VIEW_FIELD, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD } from "@/local-vault/folder-view";
 import { readDrainSignal } from "./read-drain";
 import { matchesClaimedFolderMarker } from "./folder-identities";
 import { buildVaultTemplateArtifact, type VaultTemplateCreation } from "@/lib/presentation/vault-template-authoring";
@@ -36,7 +36,8 @@ import { openPack, encodePack, packIdentity, replacePackIdentity } from "@/local
 import { validateDocumentSnapshot } from "@/lib/documents/model";
 import { reconcileTextpacks } from "./pack-reconcile";
 import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
-import { validateTemplateDefinition } from "@/lib/presentation/schema";
+import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
+import { agentRecordBoard, defaultAgentFolderView, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
 import { changeVaultPublicationInPack, samePublicationEntries } from "@/lib/vault/publication";
@@ -1016,7 +1017,8 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       const folder = path.posix.dirname(input.relativePath).replace(/^\.$/, "");
       await input.beforeCommit?.(input.relativePath);
       const view = await folderViewLocked(layout, folder);
-      const chosen = view ? readFolderItemDefault(view.view) : null;
+      const boardStarter = view ? boardItemDefault(folderCollectionTemplate(view.view)) : null;
+      const chosen = (view && readFolderItemDefault(view.view)) ?? (boardStarter ? { template: boardStarter } : null);
       if (chosen) {
         if ((await retiredTemplateIds(layout)).has(chosen.template.id)) throw new Error("The folder default template is retired. Choose another template.");
         if (!input.beforeTemplateRead) throw new Error("Folder default authorization is required");
@@ -1027,7 +1029,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
         if (options.titleDefault) document.content.title = chosen.template.starter?.title || "Untitled";
         if (options.bodyDefault) document.content.body = chosen.template.starter?.body ?? "";
         document.content.fields = { ...chosen.template.starter?.fields, ...(options.fieldsDefault ? {} : document.content.fields) };
-        input.bytes = encodePack(pack, writePayload(pack.file, document, { template: chosen.template, sourceJSON: chosen.authoringSource ? json(chosen.authoringSource) : null }));
+        input.bytes = encodePack(pack, writePayload(pack.file, document, { template: chosen.template, sourceJSON: "authoringSource" in chosen && chosen.authoringSource ? json(chosen.authoringSource) : null }));
         templateSource = { itemId: view!.itemId, revision: view!.revision, relativePath: view!.relativePath };
         validatePack(input.bytes, input.itemId);
       }
@@ -1940,16 +1942,57 @@ async function folderViewLocked(layout: Layout, folder: string) {
   return { itemId: packIdentity(pack.file.markdown), relativePath: selected.file.path, revision: selected.file.hash, bytes, view: selected.view! };
 }
 
-export async function setVaultFolderTemplate(input: VaultLocation & {
+type FolderViewSource = { itemId: string; relativePath: string; revision: string };
+type MakeFolderView = { layout: AgentFolderLayout; folderId: string | null; sourceRecordId?: string };
+type FolderTemplateTarget = { templateId: string; templateVersion: number; source?: { itemId: string; revision: string }; target?: "collection"; makeView?: never }
+  | { makeView: MakeFolderView; target: "collection"; templateId?: never; templateVersion?: never; source?: never };
+
+async function resolveAgentBoard(layout: Layout, folder: string, request: MakeFolderView,
+  authorize: (id: string, path: string) => Promise<void>) {
+  const explicitId = request.sourceRecordId;
+  const manifest = await manifestSnapshot(layout);
+  const candidates = manifest.items.filter(item => path.posix.dirname(item.relativePath) === (folder || ".") &&
+    (!explicitId || item.itemId === explicitId));
+  if (candidates.length > 100) throw new Error("Choose a source record to identify this folder's board workflow.");
+  let chosen: { template: TemplateDefinition; source: FolderViewSource } | undefined;
+  let remaining = 64 * 1024 * 1024;
+  for (const candidate of candidates) {
+    if (explicitId) await authorize(candidate.itemId, candidate.relativePath);
+    else {
+      try { await authorize(candidate.itemId, candidate.relativePath); }
+      catch { continue; }
+    }
+    remaining -= manifest.byteSizes[candidate.itemId] ?? 0;
+    if (remaining < 0) throw new Error("Choose a smaller source record to identify this folder's board workflow.");
+    const item = await collaborationItem(layout, candidate.itemId);
+    if (!item || item.relativePath !== candidate.relativePath || item.revision !== candidate.revision) {
+      throw new Error("A board source changed. Try again.");
+    }
+    const { file } = openPack(item.bytes, item.relativePath, item.revision, candidate.itemId);
+    if (readFolderView(file)) continue;
+    let template;
+    try { template = agentRecordBoard(readTemplate(file, readDocument(file))); }
+    catch { continue; }
+    if (!template) continue;
+    if (chosen && json(chosen.template) !== json(template)) {
+      throw new Error("This folder contains different board workflows. Choose a source record.");
+    }
+    chosen ??= { template, source: { itemId: candidate.itemId, relativePath: item.relativePath, revision: item.revision } };
+  }
+  if (!chosen && explicitId) throw new Error("Choose a readable record in this folder with a declared board workflow.");
+  return chosen;
+}
+
+export async function setVaultFolderTemplate(input: VaultLocation & FolderTemplateTarget & {
   folder: string; operationId: string; expectedRevision: string | null;
-  templateId: string; templateVersion: number; source?: { itemId: string; revision: string };
-  target?: "collection";
   audit: NonNullable<VaultWrite["audit"]>; beforeCommit: (folder: string) => Promise<void>;
   beforeTemplateRead: (itemId: string, relativePath: string) => Promise<void>;
 }): Promise<VaultWriteResult> {
   folderViewPath(input.folder); segment(input.operationId);
   if (!input.onReceipt || input.expectedRevision !== null && !/^[a-f0-9]{64}$/.test(input.expectedRevision)) throw new Error("Provide the current folder view hash or null for a new view");
-  const requestHash = hash(json([input.target === "collection" ? "folder-collection" : "folder-default", input.folder, input.expectedRevision, input.templateId, input.templateVersion, input.source ?? null, input.audit]));
+  const requestHash = hash(json(input.makeView
+    ? ["make-view", input.folder, input.expectedRevision, input.makeView, input.audit]
+    : [input.target === "collection" ? "folder-collection" : "folder-default", input.folder, input.expectedRevision, input.templateId, input.templateVersion, input.source ?? null, input.audit]));
   const layout = await setup(input);
   return locked(layout, async () => {
     await input.beforeCommit(input.folder);
@@ -1976,8 +2019,14 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
         throw error;
       }
     }
+    const makeView = input.makeView;
+    if (makeView) await requireFinderParent(layout, folderViewPath(input.folder), makeView.folderId);
+    let exemplar: Awaited<ReturnType<typeof resolveAgentBoard>>;
     let template, authoring;
-    if (input.source) {
+    if (makeView) {
+      exemplar = makeView.layout === "board" ? await resolveAgentBoard(layout, input.folder, makeView, input.beforeTemplateRead) : undefined;
+      template = exemplar?.template ?? defaultAgentFolderView(makeView.layout);
+    } else if (input.source) {
       if (!source || source.revision !== input.source.revision ||
           !await templateSourceRole(layout, { ...source, itemId: input.source.itemId }, source.bytes)) throw new Error("Template source changed. List templates again.");
       const file = openPack(source.bytes, source.relativePath, source.revision, input.source.itemId).file;
@@ -1986,10 +2035,15 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
       authoring = file.templateAuthoringSourceJSON ? validatedLookSource(template, JSON.parse(file.templateAuthoringSourceJSON)) : undefined;
       if (file.templateAuthoringSourceJSON && !authoring) throw new Error("Invalid template authoring source");
     } else template = requireBuiltinTemplate(input.templateId, input.templateVersion);
-    if (template.id !== input.templateId || template.version !== input.templateVersion) throw new Error("Choose the exact template version");
+    if (!makeView && (template.id !== input.templateId || template.version !== input.templateVersion)) throw new Error("Choose the exact template version");
     if ((await retiredTemplateIds(layout)).has(template.id)) throw new Error("This template is retired");
     await discoverFiles(layout, []);
     const existing = await folderViewLocked(layout, input.folder);
+    if (makeView && input.expectedRevision === null && existing &&
+        existing.view.document.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] !== "v1" &&
+        json(existing.view.template) === json(parseFolderCollectionDesign(json(template)))) {
+      return { status: "written", itemId: existing.itemId, relativePath: existing.relativePath, revision: existing.revision };
+    }
     if ((existing?.revision ?? null) !== input.expectedRevision) throw new Error("The folder view changed. Read it again before applying a template.");
     const itemId = existing?.itemId ?? (() => { const value = hash(json([input.workspaceId, input.target === "collection" ? "folder-collection" : "folder-default", input.folder, input.operationId])); return `${value.slice(0,8)}-${value.slice(8,12)}-4${value.slice(13,16)}-8${value.slice(17,20)}-${value.slice(20,32)}`; })();
     const relativePath = existing?.relativePath ?? folderViewPath(input.folder);
@@ -2040,6 +2094,13 @@ export async function setVaultFolderTemplate(input: VaultLocation & {
     if (source && input.source) {
       const latest = await collaborationItem(layout, input.source.itemId);
       if (!latest || latest.relativePath !== source.relativePath || latest.revision !== input.source.revision) throw new Error("Template source changed. List templates again.");
+    }
+    if (makeView) await requireFinderParent(layout, folderViewPath(input.folder), makeView.folderId);
+    if (exemplar) {
+      const { itemId, relativePath, revision } = exemplar.source;
+      await input.beforeTemplateRead(itemId, relativePath);
+      const latest = await collaborationItem(layout, itemId);
+      if (!latest || latest.relativePath !== relativePath || latest.revision !== revision) throw new Error("The board source changed. Try again.");
     }
     const latestView = await folderViewLocked(layout, input.folder);
     if ((latestView?.revision ?? null) !== input.expectedRevision || latestView?.relativePath !== existing?.relativePath) throw new Error("The folder view changed. Read it again.");

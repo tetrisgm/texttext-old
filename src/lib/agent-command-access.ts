@@ -87,6 +87,7 @@ const LOCAL_WRITES: readonly WorkspaceToolName[] = [
   "update_item_type",
   "save_item_as_look",
   "set_folder_template",
+  "make_view",
   "set_item_template",
   // Keeping an article is a retention note on an existing item, never a
   // change to what it says or who sees it.

@@ -93,7 +93,7 @@ async function main() {
     await once(server, "listening");
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/mcp`;
     function connect(token: string, clientName: string) {
-      return async function call<Result>(name: string, args: Record<string, unknown>, denied = false): Promise<Result> {
+      return async function call<Result>(name: string, args: Record<string, unknown>, denied = false, expectedHttpStatus = 200): Promise<Result> {
         const id = ++calls;
         const version = { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION };
         const response = await fetch(url, {
@@ -108,7 +108,11 @@ async function main() {
             } },
           }),
         });
-        assert.equal(response.status, 200, name);
+        assert.equal(response.status, expectedHttpStatus, name);
+        if (expectedHttpStatus === 403) {
+          assert.equal((await response.json()).error, "insufficient_scope");
+          return undefined as Result;
+        }
         const wire: WireResult = await response.json();
         assert(!wire.error, `${name}: ${wire.error?.message}`);
         assert.equal(Boolean(wire.result?.isError), denied, `Call ${id} ${clientName} ${name}: ${wire.result?.isError ? wire.result.content?.[0]?.text : "unexpected success"}`);
@@ -270,6 +274,62 @@ async function main() {
     assert.equal(final.path, original.path);
     assert.equal(final.status, "draft");
     await isolated("read_item", { id: original.id }, true);
+    const viewFolder = (await write<{ relativePath: string }>("create_folder", {
+      parent_path: "", name: "One-call board", idempotency_key: "one-call-board-folder",
+    })).relativePath;
+    const viewRequest = { folder_path: viewFolder, layout: "board", idempotency_key: "one-call-board" };
+    type ViewReceipt = SavedRecord & { folder_id: string; url: string };
+    type BoardList = {
+      items: { id: string; workflow_status?: { value: string } }[];
+      folder_view: { hash: string; layout: string; group_by: string };
+    };
+    const view = await write<ViewReceipt>("make_view", viewRequest);
+    assert.equal(new URL(view.url).searchParams.get("folder"), view.folder_id);
+    const directBoard = await callCommand<ViewReceipt>("agent", freshToken, "make_view", viewRequest);
+    assert.deepEqual(directBoard, view);
+    const board = { folder_id: view.folder_id, include_folder_view: true };
+    const blank = await fresh<BoardList>("list_items", board);
+    assert.equal(blank.folder_view.layout, "board");
+    assert.equal(blank.folder_view.group_by, "status");
+    assert.deepEqual(blank.items, []);
+    const card = await write<SavedRecord>("create_item", {
+      title: "Review the project brief", body: "Original annotations remain.", folder_path: viewFolder,
+      idempotency_key: "one-call-board-card",
+    });
+    const notes = await write<SavedRecord>("create_item", {
+      title: "Ordinary cached note", body: "Keep this file intact.", kind: "note", folder_path: viewFolder,
+      idempotency_key: "one-call-board-notes",
+    });
+    const prior = await fresh<BoardList>("list_items", board);
+    assert.equal(prior.items.find(item => item.id === card.itemId)?.workflow_status?.value, "not-started");
+    await write("update_item", { id: card.itemId, if_match_hash: card.revision, fields: { status: "in-progress" }, idempotency_key: "one-call-board-move" });
+    assert.deepEqual(await fresh<ViewReceipt>("make_view", viewRequest), view);
+    const after = await fresh<BoardList>("list_items", board);
+    assert.deepEqual(after.items.map(item => item.id), prior.items.map(item => item.id));
+    assert.equal(after.items.find(item => item.id === card.itemId)?.workflow_status?.value, "in-progress");
+    const originalNote = (await fresh<{ item: Item }>("read_item", { id: notes.itemId })).item;
+    assert.equal(originalNote.hash, notes.revision);
+    await write("make_view", { ...viewRequest, layout: "list" }, true);
+    await write("make_view", { ...viewRequest, layout: "list", idempotency_key: "replace-with-list" }, true);
+    const list = await write<ViewReceipt>("make_view", {
+      ...viewRequest, layout: "list", idempotency_key: "replace-with-list", if_match_hash: after.folder_view.hash,
+    });
+    assert.equal(list.folder_id, view.folder_id);
+    assert.equal(list.itemId, view.itemId);
+    assert.equal(list.url, view.url);
+    assert.equal((await fresh<BoardList>("list_items", board)).folder_view.layout, "list");
+    await isolated("make_view", { ...viewRequest, idempotency_key: "foreign-board" }, true);
+    const readOnlyToken = (await createApiToken(owner.id, "Fixture view-only reader", { scopes: "read" })).raw;
+    await connect(readOnlyToken, "Fixture view-only reader")("make_view", { ...viewRequest, idempotency_key: "read-only-board" }, true, 403);
+    for (const [layout, collection] of [["gallery", "cards"], ["reader", "list"]] as const) {
+      const folder = (await write<{ relativePath: string }>("create_folder", {
+        parent_path: "", name: `One-call ${layout}`, idempotency_key: `one-call-${layout}-folder`,
+      })).relativePath;
+      const saved = await write<ViewReceipt>("make_view", { folder_path: folder, layout, idempotency_key: `one-call-${layout}` });
+      const opened = await fresh<BoardList>("list_items", { folder_id: saved.folder_id, include_folder_view: true });
+      assert.equal(opened.folder_view.layout, collection);
+    }
+
     const destination = await fresh<{ relativePath: string }>("create_folder", fork);
     let collaborationCalls = 0;
     for (const [starterId, from, to] of [["project-board", "not-started", "done"], ["decision-review", "open", "adopted"]] as const) {
@@ -287,6 +347,19 @@ async function main() {
           path: relativePath, hash: "", markdown: `---\ntextTextId: ${itemId}\n---\n`,
         }, record, { template })),
       });
+      if (starterId === "project-board") {
+        await write("make_view", { folder_path: viewFolder, layout: "board", source_record_id: itemId,
+          idempotency_key: "source-in-another-folder" }, true);
+        const templateBoard = await fresh<ViewReceipt>("make_view", {
+          folder_path: ready.folder_path, layout: "board", source_record_id: itemId, idempotency_key: "one-call-custom-board",
+        });
+        const result = await fresh<BoardList>("list_items", { folder_id: templateBoard.folder_id, include_folder_view: true });
+        assert.equal(result.folder_view.layout, "board");
+        assert.equal(result.items.find(item => item.id === itemId)?.workflow_status?.value, from);
+      } else {
+        await write("make_view", { folder_path: ready.folder_path, layout: "board",
+          idempotency_key: "ambiguous-board-workflow" }, true);
+      }
       const collaborationUrl = new URL(`/api/vault/${workspace.id}/items/${itemId}/collaboration`, url);
       const headers = { Authorization: `Bearer ${appToken}`, "Content-Type": "application/json", "X-TextText-Edit-Origin": "native-editor" };
       const opened = await fetch(collaborationUrl, { headers, signal: AbortSignal.timeout(8_000) });
