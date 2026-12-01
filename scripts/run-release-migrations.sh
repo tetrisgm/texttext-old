@@ -32,6 +32,7 @@ migrations=(
   scripts/migrate-add-collab-epoch.mjs
   scripts/migrate-add-vault-grants.mjs
   scripts/migrate-add-vault-personal-read.mjs
+  scripts/migrate-add-vault-item-index.mjs
   scripts/migrate-add-vault-folder-moves.mjs
   scripts/migrate-unified-documents.mjs
   scripts/migrate-enforce-canonical-documents.mjs

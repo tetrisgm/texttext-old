@@ -8,7 +8,10 @@ export function searchVaultPack(bytes: Uint8Array, path: string, terms: readonly
   } });
   const markdown = Object.entries(files).find(([name]) => /(?:^|\/)text\.md$/.test(name));
   if (!markdown) throw new Error("TextPack has no searchable text");
-  const text = strFromU8(markdown[1]);
+  return searchVaultMarkdown(strFromU8(markdown[1]), path, terms);
+}
+
+export function searchVaultMarkdown(text: string, path: string, terms: readonly string[]): { title: string; snippet: string } | null {
   const searchable = `${path}\n${text}`.toLocaleLowerCase();
   if (!terms.every(term => searchable.includes(term))) return null;
   const title = text.match(/^---\r?\n[\s\S]*?^title:\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, "") || path.split("/").at(-1)?.replace(/\.textpack$/i, "") || path;

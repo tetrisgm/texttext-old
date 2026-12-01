@@ -254,6 +254,17 @@ export const blogs = pgTable(
   ],
 );
 
+/** Rebuildable content index. The vault remains authoritative for paths and revisions. */
+export const vaultItemIndex = pgTable("vault_item_index", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  itemId: text("item_id").notNull(),
+  revision: text("revision").notNull(),
+  projection: jsonb("projection").$type<import("../vault/item-index").VaultIndexProjection>(),
+  indexedAt: timestamp("indexed_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.itemId] }),
+  index("vault_item_index_search_idx").using("gin", sql`to_tsvector('simple'::regconfig, coalesce(${t.projection} ->> 'markdown', ''))`),
+]);
+
 /** Personal state for stable canonical file IDs. The file may move or be restored. */
 export const vaultPersonalRead = pgTable("vault_personal_read", {
   workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),

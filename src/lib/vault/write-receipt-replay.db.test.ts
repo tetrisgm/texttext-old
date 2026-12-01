@@ -41,6 +41,8 @@ describe.skipIf(!enabled)("file receipt replay through the production PostgreSQL
       onReceipt: async () => { throw new Error("Fixture audit unavailable after file commit"); },
     })).rejects.toThrow("Fixture audit unavailable");
     expect(await db.select().from(schema.actionAudit).where(eq(schema.actionAudit.actorUserId, actorUserId))).toHaveLength(0);
+    const indexRows = () => db.select().from(schema.vaultItemIndex).where(eq(schema.vaultItemIndex.workspaceId, workspaceId));
+    expect(await indexRows()).toEqual([]);
     const reopened = await store.readVaultTextpack({ root, workspaceId, itemId });
     expect(reopened?.bytes).toEqual(Buffer.from(bytes));
     const revision = createHash("sha256").update(bytes).digest("hex");
@@ -49,7 +51,46 @@ describe.skipIf(!enabled)("file receipt replay through the production PostgreSQL
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actionName: "vault.write", targetId: itemId, inputSummary: `operation ${operationId}` });
     expect(JSON.stringify(rows)).not.toContain(document.content.body);
+    expect(await indexRows()).toMatchObject([{ itemId, revision, projection: { body: document.content.body } }]);
     await expect(store.writeVaultTextpack({ ...request, bytes: buildTextpack("Changed", { document, markdown: `---\ntextTextId: ${itemId}\n---\n\nChanged` }), actorUserId, actorType: "human" })).rejects.toThrow("reused");
     expect(await db.select().from(schema.actionAudit).where(eq(schema.actionAudit.actorUserId, actorUserId))).toHaveLength(1);
+    const editedMarkdown = `---\ntextTextId: ${itemId}\n---\n\nNew indexed wording`;
+    const editedBytes = buildTextpack("Changed", { document, markdown: editedMarkdown });
+    const newer = await store.writeVaultTextpack({ ...request, bytes: editedBytes, operationId: randomUUID(),
+      baseRevision: revision, actorUserId, actorType: "human" });
+    expect(newer.status).toBe("written");
+    await store.writeVaultTextpack({ ...request, actorUserId, actorType: "human" });
+    expect(await indexRows()).toMatchObject([{ itemId, revision: newer.revision, projection: { body: "New indexed wording" } }]);
+
+    const location = { root, workspaceId };
+    const snapshot = await store.listVaultTextpacks(location);
+    const { readIndexedVaultItems } = await import("./item-index.server");
+    let openedPacks = 0;
+    const warm = await readIndexedVaultItems({ workspaceId, candidates: snapshot.items,
+      read: async () => { openedPacks++; return null; },
+      current: id => store.readVaultTextpackIdentity({ ...location, itemId: id }),
+    });
+    expect(warm).toMatchObject({ rows: [{ itemId, body: "New indexed wording" }], incomplete: false });
+    expect(openedPacks).toBe(0);
+    const term = "indexed";
+    const indexed = await store.searchVaultTextpacks(location, snapshot.items, term);
+    const scan = await store.searchVaultTextpacks(location, snapshot.items.map(({ itemId, relativePath }) => ({ itemId, relativePath })), term);
+    expect(indexed).toEqual(scan);
+    expect(indexed.items).toHaveLength(1);
+
+    // A trusted direct replacement has no receipt. The current manifest
+    // rejects a stale candidate and the new candidate repairs the cache.
+    const replacement = buildTextpack("Changed", { document, markdown: editedMarkdown.replace("New indexed wording", "Outside edit") });
+    await fs.writeFile(path.join(root, workspaceId, request.relativePath), replacement);
+    expect(await store.readVaultItemIndex(location, snapshot.items)).toEqual({ rows: [], incomplete: true });
+    const discovered = await store.listVaultTextpacks(location);
+    expect(await store.readVaultItemIndex(location, discovered.items)).toMatchObject({
+      rows: [{ itemId, revision: discovered.items[0].revision, body: "Outside edit" }], incomplete: false,
+    });
+    const deleted = await store.deleteVaultTextpack({ ...location, itemId, operationId: randomUUID(),
+      basePath: request.relativePath, baseRevision: discovered.items[0].revision, actorUserId, actorType: "human" });
+    expect(deleted.status).toBe("deleted");
+    expect(await indexRows()).toEqual([]);
+    expect(await store.readVaultItemIndex(location, discovered.items)).toEqual({ rows: [], incomplete: true });
   });
 });

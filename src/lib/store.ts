@@ -1,3 +1,4 @@
+import { applyVaultItemIndexReceipt, deleteVaultItemIndexRows, indexProjection, readIndexedVaultItems, type VaultIndexCandidate } from "./vault/item-index.server";
 export { readNotebookInstructions, saveNotebookInstructions, NotebookInstructionsError, readProjectMemoryPreference, saveProjectMemoryPreference } from "./vault/notebook-instructions.server";
 import { coordinateFolderMove, previewFolderMoveMetadata, verifyFolderCaseUncommitted } from "./vault/folder-move-metadata";
 import { folderMovePlanHash, type planFolderMove } from "@/sync/engine/folder-move-plan";
@@ -5,7 +6,7 @@ import { freezeFolderMoveReview } from "./vault/folder-move-review";
 import type { FolderMoveIntent } from "@/sync/engine/folder-move-operation";
 import { provisionFileWorkspace } from "@/lib/vault/provision-workspace";
 import { validatedLookSource } from "./presentation/template-library";
-import { searchVaultPack } from "./vault/pack-search.server";
+import { searchVaultMarkdown, searchVaultPack } from "./vault/pack-search.server";
 import { folderPagePath } from "@/local-vault/folder-page";
 import { buildTextpack } from "./github/textpack";
 // Fresh file vault access shares the application's content boundary. Callers
@@ -83,31 +84,42 @@ function folderMoveCoordinator(root: string) {
 }
 
 // The file receipt is a durable audit outbox. Deterministic audit IDs let a
-// restarted writer replay it without duplicate rows or database content copies.
-async function recordVaultReceipt(receipt: VaultMutationReceipt): Promise<void> {
+// restarted writer replay it without duplicate audit rows or stale index updates.
+async function recordVaultReceipt(receipt: VaultMutationReceipt, readAcceptedBytes?: () => Promise<Uint8Array | null>): Promise<void> {
   if (!db) throw new Error(NO_DATABASE);
   const digest = createHash("sha256").update(`vault:${receipt.workspaceId}:${receipt.operationId}`).digest("hex");
   const id = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
   const result = receipt.result;
   if ("trashId" in result) {
-    await db.insert(actionAudit).values({
-      id, actorUserId: receipt.actorUserId, actorType: receipt.actorType,
-      actionName: result.status === "folder_trashed" ? "vault.folder.trash" : "vault.folder.restore",
-      targetType: "folder", targetId: `${receipt.workspaceId}:${result.folderId}`,
-      inputSummary: `operation ${receipt.operationId}`, outputSummary: `folder ${result.relativePath}`,
-    }).onConflictDoNothing({ target: actionAudit.id });
+    await db.transaction(async tx => {
+      const inserted = await tx.insert(actionAudit).values({
+        id, actorUserId: receipt.actorUserId, actorType: receipt.actorType,
+        actionName: result.status === "folder_trashed" ? "vault.folder.trash" : "vault.folder.restore",
+        targetType: "folder", targetId: `${receipt.workspaceId}:${result.folderId}`,
+        inputSummary: `operation ${receipt.operationId}`, outputSummary: `folder ${result.relativePath}`,
+      }).onConflictDoNothing({ target: actionAudit.id }).returning({ id: actionAudit.id });
+      if (inserted.length && receipt.trashedItemIds) await deleteVaultItemIndexRows(tx, receipt.workspaceId, receipt.trashedItemIds);
+    });
     return;
   }
-  await db.insert(actionAudit).values({
-    id,
-    actorUserId: receipt.actorUserId,
-    actorType: receipt.actorType,
-    actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[result.status],
-    targetType: (result.status === "folder_created" || result.status === "folder_moved") ? "folder" : "item",
-    targetId: (result.status === "folder_created" || result.status === "folder_moved") ? `${receipt.workspaceId}:${result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${result.itemId}` : result.itemId,
-    inputSummary: `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
-    outputSummary: (result.status === "folder_created" || result.status === "folder_moved") ? `folder ${result.relativePath}` : `revision ${result.revision ?? "none"}`,
-  }).onConflictDoNothing({ target: actionAudit.id });
+  await db.transaction(async tx => {
+    const inserted = await tx.insert(actionAudit).values({
+      id,
+      actorUserId: receipt.actorUserId,
+      actorType: receipt.actorType,
+      actionName: receipt.actionName ?? ({ written: "vault.write", conflict: "vault.preserve_conflict", moved: "vault.move", deleted: "vault.delete", restored: "vault.restore", folder_created: "vault.folder.create", folder_moved: "vault.folder.move" })[result.status],
+      targetType: (result.status === "folder_created" || result.status === "folder_moved") ? "folder" : "item",
+      targetId: (result.status === "folder_created" || result.status === "folder_moved") ? `${receipt.workspaceId}:${result.relativePath}` : receipt.actionName ? `${receipt.workspaceId}:${result.itemId}` : result.itemId,
+      inputSummary: `operation ${receipt.operationId}${receipt.boardMoves?.length ? ` workflow ${receipt.boardMoves.join(" ")}` : ""}`,
+      outputSummary: (result.status === "folder_created" || result.status === "folder_moved") ? `folder ${result.relativePath}` : `revision ${result.revision ?? "none"}`,
+    }).onConflictDoNothing({ target: actionAudit.id }).returning({ id: actionAudit.id });
+    if (!inserted.length || !(result.status === "written" || result.status === "restored" || result.status === "deleted")) return;
+    const bytes = await readAcceptedBytes?.();
+    const projection = bytes && result.revision ? indexProjection(bytes, result.relativePath, result.revision) : null;
+    if (result.revision && (bytes || result.status === "deleted")) {
+      await applyVaultItemIndexReceipt(tx, receipt.workspaceId, result.itemId, result.revision, projection, result.status === "deleted");
+    }
+  });
 }
 
 export async function readVaultHumanBoardMoveTimes(
@@ -360,11 +372,29 @@ export function listVaultTextpacks(input: Omit<VaultLocation, "onReceipt"> & { i
   return listDirectoryTextpacks({ ...input, ...folderMoveCoordinator(input.root) }, beforeScan);
 }
 
-/** One bounded on-demand scan for both workspace search and saved-link search. */
-export async function searchVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, items: readonly { itemId: string; relativePath: string }[], query: string, signal?: AbortSignal) {
+/** Candidates must come from a currently authorized workspace manifest. */
+export function readVaultItemIndex(input: Omit<VaultLocation, "onReceipt">, candidates: readonly VaultIndexCandidate[], signal?: AbortSignal, options?: { refresh: true }) {
+  return readIndexedVaultItems({ workspaceId: input.workspaceId, candidates, signal, refresh: options?.refresh,
+    read: itemId => readVaultTextpack({ ...input, itemId }),
+    current: itemId => readVaultTextpackIdentity({ ...input, itemId }),
+  });
+}
+
+/** Search authorized candidates, falling back to the file scan for incomplete projections. */
+export async function searchVaultTextpacks(input: Omit<VaultLocation, "onReceipt">, items: readonly (Omit<VaultIndexCandidate, "revision"> & { revision?: string })[], query: string, signal?: AbortSignal) {
   if (!db) throw new Error(NO_DATABASE);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return { items: [], truncated: false, skippedCount: 0 };
+  if (items.every((item): item is VaultIndexCandidate => typeof item.revision === "string")) {
+    const indexed = await readVaultItemIndex(input, items, signal);
+    if (!indexed.incomplete) {
+      const hits = indexed.rows.flatMap(row => {
+        const match = searchVaultMarkdown(row.markdown, row.relativePath, terms);
+        return match ? [{ path: row.relativePath, ...match }] : [];
+      });
+      return { items: hits.slice(0, 100), truncated: hits.length > 100, skippedCount: 0 };
+    }
+  }
   const results: { path: string; title: string; snippet: string }[] = [];
   let remainingBytes = 256 * 1024 * 1024;
   let skippedCount = 0;

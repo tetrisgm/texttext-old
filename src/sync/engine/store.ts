@@ -51,7 +51,7 @@ export interface VaultLocation {
   workspaceId: string;
   /** Required when replaying a mutation containing an audit actor. The durable
    * receipt stays pending until this idempotent metadata sink succeeds. */
-  onReceipt?: (receipt: VaultMutationReceipt) => Promise<void>;
+  onReceipt?: (receipt: VaultMutationReceipt, readAcceptedBytes?: () => Promise<Uint8Array | null>) => Promise<void>;
   onFolderMove?: (intent: FolderMoveIntent, phase: "reserve" | "complete" | "abort") => Promise<void>;
 }
 /** The publisher snapshot is create-only, even when the previous item was trashed. */
@@ -141,6 +141,7 @@ export interface VaultMutationReceipt {
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
   actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move";
   boardMoves?: string[];
+  trashedItemIds?: string[];
   result: VaultWriteResult | VaultEntryResult | VaultFolderResult | VaultFolderTrashResult;
 }
 interface Receipt<T = VaultWriteResult | VaultEntryResult> { templateSource?: { itemId: string }; requestHash: string; result: T; mutation?: VaultMutationReceipt }
@@ -507,16 +508,24 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
         ? { actionName: "vault.board.move" as const, boardMoves: intent.boardMoves } : {}), result },
   } : {}) };
   await atomicWrite(receiptPath, json(receipt));
-  await deliverReceipt(layout, receipt);
+  await deliverReceipt(layout, receipt, bytes);
   await fs.rm(pendingDir, { recursive: true });
   await syncDirectory(layout.pending);
   return result;
 }
 
-async function deliverReceipt(layout: Layout, receipt: Receipt<unknown>): Promise<void> {
+async function deliverReceipt(layout: Layout, receipt: Receipt<unknown>, publishedBytes?: Uint8Array): Promise<void> {
   if (!receipt.mutation) return;
   if (!layout.onReceipt) throw new Error("Vault mutation requires its audit sink");
-  await layout.onReceipt(receipt.mutation);
+  const result = receipt.mutation.result;
+  const accepted = (result.status === "written" || result.status === "restored") && result.revision;
+  // Defer opening history until the audit sink determines that this is the
+  // first delivery. A later retry must not replay a superseded projection.
+  await layout.onReceipt(receipt.mutation, accepted ? async () => {
+    if (publishedBytes) return publishedBytes;
+    const bytes = await maybeRead(path.join(layout.history, segment(result.itemId), `${segment(accepted)}.textpack`));
+    return bytes && hash(bytes) === accepted ? bytes : null;
+  } : undefined);
 }
 
 async function createExclusive(target: string, bytes: Uint8Array): Promise<boolean> {
@@ -3458,7 +3467,8 @@ async function applyFolderTrash(layout: Layout, intent: FolderTrashIntent, pendi
     }
     if (!restoring) await atomicWrite(recordPath, json(record));
     const result: VaultFolderTrashResult = { ...archivedFolderEntry(record), operationId, status: restoring ? "folder_restored" : "folder_trashed" };
-    receipt = { requestHash: intent.requestHash, result, mutation: { workspaceId, operationId, ...audit, result } };
+    receipt = { requestHash: intent.requestHash, result, mutation: { workspaceId, operationId, ...audit, result,
+      ...(!restoring && { trashedItemIds: record.items.map(item => item.itemId) }) } };
     await atomicWrite(receiptPath, json(receipt));
   }
   if (restoring) {
