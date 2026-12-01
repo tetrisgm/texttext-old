@@ -210,6 +210,20 @@ final class LocalVaultConnectionController {
             if self.credentialGeneration != attemptedGeneration { self.connectAutomatically() }
         }
     }
+    /// An explicit workspace switch can share an already-started automatic
+    /// attempt without launching another discovery or replacing its engine.
+    func prepareForAttachment() async throws -> [String: Any] {
+        if let pending = connectingTask { await pending.value }
+        guard !stopped, let current = credentials(),
+              connectedAccount.map({ $0.sameAccount(as: current) }) != false else { throw CancellationError() }
+        if remoteVerified && connectedCredentialGeneration == credentialGeneration { return status }
+        let generation = credentialGeneration
+        _ = try await connect(startSync: false)
+        guard !stopped, generation == credentialGeneration else { throw CancellationError() }
+        connectedCredentialGeneration = generation
+        return status
+    }
+
     private static func isLoopback(_ origin: URL) -> Bool {
         ["localhost", "127.0.0.1", "::1"].contains(origin.host ?? "")
     }

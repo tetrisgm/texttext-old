@@ -1,6 +1,6 @@
 # Shared Mac workspace session owner
 
-Status: implementation plan, not delivered multiple-window support. The current New window action still summons the existing editor. Keep that behavior until the ownership and acceptance checks below pass.
+Status: the [pool/lease foundation](../verification/2026-12-01-shared-root-owner-foundation.md) is implemented and source-tested; production attachment migration and multiple-window support remain unfinished. The current New window action still summons the existing editor. Keep that behavior until the ownership and acceptance checks below pass.
 
 ## Why the connection must be shared
 
