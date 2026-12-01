@@ -8,6 +8,7 @@ import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { generateApiToken, hashApiToken } from "@/lib/api-tokens";
 import { auditInsertQuery } from "@/lib/audit";
 import { db } from "@/lib/db/client";
+import { setAccountProjectMemoryInTransaction } from "@/lib/vault/account-project-memory";
 import {
   oauthAccessTokens,
   oauthAuthorizationCodes,
@@ -16,6 +17,7 @@ import {
   apiTokens,
   actionAudit,
   blogs,
+  users,
 } from "@/lib/db/schema";
 
 export {
@@ -121,6 +123,7 @@ export type OAuthAuthorizationCodeRecord = {
   codeChallenge: string;
   scope: OAuthScope;
   resource: string;
+  privateMemoryRevision?: number;
 };
 
 export type OAuthAuthorizationCodeStore = {
@@ -133,6 +136,7 @@ export type OAuthAuthorizationCodeStore = {
     scope: OAuthScope;
     resource: string;
     expiresAt: Date;
+    enablePrivateMemory?: true;
   }): Promise<void>;
   consume(input: {
     codeHash: string;
@@ -164,6 +168,7 @@ export type OAuthTokenStore = {
     accessTokenExpiresAt: Date;
     absoluteExpiresAt: Date;
     inactivityExpiresAt: Date;
+    privateMemoryRevision?: number;
   }): Promise<{ accessToken: string }>;
   rotate(input: {
     presentedRefreshTokenHash: string;
@@ -188,12 +193,16 @@ export const databaseAuthorizationCodeStore: OAuthAuthorizationCodeStore = {
   async insert(input) {
     if (!db) throw new Error("OAuth authorization codes require DATABASE_URL");
 
-    const now = new Date();
-    await db
-      .delete(oauthAuthorizationCodes)
-      .where(lt(oauthAuthorizationCodes.expiresAt, now));
-
-    await db.insert(oauthAuthorizationCodes).values(input);
+    const { enablePrivateMemory, ...code } = input;
+    await db.delete(oauthAuthorizationCodes).where(lt(oauthAuthorizationCodes.expiresAt, new Date()));
+    const preference = enablePrivateMemory
+      ? (await db.select({ revision: users.projectMemoryRevision }).from(users)
+          .where(eq(users.id, code.userId)).limit(1))[0]
+      : undefined;
+    if (enablePrivateMemory && !preference) {
+      throw new OAuthRequestError("invalid_grant", "account is unavailable");
+    }
+    await db.insert(oauthAuthorizationCodes).values({ ...code, privateMemoryRevision: preference?.revision });
   },
 
   async consume(input) {
@@ -218,6 +227,7 @@ export const databaseAuthorizationCodeStore: OAuthAuthorizationCodeStore = {
         codeChallenge: oauthAuthorizationCodes.codeChallenge,
         scope: oauthAuthorizationCodes.scope,
         resource: oauthAuthorizationCodes.resource,
+        privateMemoryRevision: oauthAuthorizationCodes.privateMemoryRevision,
       });
     const row = rows[0];
     if (!row || !isOAuthScope(row.scope)) return null;
@@ -228,6 +238,7 @@ export const databaseAuthorizationCodeStore: OAuthAuthorizationCodeStore = {
       codeChallenge: row.codeChallenge,
       scope: row.scope,
       resource: row.resource,
+      ...(row.privateMemoryRevision != null ? { privateMemoryRevision: row.privateMemoryRevision } : {}),
     };
   },
 };
@@ -298,6 +309,9 @@ export const databaseOAuthTokenStore: OAuthTokenStore = {
           actionName: "token.create", targetType: "workspace",
           inputSummary: `OAuth: ${input.clientName}` }, database),
       ] as const) await query;
+      if (input.scope === OAUTH_SCOPE && input.privateMemoryRevision !== undefined) {
+        await setAccountProjectMemoryInTransaction(database, input.userId, true, input.privateMemoryRevision);
+      }
     });
     return { accessToken };
   },
@@ -896,6 +910,7 @@ export async function issueOAuthTokenSet(
     scope: OAuthScope;
     resource: string;
     now?: Date;
+    privateMemoryRevision?: number;
   },
   store: OAuthTokenStore = databaseOAuthTokenStore,
 ): Promise<OAuthTokenResponse> {
@@ -910,6 +925,7 @@ export async function issueOAuthTokenSet(
     clientName: input.clientName,
     scope: input.scope,
     resource: input.resource,
+    ...(input.privateMemoryRevision !== undefined ? { privateMemoryRevision: input.privateMemoryRevision } : {}),
     now,
     accessTokenExpiresAt: afterSeconds(now, OAUTH_ACCESS_TOKEN_TTL_SECONDS),
     absoluteExpiresAt: afterSeconds(
@@ -1014,6 +1030,7 @@ export async function issueOAuthAuthorizationCode(
     scope?: OAuthScope;
     resource: string;
     now?: Date;
+    enablePrivateMemory?: true;
   },
   store: OAuthAuthorizationCodeStore = databaseAuthorizationCodeStore,
 ): Promise<{ code: string; expiresAt: Date }> {
@@ -1033,6 +1050,7 @@ export async function issueOAuthAuthorizationCode(
     scope: input.scope ?? OAUTH_SCOPE,
     resource: input.resource,
     expiresAt,
+    ...(input.enablePrivateMemory && input.scope === OAUTH_SCOPE ? { enablePrivateMemory: true } : {}),
   });
   return { code, expiresAt };
 }
@@ -1104,6 +1122,7 @@ export async function exchangeOAuthAuthorizationCode(
       clientName: client.name,
       scope: record.scope,
       resource: record.resource,
+      ...(record.privateMemoryRevision !== undefined ? { privateMemoryRevision: record.privateMemoryRevision } : {}),
       now,
     },
     options.tokenStore,

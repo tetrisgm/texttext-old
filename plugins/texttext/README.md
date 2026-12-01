@@ -42,11 +42,16 @@ codex plugin add texttext@texttext
 ```
 
 On a Mac with the signed-in TextText helper, restart Codex and ask it to list
-your workspace. The Codex plugin also registers the hosted `texttext`
-connector. On standalone Codex without the helper, run
-`codex mcp login texttext` and authorize workspace access.
+your workspace. On standalone Codex without the helper, install the plugin
+and start hosted sign-in in one command.
 
-For a remote shell, add `--no-browser` to the login command and follow its
+```sh
+codex plugin marketplace add tetrisgm/TextText && codex plugin add texttext@texttext && codex mcp login texttext
+```
+
+The plugin registers the hosted `texttext` connector. Choose **Authorize and
+enable private project memory** to use automatic recall, or **Authorize** to
+keep the current memory preference. For a remote shell, add `--no-browser` to the login command and follow its
 authorization and callback instructions. The hook uses the hosted connection
 for private recall when the helper is absent. Use
 `TEXTTEXT_CODEX_MEMORY_TRANSPORT=native` or `hosted` when you intentionally
@@ -55,7 +60,8 @@ also lets supported Codex clients use the bundled session hook.
 
 ### Automatic project memory in Codex
 
-1. Enable project memory in [TextText Connect](https://texttext.app/connect).
+1. Enable project memory during hosted Codex authorization, or in
+   [TextText Connect](https://texttext.app/connect) if you use the Mac helper.
 2. In Codex, open [/hooks][codex-hooks] and review and trust the TextText
    **Checking TextText project memory** hook. A plugin update can require a
    new review.

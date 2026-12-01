@@ -67,6 +67,7 @@ export const users = pgTable("users", {
   email: text("email"),
   name: text("name"),
   projectMemoryEnabled: boolean("project_memory_enabled").notNull().default(false),
+  projectMemoryRevision: integer("project_memory_revision").notNull().default(0),
   /** pricing tier: "free" | "paid" (guests have no user row at all) */
   plan: text("plan").notNull().default("free"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -711,6 +712,7 @@ export const oauthAuthorizationCodes = pgTable(
     redirectUri: text("redirect_uri").notNull(),
     codeChallenge: text("code_challenge").notNull(),
     scope: text("scope").notNull().default("sync"),
+    privateMemoryRevision: integer("private_memory_revision"),
     resource: text("resource").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     expiresAt: timestamp("expires_at").notNull(),

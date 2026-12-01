@@ -69,6 +69,7 @@ migrations=(
   scripts/migrate-add-project-memory-connection-activity.mjs
   scripts/migrate-add-project-memory-notebook-recall.mjs
   scripts/migrate-add-shared-project-memory.mjs
+  scripts/migrate-add-oauth-private-memory-consent.mjs
 )
 
 missing=()

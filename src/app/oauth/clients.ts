@@ -1,10 +1,19 @@
-import type { OAuthClient } from "@/lib/oauth";
+import { createHash } from "node:crypto";
+import { OAUTH_SCOPE, type OAuthAuthorizationRequest, type OAuthClient } from "@/lib/oauth";
 
 // ChatGPT identifies itself with this fixed HTTPS metadata document. Fetching
 // only this pinned URL avoids dynamic client registration and SSRF.
 const CHATGPT_CLIENT_ID = "https://chatgpt.com/oauth/client.json";
 const CHATGPT_REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
-const CODEX_CLIENT_ID = "https://chatgpt.com/oauth/codex/client.json";
+export const CODEX_CLIENT_ID = "https://chatgpt.com/oauth/codex/client.json";
+export function canApproveCodexPrivateMemory(request: OAuthAuthorizationRequest): boolean {
+  return request.clientId === CODEX_CLIENT_ID && request.scope === OAUTH_SCOPE;
+}
+
+export function codexPrivateMemoryAccountBinding(subject: string): string {
+  return createHash("sha256").update("codex-private-memory:").update(subject).digest("hex");
+}
+
 const CODEX_REDIRECT = "http://127.0.0.1/callback";
 const NATIVE_CLIENT: OAuthClient = {
   clientId: "texttext-native-cli",

@@ -9,7 +9,7 @@ import {
   issueOAuthAuthorizationCode,
   validateOAuthAuthorizationParams,
 } from "@/lib/oauth";
-import { loadOAuthClients } from "../../clients";
+import { canApproveCodexPrivateMemory, codexPrivateMemoryAccountBinding, loadOAuthClients } from "../../clients";
 import { publicOrigin } from "@/lib/mcp/origin";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ function toUrlSearchParams(formData: FormData): URLSearchParams {
     if (typeof value !== "string") {
       throw new OAuthRequestError("invalid_request", "form fields must be text");
     }
-    if (key !== "decision") params.append(key, value);
+    if (key !== "decision" && key !== "private_memory_account") params.append(key, value);
   }
   return params;
 }
@@ -138,14 +138,26 @@ export async function POST(request: Request) {
     );
   }
 
-  const decision = formData.get("decision");
-  if (decision !== "approve") {
+  const decisions = formData.getAll("decision");
+  const decision = decisions.length === 1 ? decisions[0] : null;
+  const enablePrivateMemory = decision === "approve-private-memory";
+  if (decision !== "approve" && !enablePrivateMemory) {
     return redirectOAuthError(
       request,
       validation.request.redirectUri,
       new OAuthRequestError("access_denied", "authorization was denied"),
       validation.request.state,
     );
+  }
+
+  if (enablePrivateMemory) {
+    const bindings = formData.getAll("private_memory_account");
+    if (!canApproveCodexPrivateMemory(validation.request) || bindings.length !== 1 ||
+        bindings[0] !== codexPrivateMemoryAccountBinding(user.sub)) {
+      return redirectOAuthError(request, validation.request.redirectUri,
+        new OAuthRequestError("access_denied", "private project memory was not approved for this account"),
+        validation.request.state);
+    }
   }
 
   try {
@@ -162,6 +174,7 @@ export async function POST(request: Request) {
       codeChallenge: validation.request.codeChallenge,
       scope: validation.request.scope,
       resource: validation.request.resource,
+      ...(enablePrivateMemory ? { enablePrivateMemory: true } : {}),
     });
 
     return redirectResponse(

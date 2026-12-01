@@ -7,7 +7,7 @@ import {
   authorizationErrorRedirect,
   validateOAuthAuthorizationParams,
 } from "@/lib/oauth";
-import { loadOAuthClients } from "../clients";
+import { canApproveCodexPrivateMemory, codexPrivateMemoryAccountBinding, loadOAuthClients } from "../clients";
 import { requestPublicOrigin } from "@/lib/request-origin";
 import "@/styles/connect.css";
 
@@ -97,6 +97,7 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
 
   const request = validation.request;
   const readOnly = request.scope === "read";
+  const offerPrivateMemory = canApproveCodexPrivateMemory(request);
 
   return (
     <Shell>
@@ -116,7 +117,8 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
         method="post"
         className="connect-link-actions"
       >
-        <input type="hidden" name="decision" value="approve" />
+        {offerPrivateMemory && <input type="hidden" name="private_memory_account"
+          value={codexPrivateMemoryAccountBinding(user.sub)} />}
         <input type="hidden" name="response_type" value="code" />
         <input type="hidden" name="client_id" value={request.clientId} />
         <input type="hidden" name="redirect_uri" value={request.redirectUri} />
@@ -131,9 +133,16 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
         {request.state !== undefined && (
           <input type="hidden" name="state" value={request.state} />
         )}
-        <button className="ac-btn ac-btn-filled" type="submit">
+        {offerPrivateMemory && <p className="connect-sub">
+          Private project memory is optional. It lets connected agents recall private project notes
+          and save settled decisions across this account. Shared project memory has separate controls.
+        </p>}
+        <button className="ac-btn ac-btn-filled" type="submit" name="decision" value="approve">
           Authorize
         </button>
+        {offerPrivateMemory && <button className="ac-btn ac-btn-gray" type="submit" name="decision" value="approve-private-memory">
+          Authorize and enable private project memory
+        </button>}
       </form>
       <p className="connect-sub" style={{ marginTop: 16 }}>
         You can revoke the token later from Connect.

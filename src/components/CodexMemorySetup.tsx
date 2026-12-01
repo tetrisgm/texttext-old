@@ -24,12 +24,13 @@ export function CodexMemorySetup({ memoryEnabled, enableAction }: {
       }
     } catch { /* The command remains visible for manual copying. */ }
     try {
-      if (!memoryEnabled) await enableAction();
+      if (!hosted && !memoryEnabled) await enableAction();
       setStatus(copied
         ? hosted
-          ? "Hosted setup command copied. Run it in Terminal, authorize TextText, then review the hook in Codex."
+          ? "Hosted setup command copied. Run it in Terminal, choose your access, then review the hook in Codex."
           : "Setup command copied. Run it in Terminal, then review the hook in Codex."
-        : "Project memory is enabled. Select the command and copy it into Terminal.");
+        : hosted ? "Select the hosted command and copy it into Terminal."
+          : "Project memory is enabled. Select the command and copy it into Terminal.");
     } catch {
       setStatus("Could not enable project memory. Reopen Connect with the same account and try again.");
     } finally {
@@ -47,10 +48,10 @@ export function CodexMemorySetup({ memoryEnabled, enableAction }: {
       {memoryEnabled ? "Copy Codex setup command" : "Enable project memory and copy Codex setup"}
     </button>
     <h4 className="connect-minor-title">Without the TextText Mac app</h4>
-    <p className="connect-body">Install the plugin and authorize hosted access in your browser. For a remote shell without a browser, append <code>--no-browser</code> and follow the callback instructions. If you already have the Mac helper, sign in to that helper to use its project recall.</p>
+    <p className="connect-body">Install the plugin. Choose Authorize and enable private project memory in your browser. For a remote shell without a browser, append <code>--no-browser</code> and follow the callback instructions. If you already have the Mac helper, sign in to that helper to use its project recall.</p>
     <pre className="connect-code"><code>{CODEX_HOSTED_MEMORY_SETUP_COMMAND}</code></pre>
     <button className="ac-btn" type="button" disabled={busy} onClick={() => void prepare(true)}>
-      {memoryEnabled ? "Copy hosted Codex setup command" : "Enable project memory and copy hosted Codex setup"}
+      Copy hosted Codex setup command
     </button>
     {status && <p role="status">{status}</p>}
   </div>;
