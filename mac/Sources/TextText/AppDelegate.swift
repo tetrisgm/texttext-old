@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
          bundledVaultEntry: URL? = LocalVaultWindowController.entryURL,
-         authSession: AuthSessionController? = nil,
+         signInSession: AppSignInSession? = nil,
          revealCodexSetup: @escaping (AppDelegate) -> Void = { $0.showMainWindow() }) {
         self.store = store
         self.revealCodexSetup = revealCodexSetup
@@ -41,25 +41,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         } else {
             workspaceRuntime = .repair
         }
-        self.authSession = authSession ?? AuthSessionController(store: store)
-        #if TEXTTEXT_STORE
-        self.nativeAppleSignIn = NativeAppleSignInController(store: store)
-        #endif
+        self.signInSession = signInSession ?? AppSignInSession(store: store)
         self.localVaultWindow = localVaultWindow
         super.init()
         configureSignInControllers()
     }
-    private let authSession: AuthSessionController
-    #if TEXTTEXT_STORE
-    private let nativeAppleSignIn: NativeAppleSignInController
-    #endif
+    private let signInSession: AppSignInSession
     private var updater: Updater?          // created AFTER the move check; Sparkle must
                                            // never download into a translocated/Downloads copy
     private var statusItem: NSStatusItem?
     private var statusWindow: StatusWindowController?
     private var localVaultWindow: LocalVaultWindowController?
     private var terminationPending = false
-    private var accountGateWindow: AccountGateWindowController?
+    private(set) var accountGateWindow: AccountGateWindowController?
     private(set) var workspaceRepairWindow: WorkspaceRepairWindowController?
     private var sharingServicePicker: NSSharingServicePicker?
     private var quickCaptureController: QuickCaptureController?
@@ -108,25 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func configureSignInControllers() {
-        authSession.onChange = { [weak self] in
+        signInSession.onChange = { [weak self] in
             guard let self else { return }
-            self.accountGateWindow?.setSignInState(self.authSession.state)
-            if case .failed = self.authSession.state, self.accountGateWindow == nil { self.showStatusWindow() }
+            self.accountGateWindow?.setSignInState(self.signInSession.state, presentation: self.signInSession.presentation)
+            if case .failed = self.signInSession.state, self.accountGateWindow == nil { self.showStatusWindow() }
             else { self.refreshUI() }
         }
-        authSession.onActivity = { [weak self] message in self?.appendActivity(message) }
-        authSession.onLinked = { [weak self] credentials in
-            self?.handleSignedIn(credentials)
-        }
-        #if TEXTTEXT_STORE
-        nativeAppleSignIn.onChange = { [weak self] in
-            guard let self else { return }
-            if case .failed = self.nativeAppleSignIn.state { self.showStatusWindow() }
-            else { self.refreshUI() }
-        }
-        nativeAppleSignIn.onActivity = { [weak self] message in self?.appendActivity(message) }
-        nativeAppleSignIn.onLinked = { [weak self] credentials in self?.handleSignedIn(credentials) }
-        #endif
+        signInSession.onActivity = { [weak self] message in self?.appendActivity(message) }
+        signInSession.onLinked = { [weak self] credentials in self?.handleSignedIn(credentials) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -465,12 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         clipboardCaptureHotKey?.unregister()
     }
 
-    private func cancelSignInForTermination() {
-        if authSession.isPresenting { authSession.cancel() }
-        #if TEXTTEXT_STORE
-        if nativeAppleSignIn.isPresenting { nativeAppleSignIn.cancel() }
-        #endif
-    }
+    private func cancelSignInForTermination() { signInSession.cancelIfActive() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { showMainWindow() }
@@ -1166,19 +1144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
-        guard !needsWorkspaceRepair, !authSession.isPresenting else { return }
+        guard !needsWorkspaceRepair, !signInSession.isPresenting else { return }
         accountActionFailure = nil
         showMainWindow()
-        #if TEXTTEXT_STORE
-        if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
-            authSession.cancel()
-            nativeAppleSignIn.begin(serverOrigin: resolveServerOrigin(credentials: nil), presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window)
-            return
-        }
-        nativeAppleSignIn.cancel()
-        #endif
-        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil),
-                          presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window)
+        signInSession.begin(origin: resolveServerOrigin(credentials: nil),
+            window: accountGateWindow?.window ?? localVaultWindow?.window,
+            preferNativeApple: preferNativeApple, providerHost: providerHost)
     }
 
     func signOut(completion: @escaping (Result<Void, Error>) -> Void = { _ in }) {
@@ -1207,10 +1178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func finishSignOut(expected: Credentials?, completion: (Result<Void, Error>) -> Void) {
-        authSession.cancel()
-        #if TEXTTEXT_STORE
-        nativeAppleSignIn.cancel()
-        #endif
+        signInSession.cancel()
         guard store.deleteCredentials(ifMatches: expected) else {
             // A concurrent account change or partial filesystem failure must
             // fence this window against the credential that actually remains.
@@ -1607,8 +1575,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         let controller = AccountGateWindowController()
         controller.onSignIn = { [weak self] in self?.signIn() }
         controller.onOtherSignIn = { [weak self] in self?.signIn(preferNativeApple: false) }
-        controller.onCancelSignIn = { [weak self] in self?.authSession.cancel() }
-        controller.setSignInState(authSession.state)
+        controller.onCancelSignIn = { [weak self] in self?.signInSession.cancel() }
+        controller.setSignInState(signInSession.state, presentation: signInSession.presentation)
         return controller
     }
 
@@ -1674,16 +1642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         if statusWindow == nil {
             statusWindow = StatusWindowController(actions: .init(
                 signIn: { [weak self] in self?.signIn() },
-                cancelSignIn: { [weak self] in
-                    guard let self else { return }
-                    #if TEXTTEXT_STORE
-                    if self.nativeAppleSignIn.isPresenting {
-                        self.nativeAppleSignIn.cancel()
-                        return
-                    }
-                    #endif
-                    self.authSession.cancel()
-                },
+                cancelSignIn: { [weak self] in self?.signInSession.cancel() },
                 makeDefaultMarkdown: { [weak self] in self?.makeTextTextDefaultForMarkdown() }
             ))
         }
@@ -1713,28 +1672,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         var accountLine = signedIn ? "Signed in to TextText" : "Not signed in"
         var signInHint: String?
         var signInFailed = false
-        var signingIn = authSession.isPresenting
+        let signingIn = signInSession.isPresenting
 
-        if let presentation = AuthSessionController.presentation(for: authSession.state) {
+        if let presentation = signInSession.presentation {
             accountLine = presentation.headline
             signInHint = presentation.hint
             signInFailed = presentation.failed
         }
-        #if TEXTTEXT_STORE
-        switch nativeAppleSignIn.state {
-        case .presenting:
-            accountLine = "Finish signing in with Apple"
-            signInHint = "Complete sign-in in the Apple sheet."
-            signInFailed = false
-            signingIn = true
-        case .failed(let message):
-            accountLine = message
-            signInHint = "Try signing in again."
-            signInFailed = true
-        case .idle:
-            break
-        }
-        #endif
 
         if let accountActionFailure {
             accountLine = "Sign-out needs attention"

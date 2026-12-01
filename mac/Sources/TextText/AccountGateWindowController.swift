@@ -2,7 +2,7 @@ import AppKit
 
 /// The local editor is unavailable until this installation has an account.
 /// A returning account may still work offline with its saved device credential.
-final class AccountGateWindowController: NSWindowController {
+final class AccountGateWindowController: NSWindowController, NSWindowDelegate {
     var onSignIn: (() -> Void)?
     var onOtherSignIn: (() -> Void)?
     var onCancelSignIn: (() -> Void)?
@@ -15,6 +15,7 @@ final class AccountGateWindowController: NSWindowController {
     #endif
     private lazy var cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelSignIn))
     private let status = NSTextField(wrappingLabelWithString: "")
+    private var signInPending = false
 
     init() {
         let window = NSWindow(
@@ -27,6 +28,7 @@ final class AccountGateWindowController: NSWindowController {
         window.minSize = NSSize(width: 560, height: 400)
         window.center()
         super.init(window: window)
+        window.delegate = self
 
         guard let content = window.contentView else { return }
         let brand = NSTextField(labelWithString: "TextText")
@@ -77,9 +79,10 @@ final class AccountGateWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func setSignInState(_ state: AuthSessionController.State) {
+    func setSignInState(_ state: AuthSessionController.State, presentation suppliedPresentation: AuthSessionController.Presentation? = nil) {
         let pending: Bool
         if case .presenting = state { pending = true } else { pending = false }
+        signInPending = pending
         continueButton.isHidden = pending
         continueButton.keyEquivalent = pending ? "" : "\r"
         #if TEXTTEXT_STORE
@@ -87,10 +90,14 @@ final class AccountGateWindowController: NSWindowController {
         #endif
         cancelButton.isHidden = !pending
 
-        let presentation = AuthSessionController.presentation(for: state)
+        let presentation = suppliedPresentation ?? AuthSessionController.presentation(for: state)
         status.stringValue = presentation.map { "\($0.headline)\n\($0.hint)" } ?? ""
         status.textColor = presentation?.failed == true ? .systemRed : .secondaryLabelColor
         status.isHidden = presentation == nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if signInPending { onCancelSignIn?() }
     }
 
     @objc private func beginSignIn() { onSignIn?() }

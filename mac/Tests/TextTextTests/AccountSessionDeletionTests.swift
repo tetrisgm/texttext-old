@@ -90,7 +90,7 @@ final class AccountSessionDeletionTests: XCTestCase {
             signInStarts += 1
             fatalError("Sign-out must not start a browser")
         })
-        let app = AppDelegate(store: store, bundledVaultEntry: root.appendingPathComponent("index.html"), authSession: auth)
+        let app = AppDelegate(store: store, bundledVaultEntry: root.appendingPathComponent("index.html"), signInSession: AppSignInSession(store: store, browser: auth))
         var result: Result<Void, Error>?
         app.signOut { result = $0 }
         guard case .failure = result else { return XCTFail("App acknowledged a failed deletion") }

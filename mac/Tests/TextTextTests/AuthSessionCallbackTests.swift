@@ -193,7 +193,7 @@ final class AuthSessionCallbackTests: XCTestCase {
             sessions.append(session)
             return session
         })
-        let app = AppDelegate(store: store, bundledVaultEntry: nil, authSession: controller)
+        let app = AppDelegate(store: store, bundledVaultEntry: nil, signInSession: AppSignInSession(store: store, browser: controller))
         controller.onChange = nil // Keep the fake callback offscreen even if cancellation regresses.
         controller.begin(serverOrigin: try XCTUnwrap(URL(string: "https://texttext.test")))
         XCTAssertTrue(controller.isPresenting)

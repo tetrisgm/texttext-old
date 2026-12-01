@@ -45,7 +45,7 @@ final class FileProviderStatusMonitorTests: XCTestCase {
                 authAttempts += 1
                 fatalError("The repair runtime cannot start browser sign-in")
             })
-            let app = AppDelegate(store: store, bundledVaultEntry: nil, authSession: auth,
+            let app = AppDelegate(store: store, bundledVaultEntry: nil, signInSession: AppSignInSession(store: store, browser: auth),
                                   revealCodexSetup: { _ in setupReveals += 1 })
             app.warmMainWindow()
             let repair = try XCTUnwrap(app.workspaceRepairWindow)

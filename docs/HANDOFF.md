@@ -16,6 +16,8 @@ Source `2b339ed6` removes the uncalled legacy Finder registration/rebuild and re
 
 The [sign-in persistence correction](verification/2026-12-01-mac-auth-persistence.md) checks the authoritative credential before advertising Linked or updating CLI handoff, removes legacy workspace warming from new sign-ins, and sends actual cancellation to the Store Apple controller. Developer ID 55 focused tests and Store 36 focused tests passed. Source-only; no live authorization ran. The [sign-out correction](verification/2026-12-01-mac-signout-safety.md) waits for checked deletion, rejects stale-account logout and preserves unknown directories (60 Developer ID and 27 Store tests).
 
+The [single sign-in owner](verification/2026-12-01-mac-signin-session-owner.md) unifies browser/Apple gate state, cancellation and provider exclusivity, including cancel on gate Close. Both edition-specific focused suites passed 59 tests. Source-only; broader account/root/connection ownership remains open.
+
 ## Desktop boundary and release gates
 
 Repeated real authorization trials caused intrusive macOS consent UI. The owner repeatedly reported a sign-in box after attempted dismissal. At the explicit request to kill the app, TextText, Safari, the Safari viewer and authentication UI process were force-closed. Process absence is not visual proof of dialog dismissal. **Do not reopen those apps, run real sign-in or desktop/browser tests, or install through a workflow that launches the app.** Continue source and fake-session checks. Do not infer dismissal from enabled browser controls.
