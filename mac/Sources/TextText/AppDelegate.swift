@@ -218,11 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         authSession = AuthSessionController(store: store)
         authSession.onChange = { [weak self] in
             guard let self else { return }
-            if let presentation = AuthSessionController.presentation(for: self.authSession.state) {
-                self.accountGateWindow?.setStatus(presentation.headline, failed: presentation.failed)
-            } else {
-                self.accountGateWindow?.setStatus(nil)
-            }
+            self.accountGateWindow?.setSignInState(self.authSession.state)
             if case .failed = self.authSession.state, self.accountGateWindow == nil { self.showStatusWindow() }
             else { self.refreshUI() }
         }
@@ -1764,10 +1760,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         showMainWindow()
     }
 
-    private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true) {
-        // An ordinary sign-in click must leave the current browser attempt valid.
-        // Status provides explicit cancel and device approval reopening actions.
-        guard !linkController.isLinking, !authSession.isPresenting else { return }
+    private func signIn(providerHost: String? = nil, preferNativeApple: Bool = true, restartActive: Bool = false) {
+        // An ordinary click leaves the current browser attempt valid.
+        guard !linkController.isLinking, restartActive || !authSession.isPresenting else { return }
+        if restartActive && !authSession.isPresenting { return }
         showMainWindow()
         #if TEXTTEXT_STORE
         if preferNativeApple && (providerHost == nil || providerHost?.lowercased() == "appleid.apple.com") {
@@ -1777,7 +1773,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         nativeAppleSignIn.cancel()
         #endif
-        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil), presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window ?? webWindow?.window)
+        authSession.begin(serverOrigin: resolveServerOrigin(credentials: nil), restartActive: restartActive,
+                          presentationWindow: accountGateWindow?.window ?? localVaultWindow?.window ?? webWindow?.window)
     }
 
     private func signOut() {
@@ -3193,6 +3190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 let controller = AccountGateWindowController()
                 controller.onSignIn = { [weak self] in self?.signIn() }
                 controller.onOtherSignIn = { [weak self] in self?.signIn(preferNativeApple: false) }
+                controller.onRetrySignIn = { [weak self] in self?.signIn(preferNativeApple: false, restartActive: true) }
+                controller.onCancelSignIn = { [weak self] in self?.authSession.cancel() }
+                controller.setSignInState(authSession.state)
                 accountGateWindow = controller
                 return
             }

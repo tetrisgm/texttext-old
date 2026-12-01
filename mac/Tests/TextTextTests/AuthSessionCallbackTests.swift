@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import TextTextApp
 
@@ -6,6 +7,42 @@ import XCTest
 /// is pinned here.
 final class AuthSessionCallbackTests: XCTestCase {
     private let state = "s0Zx8Kq1LmNpQrTuVwXy"
+
+    @MainActor
+    func testAccountGateOffersExplicitPendingRetryAndCancel() throws {
+        let gate = AccountGateWindowController()
+        let stack = try XCTUnwrap(gate.window?.contentView?.subviews.compactMap { $0 as? NSStackView }.first)
+        let buttons = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+        let initial = try XCTUnwrap(buttons.first { $0.title.hasPrefix("Continue") })
+        let retry = try XCTUnwrap(buttons.first { $0.title == "Try sign-in again" })
+        let cancel = try XCTUnwrap(buttons.first { $0.title == "Cancel" })
+        var actions: [String] = []
+        gate.onSignIn = { actions.append("continue") }
+        gate.onRetrySignIn = { actions.append("retry") }
+        gate.onCancelSignIn = { actions.append("cancel") }
+
+        XCTAssertFalse(initial.isHidden)
+        XCTAssertTrue(retry.isHidden)
+        XCTAssertTrue(cancel.isHidden)
+        XCTAssertTrue(initial.sendAction(initial.action, to: initial.target))
+
+        gate.setSignInState(.presenting)
+        XCTAssertTrue(initial.isHidden)
+        XCTAssertEqual(initial.keyEquivalent, "")
+        XCTAssertFalse(retry.isHidden)
+        XCTAssertFalse(cancel.isHidden)
+        XCTAssertTrue(stack.arrangedSubviews.compactMap { $0 as? NSTextField }
+            .contains { $0.stringValue.contains("cancel and try again") })
+        XCTAssertTrue(retry.sendAction(retry.action, to: retry.target))
+        XCTAssertTrue(cancel.sendAction(cancel.action, to: cancel.target))
+        XCTAssertEqual(actions, ["continue", "retry", "cancel"])
+
+        gate.setSignInState(.idle)
+        XCTAssertFalse(initial.isHidden)
+        XCTAssertEqual(initial.keyEquivalent, "\r")
+        XCTAssertTrue(retry.isHidden)
+        XCTAssertTrue(cancel.isHidden)
+    }
 
     private func callback(_ string: String) -> URL {
         URL(string: string)!

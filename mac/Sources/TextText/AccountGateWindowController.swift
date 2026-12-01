@@ -5,7 +5,17 @@ import AppKit
 final class AccountGateWindowController: NSWindowController {
     var onSignIn: (() -> Void)?
     var onOtherSignIn: (() -> Void)?
+    var onRetrySignIn: (() -> Void)?
+    var onCancelSignIn: (() -> Void)?
 
+    #if TEXTTEXT_STORE
+    private lazy var continueButton = NSButton(title: "Continue with Apple", target: self, action: #selector(beginSignIn))
+    private lazy var otherButton = NSButton(title: "Other sign-in methods", target: self, action: #selector(beginOtherSignIn))
+    #else
+    private lazy var continueButton = NSButton(title: "Continue to sign in", target: self, action: #selector(beginSignIn))
+    #endif
+    private lazy var retryButton = NSButton(title: "Try sign-in again", target: self, action: #selector(retrySignIn))
+    private lazy var cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelSignIn))
     private let status = NSTextField(wrappingLabelWithString: "")
 
     init() {
@@ -33,25 +43,20 @@ final class AccountGateWindowController: NSWindowController {
         explanation.font = .systemFont(ofSize: 14)
         explanation.textColor = .secondaryLabelColor
 
+        var buttons = [continueButton]
         #if TEXTTEXT_STORE
-        let button = NSButton(title: "Continue with Apple", target: self, action: #selector(beginSignIn))
-        let otherButton = NSButton(title: "Other sign-in methods", target: self, action: #selector(beginOtherSignIn))
-        otherButton.bezelStyle = .rounded
-        #else
-        let button = NSButton(title: "Continue to sign in", target: self, action: #selector(beginSignIn))
+        buttons.append(otherButton)
         #endif
-        button.bezelStyle = .rounded
-        button.keyEquivalent = "\r"
+        buttons.append(contentsOf: [retryButton, cancelButton])
+        for button in buttons { button.bezelStyle = .rounded }
 
         status.font = .systemFont(ofSize: 12)
-        status.textColor = .secondaryLabelColor
-        status.isHidden = true
+        setSignInState(.idle)
 
-        #if TEXTTEXT_STORE
-        let stack = NSStackView(views: [brand, title, explanation, button, otherButton, status])
-        #else
-        let stack = NSStackView(views: [brand, title, explanation, button, status])
-        #endif
+        var views: [NSView] = [brand, title, explanation]
+        views.append(contentsOf: buttons)
+        views.append(status)
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 18
@@ -74,12 +79,25 @@ final class AccountGateWindowController: NSWindowController {
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func setStatus(_ message: String?, failed: Bool = false) {
-        status.stringValue = message ?? ""
-        status.textColor = failed ? .systemRed : .secondaryLabelColor
-        status.isHidden = message == nil
+    func setSignInState(_ state: AuthSessionController.State) {
+        let pending: Bool
+        if case .presenting = state { pending = true } else { pending = false }
+        continueButton.isHidden = pending
+        continueButton.keyEquivalent = pending ? "" : "\r"
+        #if TEXTTEXT_STORE
+        otherButton.isHidden = pending
+        #endif
+        retryButton.isHidden = !pending
+        cancelButton.isHidden = !pending
+
+        let presentation = AuthSessionController.presentation(for: state)
+        status.stringValue = presentation.map { "\($0.headline)\n\($0.hint)" } ?? ""
+        status.textColor = presentation?.failed == true ? .systemRed : .secondaryLabelColor
+        status.isHidden = presentation == nil
     }
 
     @objc private func beginSignIn() { onSignIn?() }
     @objc private func beginOtherSignIn() { onOtherSignIn?() }
+    @objc private func retrySignIn() { onRetrySignIn?() }
+    @objc private func cancelSignIn() { onCancelSignIn?() }
 }
