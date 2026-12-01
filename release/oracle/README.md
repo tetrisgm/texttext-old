@@ -272,7 +272,12 @@ new private directory, and restores the dump into a new database. Folder
 grants store the original directory identity. The drill rebinds grants that
 matched their live or retained folder at backup time. Retained grants stay
 suspended until the folder is restored from Trash. Stale and revoked grants
-stay ineffective. A successful drill removes the scratch directory and
+stay ineffective. Current pairs also preserve live folder identities,
+project bindings and matching instruction and private-memory preference rows.
+Only the original directory recorded at backup can retain its identity when
+rebound. The receipt reports the rebound identity and notebook-key counts.
+Older pairs remain readable and report `legacy_incomplete` for notebook
+recovery. A successful drill removes the scratch directory and
 database. The Mac proof exercises the product paths for nested folder Trash,
 folder and item identity, a rich item, a reusable design, an asset, history,
 and an interrupted receipt:

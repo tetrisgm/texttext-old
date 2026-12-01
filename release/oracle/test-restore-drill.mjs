@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { restoreFolderGrants } from "./paired-vault.mjs";
 import { newestLocalBackup, restoreDrill } from "./restore-drill.mjs";
 
 function fixture(t) {
@@ -67,4 +68,16 @@ test("invalid newest local archive fails before database creation", async (t) =>
 test("empty local backup inventory fails before database creation", async (t) => {
   const { options } = fixture(t);
   await assert.rejects(restoreDrill(options), /local backup selection/);
+});
+
+test("older pairs are readable and report incomplete notebook recovery", async (t) => {
+  const { directory } = fixture(t);
+  for (const inventory of [[], { version: 2, grants: [], folderTrash: [] }]) {
+    const queries = [];
+    const client = { query: async sql => { queries.push(sql); } };
+    assert.deepEqual(await restoreFolderGrants(client, directory, inventory), {
+      grantsRebound: 0, liveFoldersRebound: 0, notebookKeysRebound: 0, notebookRecovery: "legacy_incomplete",
+    });
+    assert.deepEqual(queries, ["BEGIN", "COMMIT"]);
+  }
 });

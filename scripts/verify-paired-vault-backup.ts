@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { unzipSync } from "fflate";
 import { and, eq } from "drizzle-orm";
 import { closeDatabaseConnections, db } from "@/lib/db/client";
-import { actionAudit, blogs, users } from "@/lib/db/schema";
+import { actionAudit, apiTokens, blogs, users, vaultItemIndex } from "@/lib/db/schema";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import { requireBuiltinTemplate } from "@/lib/presentation/templates";
 import { activeVaultGrants, changeVaultGrant, inviteVaultGrant, roleForVaultItem } from "@/lib/vault/grants";
+import { readIndexedVaultItems } from "@/lib/vault/item-index.server";
+import { authorizeSharedProjectMemory, readSharedMemoryControls, resolveSharedProject, saveSharedMemoryControls } from "@/lib/vault/shared-project-memory.server";
 import * as store from "@/lib/store";
 import { writeVaultTextpack as writeDirectoryPack } from "@/lib/vault/server-store";
 
@@ -39,6 +41,12 @@ const makePack = (id: string, body: string, template = note, type: "design" | "r
 };
 const pendingBytes = makePack(pendingId, "Pending accepted bytes");
 const actorType = "human" as const;
+const projectId = "9e7dd338-d699-4a86-98d4-41e39a368b62";
+const unavailableProjectId = "c843bc01-59dd-4226-b69a-16fa17395241";
+const rulesText = "Review the current folder before changing it.";
+const archivedRulesText = "Review retained evidence after restoring the folder.";
+const allow = async () => true;
+const authorize = async () => {};
 
 async function main() {
   const postgres = await lstat(path.join(fixture, "postgres", "postmaster.pid"));
@@ -63,6 +71,39 @@ async function main() {
     assert.equal(roleForVaultItem(active, "unrelated", "Revoked/Denied.textpack"), null);
     const rich = await store.readVaultTextpack({ ...location, itemId });
     assert(rich && rich.revision === revisions.current && rich.relativePath === destination);
+    assert.equal(createHash("sha256").update(rich.bytes).digest("hex"), saved.richHash);
+    const target = { ...location, ownerId: actorUserId, folderPath: "Shared" };
+    const binding = await store.resolveVaultProjectBinding({ ...target, locator: projectId, authorize });
+    assert.equal(binding.status, "ready", "A restored live project must retain its folder identity");
+    assert.equal(binding.folderId, saved.folderId);
+    const replacement = await store.resolveVaultProjectBinding({ ...target, locator: unavailableProjectId, authorize });
+    assert.equal(replacement.status, "conflict", "A same-path copy of a stale folder marker must not inherit its project");
+    const replacementRules = await store.readNotebookInstructions({ ...target, folderPath: "Replaced identity" });
+    assert.equal(replacementRules?.local, null);
+    assert.equal((await store.readNotebookInstructions(target))?.effective?.revision, saved.rulesRevision);
+    assert.equal((await store.readNotebookInstructions(target))?.effective?.text, rulesText);
+    assert.deepEqual(await store.readProjectMemoryPreference(target), saved.privatePreference);
+    assert.equal(await store.readNotebookInstructions(target, { requireMemoryOptIn: true }), null);
+    const project = await resolveSharedProject({ ...target, projectId, beforeRead: allow });
+    assert.deepEqual(await readSharedMemoryControls(project, viewerId, saved.connectionId),
+      { ownerEnabled: true, mode: "recall_save", connectionMode: "recall_save", canSave: true });
+    await authorizeSharedProjectMemory(project, { userId: viewerId, connectionId: saved.connectionId, canWrite: true, revalidate: allow }, true);
+    await assert.rejects(readSharedMemoryControls(project, saved.revokedViewerId), /unavailable/);
+    await db.delete(vaultItemIndex).where(eq(vaultItemIndex.workspaceId, workspaceId));
+    const candidate = { itemId, relativePath: rich.relativePath, revision: rich.revision };
+    const rebuilt = await readIndexedVaultItems({ workspaceId, candidates: [candidate],
+      read: async id => {
+        const file = await store.readVaultTextpack({ ...location, itemId: id });
+        return file && { itemId: id, relativePath: file.relativePath, revision: file.revision, bytes: file.bytes };
+      },
+      current: async id => {
+        const file = await store.readVaultTextpack({ ...location, itemId: id });
+        return file && { itemId: id, relativePath: file.relativePath, revision: file.revision };
+      },
+    });
+    assert.equal(rebuilt.incomplete, false);
+    assert.equal(rebuilt.rows.length, 1);
+    assert.equal(rebuilt.rows[0].body, marker);
     const pack = unzipSync(rich.bytes);
     const document = JSON.parse(Buffer.from(pack[Object.keys(pack).find(name => name.endsWith("/document.json"))!]).toString());
     assert.equal(document.content.body, marker);
@@ -87,6 +128,9 @@ async function main() {
       assert.equal(restored.folderId, entry.folderId);
     }
     const restoredFolders = await store.listVaultTextpacks(location);
+    const archivedRules = await store.readNotebookInstructions({ ...target, folderPath: archiveFolder });
+    assert.equal(archivedRules?.effective?.text, archivedRulesText);
+    assert.equal(archivedRules?.effective?.revision, saved.archivedRulesRevision);
     assert.deepEqual(restoredFolders.folderIdentities.filter(folder => folder.relativePath.startsWith(archiveParent)),
       archivedFolders.flatMap((entry: { identities: { relativePath: string; itemId: string }[] }) => entry.identities).sort((a: { relativePath: string }, b: { relativePath: string }) => a.relativePath.localeCompare(b.relativePath)));
     const restoredArchive = await store.readVaultTextpack({ ...location, itemId: archivedItemId });
@@ -107,11 +151,14 @@ async function main() {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].inputSummary, "operation " + pendingOperation);
     await assert.rejects(lstat(path.join(root, workspaceId, ".texttext", "pending", pendingOperation)), { code: "ENOENT" });
-    console.log("Restored exact rich TextPack and image, template v3 and folder design, live and archived grants, nested folder Trash and identities, history, collaboration epoch, and one replay audit.");
+    console.log("Restored exact rich TextPack and image, template v3 and folder design, live and archived grants, nested folder Trash and identities, project binding, instructions, private and shared preferences, rebuilt index, history, collaboration epoch, and one replay audit.");
     return;
   }
 
-  const [owner, viewer] = await db.insert(users).values([{ name: "Pair owner" }, { name: "Pair viewer", email: guestEmail }]).returning();
+  const [owner, viewer, revokedViewer] = await db.insert(users).values([
+    { name: "Pair owner", projectMemoryEnabled: true }, { name: "Pair viewer", email: guestEmail },
+    { name: "Revoked pair viewer", email: "revoked@example.invalid" },
+  ]).returning();
   const [workspace] = await db.insert(blogs).values({ handle: "pair-fixture", name: "Recovery fixture", ownerId: owner.id }).returning();
   const root = path.join(fixture, "vault");
   const location = { root, workspaceId: workspace.id, actorUserId: owner.id, actorType };
@@ -139,6 +186,25 @@ async function main() {
   const liveItemGrant = await share("item", itemId);
   await store.setVaultPersonalRead(workspace.id, viewer.id, itemId, true);
   const activeFolderGrant = await share("folder", "Shared");
+  const sharedRevoke = await inviteVaultGrant({ ...location, scope: { type: "folder", key: "Shared" }, role: "editor", email: revokedViewer.email! });
+  const target = { ...location, ownerId: owner.id, folderPath: "Shared" };
+  const manifest = await store.listVaultTextpacks(location);
+  const folderId = manifest.folderIdentities.find(folder => folder.relativePath === "Shared")!.itemId;
+  const binding = await store.bindVaultProject({ ...target, locator: projectId, folderId, authorize });
+  assert.equal(binding.folderId, folderId);
+  const rules = await store.saveNotebookInstructions(target, { text: rulesText, expectedRevision: null });
+  const privatePreference = await store.saveProjectMemoryPreference(target, { memoryPaused: true, expectedRevision: null });
+  const connectionId = randomUUID();
+  await db.insert(apiTokens).values({ id: connectionId, userId: viewer.id, name: "Fixture", tokenHash: randomUUID(), scopes: "sync" });
+  const project = await resolveSharedProject({ ...target, projectId, beforeRead: allow });
+  await saveSharedMemoryControls(project, owner.id, { kind: "owner", enabled: true }, allow);
+  await saveSharedMemoryControls(project, viewer.id, { kind: "preference", mode: "recall_save" }, allow);
+  await saveSharedMemoryControls(project, viewer.id, { kind: "connection", mode: "recall_save", connectionId }, allow);
+  await saveSharedMemoryControls(project, revokedViewer.id, { kind: "preference", mode: "recall_save" }, allow);
+  assert(await changeVaultGrant({ ...location, scope: sharedRevoke.scope, grantId: sharedRevoke.id, revoke: true }));
+  const richRead = await store.readVaultTextpack({ ...location, itemId });
+  assert(richRead);
+  const richHash = createHash("sha256").update(richRead.bytes).digest("hex");
   await share("folder", "Stale");
   const stale = path.join(root, workspace.id, "Stale");
   await rename(stale, stale + " predecessor");
@@ -149,6 +215,8 @@ async function main() {
     operationId: randomUUID(), bytes: makePack(archivedItemId, marker, design, "rich") });
   const archivedFolderGrant = await share("folder", `${archiveFolder}/Empty`);
   const revokedArchiveGrant = await share("folder", archiveFolder);
+  const archivedRules = await store.saveNotebookInstructions({ ...target, folderPath: archiveFolder },
+    { text: archivedRulesText, expectedRevision: null });
   const archivedFolders = [];
   for (const relativePath of [archiveFolder, archiveParent]) {
     const current = await store.listVaultTextpacks(location);
@@ -158,15 +226,26 @@ async function main() {
     archivedFolders.unshift({ relativePath, folderId, trashId, identities });
   }
   assert(await changeVaultGrant({ ...location, scope: revokedArchiveGrant.scope, grantId: revokedArchiveGrant.id, revoke: true }));
+  await store.createVaultFolder({ ...location, operationId: randomUUID(), relativePath: "Replaced identity", beforeCommit: authorize });
+  const replacementFolderId = (await store.listVaultTextpacks(location)).folderIdentities.find(folder => folder.relativePath === "Replaced identity")!.itemId;
+  await store.bindVaultProject({ ...target, locator: unavailableProjectId, folderId: replacementFolderId, authorize });
+  await store.saveNotebookInstructions({ ...target, folderPath: "Replaced identity" }, { text: "Retained only by the original directory.", expectedRevision: null });
   await assert.rejects(writeDirectoryPack({ ...location, itemId: pendingId, operationId: pendingOperation,
     relativePath: "Pending.textpack", baseRevision: null, bytes: pendingBytes,
     audit: { actorUserId: owner.id, actorType }, onReceipt: async () => { throw new Error("Lost reply at audit boundary"); },
   }), /Lost reply at audit boundary/);
+  const original = path.join(root, workspace.id, "Replaced identity");
+  const hiddenMarker = ".texttext-folder-id";
+  const copiedMarker = await readFile(path.join(original, hiddenMarker));
+  await rename(original, path.join(fixture, "outside-vault"));
+  await mkdir(original);
+  await writeFile(path.join(original, hiddenMarker), copiedMarker);
   const pending = path.join(root, workspace.id, ".texttext", "pending", pendingOperation);
   assert((await lstat(pending)).isDirectory());
   await writeFile(statePath, JSON.stringify({ workspaceId: workspace.id, actorUserId: owner.id, viewerId: viewer.id,
     revisions: { original: first.revision, current: restored.revision }, activeFolderGrant: activeFolderGrant.id, liveItemGrant: liveItemGrant.id,
-    archivedFolderGrant: archivedFolderGrant.id, archivedFolders, epoch }), { mode: 0o600 });
+    archivedFolderGrant: archivedFolderGrant.id, archivedFolders, epoch, folderId, richHash, privatePreference,
+    rulesRevision: rules.effective?.revision, archivedRulesRevision: archivedRules.effective?.revision, connectionId, revokedViewerId: revokedViewer.id }), { mode: 0o600 });
 
   const directory = path.join(fixture, "backups");
   const older = path.join(directory, "texttext-20261128T000000Z-12345678.dump");
@@ -195,11 +274,14 @@ async function main() {
   });
   assert(proof);
   assert.equal(proof.grantsRebound, 2);
+  assert.equal(proof.notebookRecovery, "verified");
+  assert.equal(proof.notebookKeysRebound, 3);
+  assert.equal(proof.liveFoldersRebound, 5);
   assert.equal(proof.scratchDatabaseRemoved, true);
   assert.equal(proof.scratchVaultRemoved, true);
   assert.equal(await readFile(older, "utf8"), "Older backup control");
   assert((await lstat(pending)).isDirectory(), "Original unreplayed operation was modified by the restore.");
-  console.log(`Paired scratch database and vault removed. Restored ${proof.tables} tables and ${proof.vault?.files} vault files.`);
+  console.log(`Paired scratch database and vault removed. Restored ${proof.tables} tables, ${proof.vault?.files} vault files, ${proof.liveFoldersRebound} live folder identities, ${proof.notebookKeysRebound} notebook keys, and ${proof.grantsRebound} grants.`);
 }
 
 main().finally(closeDatabaseConnections).catch(error => { console.error(error); process.exitCode = 1; });

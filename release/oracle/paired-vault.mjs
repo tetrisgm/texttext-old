@@ -203,7 +203,6 @@ export async function captureFolderGrants(client, root) {
       if (archived) grants.push({ ...grant, archived });
     }
   }
-  if (!archives.length) return grants;
   const folderTrash = [];
   for (const { workspaceId, trashId, record, claims } of archives) {
     const parentPath = folderPathParts(record.relativePath).slice(0, -1).join("/");
@@ -213,7 +212,69 @@ export async function captureFolderGrants(client, root) {
       findArchivedFolder(archives, workspaceId, parentPath, identity => identity === record.parentIdentity);
     folderTrash.push({ workspaceId, trashId, parent, claims });
   }
-  return { version: 2, grants, folderTrash };
+  const { liveFolders, notebookKeys } = await captureNotebookRecovery(client, root, archives);
+  return { version: 3, grants, folderTrash, liveFolders, notebookKeys };
+}
+
+const notebookTables = ["notebook_instructions", "notebook_memory_preferences"];
+const maxRecoveryFolders = 100_000;
+
+async function captureNotebookRecovery(client, root, archives) {
+  const references = new Map();
+  for (const table of notebookTables) {
+    const exists = await client.query("SELECT to_regclass($1) IS NOT NULL AS present", ["public." + table]);
+    if (!exists.rows[0]?.present) continue;
+    const { rows } = await client.query(`SELECT n.workspace_id, n.owner_id, n.folder_key, n.revision
+      FROM ${table} n JOIN blogs b ON b.id = n.workspace_id AND b.owner_id = n.owner_id
+      WHERE n.folder_key <> '' ORDER BY n.workspace_id, n.folder_key LIMIT ${maxRecoveryFolders + 1}`);
+    if (rows.length > maxRecoveryFolders) throw new Error("Notebook recovery exceeds its entry budget.");
+    for (const row of rows) {
+      const key = row.workspace_id + ":" + row.folder_key;
+      const entries = references.get(key) ?? [];
+      entries.push({ table, ownerId: row.owner_id, revision: row.revision });
+      references.set(key, entries);
+    }
+  }
+
+  const liveFolders = [], notebookKeys = [];
+  let scanned = 0;
+  function captureKey(workspaceId, signature, path, trashId) {
+    const key = workspaceId + ":" + signature;
+    const rows = references.get(key);
+    if (!rows) return;
+    notebookKeys.push({ workspaceId, signature, path, ...(trashId && { trashId }), rows });
+    references.delete(key);
+  }
+  const roots = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && workspacePattern.test(entry.name));
+  for (const { name: workspaceId } of roots) {
+    const registry = await readArchiveRecord(join(root, workspaceId, ".texttext", "folder-identities.json"));
+    const byDirectory = new Map(Object.entries(registry?.folders ?? {}).map(([id, claim]) => [claim.directory, id]));
+    const claims = [];
+    async function visit(relative) {
+      const here = join(root, workspaceId, relative);
+      for (const entry of await readdir(here, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.toLowerCase().endsWith(".textpack") ||
+            /[\\\x00-\x1f:]/.test(entry.name)) continue;
+        if (++scanned > maxRecoveryFolders) throw new Error("Notebook recovery exceeds its folder budget.");
+        const path = [relative, entry.name].filter(Boolean).join("/");
+        if (path.length > 1000) continue;
+        const signature = identitySignature(await directoryIdentity(root, entryParts(workspaceId, path)));
+        if (!signature) throw new Error("A vault folder disappeared during recovery capture.");
+        const id = byDirectory.get(signature);
+        if (id) claims.push({ id, path, signature });
+        captureKey(workspaceId, signature, path);
+        await visit(path);
+      }
+    }
+    await visit("");
+    if (registry) liveFolders.push({ workspaceId, claims });
+  }
+  for (const { workspaceId, trashId, directories } of archives) {
+    for (const [path, identity] of directories) {
+      captureKey(workspaceId, identitySignature(identity), path, trashId);
+    }
+  }
+  return { liveFolders, notebookKeys };
 }
 
 async function replaceRecoveryRecord(location, record) {
@@ -262,11 +323,65 @@ async function rebindFolderTrash(root, archives) {
   for (const [location, registry] of registries) await replaceRecoveryRecord(location, registry);
 }
 
+async function rebindLiveFolderClaims(root, liveFolders) {
+  if (!Array.isArray(liveFolders) || liveFolders.length > maxRecoveryFolders) throw new Error("Invalid live folder recovery inventory.");
+  let count = 0;
+  for (const { workspaceId, claims } of liveFolders) {
+    const parts = entryParts(workspaceId, "");
+    const registryPath = join(root, workspaceId, ".texttext", "folder-identities.json");
+    const registry = await readArchiveRecord(registryPath);
+    const workspace = identitySignature(await directoryIdentity(root, parts));
+    if (!workspace || registry?.version !== 1 || !registry.folders || !Array.isArray(claims)) {
+      throw new Error("Backed up live folder registry is unavailable.");
+    }
+    for (const { id, path, signature } of claims) {
+      if (++count > maxRecoveryFolders || !operationPattern.test(id) || !signaturePattern.test(signature) || !path) {
+        throw new Error("Invalid live folder claim.");
+      }
+      const claim = Object.hasOwn(registry.folders, id) && registry.folders[id];
+      const rebound = identitySignature(await directoryIdentity(root, entryParts(workspaceId, path)));
+      if (!rebound || claim?.directory !== signature) throw new Error("Backed up live folder claim differs from its registry.");
+      claim.directory = rebound;
+      claim.relativePath = path;
+    }
+    // Suppress the engine's legacy same-path import fallback. Only source
+    // directories proven above may keep old claims; copied markers stay closed.
+    registry.workspace = workspace;
+    await replaceRecoveryRecord(registryPath, registry);
+  }
+  return count;
+}
+
+async function rebindNotebookKeys(client, root, notebookKeys) {
+  if (!Array.isArray(notebookKeys) || notebookKeys.length > maxRecoveryFolders) throw new Error("Invalid notebook recovery inventory.");
+  let count = 0;
+  for (const { workspaceId, signature, path, trashId, rows } of notebookKeys) {
+    if (!signaturePattern.test(signature) || !Array.isArray(rows) || rows.length > notebookTables.length || !path && !trashId) {
+      throw new Error("Invalid notebook recovery key.");
+    }
+    const rebound = identitySignature(await directoryIdentity(root, entryParts(workspaceId, path, trashId)));
+    if (!rebound) throw new Error("Backed up notebook folder is unavailable.");
+    for (const { table, ownerId, revision } of rows) {
+      if (!notebookTables.includes(table) || !workspacePattern.test(ownerId) || !workspacePattern.test(revision)) {
+        throw new Error("Invalid notebook recovery row.");
+      }
+      const result = await client.query(`UPDATE ${table} SET folder_key = $1
+        WHERE workspace_id = $2 AND owner_id = $3 AND folder_key = $4 AND revision = $5`,
+      [rebound, workspaceId, ownerId, signature, revision]);
+      if (result.rowCount !== 1) throw new Error("Restored notebook row differs from its archived revision.");
+      count++;
+    }
+  }
+  return count;
+}
+
 export async function restoreFolderGrants(client, root, inventory) {
-  const { grants, folderTrash } = Array.isArray(inventory) ? { grants: inventory, folderTrash: [] } :
-    inventory?.version === 2 ? inventory : {};
+  const { grants, folderTrash, liveFolders, notebookKeys } = Array.isArray(inventory) ? { grants: inventory, folderTrash: [] } :
+    [2, 3].includes(inventory?.version) ? inventory : {};
   if (!Array.isArray(grants) || grants.length > 25_000) throw new Error("Invalid paired folder grant inventory.");
   await rebindFolderTrash(root, folderTrash);
+  const notebookRecovery = inventory?.version === 3 ? "verified" : "legacy_incomplete";
+  const liveFoldersRebound = notebookRecovery === "verified" ? await rebindLiveFolderClaims(root, liveFolders) : 0;
   await client.query("BEGIN");
   try {
     for (const grant of grants) {
@@ -283,8 +398,9 @@ export async function restoreFolderGrants(client, root, inventory) {
       [signature, grant.id, grant.workspace_id, grant.scope_key, grant.folder_signature]);
       if (result.rowCount !== 1) throw new Error("Restored grant differs from the backed up active grant.");
     }
+    const notebookKeysRebound = notebookRecovery === "verified" ? await rebindNotebookKeys(client, root, notebookKeys) : 0;
     await client.query("COMMIT");
-    return grants.length;
+    return { grantsRebound: grants.length, liveFoldersRebound, notebookKeysRebound, notebookRecovery };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

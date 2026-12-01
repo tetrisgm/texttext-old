@@ -166,7 +166,7 @@ export async function restoreDrill({ scratch = false, compareLive = false, paire
   const live = new Client({ connectionString: liveUrl.href, connectionTimeoutMillis: 10_000, statement_timeout: 60_000 });
   const restored = new Client({ connectionString: scratchUrl.href, connectionTimeoutMillis: 10_000, statement_timeout: 60_000 });
   let adminConnected = false, liveConnected = false, restoredConnected = false;
-  let created = false, scratchFiles, databaseOid, failure, receipt, grantsRebound = 0;
+  let created = false, scratchFiles, databaseOid, failure, receipt, folderRecovery;
   let stage = "local backup selection";
   try {
     const pair = paired ? readPair(backupDirectory, maxBytes) : null;
@@ -227,7 +227,7 @@ export async function restoreDrill({ scratch = false, compareLive = false, paire
       const metadata = await hashBackupFile(pair.grants, maxGrantBytes, scratchGrants);
       assert.deepEqual(metadata, pair.manifest.folderGrants);
       const vaultRoot = join(scratchFiles, "vault");
-      grantsRebound = await restoreFolderGrants(restored, vaultRoot, JSON.parse(readFileSync(scratchGrants, "utf8")));
+      folderRecovery = await restoreFolderGrants(restored, vaultRoot, JSON.parse(readFileSync(scratchGrants, "utf8")));
       if (verifyRestoredPair) {
         stage = "restored vault and database fixture validation";
         await verifyRestoredPair({ vaultRoot, database: restored, databaseURL: scratchUrl.href });
@@ -236,7 +236,7 @@ export async function restoreDrill({ scratch = false, compareLive = false, paire
     receipt = { ok: true, backup: pair?.name ?? latest.name, archiveBytes: bytes, archiveSha256: digest,
       tables: Object.keys(counts).length, rows: counts, canonicalDocuments: Number(counts.posts),
       comparedLive: compareLive, scratchDatabaseRemoved: false,
-      ...(pair ? { vault: pair.manifest.vault, grantsRebound, scratchVaultRemoved: false } : {}) };
+      ...(pair ? { vault: pair.manifest.vault, ...folderRecovery, scratchVaultRemoved: false } : {}) };
   } catch {
     // PostgreSQL stderr and database credentials never enter drill output.
     failure = new Error(`Restore drill failed during ${stage}.`);

@@ -22,8 +22,10 @@ for name in start backup entrypoint shutdown-diagnostics paired-vault folder-tre
   cp "release/oracle/$name.mjs" "$fixture/scratch-release/release/oracle/"
 done
 migration_dir="$fixture/scratch-release/release/oracle/migrations"
-node release/oracle/prepare-migrations.mjs --out "$migration_dir" >"$fixture/migration.log" 2>&1
+node release/oracle/prepare-migrations.mjs --out "$migration_dir" >"$fixture/migration.log" 2>&1 || {
+  tail -20 "$fixture/migration.log"; exit 1;
+}
 node release/oracle/bootstrap-database.mjs --migrations-dir "$migration_dir" >>"$fixture/migration.log" 2>&1 || {
   tail -20 "$fixture/migration.log"; exit 1;
 }
-node --import tsx scripts/verify-paired-vault-backup.ts
+TEXTTEXT_SHARED_PROJECT_MEMORY=enabled node --import tsx scripts/verify-paired-vault-backup.ts
