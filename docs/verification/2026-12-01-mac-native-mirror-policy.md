@@ -1,0 +1,22 @@
+# Mac mirror policy independent of the editor
+
+Source-only follow-up to `9b61b4c9`. The installed app stayed closed.
+
+## Architecture
+
+The Mac connection now owns a serial JavaScriptCore policy realm. It loads the bundled native entry point for the same authoritative TypeScript policy; no Swift algorithm fork was introduced. The production factory no longer waits for renderer readiness or calls a WebView to decide sync work. Each connection/discovery lifecycle gets an independent realm, while the existing digest, account/workspace scope, generation, request echo, cancellation and retirement checks remain in the Swift RPC adapter.
+
+Only the fixed policy methods are callable. Arguments are parsed as JSON in the realm, never evaluated as code. No DOM, credential, filesystem or network bridge is exposed to that realm. Bundle loading and policy work run on its utility queue. Generation byte counting is now portable pure JavaScript instead of requiring the browser TextEncoder global; existing validation and UTF-8 boundaries are retained.
+
+The assembler emits both native and browser policy entries under one source digest. The browser entry remains for supported other hosts. Mac startup checks essential editor, native-policy and recovery resources and chooses native repair when a required file is missing or invalid as a regular nonempty asset. The normal sync gate now includes and requires the native runtime suite; it accepts the existing prepared policy-bundle environment variable so these regressions do not silently skip.
+
+This completes the source separation of Mac sync decisions from the editor page. It does not complete native ownership of every editor keystroke or Quit acknowledgement: the close barrier still consults the renderer. Renderer-process recovery and installed end-to-end acceptance remain open.
+
+## Verification
+
+- 37 focused Developer ID tests and 19 focused Store tests passed, including the new real-bundle completeness check and production factory integration. Logs: `/private/tmp/texttext-native-policy-tests.log`, `/private/tmp/texttext-store-native-policy-tests.log`.
+- Final native-runtime reruns passed all four tests on both editions, including **215 golden vectors** over nine decision types (ten fixture groups, including the 12 typed-generation rename vectors). Before golden comparisons, each group passed a repeated identical-request calibration with the same canonical comparator. Scope/generation rejection is checked after admitting the same valid packet. Unknown script rejection, cancellation, realm isolation, retirement and exact bidirectional file sync were exercised without constructing a window. Logs: `/private/tmp/texttext-native-policy-calibrated-tests.log`, `/private/tmp/texttext-store-native-policy-final.log`.
+- A temporary command-line executable signed with the existing Developer ID identity and hardened runtime passed the same 215 vectors. Strict signature verification passed; CodeDirectory reports `runtime`; direct entitlement inspection was empty. No JIT exception was added. [Apple documents JavaScriptCore’s JIT fast path and possible interpreter fallback](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.security.cs.allow-jit); the executable probe establishes the tested behavior on this Mac. Log: `/private/tmp/texttext-policy-hardened.log`; probe directory recorded in `/private/tmp/texttext-policy-hardened-path`. This is a headless runtime check, not installed-app acceptance.
+- 28 focused TypeScript tests passed, including UTF-8 boundary parity. Twenty build/runner regression tests passed without invoking their real browser/Swift gate. Fresh isolated route types and TypeScript passed. The full local UI bundle built at `/private/tmp/texttext-native-policy-5KPCK6`. Logs: `/private/tmp/texttext-native-policy-node.log`, `/private/tmp/texttext-native-policy-runner-tests.log`, `/private/tmp/texttext-native-policy-types.log`.
+- An initial broad text replacement matched the fixture dependency property instead of the production factory, causing a compile failure. Restored this agent’s file from the unchanged starting commit and applied the narrow factory replacement; the final checks above passed. No broken version was pushed or installed.
+- Owner package pin unchanged at `eea669ec76b68673014c10c95b90e721c14d67c99de5756f5c8071c968306edb`. `git diff --check` passed. All owned checks and the signed probe terminated. No real sign-in, installed app, public release or browser test ran.

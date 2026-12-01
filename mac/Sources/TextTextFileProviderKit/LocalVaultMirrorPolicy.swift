@@ -390,7 +390,7 @@ public struct LocalVaultMirrorQueueDecision: Codable, Equatable, Sendable {
     public let operationIds: [String], hasMore: Bool
 }
 
-/// Validates the existing page's pure policy RPC. This contains no mirror algorithm.
+/// Validates the shared pure-policy RPC. This contains no mirror algorithm.
 public actor LocalVaultMirrorPolicy {
     public typealias Evaluate = @Sendable (String) async throws -> String
     private let digest: String, scope: LocalVaultMirrorScope, evaluate: Evaluate

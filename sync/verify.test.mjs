@@ -121,7 +121,7 @@ test('manual native gate selects and requires handoff and retained-work suites',
     .flatMap(match => match[1].trim().split(/\s+/));
   for (const suite of ['LocalHandoffProfile', 'LocalHandoffBridge', 'MirrorTombstoneIntegration',
     'SharedRenameProfile', 'ProtectedRenameTransport', 'MissingManifestVisibility', 'QueuedUploadPathAdoption',
-    'LocalVaultFileMutationHandoff', 'LocalVaultFileMutationWake', 'LocalVaultGeneration', 'LocalVaultAbsentRename', 'ObservedAbsenceProfile']) {
+    'LocalVaultFileMutationHandoff', 'LocalVaultFileMutationWake', 'LocalVaultGeneration', 'LocalVaultAbsentRename', 'ObservedAbsenceProfile', 'NativeMirrorPolicyRuntime']) {
     assert.ok(filter[1].split('|').includes(`${suite}Tests`), `${suite} is selected`);
     assert.ok(required.includes(suite), `${suite} must execute`);
   }

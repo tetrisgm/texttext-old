@@ -29,9 +29,18 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return (result?["ok"] as? Bool == true && (complete || localFile || idle), durability)
     }
     static var entryURL: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("LocalVault/index.html"),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
+        guard let resources = Bundle.main.resourceURL?.appendingPathComponent("LocalVault", isDirectory: true) else { return nil }
+        return bundledEntry(in: resources)
+    }
+    nonisolated static func bundledEntry(in resources: URL) -> URL? {
+        // A partial installation must not turn a missing policy/editor into a
+        // sync retry loop or a blank window. Recovery is an essential resource.
+        for name in ["index.html", "app.js", "app.css", "mirror-policy.json", "mirror-policy-native.js", "legacy-recovery.html", "legacy-recovery.js"] {
+            let file = resources.appendingPathComponent(name)
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) > 0 else { return nil }
+        }
+        return resources.appendingPathComponent("index.html")
     }
     private let webView: WKWebView
     let entry: URL
@@ -622,31 +631,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     var policyFactory: LocalVaultConnectionController.MirrorPolicyFactory {
-        { [weak self] binding, account in
-            guard let self else { throw CancellationError() }
-            struct Manifest: Decodable { let version: Int, digest: String }
-            let data = try Data(contentsOf: self.entry.deletingLastPathComponent().appendingPathComponent("mirror-policy.json"))
-            guard data.count < 4096 else { throw VaultBridgeError("Reopen TextText to reconnect this folder.") }
-            let manifest = try JSONDecoder().decode(Manifest.self, from: data)
-            guard manifest.version == 1, manifest.digest.count == 64, manifest.digest.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
-                throw VaultBridgeError("Reopen TextText to reconnect this folder.")
-            }
-            return LocalVaultMirrorPolicy(digest: manifest.digest,
-                scope: LocalVaultMirrorScope(accountId: account.accountId ?? "legacy", workspaceId: binding.workspaceId, lifecycle: UUID().uuidString)) { [weak self] script in
-                    guard let self else { throw CancellationError() }
-                    return try await self.evaluateMirrorPolicy(script)
-                }
+        let resources = entry.deletingLastPathComponent()
+        return { binding, account in
+            try NativeMirrorPolicyRuntime.makePolicy(resources: resources,
+                scope: LocalVaultMirrorScope(accountId: account.accountId ?? "legacy", workspaceId: binding.workspaceId, lifecycle: UUID().uuidString))
         }
-    }
-    private func evaluateMirrorPolicy(_ script: String) async throws -> String {
-        // Startup waits on the existing page, with the policy adapter's bounded
-        // timeout. A mirror pass waits for this handshake before discovery.
-        while !loaded { try Task.checkCancellation(); try await Task.sleep(nanoseconds: 20_000_000) }
-        guard webView.url?.standardizedFileURL == entry.standardizedFileURL else { throw CancellationError() }
-        guard let value = try await webView.callAsyncJavaScript("return JSON.stringify(" + script + ");", arguments: [:], in: nil, contentWorld: .page) as? String else {
-            throw VaultBridgeError("Reopen TextText to reconnect this folder.")
-        }
-        return value
     }
 
     static func verifiedWorkspaceWindowTitle(folderName: String, profile: [String: Any], status: [String: Any]) -> String? {

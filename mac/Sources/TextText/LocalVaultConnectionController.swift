@@ -228,7 +228,7 @@ final class LocalVaultConnectionController {
         if let mirrorPolicy { return mirrorPolicy }
         guard let account = credentials(), let factory = mirrorPolicyFactory else { throw LocalVaultMirrorPolicy.Failure.stale }
         // Discovery can fail before a workspace has been selected. Use the same
-        // existing page with a temporary, fenced discovery scope until configure.
+        // native policy realm with a temporary, fenced discovery scope until configure.
         let target = try LocalVaultSyncBinding(origin: account.origin, workspaceId: requestedWorkspaceId ?? "discovery")
         let policy = try factory(target, account); mirrorPolicy = policy
         return policy

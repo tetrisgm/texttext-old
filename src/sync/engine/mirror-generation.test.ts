@@ -42,3 +42,14 @@ describe("typed file generation", () => {
     expect(validateMirrorGeneration({ kind: "present", generation: "é".repeat(256) })).toBeDefined();
   });
 });
+
+it("keeps portable generation byte boundaries identical to UTF-8", () => {
+  for (const character of ["a", "é", "中", "😀", "a\u0301"]) {
+    for (const count of [0, 1, 127, 128, 170, 171, 255, 256, 257, 511, 512, 513]) {
+      const generation = character.repeat(count);
+      const valid = generation.length > 0 && new TextEncoder().encode(generation).length <= 512;
+      if (valid) expect(validateMirrorGeneration({ kind: "present", generation }).kind).toBe("present");
+      else expect(() => validateMirrorGeneration({ kind: "present", generation })).toThrow();
+    }
+  }
+});

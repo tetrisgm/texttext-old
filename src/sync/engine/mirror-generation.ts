@@ -6,6 +6,17 @@ export type MirrorGeneration =
   | Readonly<{ kind: "observed-absent" }>
   | Readonly<{ kind: "present"; generation: string }>;
 
+// Count UTF-8 bytes without a browser-only TextEncoder dependency. Lone
+// surrogates count as replacement characters here and are rejected below.
+function utf8Length(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const point = character.codePointAt(0)!;
+    bytes += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
 export function validateMirrorGeneration(input: unknown): MirrorGeneration {
   const invalid = (): never => { throw Error("Invalid mirror generation"); };
   if (!input || typeof input !== "object" || Array.isArray(input) ||
@@ -21,7 +32,7 @@ export function validateMirrorGeneration(input: unknown): MirrorGeneration {
   if (kind !== "present" || Object.keys(fields).length !== 2 || !fields.generation) return invalid();
   const generation = fields.generation.value;
   if (typeof generation !== "string" || generation.length === 0 ||
-      new TextEncoder().encode(generation).length > 512 || /[\x00-\x1f\x7f]/.test(generation) ||
+      utf8Length(generation) > 512 || /[\x00-\x1f\x7f]/.test(generation) ||
       Array.from(generation).some(c => { const n = c.codePointAt(0)!; return n >= 0xd800 && n <= 0xdfff; })) return invalid();
   return Object.freeze({ kind: "present", generation });
 }

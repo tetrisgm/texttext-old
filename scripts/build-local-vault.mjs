@@ -17,12 +17,15 @@ export async function buildLocalVault({ entry = "src/local-vault/main.tsx", outp
 await mkdir(output, { recursive: true });
 // This policy runs in the already packaged WebView, even on home with no
 // editor. Its manifest and handshake identify the exact policy source inputs.
-const policySources = ["src/sync/engine/mirror-generation.ts", "src/sync/engine/mirror-folder.ts", "src/sync/engine/mirror-queued-upload-path.ts", "src/sync/engine/mirror-saved-rename.ts", "src/sync/engine/mirror-tombstone.ts", "src/sync/engine/mirror-shared-path.ts", "src/sync/engine/mirror-policy.ts", "src/sync/engine/mirror-schedule.ts", "src/sync/engine/mirror-queue.ts", "src/sync/engine/mirror-lifecycle.ts", "src/local-vault/mirror-policy-host.ts", "src/local-vault/mirror-policy-main.ts"];
+const policySources = ["src/sync/engine/mirror-generation.ts", "src/sync/engine/mirror-folder.ts", "src/sync/engine/mirror-queued-upload-path.ts", "src/sync/engine/mirror-saved-rename.ts", "src/sync/engine/mirror-tombstone.ts", "src/sync/engine/mirror-shared-path.ts", "src/sync/engine/mirror-policy.ts", "src/sync/engine/mirror-schedule.ts", "src/sync/engine/mirror-queue.ts", "src/sync/engine/mirror-lifecycle.ts", "src/local-vault/mirror-policy-host.ts", "src/local-vault/mirror-policy-main.ts", "src/local-vault/mirror-policy-native-main.ts"];
 const policyHash = createHash("sha256");
 for (const source of policySources) policyHash.update(source).update("\0").update(await readFile(path.join(root, source))).update("\0");
 const policyDigest = policyHash.digest("hex");
 await build({ absWorkingDir: root, entryPoints: ["src/local-vault/mirror-policy-main.ts"],
   outfile: path.join(output, "mirror-policy.js"), bundle: true, platform: "browser", format: "iife", target: ["safari17"], minify: true,
+  define: { TEXTTEXT_MIRROR_POLICY_DIGEST: JSON.stringify(policyDigest) } });
+await build({ absWorkingDir: root, entryPoints: ["src/local-vault/mirror-policy-native-main.ts"],
+  outfile: path.join(output, "mirror-policy-native.js"), bundle: true, platform: "neutral", format: "iife", target: ["safari17"], minify: true,
   define: { TEXTTEXT_MIRROR_POLICY_DIGEST: JSON.stringify(policyDigest) } });
 await writeFile(path.join(output, "mirror-policy.json"), JSON.stringify({ version: 1, digest: policyDigest }) + "\n");
 await build({

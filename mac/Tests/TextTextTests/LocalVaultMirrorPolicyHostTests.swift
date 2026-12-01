@@ -274,7 +274,7 @@ final class LocalVaultMirrorPolicyHostTests: XCTestCase {
     var calls = 0
     var before: (@MainActor @Sendable () async throws -> Void)?
 }
-private actor MirrorFixtureTransport: LocalVaultSyncTransport {
+actor MirrorFixtureTransport: LocalVaultSyncTransport {
     let itemId: String
     private var data: Data
     init(itemId: String, data: Data) { self.itemId = itemId; self.data = data }
