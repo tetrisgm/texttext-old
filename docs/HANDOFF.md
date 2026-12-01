@@ -22,3 +22,7 @@ The owner’s Mac package pin has SHA-256 `eea669ec76b68673014c10c95b90e721c14d6
 ## Workspace cleanup
 
 November 30: moved the five seeded folders and their 666 demo/test documents to recoverable hosted Trash. Moved the existing changelog to the root with its identity preserved. Hosted inventory verified zero folders and one document. After restart, the local mirror and installed Mac workspace showed the same single root document. Opening it and returning to Workspace home worked on build 1341. The five local demo folders remain in the [cleanup recovery run](verification/2026-11-30-native-startup-navigation.md). The three later Mac walkthrough folders are in hosted Trash. Their stale Mac mirror copies are retained separately, and the reopened workspace again shows only the changelog. [Walkthrough receipt](verification/2026-11-30-installed-mac-reboot-workspace.md)
+
+## Blueprint project record
+
+The [live TextText reboot project](https://texttext.app/vault/d792b082-9b7c-4b1b-a145-ab39eb77272a?item=6ff8302b-a47e-4320-83f3-10df80c2536b) was created and independently read on December 1. Its repository identity is GitHub numeric ID `1286514238`, verified through the GitHub API. Account-wide memory is off, so explicit guarded document updates are used. This begins actual project use; the ten-working-day acceptance and moving the full handoff remain open. Installed 1343 convenience `new` still tried the removed note category; canonical `do create_item` saved to root. Verify the newer CLI before closing that discrepancy.
