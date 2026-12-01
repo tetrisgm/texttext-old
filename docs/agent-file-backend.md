@@ -8,7 +8,7 @@ The current canonical catalog is defined in `src/lib/mcp/vault-contract.ts`. It 
 
 This is an intermediate backend, not completion of all agent functionality. These former SQL tools currently return explicit unsupported errors rather than touching an independent content store:
 
-- Navigation and research: `review_brief_sources`, `open_item`, `list_reading_sources`, `search_reading`, `keep_item`, `add_feed`, `hide_summary`, `set_reading_preference`, `clear_reading_preferences`, `run_command`.
+- Navigation and research: `review_brief_sources`, `open_item`, `hide_summary`, `set_reading_preference`, `clear_reading_preferences`.
 - History, publication and organization: `list_agent_changes`, `revert_agent_change`, `set_item_status`, `organize_items`, `delete_items`, `empty_trash`.
 - Assets and discussion: `recapture_bookmark`, `list_responses`.
 - Folders and sharing: `rename_folder`, `move_folder`, `delete_folder`, `restore_folder`, `list_access`, `set_access`, `revoke_access`.

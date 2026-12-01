@@ -13,7 +13,7 @@ agents used with that channel connect through this hosted endpoint instead. See
 endpoint was retired in `0.146`.
 
 <!-- generated:tool-source -->
-`src/lib/mcp/vault-contract.ts` defines the 29 hosted tool
+`src/lib/mcp/vault-contract.ts` defines the 37 hosted tool
 names, file-backed schemas and descriptions. Shared mutability and MCP
 annotations come from `src/lib/ai/tools.ts`. The MCP registry advertises
 this hosted catalog rather than every internal workspace command.
@@ -112,8 +112,8 @@ configuration can use browser sign-in. See the [client setup](agent-interoperabi
 <!-- generated:scope-table -->
 | Scope | Access |
 |-------|--------|
-| `read` | Call the 8 read-scope tools: `get_workspace`, `list_folders`, `list_items`, `read_item`, `search`, `list_comments`, `list_trash`, `list_document_templates`. |
-| `sync` | Call all 29 tools, including the 21 that mutate content or read administration data. It also grants every `read` operation. |
+| `read` | Call the 9 read-scope tools: `get_workspace`, `recall`, `list_folders`, `list_items`, `read_item`, `search`, `list_comments`, `list_trash`, `list_document_templates`. |
+| `sync` | Call all 37 tools, including the 28 that mutate content or read administration data. It also grants every `read` operation. |
 <!-- /generated:scope-table -->
 
 A mutation attempted with a `read` token returns `403 insufficient_scope` and
@@ -147,20 +147,24 @@ workspace. One-item tokens keep the item scope issued by the owner.
   cover and asset references use the same audited command surface.
 
 <!-- generated:tool-table -->
-## Tools (29)
+## Tools (37)
 
 | Tool | Scope | Effect |
 |------|-------|--------|
-| `add_feed` | `sync` | Follow one public feed as a private subscription TextPack in parent_path (use Feeds or a chosen folder). Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. Publisher metadata does not alter the saved title; name defaults to the URL hostname. Articles remain transient until kept; no background crawler or retention setting is created. |
+| `add_feed` | `sync` | Follow one public feed as a private subscription TextPack in parent_path. Pass an empty path for the workspace root. TextText checks the source in the background and saves new articles as ordinary private TextPacks beside the subscription. Keep marks those same files and Dismiss moves them to Trash. Requires a stable idempotency_key. The exact URL and destination are reviewed before fetching. The name defaults to the URL hostname. |
 | `get_workspace` | `read` or `sync` | Return workspace capabilities. Pass a verified project_id or project_inbox: true to look up the corresponding folder without creating it. |
-| `list_folders` | `read` or `sync` | List every folder you can see with its id, path, mode, and item count. |
-| `create_folder` | `sync` | Provision a private project memory folder on first capture by passing project_id or project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key. |
-| `list_items` | `read` or `sync` | List accessible files, optionally restricted to an exact folder path. Omit folder_path to list the workspace. Returns titles, links, paths and hashes. For one exact folder, include_folder_view returns its view hash, live page link, typed workflow_status, workflow_stage when the board defines a status workflow, and last_human_board_move_at when the latest recorded human move matches the current column. Publication status is separate. |
-| `read_item` | `read` or `sync` | Read an accessible file’s complete DocumentSnapshot, editable body, Markdown projection, path, link and current content hash. Typed task status appears as workflow_status, separately from publication status. After reading, pass agent_target with the current hash, exact text and UTF-16 range to point to that passage without changing the note. Supply subagent only for an actual delegated agent. |
+| `recall` | `read` or `sync` | Return the current decisions, active tasks, effective instructions and latest session note for a verified private project. A lookup never creates a notebook. |
+| `remember` | `sync` | Save an agreed record in the opted-in project's private notebook. Reuse the stable topic key. Supply its current hash to revise it, or omit the hash for a first save. Retry with the same arguments and key. |
+| `list_folders` | `read` or `sync` | List accessible folders throughout the workspace with stable IDs, links, current paths and accessible parent paths. Folder IDs survive moves and Trash restore. Copies receive their own IDs. Use the folder ID as folder_id in list_items to browse its children, and use a promoted folder's page_id with read_item to read its page. Owners receive the base_manifest_revision used to stage folder Trash. |
+| `create_folder` | `sync` | Provision a private project memory folder with project_id and optional project_name, or pass project_inbox: true alone. Ordinary folder creation requires parent_path (empty for workspace root), name, and a stable idempotency_key. |
+| `bind_project` | `sync` | Bind the owner's explicit current private folder to a TextText project. Use the folder's stable ID from list_folders. Returns the project UUID for a .texttext.json checkout marker. |
+| `list_items` | `read` or `sync` | List accessible files, optionally restricted to the immediate children of folder_id or folder_path. Set recursive to include descendants or omit both selectors to list the workspace. Set sort to modified to list the most recently modified files first. Set include_folders to include folder items alongside files. Use read_item to open a directory ID or read a page_id. A promoted page retains its document read contract. Pass its folder ID to list_items for its children. For one exact folder, include_folder_view returns its view hash, stable link, typed workflow_status, workflow_stage when the board defines a status workflow, and last_human_board_move_at when the latest recorded human move matches the current column. Publication status is separate. |
+| `read_item` | `read` or `sync` | Open a folder by ID for its immediate children and optional page_id, or read an accessible file’s complete DocumentSnapshot, editable body, Markdown projection, path, link and current content hash. Typed task status appears as workflow_status, separately from publication status. After reading, pass agent_target with the current hash, exact text and UTF-16 range to point to that passage without changing the note. Supply subagent only for an actual delegated agent. |
 | `supersede_decision` | `sync` | Mark one accepted decision superseded by a different accepted record in the same private notebook. Requires explicit user direction, the earlier record's current hash and a stable retry key. |
 | `search` | `read` or `sync` | Search item titles, excerpts, and bodies you can access, and return matches with snippets. |
-| `create_item` | `sync` | Create a private file using title, body, excerpt, kind and optional fields. Uses Notes, Blog, Bookmarks, Gallery or Presentations unless folder_path is supplied. Pass idempotency_key for retry safety. Pass capture for text or a standalone URL, or markdown for a complete Markdown file with frontmatter. These are alternatives to structured fields. Pass template_id to create from the latest accessible template artifact, or template_version to pin a version. Explicit fields override starter defaults. |
+| `create_item` | `sync` | Create a private file using title, body, excerpt, kind and optional fields. Uses the workspace root unless folder_path is supplied. The filing location is independent of the selected look. Pass idempotency_key for retry safety. Pass capture for text or a standalone URL, or markdown for a complete Markdown file with frontmatter. These are alternatives to structured fields. Pass template_id to create from the latest accessible template artifact, or template_version to pin a version. Explicit fields override starter defaults. |
 | `update_item` | `sync` | Pass markdown to replace the whole Markdown file, preserving its identity and protected metadata. Supplied title, excerpt and tags can change. Or edit title, body, excerpt, tags, declared template fields (null clears one), one exact text_edit range, one guarded Markdown section, or one image's summary and tags via asset_metadata with its stable asset id. A text_edit uses UTF-16 offsets and the exact expected and replacement text. Null image summary clears it; original bytes and neighboring photos remain unchanged. Requires the current if_match_hash from read_item. An actual subagent can use its same subagent name to carry editor attribution from its read or selection into the edit. |
+| `write_passage` | `sync` | Commit a guarded body passage visibly in TextText. The replacement is supplied in full. Repeat the exact request while state is in_progress. When a person stops the edit, retain its accepted text and wait for new instructions. |
 | `append_to_item` | `sync` | Append markdown or markdown_fragment to a file using the current if_match_hash from read_item. Pass a stable idempotency_key so a lost response can be retried exactly once. |
 | `add_item_asset` | `sync` | Import one public image URL into TextText and attach it as cover, body, or gallery. |
 | `remove_item_asset` | `sync` | Detach one asset by its ID from document references and gallery. Requires current hash and stable idempotency key. Original archive bytes are retained for recovery; this is not permanent media deletion. |
@@ -169,7 +173,7 @@ workspace. One-item tokens keep the item scope issued by the owner.
 | `set_comment_resolved` | `sync` | Resolve or reopen one comment thread. |
 | `move_item` | `sync` | Move a file to a destination folder, preserving its filename and contents. Requires source path and if_match_hash from read_item, plus a stable idempotency_key. Destination folder editing permission is required. |
 | `delete_item` | `sync` | Remove a file from the workspace while retaining its recovery copy. Requires path and if_match_hash from read_item and a stable idempotency_key. Permanent deletion is not supported. Use list_trash and restore_item to restore. |
-| `list_trash` | `read` or `sync` | List currently deleted files you can access, with original paths and hashes. Does not list historical recovery copies or folders. |
+| `list_trash` | `read` or `sync` | List currently deleted files you can access, with original paths and hashes. Workspace owners also receive deleted folder trees with their original paths and Trash IDs. |
 | `restore_item` | `sync` | Restore a deleted file privately with its same identity and a new editing session. Requires original path/hash from list_trash and a stable idempotency_key. Optionally choose folder_path if the original location is occupied. Requires destination folder editing permission. |
 | `list_document_templates` | `read` or `sync` | List validated built-in presentation templates and accessible Templates/*.textpack look definitions. Custom looks include source_item_id and source_hash; pin those when applying. This command does not edit or create templates. |
 | `set_item_template` | `sync` | Apply a validated presentation while preserving document content, assets and audience. Requires current if_match_hash and a stable idempotency_key. Custom looks require source_item_id and source_hash from list_document_templates. Live editors receive the new presentation in their existing session. |
@@ -179,7 +183,11 @@ workspace. One-item tokens keep the item scope issued by the owner.
 | `remix_item_type` | `sync` | Copy an exact built-in or accessible workspace template into a new Templates TextPack with its own identity and version 1. Requires a new name, stable idempotency_key and library editing access. Custom templates require source_item_id/source_hash from list_document_templates. Preserves validated presentation and authoring source; does not copy private document writing/assets or change existing items. |
 | `retire_document_template` | `sync` | Retire a custom template identity from future creation and pickers using a file-backed library record. Requires source_item_id, source_hash and stable idempotency_key. Existing embedded documents stay unchanged. Explicitly deleting the retirement record restores availability; retrying this operation never recreates a deleted marker. |
 | `set_folder_template` | `sync` | Activate a live folder layout with target: collection, or omit target to set the pinned template for future generic items. Read list_items with include_folder_view first for the current folder view hash, or pass null if there is no definition. Supply an exact template version, stable idempotency_key, and source_item_id/source_hash for a custom template. The collection contains the original records and preserves their IDs and ordering. |
+| `make_view` | `sync` | Save an editable folder presentation over its files or a record query and return its stable link. Choose list, board, gallery, reader, or a declarative blueprint. Standard boards use a compatible record's declared status field or the standard project workflow for new cards. A different saved design requires the current folder view hash. |
 | `move_folder_tree` | `sync` | Move or rename an ordinary folder tree to an exact workspace-relative destination path. Stages a review of every file, folder and inherited access before execution. File contents and identities are preserved. Requires a stable idempotency key. This can change what readers can see. Obtain explicit human confirmation immediately before calling it. |
+| `trash_folder_tree` | `sync` | Stage an owner review to move an entire folder to Trash. Use the folder ID, path and manifest revision from list_folders. This changes or removes existing workspace state. Obtain explicit human confirmation immediately before calling it. |
+| `restore_folder_tree` | `sync` | Restore a deleted folder and all its contents to its original location. Use the folder ID, path and Trash ID from list_trash. If the original location is occupied, move the item currently there first. Existing grants resume and previously public documents can be republished. This can change what readers can see. Obtain explicit human confirmation immediately before calling it. |
+| `promote_page` | `sync` | Turn a document into the landing page of a new sibling folder. The page keeps its identity, content and link. Use its current path and hash from read_item. |
 <!-- /generated:tool-table -->
 
 ## Source preconditions for generated field edits
@@ -243,14 +251,11 @@ workspace policy can limit which custom MCP capabilities a host makes available.
 
 ## Free-text command
 
-`run_command` (MCP) and `POST /api/agent/command` (HTTP, same `wsk_` bearer)
-take one sentence and answer with the workspace command it means, arguments
-included, validated by that command's schema. Reads run at once; a write is
-returned as a plan unless `execute: true`. The candidates are exactly the
-commands the connection could invoke directly (read tools for a read-only
-connection, the local allowlist for the CLI, all of them for a full hosted
-connection), and execution goes through the same executor, so scopes,
-item-agent limits, staged proposals, and audit are unchanged. Common
+`POST /api/agent/command` accepts a `wsk_` bearer token and maps one
+sentence to an authorized file-backed CLI command with validated arguments.
+Reads run at once. Writes return a plan unless the request sets
+`execute: true`. Execution uses the same authorization and audit as a
+direct CLI command. Common
 sentences are read without a model; the rest use the workspace's own AI
 key and say what is missing when there is none. The answer shape is
 `{ status: "ran" | "planned" | "unmapped", plan?, result?, note?, reason? }`.

@@ -55,17 +55,14 @@ export function heuristicMap(text: string, candidates: WorkspaceToolName[], cont
   const has = (name: WorkspaceToolName) => candidates.includes(name);
   const quoted = sentence.match(/["“](.+?)["”]/)?.[1];
   let match: RegExpMatchArray | null;
-  if ((match = sentence.match(/^(?:search|find|look for)\s+(?:my\s+)?(?:reading|articles|feeds?|news)\s+(?:for|about)\s+(.+?)\.?$/i)) && has("search_reading")) {
-    return validate(candidates, { tool: "search_reading", arguments: { query: quoted ?? match[1], ...(context.folderPath ? { folder_path: context.folderPath } : {}) }, why: "A search across imported articles", confidence: "high" });
+  if ((match = sentence.match(/^(?:search|find|look for)\s+(?:my\s+)?(?:reading|articles|feeds?|news)\s+(?:for|about)\s+(.+?)\.?$/i)) && has("search")) {
+    return validate(candidates, { tool: "search", arguments: { query: quoted ?? match[1], ...(context.folderPath ? { folder_path: context.folderPath } : {}) }, why: "A workspace search for the requested topic", confidence: "high" });
   }
   if ((match = sentence.match(/^(?:search|find|look for)\s+(?:for\s+)?(.+?)\.?$/i)) && has("search")) {
     return validate(candidates, { tool: "search", arguments: { query: quoted ?? match[1] }, why: "A workspace search", confidence: "high" });
   }
   if (/^(?:list|show)\s+(?:my\s+)?(?:folders|sections)\.?$/i.test(sentence) && has("list_folders")) {
     return validate(candidates, { tool: "list_folders", arguments: {}, why: "The folder list", confidence: "high" });
-  }
-  if (/^(?:list|show)\s+(?:my\s+)?(?:feeds|sources|subscriptions)\.?$/i.test(sentence) && has("list_reading_sources")) {
-    return validate(candidates, { tool: "list_reading_sources", arguments: {}, why: "The feeds this workspace follows", confidence: "high" });
   }
   if ((match = sentence.match(/^(?:list|show)\s+(?:the\s+)?(?:items|posts|notes|articles)(?:\s+in\s+(.+?))?\.?$/i)) && has("list_items")) {
     const folder = match[1]?.trim() ?? context.folderPath;
@@ -149,8 +146,7 @@ export async function runFreeTextCommand(input: {
   mapper: Mapper;
   run: (tool: WorkspaceToolName, args: Record<string, unknown>) => Promise<unknown>;
 }): Promise<FreeTextResult> {
-  const candidates = input.candidates.filter((name) => name !== "run_command");
-  const mapping = await input.mapper({ text: input.text, candidates, context: input.context });
+  const mapping = await input.mapper({ text: input.text, candidates: input.candidates, context: input.context });
   if (!mapping.ok) return { status: "unmapped", reason: mapping.reason, suggestions: mapping.suggestions };
   const definition = WORKSPACE_TOOL_DEFINITIONS[mapping.plan.tool];
   if (definition.mutability === "write" && !input.execute) {

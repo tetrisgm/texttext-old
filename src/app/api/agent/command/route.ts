@@ -16,8 +16,7 @@ function noStore(body: unknown, status = 200): Response {
 /**
  * POST { text, execute?, item_id?, folder_path? } with an API token: one
  * sentence, mapped onto one of the commands this connection may already
- * call, run when allowed. The same thing as the run_command MCP tool, for
- * clients that speak plain HTTP: a Shortcut, a bot, a curl.
+ * call, run when allowed.
  */
 export async function POST(request: Request) {
   const auth = await verifyTextTextApiToken(request);
@@ -33,7 +32,6 @@ export async function POST(request: Request) {
   const blog = await getOwnedBlog(sub);
   if (!blog) return noStore({ error: "Workspace not found" }, 404);
   const candidates = [...LOCAL_AGENT_COMMANDS].filter((name) => {
-    if (name === "run_command") return false;
     if (!(VAULT_TOOL_NAMES as readonly string[]).includes(name)) return false;
     if (scope === "full") return true;
     return LOCAL_AGENT_READ_ONLY_COMMANDS.has(name) && WORKSPACE_TOOL_DEFINITIONS[name].requiredScope !== "sync";

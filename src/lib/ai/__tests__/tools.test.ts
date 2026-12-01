@@ -63,11 +63,7 @@ const EXPECTED_NAMES = [
   "restore_folder",
   "set_access",
   "revoke_access",
-  "list_reading_sources",
-  "search_reading",
-  "keep_item",
   "add_feed",
-  "run_command",
 ] as const;
 
 const DESTRUCTIVE_TOOLS = new Set([
@@ -115,7 +111,6 @@ const IDEMPOTENT_WRITES = new Set([
   "retire_document_template",
   "set_item_template",
   "empty_trash",
-  "keep_item",
 ]);
 
 const CONFIRMED_TOOLS = new Set([

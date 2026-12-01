@@ -60,19 +60,12 @@ Read from the environment at startup (`flags.ts`):
 | `TEXTTEXT_READING_SEMANTIC` | on | Embedding jobs and the semantic side of search. |
 | `TEXTTEXT_READING_CLEANUP` | off | The unattended retention sweep. The owner's explicit preview and run ignore this flag. |
 
-## Surfaces and policy
+## Agent tools for the file workspace
 
-Tools derive from `src/lib/ai/tools.ts` and keep each surface's policy:
-
-| Tool | Hosted MCP | Signed-in CLI | Rail assistant |
-|------|------------|---------------|----------------|
-| `list_reading_sources` | read | read | read (server) |
-| `search_reading` | read | read | read (server) |
-| `keep_item` | direct, audited | direct | staged proposal |
-| `add_feed` | direct, audited | refused (fetches a chosen URL) | not available: open-world tools are never staged; feeds are added from the folder menu |
-
-Visibility fails closed: every reading query intersects with the folders the
-caller can access, and a caller with no access sees an empty list.
+Hosted MCP and the in-app assistant stage `add_feed` for owner review. The direct CLI allowlist excludes it because it fetches a
+chosen URL. Use the file-backed `search` command to find saved articles,
+optionally within a folder. The SQL-era feed-health catalog and per-item
+retention override have no file-backed agent commands.
 
 ## Fetching
 

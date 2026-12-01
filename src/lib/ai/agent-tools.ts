@@ -1241,18 +1241,6 @@ export function createWorkspaceAgentTools(
         return { ok: true, ...result };
       }
 
-      // Reading lives outside the client pool by design (a workspace can
-      // follow thousands of articles), so these read and write on the server.
-      case "list_reading_sources":
-        return runRemote("list_reading_sources", args as WorkspaceToolInput<"list_reading_sources">);
-      case "search_reading":
-        return runRemote("search_reading", args as WorkspaceToolInput<"search_reading">);
-      // The assistant already reads sentences itself; when it is offered this
-      // one anyway (batch commands list every tool), the server maps and runs.
-      case "run_command":
-        return runRemote("run_command", args as WorkspaceToolInput<"run_command">);
-      case "keep_item":
-        return runRemote("keep_item", args as WorkspaceToolInput<"keep_item">);
       case "add_feed": {
         const result = await runRemote("add_feed", args as WorkspaceToolInput<"add_feed">);
         if (result.approvalRequired === true) return result;

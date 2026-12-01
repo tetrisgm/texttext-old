@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import { heuristicMap, modelMapper, runFreeTextCommand, type Mapper } from "../free-text-command.server";
 import type { WorkspaceToolName } from "../tools";
 
-const READS: WorkspaceToolName[] = ["search", "search_reading", "list_folders", "list_items", "list_reading_sources", "read_item"];
+const READS: WorkspaceToolName[] = ["search", "list_folders", "list_items", "read_item"];
 const ALL: WorkspaceToolName[] = [...READS, "create_item", "delete_item"];
 
 describe("heuristicMap", () => {
   it("reads the common sentences without a model", () => {
     expect(heuristicMap("search for rust async", READS)).toMatchObject({ ok: true, plan: { tool: "search", arguments: { query: "rust async" } } });
-    expect(heuristicMap("find articles about postgres", READS)).toMatchObject({ ok: true, plan: { tool: "search_reading", arguments: { query: "postgres" } } });
+    expect(heuristicMap("find articles about postgres", READS)).toMatchObject({ ok: true, plan: { tool: "search", arguments: { query: "postgres" } } });
+    expect(heuristicMap("find articles about postgres", READS, { folderPath: "Bookmarks/Postgres" })).toMatchObject({ ok: true, plan: { tool: "search", arguments: { query: "postgres", folder_path: "Bookmarks/Postgres" } } });
     expect(heuristicMap("list my folders", READS)).toMatchObject({ ok: true, plan: { tool: "list_folders" } });
-    expect(heuristicMap("show my feeds", READS)).toMatchObject({ ok: true, plan: { tool: "list_reading_sources" } });
+    expect(heuristicMap("show my feeds", READS)).toBeNull();
     expect(heuristicMap("list items in notes", READS)).toMatchObject({ ok: true, plan: { tool: "list_items", arguments: { folder_path: "notes" } } });
     expect(heuristicMap("read this", READS, { itemId: "abc" })).toMatchObject({ ok: true, plan: { tool: "read_item", arguments: { id: "abc" } } });
   });
@@ -62,7 +63,5 @@ describe("runFreeTextCommand", () => {
     if (bad.status === "unmapped") expect(bad.reason).toContain("arguments do not fit");
     const none = await runFreeTextCommand({ text: "??", execute: false, context: {}, candidates: READS, mapper: mapperFor({ tool: null, reason: "Nothing fits" }), run });
     expect(none).toMatchObject({ status: "unmapped", reason: "Nothing fits" });
-    const itself = await runFreeTextCommand({ text: "run a command", execute: true, context: {}, candidates: [...READS, "run_command"], mapper: mapperFor({ tool: "run_command", arguments: { text: "x" } }), run });
-    expect(itself.status).toBe("unmapped");
   });
 });

@@ -1,4 +1,4 @@
-> Scope reset, October 23: [Finish TextText](plans/finish-texttext.md) governs future work. This reference describes existing implementation or earlier design, including capabilities scheduled for removal. It does not impose expansion work or verification gates.
+The [TextText reboot plan](plans/texttext-reboot.md) defines product scope. The [agent notebook blueprint execution plan](plans/agent-notebook-blueprint-execution.md) tracks implementation and acceptance.
 
 # Assistant and workspace command architecture
 
@@ -11,17 +11,17 @@ server.
 For the exact data model, owner gates, cloud and native turn lifecycles,
 proposal state machines, outbound trust boundary, regression history, file map,
 and safe change recipes, read `docs/agentic-assistant-runbook.md`. This overview
-and that runbook are the canonical entry point for future implementation work.
+and that runbook describe the command architecture.
 
 ## Architectural invariants
 
-- `src/lib/ai/tools.ts` is the source of truth for the public workspace tool
+- `src/lib/ai/tools.ts` defines the internal workspace tool
   names, Zod input schemas, JSON schemas, mutability, confirmation class, and
   MCP annotations. The lists in this document are generated from it by
   `scripts/sync-tool-docs.ts`; edit the registry, not the list.
-- The in-app assistant and the hosted MCP server consume that same contract.
-  Their execution adapters differ because they run in different trust and
-  transport boundaries. The signed-in `texttext` CLI uses the authenticated
+- The in-app assistant and hosted MCP server share tool metadata. The hosted
+  catalog is the file-backed subset defined in `src/lib/mcp/vault-contract.ts`.
+  Their execution adapters enforce their respective trust boundaries. The signed-in `texttext` CLI uses the authenticated
   agent-command route for its read, create, update, and append operations. That
   route dispatches the matching workspace commands rather than editing through
   a File Provider mount or a second local server.
@@ -41,66 +41,67 @@ and that runbook are the canonical entry point for future implementation work.
   but no permanent delete.
 
 <!-- generated:tool-contract -->
-## Shared 53-tool contract
+## Shared 54-tool contract
 
-The 15 read-scope tools are:
+The 13 read-scope tools are:
 
 1. `get_workspace`
-2. `list_folders`
-3. `list_items`
-4. `read_item`
-5. `review_brief_sources`
-6. `open_item`
-7. `search`
-8. `list_trash`
-9. `list_comments`
-10. `list_responses`
-11. `list_document_templates`
-12. `list_agent_changes`
-13. `list_reading_sources`
-14. `search_reading`
-15. `run_command`
+2. `recall`
+3. `list_folders`
+4. `list_items`
+5. `read_item`
+6. `review_brief_sources`
+7. `open_item`
+8. `search`
+9. `list_trash`
+10. `list_comments`
+11. `list_responses`
+12. `list_document_templates`
+13. `list_agent_changes`
 
-The 38 sync-scope tools are:
+The 41 sync-scope tools are:
 
-1. `supersede_decision`
-2. `list_access`
-3. `remix_item_type`
-4. `create_item_type`
-5. `update_item_type`
-6. `save_item_as_look`
-7. `set_folder_template`
-8. `retire_document_template`
-9. `set_item_template`
-10. `revert_agent_change`
-11. `create_item`
-12. `update_item`
-13. `append_to_item`
-14. `set_item_status`
-15. `move_item`
-16. `organize_items`
-17. `delete_item`
-18. `delete_items`
-19. `empty_trash`
-20. `restore_item`
-21. `add_item_asset`
-22. `remove_item_asset`
-23. `recapture_bookmark`
-24. `add_comment`
-25. `set_comment_resolved`
-26. `create_folder`
-27. `rename_folder`
-28. `move_folder`
-29. `move_folder_tree`
-30. `delete_folder`
-31. `restore_folder`
-32. `set_access`
-33. `revoke_access`
-34. `keep_item`
-35. `add_feed`
-36. `hide_summary`
-37. `set_reading_preference`
-38. `clear_reading_preferences`
+1. `remember`
+2. `bind_project`
+3. `supersede_decision`
+4. `list_access`
+5. `remix_item_type`
+6. `create_item_type`
+7. `update_item_type`
+8. `save_item_as_look`
+9. `make_view`
+10. `set_folder_template`
+11. `retire_document_template`
+12. `set_item_template`
+13. `revert_agent_change`
+14. `create_item`
+15. `update_item`
+16. `write_passage`
+17. `append_to_item`
+18. `set_item_status`
+19. `move_item`
+20. `organize_items`
+21. `delete_item`
+22. `delete_items`
+23. `empty_trash`
+24. `restore_item`
+25. `add_item_asset`
+26. `remove_item_asset`
+27. `recapture_bookmark`
+28. `add_comment`
+29. `set_comment_resolved`
+30. `create_folder`
+31. `rename_folder`
+32. `move_folder`
+33. `move_folder_tree`
+34. `trash_folder_tree`
+35. `restore_folder_tree`
+36. `promote_page`
+37. `delete_folder`
+38. `restore_folder`
+39. `set_access`
+40. `revoke_access`
+41. `add_feed`
 <!-- /generated:tool-contract -->
 
 `list_access` is read-only but requires `sync` because membership information is
@@ -109,13 +110,10 @@ Folder and item deletion move content to Trash. Restores, publication changes,
 access changes, and destructive asset operations require explicit human
 confirmation immediately before execution.
 
-Reading tools follow the surface policies already in force. `list_reading_sources`
-and `search_reading` are reads everywhere. `keep_item` is a metadata write the
-signed-in CLI may make directly; the rail assistant stages it like every write.
-`add_feed` fetches a URL the model chose, so it is refused on the local CLI lane
-for the same reason as `add_item_asset`, runs directly on the hosted surface, and
-is staged in the rail. Reading lives outside the client pool, so the in-app
-adapter runs all four on the server (`docs/reading-architecture.md`).
+Hosted MCP and the in-app assistant stage `add_feed` for owner review. The
+direct CLI allowlist excludes it
+because it fetches a chosen URL. The file-backed `search` command can search
+saved articles by topic within a folder.
 
 MCP live-item mutations accept an optional `if_match_hash`. External callers
 should always send the latest hash from `list_items`, `search`, or the previous
@@ -127,21 +125,11 @@ optimistic state rather than relying on a model-supplied hash.
 
 ### MCP server
 
-`src/lib/mcp/tools.ts` loops over `WORKSPACE_TOOL_NAMES`, registers every
-shared definition, and dispatches each call to its server-side implementation.
-It resolves the workspace from the authenticated token, applies workspace,
-folder, and item permissions, reads or writes through `src/lib/store.ts`, and
-records each mutation in `action_audit`.
-
-The scope guard in `src/lib/mcp/auth.ts` runs before tool execution:
-
-- `read` can call tools whose definitions require the `read` scope.
-- `sync` can call all tools, including access-management operations.
-- A mutation attempted with `read` returns `403 insufficient_scope` and names
-  `sync` in the bearer challenge.
-
-MCP exposes every canonical definition in `tools/list`; authorization determines which
-ones the current token may call.
+`src/lib/mcp/registry.ts` advertises the 37 tools in the file-backed hosted
+catalog. It checks the requested tool against that catalog and either stages
+an owner proposal or calls the shared workspace executor in
+`src/lib/mcp/tools.ts`. The executor validates the scope and arguments before
+dispatching to the file workspace.
 
 ### In-app assistant
 

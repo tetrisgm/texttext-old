@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import { callTool, listTools } from "../registry";
 
-it("rejects the retired SQL command dispatcher through the hosted registry", async () => {
-  expect(listTools().map(tool => String(tool.name)).includes("run_command")).toBe(false);
-  const result = await callTool("run_command", { text: "Delete a note", execute: true }, {});
-  expect(result.isError).toBe(true);
-  expect(result.content).toEqual([{ type: "text", text: expect.stringContaining("does not support run_command") }]);
-});
+it.each(["list_reading_sources", "search_reading", "keep_item", "run_command"])(
+  "rejects the retired command %s through the hosted registry",
+  async (name) => {
+    expect(listTools().map(tool => tool.name)).not.toContain(name);
+    await expect(callTool(name, {}, {})).rejects.toThrow(`Unknown tool: ${name}`);
+  },
+);

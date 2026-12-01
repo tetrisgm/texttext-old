@@ -1342,32 +1342,6 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
     destructive: true,
     idempotent: true,
   }),
-  list_reading_sources: defineTool("list_reading_sources", {
-    title: "List reading sources",
-    description:
-      "List the feeds this workspace follows: each one's folder path, publisher, state, health, and when it last delivered. Read-only.",
-    inputSchema: emptyInput(),
-  }),
-  search_reading: defineTool("search_reading", {
-    title: "Search reading",
-    description:
-      "Search imported articles and saved bookmarks the person can see, optionally within one folder and its subfolders. Combines word matching with meaning-based matching when the workspace has embeddings, and says which found each result. Every result carries the item id, folder, publisher, and original link to cite. Read-only.",
-    inputSchema: z
-      .object({
-        query: z.string().trim().min(1).max(500),
-        folder_path: folderPath.optional().describe("Limit to this folder and its subfolders."),
-        limit: z.number().int().min(1).max(50).optional().describe("Defaults to 20."),
-      })
-      .strict(),
-  }),
-  keep_item: defineTool("keep_item", {
-    title: "Keep item",
-    description:
-      "Keep one imported article past its source's cleanup window, or stop keeping it. Keeping never removes another reason the item is kept, such as a star or a comment.",
-    inputSchema: z.object({ id, keep: z.boolean().optional().describe("Defaults to true.") }).strict(),
-    mutability: "write",
-    idempotent: true,
-  }),
   add_feed: defineTool("add_feed", {
     title: "Add feed",
     description:
@@ -1383,19 +1357,6 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       .strict(),
     mutability: "write",
     openWorld: true,
-  }),
-  run_command: defineTool("run_command", {
-    title: "Run a command from a sentence",
-    description:
-      "Take one plain sentence and map it onto one existing workspace command with its arguments, using the workspace's own model. Returns the chosen command, its arguments, and why. Reads run immediately. A write runs only when execute is true and this connection may call that command; otherwise the mapped call is returned for the caller to make. There is no new capability here: every command it can pick is one the connection could already call directly, with the same permissions, proposals, and audit.",
-    inputSchema: z
-      .object({
-        text: z.string().trim().min(1).max(2000).describe("What to do, in one sentence."),
-        execute: z.boolean().optional().describe("Run the mapped command even when it writes. Defaults to false: writes are returned as a plan."),
-        item_id: z.string().trim().min(1).max(200).optional().describe("The item the sentence is about, when it says 'this' or 'it'."),
-        folder_path: folderPath.optional().describe("The folder the sentence is about, when it says 'here'."),
-      })
-      .strict(),
   }),
 } as const;
 
