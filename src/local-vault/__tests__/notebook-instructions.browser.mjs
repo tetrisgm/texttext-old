@@ -5,6 +5,7 @@ import path from "node:path";
 import { buildLocalVault } from "../../../scripts/build-local-vault.mjs";
 import { chromium } from "playwright";
 
+const promotedFolderId = "12345678-1234-4123-8123-123456789abc";
 const fixture = `
     import { createRoot } from "react-dom/client";
     import { VaultApp } from "./src/local-vault/VaultApp";
@@ -23,7 +24,7 @@ const fixture = `
     }
     setVaultTransport(async (method, params) => {
       window.calls.push({ method, params });
-      if (method === "list") return { root: localOnly ? "/fixture/local" : "vault:workspace", folders: ["Projects/Release", "Projects/Design"], folderIdentities: [{ itemId: "folder_release", relativePath: "Projects/Release" }, { itemId: "folder_design", relativePath: "Projects/Design" }], items: [] };
+      if (method === "list") return { root: localOnly ? "/fixture/local" : "vault:workspace", folders: ["Projects/Release", "Projects/Design"], folderIdentities: [{ itemId: "folder_release", relativePath: "Projects/Release" }, { itemId: "${promotedFolderId}", relativePath: "Projects/Design" }], items: [] };
       if (method === "workspaceAccess") return { fullAccess: true, isOwner: !collaborator, canEditContent: true, canCreateContent: true, canComment: true, canManageShares: !collaborator, grants: [] };
       if (method === "agentStatus") return { state: "ready" };
       if (method === "agentSend") {
@@ -118,7 +119,7 @@ try {
   await page.getByRole("button", { name: "New from records", exact: true }).click();
   const recordQuery = page.getByRole("form", { name: "Record query" });
   await recordQuery.getByLabel("Layout").selectOption("board");
-  await recordQuery.getByLabel("Source folder").selectOption("folder_design");
+  await recordQuery.getByLabel("Source folder").selectOption(promotedFolderId);
   await recordQuery.getByLabel("Workflow status").fill("in-progress");
   await recordQuery.getByRole("button", { name: "Save record view" }).click();
   await recordQuery.getByText("Response was interrupted.").waitFor();
@@ -127,7 +128,7 @@ try {
   const viewCalls = await page.evaluate(() => window.calls.filter(call => call.method === "saveRecordView"));
   assert.equal(viewCalls.length, 2);
   assert.deepEqual(viewCalls[1], viewCalls[0]);
-  assert.deepEqual(viewCalls[0].params.command.query, { record_type: "task", source_folder_id: "folder_design", workflow_status: "in-progress" });
+  assert.deepEqual(viewCalls[0].params.command.query, { record_type: "task", source_folder_id: promotedFolderId, workflow_status: "in-progress" });
   assert.equal(viewCalls[0].params.folderId, "folder_release");
   let dialog = await openRules();
   await dialog.getByText("Source · Inherited from account default").waitFor();
