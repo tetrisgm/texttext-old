@@ -1,13 +1,6 @@
 /**
- * The signed-in person's own account: what deleting it would destroy, and
- * deleting it.
- *
- * A route handler rather than a Server Action, for the same reason the Trash
- * mutations are: a Server Action reference is build-specific, so an open Mac
- * window holding one stops working the moment a deploy lands, while ordinary
- * JSON keeps working. Account deletion is the most consequential thing a
- * long-lived WKWebView window can invoke, so it takes the transport that
- * survives a deploy.
+ * The signed-in person's own deletion overview and confirmation. Keep the
+ * JSON endpoint stable across deployments for Settings tabs already open.
  */
 
 import { isAuthConfigured } from "@/auth";
@@ -16,6 +9,7 @@ import {
   executeAccountDeletion,
   getAccountDeletionSummary,
 } from "@/lib/account-deletion";
+import { isUuid } from "@/lib/permissions";
 import { getUserIdBySub, listUserIdentities } from "@/lib/store";
 import { appSessionCookieName } from "@/lib/app-session";
 import { NextResponse } from "next/server";
@@ -31,27 +25,23 @@ function jsonError(message: string, status: number): NextResponse {
   return NextResponse.json({ error: message }, { status, headers: PRIVATE });
 }
 
-/**
- * Fails closed at every step, and identically at each one: no database, a
- * signed-out visitor, and a collaborator who owns no workspace are all a 404,
- * so this endpoint never confirms that some other account exists.
- */
-async function ownerSub(): Promise<string | null> {
-  if (!isAuthConfigured) return null;
+// Use the current session's mapped ID, and require the account shown by the page.
+async function verifiedAccount(expected: unknown): Promise<string | null> {
+  if (!isAuthConfigured || typeof expected !== "string" || !isUuid(expected)) return null;
   const user = await getCurrentUser();
   if (!user) return null;
-  return user.sub;
+  const accountId = await getUserIdBySub(user.sub);
+  return accountId === expected ? accountId : null;
 }
 
-export async function GET(): Promise<NextResponse> {
-  const sub = await ownerSub();
-  if (!sub) return jsonError("Not found", 404);
-  const summary = await getAccountDeletionSummary(sub);
-  if (!summary) return jsonError("Not found", 404);
-  const userId = await getUserIdBySub(sub);
-  const identities = userId
-    ? (await listUserIdentities(userId)).map((entry) => entry.provider)
-    : [];
+export async function GET(request: Request): Promise<NextResponse> {
+  const query = new URL(request.url).searchParams;
+  const accounts = query.getAll("account");
+  const accountId = accounts.length === 1 ? await verifiedAccount(accounts[0]) : null;
+  if (!accountId) return jsonError("Not found", 404);
+  const summary = await getAccountDeletionSummary(accountId);
+  if (summary?.userId !== accountId) return jsonError("Not found", 404);
+  const identities = (await listUserIdentities(accountId)).map((entry) => entry.provider);
   return NextResponse.json(
     {
       identities,
@@ -59,6 +49,7 @@ export async function GET(): Promise<NextResponse> {
       username: summary.username,
       handle: summary.handle,
       workspaceName: summary.workspaceName,
+      workspaceCount: summary.workspaceCount,
       documents: summary.documents,
       publishedDocuments: summary.publishedDocuments,
       collaborators: summary.collaborators,
@@ -101,9 +92,8 @@ function clearSession(response: NextResponse): NextResponse {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  const sub = await ownerSub();
-  if (!sub) return jsonError("Not found", 404);
-
+  const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") return jsonError("Expected JSON", 415);
   let body: unknown;
   try {
     body = await request.json();
@@ -124,8 +114,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const summary = await getAccountDeletionSummary(sub);
-  if (!summary) return jsonError("Not found", 404);
+  const accountId = await verifiedAccount(input.account);
+  if (!accountId) return jsonError("Not found", 404);
+  const summary = await getAccountDeletionSummary(accountId);
+  if (summary?.userId !== accountId) return jsonError("Not found", 404);
 
   // Re-derived from the session, never taken from the request. The disabled
   // button in the dialog is a courtesy; this is the gate.

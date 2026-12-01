@@ -46,6 +46,7 @@ describe("public URL migration follow-through", () => {
       username: null,
       handle: "clear-slate",
       workspaceName: "Clear Slate",
+      workspaceCount: 1,
       documents: 2,
       publishedDocuments: 1,
       collaborators: 0,

@@ -23,9 +23,9 @@ export type AccountOverview = AccountDeletionOverview;
 export type DeleteAccountStage = "idle" | "failed" | "incomplete" | "signedOut";
 
 const STAGE_MESSAGE: Record<Exclude<DeleteAccountStage, "idle">, string> = {
-  failed: "Nothing was deleted. Try again.",
+  failed: "Could not confirm deletion. Check whether you can still sign in.",
   incomplete:
-    "Your account is closed and your workspace is hidden, but some data is still being removed. Select Delete account again to finish.",
+    "Your account is closed. Sign in with a connected method to resume removing the remaining data.",
   signedOut: "Your session ended. Sign in again to delete your account.",
 };
 
@@ -115,8 +115,7 @@ export default function DeleteAccountDialog({
             Delete your account?
           </h2>
           <p id={messageId} className="confirmation-dialog-message">
-            This happens immediately. Nothing here can be restored, by you or by
-            support.
+            Your account closes immediately. Deleted data cannot be restored.
           </p>
           <ul className="confirmation-dialog-list">
             {consequences.map((line) => (
@@ -160,7 +159,7 @@ export default function DeleteAccountDialog({
           <button
             type="button"
             className="confirmation-dialog-button confirmation-dialog-confirm ac-btn ac-btn-filled"
-            disabled={pending || !matches}
+            disabled={pending || !matches || stage === "incomplete" || stage === "signedOut"}
             onClick={() => onConfirm(typed)}
           >
             {pending ? "Deleting" : "Delete account"}

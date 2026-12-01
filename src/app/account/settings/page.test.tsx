@@ -54,6 +54,7 @@ it("checks the mapped account before reading profile and workspace details", asy
   const html = renderToStaticMarkup(await Page(props));
   expect(html).toContain("Different account");
   expect(html).not.toContain("Ways to sign in");
+  expect(html).not.toContain("Delete account");
   expect(mocks.profile).not.toHaveBeenCalled();
   expect(mocks.workspace).not.toHaveBeenCalled();
 });
@@ -72,6 +73,7 @@ it("retains account controls without disclosing or editing a shared workspace", 
   mocks.workspace.mockResolvedValue({ id: workspace, name: "Someone else's workspace", ownerId: otherAccount });
   const html = renderToStaticMarkup(await Page(props));
   expect(html).toContain("Ways to sign in");
+  expect(html).toContain("Delete account");
   expect(html).not.toContain("Workspace name");
   expect(html).not.toContain("Agent instructions");
   expect(html).not.toContain("Someone else");

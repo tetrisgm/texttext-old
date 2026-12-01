@@ -4,6 +4,7 @@ import { getUserIdBySub, getVaultAccountProfile, getVaultWorkspaceIdentity } fro
 import { isUuid } from "@/lib/permissions";
 import { AgentInstructionsSettings } from "@/components/workspace/AgentInstructionsSettings";
 import { WorkspaceName } from "./WorkspaceName";
+import { DeleteAccount } from "./DeleteAccount";
 import styles from "./settings.module.css";
 import "@/styles/connect.css";
 
@@ -46,6 +47,7 @@ export default async function AccountSettings({ searchParams }: {
         <WorkspaceName key={ownedWorkspace.id} workspace={ownedWorkspace} accountId={account} />
         <AgentInstructionsSettings key={ownedWorkspace.id} handle={ownedWorkspace.handle} workspaceId={ownedWorkspace.id} accountId={account} />
       </section>}
+      <DeleteAccount key={account} accountId={account} />
     </div>
   </main>;
 }
