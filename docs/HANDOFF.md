@@ -14,6 +14,8 @@ The immediate work is caller-proven retirement of the obsolete Mac architecture 
 
 Source `2b339ed6` removes the uncalled legacy Finder registration/rebuild and remote Spotlight lifecycle (80 focused tests). The [bridge dispatch receipt](verification/2026-12-01-mac-bridge-dispatch.md) records the subsequent 111-operation inventory, unchanged supported routing and 77 focused tests. Both remain source-only; canonical Spotlight publishing remains open.
 
+The [sign-in persistence correction](verification/2026-12-01-mac-auth-persistence.md) checks the authoritative credential before advertising Linked or updating CLI handoff, removes legacy workspace warming from new sign-ins, and sends actual cancellation to the Store Apple controller. Developer ID 55 focused tests and Store 36 focused tests passed. Source-only; no live authorization ran.
+
 ## Desktop boundary and release gates
 
 Repeated real authorization trials caused intrusive macOS consent UI. The owner repeatedly reported a sign-in box after attempted dismissal. At the explicit request to kill the app, TextText, Safari, the Safari viewer and authentication UI process were force-closed. Process absence is not visual proof of dialog dismissal. **Do not reopen those apps, run real sign-in or desktop/browser tests, or install through a workflow that launches the app.** Continue source and fake-session checks. Do not infer dismissal from enabled browser controls.

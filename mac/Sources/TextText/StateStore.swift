@@ -270,15 +270,21 @@ final class StateStore {
         return credentials
     }
 
-    func saveCredentials(_ credentials: Credentials) {
+    /// The authoritative profile must be durable before a CLI handoff or a
+    /// successful sign-in can advertise this account.
+    @discardableResult
+    func saveCredentials(_ credentials: Credentials) -> Bool {
         Self.credentialLock.lock(); defer { Self.credentialLock.unlock() }
         if let localOrigin,
-           Self.loopbackOrigin(URL(string: credentials.serverOrigin)) != localOrigin { return }
-        guard let data = try? encoder.encode(credentials) else { return }
-        try? data.write(to: credentialsURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600],
-                                               ofItemAtPath: credentialsURL.path)
+           Self.loopbackOrigin(URL(string: credentials.serverOrigin)) != localOrigin { return false }
+        guard let data = try? encoder.encode(credentials) else { return false }
+        do {
+            try data.write(to: credentialsURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credentialsURL.path)
+            guard try Data(contentsOf: credentialsURL) == data else { return false }
+        } catch { return false }
         mirrorCredentialsForCLI(data)
+        return true
     }
 
     /// Upgrade only the credential that produced this verified response. A

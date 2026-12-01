@@ -17,14 +17,20 @@ final class NativeAppleSignInController: NSObject {
     var onLinked: ((Credentials) -> Void)?
     var onActivity: ((String) -> Void)?
 
+    typealias ControllerFactory = ([ASAuthorizationRequest]) -> ASAuthorizationController
+
     private let store: StateStore
+    private let makeController: ControllerFactory
     private var authorizationController: ASAuthorizationController?
     private weak var anchorWindow: NSWindow?
     private var serverOrigin: URL?
     private var nonce: String?
     private var generation = 0
 
-    init(store: StateStore) { self.store = store }
+    init(store: StateStore, makeController: @escaping ControllerFactory = { ASAuthorizationController(authorizationRequests: $0) }) {
+        self.store = store
+        self.makeController = makeController
+    }
 
     var isPresenting: Bool {
         if case .presenting = state { return true }
@@ -42,7 +48,7 @@ final class NativeAppleSignInController: NSObject {
         let request = ASAuthorizationAppleIDProvider().createRequest()
         request.requestedScopes = [.email, .fullName]
         request.nonce = nonce
-        let controller = ASAuthorizationController(authorizationRequests: [request])
+        let controller = makeController([request])
         controller.delegate = self
         controller.presentationContextProvider = self
         authorizationController = controller
@@ -53,7 +59,9 @@ final class NativeAppleSignInController: NSObject {
 
     func cancel() {
         generation += 1
+        authorizationController?.cancel()
         authorizationController = nil
+        anchorWindow = nil
         serverOrigin = nil
         nonce = nil
         state = .idle
@@ -110,23 +118,20 @@ final class NativeAppleSignInController: NSObject {
                 }
                 return
             }
+            let client = ServerClient(origin: origin, token: reply.token)
             let credentials = Credentials(
                 token: reply.token,
                 serverOrigin: origin.absoluteString,
                 tokenName: reply.tokenName,
-                linkedAt: Date()
+                linkedAt: Date(),
+                accountId: try? client.accountIdentity()
             )
-            let client = ServerClient(origin: origin, token: reply.token)
-            var workspaceData: Data?
-            if case .success(let (_, data)) = client.workspace() { workspaceData = data }
             DispatchQueue.main.async {
                 guard let self, self.generation == expected else { return }
-                self.store.saveCredentials(credentials)
-                guard self.store.loadCredentials()?.token == credentials.token else {
+                guard self.store.saveCredentials(credentials) else {
                     self.fail("Apple sign-in succeeded, but TextText could not save the session on this Mac.", generation: expected)
                     return
                 }
-                if let workspaceData { self.store.cacheWorkspace(workspaceData) }
                 self.authorizationController = nil
                 self.serverOrigin = nil
                 self.nonce = nil

@@ -47,6 +47,8 @@ final class AuthSessionController: NSObject {
     typealias SessionFactory = (URL, ASWebAuthenticationPresentationContextProviding,
                                 @escaping (URL?, Error?) -> Void) -> any BrowserSignInSession
 
+    typealias ClaimCredentials = (URL, String) throws -> Credentials
+
     enum State {
         case idle
         case presenting
@@ -81,14 +83,17 @@ final class AuthSessionController: NSObject {
 
     private let store: StateStore
     private let makeSession: SessionFactory
+    private let claimCredentials: ClaimCredentials
     private let queue = DispatchQueue(label: "app.texttext.mac.authsession", qos: .userInitiated)
     private var session: (any BrowserSignInSession)?
     private var attempts = AuthSessionAttempts()
     private weak var anchorWindow: NSWindow?
 
-    init(store: StateStore, makeSession: @escaping SessionFactory = AuthSessionController.systemSession) {
+    init(store: StateStore, makeSession: @escaping SessionFactory = AuthSessionController.systemSession,
+         claimCredentials: @escaping ClaimCredentials = AuthSessionController.systemClaimCredentials) {
         self.store = store
         self.makeSession = makeSession
+        self.claimCredentials = claimCredentials
     }
 
     private static func systemSession(url: URL, context: ASWebAuthenticationPresentationContextProviding,
@@ -203,35 +208,32 @@ final class AuthSessionController: NSObject {
     /// Exchange the one-time secret for the API token. This is the existing
     /// device-link claim, which already mints exactly once: a second attempt
     /// gets "expired" rather than a second token.
+    private struct ClaimFailure: LocalizedError {
+        let errorDescription: String? = "TextText could not confirm sign-in. Try again."
+    }
+
+    private static func systemClaimCredentials(origin: URL, code: String) throws -> Credentials {
+        let client = ServerClient(origin: origin, token: nil)
+        guard case .success(let reply) = client.pollLink(pollToken: code),
+              reply.status == "approved", let token = reply.token, !token.isEmpty else { throw ClaimFailure() }
+        let authenticated = ServerClient(origin: origin, token: token)
+        return Credentials(token: token, serverOrigin: origin.absoluteString,
+            tokenName: reply.tokenName ?? "TextText", linkedAt: Date(),
+            accountId: try? authenticated.accountIdentity())
+    }
+
     private func claim(code: String, serverOrigin: URL, attempt: Int) {
         queue.async { [weak self] in
             guard let self else { return }
-            let client = ServerClient(origin: serverOrigin, token: nil)
-            switch client.pollLink(pollToken: code) {
-            case .failure(let error):
-                self.finishFailed("Could not finish signing in: \(error)", attempt: attempt)
-            case .success(let reply):
-                guard reply.status == "approved", let token = reply.token, !token.isEmpty else {
-                    self.finishFailed("The server did not return a sign-in token", attempt: attempt)
-                    return
-                }
-                let credentials = Credentials(
-                    token: token,
-                    serverOrigin: serverOrigin.absoluteString,
-                    tokenName: reply.tokenName ?? "TextText",
-                    linkedAt: Date()
-                )
-                // Warm the offline cache so the UI can name the workspace at
-                // once, matching what the device-link path has always done.
-                let authed = ServerClient(origin: serverOrigin, token: token)
-                var workspaceData: Data?
-                if case .success(let (_, data)) = authed.workspace() {
-                    workspaceData = data
-                }
+            do {
+                let credentials = try self.claimCredentials(serverOrigin, code)
                 DispatchQueue.main.async {
+                    guard self.attempts.isCurrent(attempt) else { return }
+                    guard self.store.saveCredentials(credentials) else {
+                        self.finishFailed("Sign-in succeeded, but TextText could not save the session on this Mac.", attempt: attempt)
+                        return
+                    }
                     guard self.attempts.finish(attempt) else { return }
-                    self.store.saveCredentials(credentials)
-                    if let workspaceData { self.store.cacheWorkspace(workspaceData) }
                     self.session = nil
                     self.anchorWindow = nil
                     self.state = .idle
@@ -239,6 +241,8 @@ final class AuthSessionController: NSObject {
                     self.onActivity?("Signed in")
                     self.onLinked?(credentials)
                 }
+            } catch {
+                self.finishFailed("TextText could not confirm sign-in. Try again.", attempt: attempt)
             }
         }
     }

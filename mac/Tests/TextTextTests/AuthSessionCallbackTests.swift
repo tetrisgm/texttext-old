@@ -221,3 +221,66 @@ final class AuthSessionCallbackTests: XCTestCase {
         XCTAssertTrue(failed.hint.contains("Try again"))
     }
 }
+
+extension AuthSessionCallbackTests {
+    @MainActor
+    func testClaimCannotReportLinkedWhenAuthoritativeCredentialWriteFails() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = root.appendingPathComponent("cli/credentials.json")
+        try FileManager.default.createDirectory(at: handoff.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let priorHandoff = Data("prior handoff stays unchanged".utf8)
+        try priorHandoff.write(to: handoff)
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: handoff)
+        // An occupied directory makes the real atomic writer fail without
+        // relying on chmod, root privileges or a fake persistence result.
+        try FileManager.default.createDirectory(at: store.credentialsURL, withIntermediateDirectories: true)
+        var browser: FakeBrowserSession?, opened: URL?
+        let failed = expectation(description: "Persistence failure reaches the gate")
+        var linked = 0
+        let controller = AuthSessionController(store: store, makeSession: { url, _, completion in
+            opened = url
+            let session = FakeBrowserSession(completion: completion); browser = session; return session
+        }, claimCredentials: { _, _ in
+            Credentials(token: "fixture-new", serverOrigin: "https://texttext.test", tokenName: "Fixture", linkedAt: Date())
+        })
+        controller.onLinked = { _ in linked += 1 }
+        controller.onChange = { if case .failed = controller.state { failed.fulfill() } }
+        controller.begin(serverOrigin: URL(string: "https://texttext.test")!)
+        let state = try XCTUnwrap(URLComponents(url: XCTUnwrap(opened), resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value)
+        try XCTUnwrap(browser).completion(URL(string: "texttext-app://auth?state=\(state)&code=fixture-code"), nil)
+        await fulfillment(of: [failed], timeout: 3)
+        XCTAssertEqual(linked, 0)
+        XCTAssertNil(store.loadCredentials())
+        XCTAssertEqual(try Data(contentsOf: handoff), priorHandoff)
+        guard case .failed(let message) = controller.state else { return XCTFail("Missing visible persistence failure") }
+        XCTAssertTrue(message.contains("could not save the session"))
+        XCTAssertEqual(browser?.starts, 1)
+    }
+
+    @MainActor
+    func testClaimPublishesOnlyAfterTheAppAndCLICredentialAreDurable() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let handoff = root.appendingPathComponent("cli/credentials.json")
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: handoff)
+        var browser: FakeBrowserSession?, opened: URL?
+        let linked = expectation(description: "Durable account linked")
+        let credential = Credentials(token: "fixture-new", serverOrigin: "https://texttext.test", tokenName: "Fixture", linkedAt: Date(), accountId: "fixture-account")
+        let controller = AuthSessionController(store: store, makeSession: { url, _, completion in
+            opened = url
+            let session = FakeBrowserSession(completion: completion); browser = session; return session
+        }, claimCredentials: { _, _ in credential })
+        controller.onLinked = { received in
+            XCTAssertEqual(received.accountId, "fixture-account")
+            XCTAssertEqual(store.loadCredentials()?.token, credential.token)
+            XCTAssertEqual(try? Data(contentsOf: store.credentialsURL), try? Data(contentsOf: handoff))
+            linked.fulfill()
+        }
+        controller.begin(serverOrigin: URL(string: "https://texttext.test")!)
+        let state = try XCTUnwrap(URLComponents(url: XCTUnwrap(opened), resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value)
+        try XCTUnwrap(browser).completion(URL(string: "texttext-app://auth?state=\(state)&code=fixture-code"), nil)
+        await fulfillment(of: [linked], timeout: 3)
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: store.credentialsURL.path)[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
+}
