@@ -17,6 +17,11 @@ final class NativePageBridge {
         (() => {
           const handler = window.webkit?.messageHandlers?.localVault;
           if (!handler) return;
+          // WebKit may recreate an unreferenced handler's JavaScript wrapper.
+          // Keep this wrapped instance alive for the document's full lifetime.
+          Object.defineProperty(window, '__texttextNativeMessageHandler', {
+            value: handler, writable: false, configurable: false
+          });
           const post = handler.postMessage.bind(handler);
           const epoch = '\(epoch)';
           Object.defineProperty(handler, 'postMessage', {
