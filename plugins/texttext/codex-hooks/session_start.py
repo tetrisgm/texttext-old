@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import shutil
 import subprocess
 import sys
 import time
 
+from hosted_recall import CHILD_ENV, HostedRecallError, call as hosted_call
 from project_locator import checkout_directory, normalized_remote, project_marker, folder_name
 
 
@@ -32,8 +34,8 @@ def executable_path():
     return os.pathsep.join(path for path in os.get_exec_path() if os.path.isabs(path))
 
 
-def bounded_runner(cwd):
-    deadline = time.monotonic() + 10
+def bounded_runner(cwd, deadline=None):
+    deadline = deadline if deadline is not None else time.monotonic() + 10
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(PATH=executable_path(), GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
 
@@ -89,20 +91,21 @@ def valid_workspace(result):
     return isinstance(workspace_id, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workspace_id))
 
 
-def inbox_context(run, cli):
-    result = command(run, cli, "get_workspace", project_inbox=True)
+def inbox_context(run, cli, request=None):
+    result = request("get_workspace", project_inbox=True) if request else command(run, cli, "get_workspace", project_inbox=True)
     inbox = result.get("project_inbox") or {}
     if not (valid_workspace(result) and inbox.get("private") is True
             and inbox.get("memory_enabled") is True
             and inbox.get("folder_path") == "Project Memory Inbox"
             and inbox.get("status") in ("ready", "missing")):
         return None
+    connection = json.dumps(cli) if cli else "the connected TextText MCP server"
     return (
         "TextText found multiple repository origins. The project is unresolved. "
         "Do not choose an origin or read project records. If the user settles an "
         "agreed decision or task change, read the inbox instructions in the "
         f"installed project-memory skill at {json.dumps(str(SKILL_PATH))}. "
-        f"Use {json.dumps(cli)} for the account commands. Recheck consent and the "
+        f"Use {connection} for the account commands. Recheck consent and the "
         "verified private inbox before any save. Preserve the note ID when the "
         "owner identifies its project."
     )
@@ -184,10 +187,12 @@ def brief(result, project_id, folder, status, cli, project_name=None, workspace_
         }
         if project_name and status == "missing":
             example["project_name"] = project_name
+        save_example = (f"{shlex.quote(cli)} do remember --args {shlex.quote(encoded(example))}"
+                        if cli else f"the connected TextText MCP tool remember with {encoded(example)} if that connection allows writes")
         intro = (
             "Automatic private project memory is enabled. When the user settles a decision or "
             "durable task change, save it once before answering using this command shape: "
-            f"{shlex.quote(cli)} do remember --args {shlex.quote(encoded(example))}. "
+            f"{save_example}. "
             "Choose decision or task and use the agreed topic and statement with a stable retry key. "
             "Include the reason or task status when the user supplied it. "
             "Report the confirmed save. Skip tentative ideas, ordinary questions, and anything "
@@ -286,13 +291,15 @@ def brief(result, project_id, folder, status, cli, project_name=None, workspace_
     return intro + "\n" + encoded(data)
 
 
-def memory_context(project_id, run, cli, project_name=None, workspace_id=None):
+def memory_context(project_id, run, cli, project_name=None, workspace_id=None, request=None):
+    if request and workspace_id:
+        return "on request (hosted startup recall is limited to private memory).", None
     args = {"project_id": project_id}
     if workspace_id:
         args["workspace_id"] = workspace_id
     if project_name:
         args["project_name"] = project_name
-    result = command(run, cli, "recall", **args)
+    result = request("recall", **args) if request else command(run, cli, "recall", **args)
     project = result.get("project") or {}
     if not valid_workspace(result) or project.get("project_id") != project_id:
         return "unavailable (invalid project response).", None
@@ -316,7 +323,8 @@ def memory_context(project_id, run, cli, project_name=None, workspace_id=None):
     if not valid_folder(folder):
         return "unavailable (invalid project folder).", None
     return (
-        "active." if status == "ready" else "active (first save creates the notebook).",
+        ("active (hosted recall)." if request else "active.") if status == "ready"
+        else "active (first save creates the notebook).",
         brief(result, project_id, folder, status, cli, project_name),
     )
 
@@ -334,12 +342,25 @@ def load(event):
     cwd = event.get("cwd")
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         return "unresolved (working directory unavailable).", None
-    cli = shutil.which("texttext", path=executable_path())
-    if not cli and os.access(BUNDLED_CLI, os.X_OK):
-        cli = BUNDLED_CLI
-    if not cli:
-        return "unavailable (account helper missing).", None
-    run = bounded_runner(cwd)
+    deadline = time.monotonic() + 10
+    mode = os.environ.get("TEXTTEXT_CODEX_MEMORY_TRANSPORT", "native")
+    cli = request = None
+    if mode == "hosted":
+        codex = shutil.which("codex", path=executable_path())
+        if not codex:
+            return "on request (standalone Codex CLI unavailable).", None
+
+        def request(name, **args):
+            return hosted_call(codex, deadline, name, args)
+    elif mode == "native":
+        cli = shutil.which("texttext", path=executable_path())
+        if not cli and os.access(BUNDLED_CLI, os.X_OK):
+            cli = BUNDLED_CLI
+        if not cli:
+            return "unavailable (account helper missing).", None
+    else:
+        return "unavailable (invalid TextText memory transport).", None
+    run = bounded_runner(cwd, deadline)
     directory, is_git = checkout_directory(run, cwd)
     try:
         marker = project_marker(directory)
@@ -365,21 +386,25 @@ def load(event):
             marker = None
     try:
         if marker:
-            return memory_context(marker[0], run, cli, marker[1], marker[3])
+            return memory_context(marker[0], run, cli, marker[1], marker[3], request)
         if github_id:
             display_name = folder_name(GITHUB_ORIGIN.fullmatch(origin).group(2))
-            return memory_context(github_id, run, cli, display_name)
+            return memory_context(github_id, run, cli, display_name, request=request)
         remote = normalized_remote(origin) if origin and "\n" not in origin else None
         if remote:
-            return memory_context(remote[0], run, cli, remote[1])
+            return memory_context(remote[0], run, cli, remote[1], request=request)
         if has_ambiguous_origin(origin):
-            return "unresolved (multiple repository origins).", inbox_context(run, cli)
+            return "unresolved (multiple repository origins).", inbox_context(run, cli, request)
         return "unresolved (no supported project origin).", None
+    except HostedRecallError as error:
+        return str(error), None
     except FAILURES as error:
         return status_for_command_failure(error), None
 
 
 def main():
+    if os.environ.get(CHILD_ENV) == "1":
+        return
     try:
         event = json.loads(sys.stdin.read(65536))
         if not isinstance(event, dict):
@@ -395,5 +420,10 @@ def main():
     print(json.dumps(output))
 
 
+def stop_hook(_sig, _frame):
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_hook)
     main()

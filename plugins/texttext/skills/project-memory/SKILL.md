@@ -11,6 +11,12 @@ the local command on PATH first, then try
 uncertain, verify it with a read-only `"$TEXTTEXT_CMD" ls`. Use
 `texttext commands` or the hosted tool list to discover supported commands.
 
+When an installed hook reports **active (hosted recall)**, its brief came from
+the Codex OAuth connection named texttext. Use that same hosted MCP connection
+for eligible writes, subject to its granted scope. An on-request status calls
+for explicit recall through the available connection. Keep shared workspace
+memory on its existing supported path.
+
 ## Resolve and recall
 
 Use the project ID verified by the current session hook or the user's verified
