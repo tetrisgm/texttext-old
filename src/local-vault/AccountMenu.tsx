@@ -8,11 +8,11 @@ import { accountManagementURL } from "./account-management";
 
 type WorkspaceList = { currentId: string; workspaces: { id: string; name: string; access: "owner" | "workspace" | "scoped" }[] };
 
-type AccountProfile = { accountId?: string; email: string | null; name: string | null; identities: string[]; workspaceName: string };
+export type AccountProfile = { accountId?: string; email: string | null; name: string | null; identities: string[]; workspaceId?: string; workspaceName: string };
 const providerLabels: Record<string, string> = { apple: "Apple", google: "Google", github: "GitHub", email: "Email link", openai: "ChatGPT" };
 
 /** Shared account identity and settings for all file-workspace clients. */
-export function AccountMenu({ signedIn, authenticationRequired, statusLabel, initialIdentity, profileKey, accountSite, actions, aiSettings, logOut, signIn }: {
+export function AccountMenu({ signedIn, authenticationRequired, statusLabel, initialIdentity, profileKey, accountSite, actions, aiSettings, logOut, signIn, onProfileLoaded }: {
   signedIn: boolean | null;
   authenticationRequired?: boolean;
   statusLabel?: string;
@@ -23,6 +23,7 @@ export function AccountMenu({ signedIn, authenticationRequired, statusLabel, ini
   aiSettings?: ReactNode;
   logOut: () => Promise<void>;
   signIn?: () => Promise<void>;
+  onProfileLoaded?: (profile: AccountProfile) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<WorkspaceList | null>(null);
@@ -51,9 +52,9 @@ export function AccountMenu({ signedIn, authenticationRequired, statusLabel, ini
     setProfile(null);
     setProfileFailure(false);
     const stop = loadAccountProfile({ read: signal => vaultRequest<AccountProfile>("accountRead", {}, signal), signal: controller.signal, events: window,
-      loaded: value => { setProfile(value); setProfileFailure(false); }, failed: () => setProfileFailure(true) });
+      loaded: value => { setProfile(value); setProfileFailure(false); onProfileLoaded?.(value); }, failed: () => setProfileFailure(true) });
     return () => { controller.abort(); stop(); };
-  }, [signedIn, profileKey, attempt]);
+  }, [signedIn, profileKey, attempt, onProfileLoaded]);
 
   useEffect(() => {
     if (!open || !signedIn) return;
@@ -112,7 +113,8 @@ export function AccountMenu({ signedIn, authenticationRequired, statusLabel, ini
               const flush = (window as Window & { texttextFlushForSignOut?: () => Promise<boolean> }).texttextFlushForSignOut;
               if (!flush || !await flush()) throw new Error("Finish saving your changes before opening another workspace.");
               await vaultRequest("workspaceOpen", { workspaceId: workspace.id });
-            })}><span>{workspace.name}</span>{workspace.id === workspaces.currentId && <span aria-label="Current workspace">✓</span>}</button>)}
+            })}><span>{workspace.name}{workspaces.workspaces.some(other => other.id !== workspace.id && other.name === workspace.name)
+              && ` · ${workspace.access === "owner" ? "Yours" : "Shared with you"}`}</span>{workspace.id === workspaces.currentId && <span aria-label="Current workspace">✓</span>}</button>)}
           {!workspaces && !workspaceFailure && <span role="status" className={styles.muted}>Loading workspaces…</span>}
           {workspaceFailure && <button type="button" onClick={() => setWorkspaceAttempt(value => value + 1)}>Try loading workspaces again</button>}
         </div>

@@ -15,6 +15,8 @@ import { chromium } from 'playwright';
       import { setVaultTransport } from './src/local-vault/bridge';
       window.calls = [];
       window.connectionReads = [];
+      window.profileReads = [];
+      window.workspaceNames = [];
       setVaultTransport(async method => {
         window.calls.push(method);
         if (method === 'connection') return await new Promise((resolve, reject) => {
@@ -22,13 +24,16 @@ import { chromium } from 'playwright';
           window.connectionReads.push({resolve,reject});
         });
         if (method === 'signIn') return;
-        if (method === 'accountRead') return {email:null, name:'Fixture account', identities:[], workspaceName:'Fixture'};
+        if (method === 'accountRead') return window.deferProfiles
+          ? await new Promise(resolve => window.profileReads.push(resolve))
+          : {email:null, name:'Fixture account', identities:[], workspaceName:'Fixture'};
         if (method === 'workspacesList') return {currentId:'one',workspaces:[]};
         if (method === 'recovery') throw Error('Recovery action failed');
         throw Error('Unexpected method: ' + method);
       });
       const reactRoot = createRoot(document.getElementById('root'));
-      window.switchRoot = root => reactRoot.render(<NativeConnection root={root}/>);
+      const onWorkspaceName = value => window.workspaceNames.push(value);
+      window.switchRoot = (root, remount = false) => reactRoot.render(<NativeConnection key={remount ? root : undefined} root={root} onWorkspaceName={onWorkspaceName}/>);
       window.switchRoot('fixture-one');
     ` },
     bundle: true, write: false, outdir: path.join(tmpdir(), 'texttext-native-connection-bundle'), jsx: 'automatic', loader: { '.css': 'empty' },
@@ -37,7 +42,7 @@ import { chromium } from 'playwright';
   const browser = await chromium.launch({ headless: true });
   const results = [];
   try {
-    for (const name of ['late-snapshot', 'late-read-error', 'action-error', 'root-switch', 'scoped-metadata', 'expired-session']) {
+    for (const name of ['late-snapshot', 'late-read-error', 'action-error', 'root-switch', 'scoped-metadata', 'expired-session', 'account-workspace-switch']) {
       const page = await browser.newPage();
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -47,6 +52,29 @@ import { chromium } from 'playwright';
       await page.goto('https://connection.test');
       await page.addScriptTag({ content: output.outputFiles.find(file => file.path.endsWith('.js')).text });
       await page.waitForFunction(() => typeof window.resolveConnection === 'function');
+      if (name === 'account-workspace-switch') {
+        const accountId = 'same-viewer';
+        await page.evaluate(accountId => {
+          window.deferProfiles = true;
+          window.resolveConnection({ workspaceId:'one', accountId, connected:true, available:true });
+        }, accountId);
+        await page.waitForFunction(() => window.profileReads.length === 1);
+        await page.evaluate(() => window.switchRoot('fixture-two', true));
+        await page.waitForFunction(() => window.connectionReads.length === 2);
+        await page.evaluate(accountId => window.resolveConnection({ workspaceId:'two', accountId, connected:true, available:true }), accountId);
+        await page.waitForFunction(() => window.profileReads.length === 2);
+        await page.evaluate(accountId => {
+          const profile = { accountId, email:'viewer@example.test', name:'Viewer', identities:['email'] };
+          window.profileReads[1]({ ...profile, workspaceId:'two', workspaceName:'Shared notes' });
+          window.profileReads[0]({ ...profile, workspaceId:'one', workspaceName:'Old workspace' });
+        }, accountId);
+        await page.getByRole('button', { name: /viewer@example.test/ }).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.workspaceNames), [{ root:'fixture-two', accountId, workspaceId:'two', name:'Shared notes' }]);
+        assert.deepEqual(errors, []);
+        results.push({ name, passed:true });
+        await page.close();
+        continue;
+      }
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('texttext:vault-sync-status', {
         detail: { connected:true, available:true, onlineReady:false, hasConflicts:true },
       })));
@@ -56,7 +84,7 @@ import { chromium } from 'playwright';
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('texttext:vault-sync-status', {
           detail: { connected:false, available:true, onlineReady:false, authenticationRequired:true },
         })));
-        await page.getByRole('button', { name: /Sign-in expired/ }).waitFor();
+        await page.getByRole('button', { name: /Sync needs attention/ }).waitFor();
         await page.getByRole('button', { name: 'Sign in again', exact:true }).click();
         assert.equal(await page.evaluate(() => window.calls.filter(method => method === 'signIn').length), 1);
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('texttext:vault-sync-status', {

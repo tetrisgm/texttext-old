@@ -19,15 +19,15 @@ createRoot(document.getElementById('root')).render(<div className="vault-app"><a
 `);
  await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});browser=await chromium.launch();const page=await browser.newPage();let denied=false,lists=0,accesses=0;
  await page.route('https://chooser.test/**',route=>{const p=new URL(route.request().url()).pathname;
- if(p==='/api/vault/workspaces'){lists++;return route.fulfill({json:{workspaces:[{id:current,name:'Personal',access:'owner'},{id:next,name:'Team',access:'workspace'}]}});}
+ if(p==='/api/vault/workspaces'){lists++;return route.fulfill({json:{workspaces:[{id:current,name:'My workspace',access:'owner'},{id:next,name:'My workspace',access:'scoped'}]}});}
  if(p.endsWith('/account'))return route.fulfill({json:{email:'test@example.com',name:'Test',identities:[],workspaceName:'Personal'}});
  if(p.endsWith('/access')){accesses++;return route.fulfill({status:denied?403:200,json:{fullAccess:true}});}
  return route.fulfill({contentType:'text/html',body:p===`/vault/${next}`?'<h1>Team workspace</h1>':'<div id="root"></div>'});});
  await page.goto(`https://chooser.test/vault/${current}`);await page.addStyleTag({content:await readFile(path.join(dir,'app.css'),'utf8')});await page.addScriptTag({content:await readFile(path.join(dir,'app.js'),'utf8')});
- await page.getByRole('button',{name:/test@example.com/}).click();await page.getByRole('button',{name:'Team',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:/Personal/}).isDisabled());
- for(const theme of ['light','dark']){await page.emulateMedia({colorScheme:theme});await page.screenshot({path:`/tmp/texttext-workspace-chooser-${theme}.png`});}
- await page.getByRole('button',{name:'Team',exact:true}).click();await page.getByRole('alert').filter({hasText:'Finish saving'}).waitFor();assert.equal(accesses,0);assert.equal(await page.evaluate(()=>window.stopped),0);assert.equal(new URL(page.url()).pathname,`/vault/${current}`);
- await page.evaluate(()=>window.saved=true);denied=true;await page.getByRole('button',{name:'Team',exact:true}).click();await page.getByRole('alert').filter({hasText:'no longer available'}).waitFor();assert.equal(await page.evaluate(()=>window.stopped),0);assert.equal(new URL(page.url()).pathname,`/vault/${current}`);
- denied=false;await page.getByRole('button',{name:'Team',exact:true}).click();await page.waitForURL(`https://chooser.test/vault/${next}`);await page.getByRole('heading',{name:'Team workspace'}).waitFor();assert.equal(accesses,2);assert.equal(lists,3);
+ await page.getByRole('button',{name:/test@example.com/}).click();await page.getByRole('button',{name:'My workspace · Shared with you',exact:true}).waitFor();assert.ok(await page.getByRole('button',{name:/My workspace · Yours/}).isDisabled());
+ for(const theme of ['light','dark']){await page.emulateMedia({colorScheme:theme});await page.screenshot({path:path.join(dir,`workspace-chooser-${theme}.png`)});}
+ await page.getByRole('button',{name:'My workspace · Shared with you',exact:true}).click();await page.getByRole('alert').filter({hasText:'Finish saving'}).waitFor();assert.equal(accesses,0);assert.equal(await page.evaluate(()=>window.stopped),0);assert.equal(new URL(page.url()).pathname,`/vault/${current}`);
+ await page.evaluate(()=>window.saved=true);denied=true;await page.getByRole('button',{name:'My workspace · Shared with you',exact:true}).click();await page.getByRole('alert').filter({hasText:'no longer available'}).waitFor();assert.equal(await page.evaluate(()=>window.stopped),0);assert.equal(new URL(page.url()).pathname,`/vault/${current}`);
+ denied=false;await page.getByRole('button',{name:'My workspace · Shared with you',exact:true}).click();await page.waitForURL(`https://chooser.test/vault/${next}`);await page.getByRole('heading',{name:'Team workspace'}).waitFor();assert.equal(accesses,2);assert.equal(lists,3);
  console.log('PASS workspace chooser: discovery/current identity, unsaved guard, fresh denied access retains editor/agent, successful full-page navigation.');
 }finally{await browser?.close();await rm(dir,{recursive:true,force:true});}

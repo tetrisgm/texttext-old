@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { vaultRequest } from "./bridge";
-import { AccountMenu } from "./AccountMenu";
+import { AccountMenu, type AccountProfile } from "./AccountMenu";
 import { nativeWorkspaceSaveState, nativeSyncNotice, type WorkspaceSaveState } from "./native-sync-notice";
 
-type Connection = { workspaceId?: string; connected: boolean; available: boolean; connecting?: boolean; onlineReady?: boolean; authenticationRequired?: boolean; webURL?: string; message?: string; hasConflicts?: boolean; mirrorPending?: boolean; attentionPaths?: string[] };
+type Connection = { workspaceId?: string; accountId?: string; connected: boolean; available: boolean; connecting?: boolean; onlineReady?: boolean; authenticationRequired?: boolean; webURL?: string; message?: string; hasConflicts?: boolean; mirrorPending?: boolean; attentionPaths?: string[] };
+export type NativeWorkspaceName = { root: string; workspaceId: string; accountId: string; name: string };
 
 /** Account actions for the open workspace. Sync runs automatically. */
-export function NativeConnection({ root, editorState, editorPath, onReview }: { root: string; editorState?: WorkspaceSaveState; editorPath?: string; onReview: (path?: string) => void }) {
+export function NativeConnection({ root, editorState, editorPath, onReview, onWorkspaceName }: {
+  root: string; editorState?: WorkspaceSaveState; editorPath?: string; onReview: (path?: string) => void;
+  onWorkspaceName?: (workspace: NativeWorkspaceName) => void;
+}) {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -45,10 +49,18 @@ export function NativeConnection({ root, editorState, editorPath, onReview }: { 
     ...(editorState === "Sync needs attention" && editorPath ? [editorPath] : []),
     ...(Array.isArray(connection?.attentionPaths) ? connection.attentionPaths.filter(path => typeof path === "string") : []),
   ])].slice(0, 50);
+  const workspaceId = connection?.workspaceId;
+  const accountId = connection?.accountId;
+  const onProfileLoaded = useCallback((profile: AccountProfile) => {
+    if (workspaceId && accountId && profile.workspaceId === workspaceId && profile.accountId === accountId && typeof profile.workspaceName === "string" && profile.workspaceName.trim()) {
+      onWorkspaceName?.({ root, workspaceId, accountId, name: profile.workspaceName });
+    }
+  }, [root, workspaceId, accountId, onWorkspaceName]);
 
-  return <AccountMenu profileKey={`${root}:${connection?.workspaceId ?? ""}`} signedIn={connection ? signedIn : null}
+  return <AccountMenu profileKey={`${root}:${workspaceId ?? ""}:${accountId ?? ""}`} signedIn={connection ? signedIn : null}
     authenticationRequired={notice?.kind === "authentication"} statusLabel={mirrorState}
     accountSite={connection?.webURL}
+    onProfileLoaded={onProfileLoaded}
     logOut={() => vaultRequest<void>("signOut")} signIn={() => vaultRequest<void>("signIn")}
     actions={<>
       {(notice || attentionPaths.length > 0) && mirrorState === "Sync needs attention" && <div className="vault-account-message" role="status">

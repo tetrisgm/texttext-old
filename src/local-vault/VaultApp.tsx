@@ -40,7 +40,7 @@ import { WorkspaceTypeLibrary as LocalTemplateLibrary } from "./LocalTemplateLib
 import { WorkspaceOverview } from "./WorkspaceOverview";
 import { isUserNotebook, notebookForFolder } from "@/lib/vault/project-memory-path";
 import { VaultGalleryLightbox } from "./VaultGalleryLightbox";
-import { NativeConnection } from "./NativeConnection";
+import { NativeConnection, type NativeWorkspaceName } from "./NativeConnection";
 import { NativeAssistant, type NativeAssistantRequest } from "./NativeAssistant";
 import type { WorkspaceSaveState } from "./native-sync-notice";
 import { NotebookInstructions } from "./NotebookInstructions";
@@ -988,6 +988,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [importStatus, setImportStatus] = useState("");
   useEffect(() => { queueMicrotask(() => setImportStatus("")); }, [listing?.root, selected?.path, destinationFolder]);
   const [nativeConnection, setNativeConnection] = useState<{ root: string; workspaceId: string; webURL?: string; accountId?: string } | null>(null);
+  const [nativeWorkspaceName, setNativeWorkspaceName] = useState<NativeWorkspaceName | null>(null);
   const [nativePublishAccess, setNativePublishAccess] = useState<{ workspaceId: string; itemId: string; canPublish: boolean } | null>(null);
   const [nativePublishRefresh, setNativePublishRefresh] = useState(0);
   const currentFileRef = useRef<(() => VaultFile) | null>(null);
@@ -1903,6 +1904,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, true);
   const decisionActions: DecisionActions | undefined = sharingWorkspaceId && (webWorkspaceId || nativeConnection?.accountId)
     ? { open: openReference, saved: () => { void refresh(); } } : undefined;
+  const rootName = listing?.root.split("/").filter(Boolean).at(-1);
+  const connectedName = nativeWorkspaceName?.root === listing?.root && nativeWorkspaceName?.workspaceId === nativeWorkspaceId &&
+    nativeWorkspaceName?.accountId === nativeConnection?.accountId ? nativeWorkspaceName?.name : undefined;
+  const workspaceName = listing?.name || (nativeWorkspaceId && rootName === nativeWorkspaceId ? connectedName || "Workspace" : rootName);
   const contextTitle = selected
     ? (liveTitle?.path === selected.path ? liveTitle.title.trim() || (selectedStory ? "New story" : "Untitled") : (() => {
         try { return readDocument(selected).content.title.trim() || (selectedStory ? "New story" : "Untitled"); }
@@ -1911,7 +1916,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     : currentFolder || rootTitle;
   const contextParent = selected
     ? folderForItem(selected.path) || "All files"
-    : listing?.name || listing?.root.split("/").filter(Boolean).at(-1) || "TextText";
+    : workspaceName || "TextText";
   function openPublish() {
     if (!selected || !sharingWorkspaceId || !selectedItemId || !canPublish) return;
     let label = selected.path.split("/").at(-1)?.replace(/\.textpack$/i, "") || "file";
@@ -1940,7 +1945,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       {!allowFolderPicker && <nav className="vault-other-workspaces" aria-label="Shared workspaces"><a href="/shared">Shared with me</a></nav>}
       {allowFolderPicker && !listing?.root && <button disabled={busy} onClick={openWorkspaceFolder}>Open folder</button>}
       {listing?.root && <>
-        <p className="vault-root" title={listing.root}>{listing.name || listing.root.split("/").filter(Boolean).at(-1)}</p>
+        <p className="vault-root" title={listing.root}>{workspaceName}</p>
         <button type="button" className="vault-workspace-home" disabled={busy} onClick={() => void operate(async () => { closeRemoved(); setDestinationFolder(""); setFolderDesignOpen(false); }, true)}>Workspace home</button>
         <button ref={searchButton} className="vault-search-trigger" disabled={busy} onClick={openSearch}><span>Search and actions</span><kbd>{shortcut("⌘K")}</kbd></button>
         <nav aria-label="Folders"><FolderNavigation key={listing.root} tree={tree} listing={browseListing} visible={sidebarOpen} busy={busy}
@@ -1951,7 +1956,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setNoteEditPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); setFolderDesignOpen(false);
           }, true); }} /></nav>
       </>}
-      {allowFolderPicker && listing?.root ? <NativeConnection key={listing.root} root={listing.root} editorState={editorState} editorPath={selected?.path} onReview={openRecovery} /> : accountMenu}
+      {allowFolderPicker && listing?.root ? <NativeConnection key={listing.root} root={listing.root} editorState={editorState} editorPath={selected?.path} onReview={openRecovery} onWorkspaceName={setNativeWorkspaceName} /> : accountMenu}
     </aside>
     {sidebarOpen && <button type="button" className="vault-sidebar-backdrop" aria-label="Close folders"
       onClick={() => setSidebarVisible(false, true)} />}
