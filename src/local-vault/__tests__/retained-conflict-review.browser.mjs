@@ -16,12 +16,22 @@ try {
     import { setVaultTransport } from "${process.cwd()}/src/local-vault/bridge";
     const revision = "a".repeat(64), name = "Notes/Removed.textpack";
     const copy = { id: "verified-copy", path: name, kind: "conflict", savedAt: "2026-12-01T00:00:00Z", hash: "b".repeat(64) };
+    const replacement = { id: "replacement", kind: "replacement", identityMode: "document", path: name,
+      itemId: "removed-item", currentPresent: false, currentHash: null, captured: true,
+      preparedHash: "c".repeat(64), displacedHash: "d".repeat(64), savedAt: copy.savedAt,
+      resolutionBlocked: "No current file with this identity was found." };
     window.calls = [];
     setVaultTransport(async (method, params) => {
       window.calls.push({ method, params });
       if (method === "trashList") return { items: [], truncated: false };
       if (method === "recoveryRead") return { ...copy, markdown: "---\\ntitle: Retained edit\\n---\\n\\nUnique text", data: "fixture" };
-      if (method === "recoveryList") return { entries: [copy], truncated: false };
+      if (method === "recoveryList") return { entries: [copy], truncated: false, replacements: params.path ? [replacement] : [] };
+      if (method === "replacementRead") {
+        if (params.version === "current") return { absent: true, path: name, hash: null, data: null };
+        const prepared = params.version === "prepared";
+        return { path: name, hash: prepared ? replacement.preparedHash : replacement.displacedHash, data: "fixture",
+          markdown: "---\\ntextTextId: removed-item\\ntitle: Earlier edit\\n---\\n\\n" + (prepared ? "Attempted save" : "Captured edit") };
+      }
       if (method === "reviewConflictArchive" || method === "acknowledgeConflictArchive") return { revision, paths: [name], ineligible: 1, individualPaths: [] };
       throw Error(method);
     });
@@ -52,6 +62,13 @@ try {
   assert.equal(await page.getByRole("button", { name: "Review removed items" }).count(), 0);
   assert((await page.evaluate(() => window.calls)).some(call => call.method === "recoveryList" && call.params.path === "Notes/Removed.textpack"));
   const scoped = page.getByRole("navigation", { name: "Recovery files" });
+  await page.getByRole("navigation", { name: "Interrupted files" }).getByText("Notes/Removed.textpack").click();
+  await page.getByText("No current file with this identity was found.", { exact: false }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Keep current file" }).isDisabled(), true);
+  await page.getByRole("button", { name: "Save attempt" }).click();
+  await page.getByText("Attempted save", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Other retained version" }).click();
+  await page.getByText("Captured edit", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Review this retained conflict" }).count(), 0);
   await scoped.getByRole("button", { name: /Notes\/Removed.textpack/ }).click();
   await page.getByText("Unique text").waitFor();

@@ -73,8 +73,12 @@ extension LocalVaultDocumentStore {
 
     private func recoveryCurrent(_ entry: ReplacementRecoveryRegistry.Entry, inspectOnly: Bool = false, source: Bool = false) throws -> (document: Document?, data: Data?, path: String, resolutionBlocked: String?) {
         if entry.kind != "removal" && entry.kind != "move" && entry.identityMode != "path" {
-            let (document, bytes) = try replacementVisible(entry)
-            return (document, bytes, document.path, nil)
+            do {
+                let (document, bytes) = try replacementVisible(entry)
+                return (document, bytes, document.path, nil)
+            } catch ReplacementRecoveryRegistry.Failure.unresolved where inspectOnly {
+                return (nil, nil, entry.path, "No current file with this identity was found.")
+            }
         }
         // The deletion pathname is authoritative, including a foreign or
         // malformed recreated file. Never substitute a matching identity found
@@ -138,7 +142,8 @@ extension LocalVaultDocumentStore {
     func replacementRecoveryItemId(path: String) throws -> String? {
         for entry in try replacements.entries() {
             if entry.identityMode == "path" { continue }
-            if try recoveryCurrent(entry, inspectOnly: true).path == path { return entry.itemId }
+            let current = try recoveryCurrent(entry, inspectOnly: true)
+            if current.path == path, entry.kind == "move" || entry.kind == "removal" || current.document != nil { return entry.itemId }
         }
         return nil
     }
@@ -184,7 +189,7 @@ extension LocalVaultDocumentStore {
         if let current { path = current.path }
         else if entry.kind == "move" { path = entry.destinationPath! }
         else if entry.kind == "removal" || entry.identityMode == "path" { path = entry.path }
-        else { path = try replacementVisible(entry).0.path }
+        else { path = try recoveryCurrent(entry, inspectOnly: true).path }
         let bytes: Data
         switch version {
         case "current", "source":

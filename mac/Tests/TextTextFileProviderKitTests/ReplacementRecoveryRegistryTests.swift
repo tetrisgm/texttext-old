@@ -451,6 +451,20 @@ final class ReplacementRecoveryRegistryTests: XCTestCase {
         try Data("late bytes".utf8).write(to: inspection.recovery.displaced)
         XCTAssertThrowsError(try store.read(path: entry.path))
     }
+    func testMissingCurrentFileAllowsReadOnlyPreviewOfBothRetainedVersions() throws {
+        let (operation, prepared, external) = try stagedConflict()
+        try FileManager.default.moveItem(at: target, to: root.appendingPathComponent(".removed.textpack"))
+        let entry = try XCTUnwrap(store.replacementRecoveryList().first)
+        XCTAssertEqual(entry.id, operation.uuidString)
+        XCTAssertEqual(entry.path, "Original.textpack")
+        XCTAssertFalse(entry.currentPresent)
+        XCTAssertNotNil(entry.resolutionBlocked)
+        XCTAssertTrue(try store.replacementRecoveryRead(id: entry.id, version: "current").absent)
+        XCTAssertEqual(try store.replacementRecoveryRead(id: entry.id, version: "prepared").data, prepared)
+        XCTAssertEqual(try store.replacementRecoveryRead(id: entry.id, version: "displaced").data, external)
+        XCTAssertThrowsError(try store.resolveReplacement(id: entry.id, path: entry.path, itemId: entry.itemId,
+            currentHash: nil, preparedHash: entry.preparedHash, displacedHash: entry.displacedHash, currentPresent: false))
+    }
     func testFutureRegistryAndWorkspaceCopyRefuseWithoutChangingBytes() throws {
         _ = try stagedConflict()
         let index = root.appendingPathComponent(".texttext/replacement-index")
