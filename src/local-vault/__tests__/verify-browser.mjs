@@ -30,6 +30,7 @@ let feedHasNewStory = false;
 const searchQueries = [];
 let finderSelection;
 const commentsByItem = new Map();
+const personalReadIds = new Set();
 let commentReads = 0;
 let releaseColdPreview;
 let previewBarrier = process.argv.includes("--home-loading-only") ? new Promise(resolve => { releaseColdPreview = resolve; }) : null;
@@ -83,7 +84,7 @@ try {
       return;
     }
     if (request.method === "list" || request.method === "open") {
-      result = { root: "/test/Workspace", folders: ["Empty", "Feeds"], items: [...files.values()].map((file) => ({ path: file.path })) };
+      result = { root: "/test/Workspace", folders: ["Empty", "Feeds"], items: [...files.values()].map((file) => ({ path: file.path, itemId: file.markdown.match(/textTextId: "([^"]+)"/)?.[1] })) };
       if (request.method === "list" && delayedRemoval?.confirming) {
         delayedRemoval.confirming = false;
         confirmsDelayedRemoval = true;
@@ -107,10 +108,15 @@ try {
       result = { hashes: entries.map(entry => entry.hash), entries };
     }
     else if (request.method === "workspaceAccess") result = { fullAccess: true, isOwner: true, canEditContent: true, canComment: true, canManageShares: true, grants: [] };
+    else if (request.method === "personalReadList") result = { readIds: request.params.itemIds.filter(id => personalReadIds.has(id)) };
+    else if (request.method === "personalReadSet") {
+      if (request.params.isRead) personalReadIds.add(request.params.itemId); else personalReadIds.delete(request.params.itemId);
+      result = { isRead: personalReadIds.has(request.params.itemId) };
+    }
     else if (request.method === "accountRead") result = { accountId: "fixture-owner", email: "writer@example.test", name: "Test writer", identities: ["apple", "google"], workspaceName: "My notes" };
     else if (request.method === "collaborationConfig") result = null;
     else if (request.method === "connection" || request.method === "sync") {
-      result = { connected, available: true, ...(connected ? { webURL: "https://example.test/vault/workspace", workspaceId } : {}) };
+      result = { connected, available: true, ...(connected ? { webURL: "https://example.test/vault/workspace", workspaceId, root: "/test/Workspace", accountId: "fixture-owner" } : {}) };
     } else if (request.method === "openWeb") { openedWeb = true; result = {}; }
     else if (request.method === "search") {
       searchQueries.push(request.params.query);
@@ -1289,6 +1295,7 @@ try {
     files.set(path, source);
   }
   for (let index = 1; index <= 23; index++) files.set(`Feeds/Extra ${index}.textpack`, sample(`Feeds/Extra ${index}.textpack`, "bookmark", `Extra feed ${index}`, "", { texttextFeedSubscription: "v1", feedUrl: `https://example.net/feed-${index}.xml` }));
+  connected = true;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
   await page.getByRole("button", { name: "Show folders" }).click();
@@ -1297,6 +1304,7 @@ try {
   await chooseMoreAction("Choose folder design");
   await page.getByLabel("Folder design", { exact: true }).selectOption("texttext.folder-bookmark-library");
   await page.getByRole("button", { name: "Keep folder design", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("listbox", { name: "Saved bookmarks" }).getByRole("group", { name: "Today" }).getByRole("option", { name: /A saved article/ }).waitFor();
   const bookmarkSearch = page.getByRole("searchbox", { name: "Search saved links" });
   await page.waitForFunction(() => !document.querySelector('.vault-bookmark-toolbar input[type="search"]')?.disabled);
@@ -1447,7 +1455,8 @@ try {
   await page.waitForFunction(() => document.querySelector('.vault-bookmark-list [aria-selected="true"]')?.textContent?.includes("Read"));
   const savedBookmark = JSON.parse(files.get("Bookmarks/Reading.textpack").documentJSON);
   assert.equal(savedBookmark.content.fields.texttextBookmarkFavorite, true);
-  assert.equal(typeof savedBookmark.content.fields.texttextBookmarkReadAt, "string");
+  assert.equal(savedBookmark.content.fields.texttextBookmarkReadAt, undefined, "personal reading status must not be written into shared document content");
+  assert.ok(personalReadIds.has(files.get("Bookmarks/Reading.textpack").markdown.match(/textTextId: "([^"]+)"/)[1]));
   assert.deepEqual(savedBookmark.content.tags, ["research"]);
   await page.getByRole("group", { name: "Filter bookmark tags" }).getByRole("button", { name: "#research" }).click();
   assert.equal(await page.getByRole("option", { name: /Another saved link/ }).count(), 0);
@@ -1505,7 +1514,12 @@ try {
   assert.match(await bookmarkPages.textContent(), /2 \/ 2/, "reader navigation should cross to the next page");
   await bookmarkPages.getByRole("button", { name: "Previous" }).click();
   await bookmarkReader.getByText("The complete saved reading text.").waitFor();
-  await page.getByRole("button", { name: "Save bookmark", exact: true }).click();
+  if (process.argv.includes("--bookmark-library-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS explicit bookmark design: search, highlights, private read state, tags, summary, filters and pagination");
+    await browser.close(); process.exit(0);
+  }
+  await page.getByRole("button", { name: "+ Add link", exact: true }).click();
   const primaryQuickLink = page.getByRole("textbox", { name: "Web address to save" });
   await primaryQuickLink.waitFor();
   assert.equal(await primaryQuickLink.evaluate(element => document.activeElement === element), true);
@@ -1514,10 +1528,12 @@ try {
   await page.keyboard.press("Meta+k");
   await page.getByRole("combobox", { name: "Search workspace" }).fill("save bookmark");
   await page.getByRole("option", { name: "Save bookmark", exact: true }).click();
-  await primaryQuickLink.waitFor();
-  assert.equal(await page.getByRole("dialog", { name: "Save bookmark" }).count(), 0);
-  await page.locator(".vault-bookmark-quick-save").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog", { name: "Save bookmark", exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "Save bookmark", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await page.keyboard.press("b");
+  await page.getByRole("dialog", { name: "Save bookmark", exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "Save bookmark", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "+ Add link", exact: true }).click();
   await primaryQuickLink.waitFor();
   assert.equal(await primaryQuickLink.evaluate(element => document.activeElement === element), true);
   await page.screenshot({ path: "/tmp/texttext-save-bookmark-reference.png" });
@@ -1549,7 +1565,7 @@ try {
   const bookmarkCount = [...files].filter(([path]) => path.startsWith("Bookmarks/")).length;
   await quickLink.fill("not a link");
   await page.locator(".vault-bookmark-quick-save").getByRole("button", { name: "Save" }).click();
-  await page.locator(".vault-bookmark-quick-save").getByRole("alert").getByText("Enter a web address to save it in Bookmarks.").waitFor();
+  await page.locator(".vault-bookmark-quick-save").getByRole("alert").getByText("Enter a web address to save it.").waitFor();
   assert.equal([...files].filter(([path]) => path.startsWith("Bookmarks/")).length, bookmarkCount);
   await quickLink.fill("example.net/quick-save");
   await page.locator(".vault-bookmark-quick-save").getByRole("button", { name: "Save" }).click();
@@ -1598,8 +1614,18 @@ try {
   assert.equal(await bookmarkReader.isVisible(), false);
   assert.equal(await page.getByRole("listbox", { name: "Saved bookmarks" }).isVisible(), true);
   await page.setViewportSize({ width: 1280, height: 800 });
+  if (process.argv.includes("--bookmark-workflow-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS bookmark workflow: explicit design, private reading, capture commands, inline links, dropped links and narrow reader");
+    await browser.close(); process.exit(0);
+  }
   await chooseFolder("Blog");
-  await page.getByRole("button", { name: "Write a story", exact: true }).waitFor();
+  await chooseMoreAction("Choose folder design");
+  await page.getByLabel("Folder design", { exact: true }).selectOption("texttext.folder-publication");
+  await page.getByRole("button", { name: "Keep folder design", exact: true }).click();
+  await page.getByLabel("Default for new items", { exact: true }).selectOption("texttext.article@1");
+  await page.getByRole("button", { name: "Keep default", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.locator(".vault-story-list").getByText("An essay title").waitFor();
   await page.locator(".vault-story-list").getByText("A considered subtitle").waitFor();
   await page.locator(".vault-story-list").getByText("Mira Chen").waitFor();
@@ -1700,8 +1726,8 @@ try {
   await storyReader.getByRole("button", { name: "Edit story" }).click();
   await page.getByRole("button", { name: "Back to Blog" }).click();
   await page.getByRole("button", { name: "Open An essay title" }).waitFor();
-  await page.getByRole("button", { name: "Write a story", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Write a story", exact: true }).click();
+  await page.getByRole("button", { name: "New note", exact: true }).waitFor();
+  await page.getByRole("button", { name: "New note", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Title");
   assert.equal(await page.locator(".vault-sidebar").isVisible(), false);
   await page.getByRole("button", { name: "Back to Blog" }).waitFor();
@@ -1901,6 +1927,11 @@ try {
   assert.equal(JSON.parse(files.get(newStory.path).documentJSON).content.assets.find((asset) => asset.src === "assets/story.png")?.alt, "A quiet blue square on a dark background");
   assert.equal(JSON.parse(files.get(newStory.path).documentJSON).content.assets.find((asset) => asset.src === "assets/story.png")?.placement, "wide");
   assert.equal(JSON.parse(files.get(newStory.path).documentJSON).content.subtitle, "A short line beneath the title");
+  if (process.argv.includes("--publication-workflow-only")) {
+    assert.deepEqual(failures, []);
+    console.log("PASS publication workflow: explicit saved design and article default, filtering, editor, assets and navigation");
+    await browser.close(); process.exit(0);
+  }
   await page.getByRole("button", { name: "Add images", exact: true }).waitFor();
   await page.getByRole("button", { name: "Add images", exact: true }).click();
   const imageCapture = page.getByRole("dialog", { name: "Add images" });
