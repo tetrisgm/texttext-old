@@ -19,12 +19,15 @@ const UUID_RE =
 
 // Same guard as the editor actions: tokens always require a signed-in user;
 // with auth off there is no machine surface.
-async function tokenOwnerId(): Promise<string> {
+async function tokenOwnerId(expectedAccountId?: string): Promise<string> {
   if (!isAuthConfigured) throw new Error("API tokens require signing in");
   const user = await getCurrentUser();
   if (!user) throw new Error("Not signed in");
   const userId = await getUserIdBySub(user.sub);
   if (!userId) throw new Error("Not signed in");
+  if (expectedAccountId !== undefined && expectedAccountId !== userId) {
+    throw new Error("Open this page in the account you want to manage.");
+  }
   return userId;
 }
 
@@ -49,8 +52,9 @@ function cleanTokenId(value: unknown): string {
 export async function createApiTokenAction(
   name: unknown,
   kind: unknown = "mcp",
+  expectedAccountId?: string,
 ): Promise<ApiTokenSummary & { token: string }> {
-  const userId = await tokenOwnerId();
+  const userId = await tokenOwnerId(expectedAccountId);
   const tokenKind = cleanTokenKind(kind);
   const { raw, record } = await createApiToken(userId, cleanTokenName(name), {
     kind: tokenKind,
@@ -72,12 +76,12 @@ function cleanTokenKind(value: unknown): ApiTokenKind {
   throw new Error("Unknown connection type");
 }
 
-export async function listApiTokensAction(): Promise<ApiTokenSummary[]> {
-  return listApiTokens(await tokenOwnerId());
+export async function listApiTokensAction(expectedAccountId?: string): Promise<ApiTokenSummary[]> {
+  return listApiTokens(await tokenOwnerId(expectedAccountId));
 }
 
-export async function revokeApiTokenAction(id: unknown): Promise<void> {
-  const userId = await tokenOwnerId();
+export async function revokeApiTokenAction(id: unknown, expectedAccountId?: string): Promise<void> {
+  const userId = await tokenOwnerId(expectedAccountId);
   const revoked = await revokeApiToken(userId, cleanTokenId(id));
   if (!revoked) throw new Error("Token not found");
 }

@@ -7673,7 +7673,7 @@ export async function signalWorkspaceChange(handle: string): Promise<void> {
 export async function updateBlogByHandle(
   handle: string,
   patch: BlogPatch,
-  options: { allowHandleChange?: boolean } = {},
+  options: { allowHandleChange?: boolean; expected?: { accountId: string; workspaceId: string } } = {},
 ): Promise<Blog> {
   if (!db) throw new Error("updateBlog requires DATABASE_URL");
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -7702,7 +7702,9 @@ export async function updateBlogByHandle(
       .orderBy(asc(blogs.createdAt))
       .limit(1)
   )[0];
-  if (!existing) throw new Error("Blog not found");
+  if (!existing || (options.expected && (
+    existing.id !== options.expected.workspaceId || existing.ownerId !== options.expected.accountId
+  ))) throw new Error("Blog not found");
 
   const set: Partial<typeof blogs.$inferInsert> = {};
   let nextUsername: string | undefined;
@@ -7778,7 +7780,11 @@ export async function updateBlogByHandle(
     const updated = await db
       .update(blogs)
       .set(set)
-      .where(eq(blogs.id, existing.id))
+      .where(and(
+        eq(blogs.id, existing.id),
+        isNull(blogs.deletedAt),
+        options.expected ? eq(blogs.ownerId, options.expected.accountId) : undefined,
+      ))
       .returning();
     const row = updated[0];
     if (!row) throw new Error("Blog not found");

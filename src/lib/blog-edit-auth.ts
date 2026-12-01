@@ -14,6 +14,7 @@ type BlogEditAccess = {
 
 export async function getBlogEditAccess(
   handle: string,
+  requireMappedAccount = false,
 ): Promise<BlogEditAccess> {
   // The edit record and the viewer identity are independent lookups; issuing
   // them serially cost the workspace home a database round trip per render.
@@ -23,7 +24,7 @@ export async function getBlogEditAccess(
     // account-linking change, so its embedded userId is only a compatibility
     // fallback when the current subject has no database mapping yet.
     getCurrentUser().then(async (user) =>
-      user ? (await getUserIdBySub(user.sub)) ?? user.userId ?? null : null,
+      user ? (await getUserIdBySub(user.sub)) ?? (requireMappedAccount ? null : user.userId ?? null) : null,
     ),
   ]);
   if (!record || !record.ownerId) {

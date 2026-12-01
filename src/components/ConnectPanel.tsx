@@ -116,12 +116,14 @@ export function ProjectMemoryInstruction() {
 
 export function ConnectPanel({
   initialTokens,
+  expectedAccountId,
   origin,
   memoryEnabled,
   children,
 }: {
   children: ReactNode;
   initialTokens: ApiTokenSummary[];
+  expectedAccountId?: string;
   origin: string;
   memoryEnabled: boolean;
 }) {
@@ -179,7 +181,7 @@ export function ConnectPanel({
     setBusy(true);
     setError(null);
     try {
-      const created = await createApiTokenAction(name, "mcp");
+      const created = await createApiTokenAction(name, "mcp", expectedAccountId);
       setFresh({ id: created.id, name: created.name, token: created.token });
       setTokens((previous) => [
         {
@@ -202,11 +204,11 @@ export function ConnectPanel({
   async function handleRevoke(id: string) {
     setError(null);
     try {
-      await revokeApiTokenAction(id);
+      await revokeApiTokenAction(id, expectedAccountId);
       try {
         // One OAuth connection can have several short-lived access tokens.
         // Revoking any one of them removes the whole family on the server.
-        setTokens(await listApiTokensAction());
+        setTokens(await listApiTokensAction(expectedAccountId));
       } catch {
         setTokens((previous) => previous.filter((token) => token.id !== id));
       }

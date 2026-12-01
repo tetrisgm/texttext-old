@@ -41,8 +41,8 @@ export function AccountMenu({ signedIn, authenticationRequired, statusLabel, ini
   const menuId = useId();
   const headingId = useId();
   const identity = profile?.email || profile?.name || initialIdentity || "TextText account";
-  const manageURL = profile?.accountId && typeof window !== "undefined"
-    ? accountManagementURL(accountSite ?? window.location.href, profile.accountId) : null;
+  const manageURL = signedIn && profile?.accountId && typeof window !== "undefined"
+    ? accountManagementURL(accountSite ?? window.location.href, profile.accountId, "settings") : null;
   const initial = Array.from(identity).find(character => /\p{L}|\p{N}/u.test(character))?.toUpperCase() || "T";
 
   useEffect(() => {
@@ -135,7 +135,7 @@ export function AccountMenu({ signedIn, authenticationRequired, statusLabel, ini
         <section><h3>Ways to sign in</h3><ul className={styles.providers}>{profile.identities.filter(provider => providerLabels[provider]).map(provider => <li key={provider}><span>{providerLabels[provider]}</span><span className={styles.muted}>Connected</span></li>)}</ul>{profile.identities.length === 0 && <p className={styles.muted}>No sign-in methods to show.</p>}</section>
       </> : <p className={styles.muted} role="status">{profileFailure ? "Account details are unavailable right now." : "Loading account details…"}</p>}
       {aiSettings}
-      {manageURL && <p><a href={manageURL} target="_blank" rel="noopener noreferrer">Manage sign-in methods</a></p>}
+      {manageURL && <p><a href={manageURL} target="_blank" rel="noopener noreferrer">Account settings</a></p>}
     </dialog>}
   </section>;
 }

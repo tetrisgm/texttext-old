@@ -21,19 +21,26 @@ function cleanHandle(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-async function ownerAccess(handleInput: unknown) {
-  const access = await getBlogEditAccess(cleanHandle(handleInput));
+type SettingsTarget = { accountId: string; workspaceId: string };
+
+async function ownerAccess(handleInput: unknown, expected?: SettingsTarget) {
+  const handle = cleanHandle(handleInput);
+  const access = expected ? await getBlogEditAccess(handle, true) : await getBlogEditAccess(handle);
   if (!access.isOwner || !access.blogId || !access.ownerId) {
     throw new Error("Only the workspace owner can manage agent instructions.");
+  }
+  if (expected && (access.ownerId !== expected.accountId || access.blogId !== expected.workspaceId)) {
+    throw new Error("Open settings in the account that owns this workspace.");
   }
   return { ...access, blogId: access.blogId, ownerId: access.ownerId };
 }
 
 export async function getWorkspaceAgentSettingsAction(
   handleInput: unknown,
+  expected?: SettingsTarget,
 ): Promise<WorkspaceAgentSettingsState> {
   try {
-    const access = await ownerAccess(handleInput);
+    const access = await ownerAccess(handleInput, expected);
     return {
       allowed: true,
       ...(await getWorkspaceAgentSettings(access.blogId)),
@@ -60,8 +67,9 @@ export async function getWorkspaceAgentPromptAction(
 export async function saveWorkspaceAgentSettingsAction(
   handleInput: unknown,
   input: unknown,
+  expected?: SettingsTarget,
 ): Promise<WorkspaceAgentSettingsState> {
-  const access = await ownerAccess(handleInput);
+  const access = await ownerAccess(handleInput, expected);
   const settings = cleanWorkspaceAgentSettings(input);
   const saved = await saveWorkspaceAgentSettings(
     access.blogId,
@@ -73,8 +81,9 @@ export async function saveWorkspaceAgentSettingsAction(
 
 export async function removeWorkspaceAgentSettingsAction(
   handleInput: unknown,
+  expected?: SettingsTarget,
 ): Promise<WorkspaceAgentSettingsState> {
-  const access = await ownerAccess(handleInput);
+  const access = await ownerAccess(handleInput, expected);
   await removeWorkspaceAgentSettings(access.blogId, access.ownerId);
   return { allowed: true, ...EMPTY_WORKSPACE_AGENT_SETTINGS };
 }

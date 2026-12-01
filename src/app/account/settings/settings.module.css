@@ -1,0 +1,32 @@
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+
+.nameForm {
+  margin: 0.75rem 0 1.5rem;
+}
+
+.nameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.nameRow label {
+  display: grid;
+  gap: 0.35rem;
+  width: min(100%, 23rem);
+}
+
+.nameRow input {
+  min-width: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--ac-separator);
+  border-radius: 0.4rem;
+  background: var(--ac-bg);
+  color: var(--ac-label);
+  font: inherit;
+}

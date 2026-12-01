@@ -111,3 +111,12 @@ describe("project memory from Connect", () => {
     expect(fixture.setPreference).not.toHaveBeenCalled();
   });
 });
+
+it("does not display account controls when opened from settings for another account", async () => {
+  fixture.current = { sub: "first-user" };
+  fixture.accountId = "c1123456-1234-1234-1234-123456789abc";
+  const page = await ConnectPage({ searchParams: Promise.resolve({ account: "a1123456-1234-1234-1234-123456789abc" }) });
+  const html = renderToStaticMarkup(page);
+  expect(html).toContain("Different account");
+  expect(html).not.toContain("Project memory");
+});

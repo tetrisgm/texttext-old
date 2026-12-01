@@ -436,10 +436,12 @@ async function revalidateBlog(
   revalidateBlogPaths(blog ?? { handle }, slugs);
 }
 
-async function editableHandleFor(handleInput?: unknown) {
+async function editableHandleFor(handleInput?: unknown, requireMappedAccount = false) {
   const handle =
     handleInput === undefined ? await editorHandle() : cleanHandle(handleInput);
-  const access = await getBlogEditAccess(handle);
+  const access = requireMappedAccount
+    ? await getBlogEditAccess(handle, true)
+    : await getBlogEditAccess(handle);
   if (!access.canEdit) throw new Error("You cannot edit this blog");
   return { handle, access };
 }
@@ -1528,13 +1530,17 @@ export async function deleteEditablePostAction(
 export async function updateBlogNameAction(
   handleInput: unknown,
   nameInput: unknown,
+  expected?: { accountId: string; workspaceId: string },
 ): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
   try {
-    const { handle, access } = await editableHandleFor(handleInput);
+    const { handle, access } = await editableHandleFor(handleInput, Boolean(expected));
+    if (expected && (access.ownerId !== expected.accountId || access.blogId !== expected.workspaceId)) {
+      return { ok: false, error: "Open settings in the account that owns this workspace." };
+    }
     const updated = await updateBlogByHandle(
       handle,
       { name: typeof nameInput === "string" ? nameInput : "" },
-      { allowHandleChange: access.isOwner },
+      { allowHandleChange: access.isOwner, expected },
     );
     await auditEdit(access, "rename_blog", "workspace", access.blogId, updated.name);
     await revalidateBlog(handle, [], updated);

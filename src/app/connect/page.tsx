@@ -2,7 +2,7 @@
 // and sync recipes. Signed out, it is a quiet sign-in prompt, not a wall.
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AccountLinkRequiredError, ensureOwnerBlog, getAccountProjectMemory, getUserIdBySub, setAccountProjectMemory } from "@/lib/store";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -58,9 +58,18 @@ function PublicMacSetupNotice() {
 }
 
 export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
+  const query = await searchParams;
+  const expectedAccount = query?.account;
   const [user, macRelease] = await Promise.all([getCurrentUser(), getAdvertisedVersion()]);
   const origin = rootDomainUrl().origin;
 
+  if (expectedAccount !== undefined && (typeof expectedAccount !== "string" || !isUuid(expectedAccount))) notFound();
+  if (expectedAccount) {
+    if (!user) {
+      const back = `/connect?${new URLSearchParams({ account: expectedAccount })}`;
+      redirect(`/signin?callbackUrl=${encodeURIComponent(back)}`);
+    }
+  }
   if (!user) {
     return (
       <div className="applecms connect-shell">
@@ -89,6 +98,12 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
   // A signed-in user without a users row yet (never opened the editor) has
   // no tokens; the list degrades to empty instead of failing the page.
   const accountId = await getUserIdBySub(user.sub);
+  if (expectedAccount !== undefined && accountId !== expectedAccount) {
+    return <main className="applecms connect-shell"><section className="connect-main">
+      <h1 className="connect-title">Different account</h1>
+      <p className="connect-lede">This browser is signed in to a different TextText account. Open this page in the browser profile you use for this workspace.</p>
+    </section></main>;
+  }
   const subject = user.sub;
   const memoryEnabled = accountId ? await getAccountProjectMemory(accountId) : false;
   async function saveMemoryPreference() {
@@ -100,10 +115,10 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
     await updateProjectMemory(subject, accountId, true);
   }
   let tokens: ApiTokenSummary[] = [];
-  const [tokenResult] = await Promise.allSettled([listApiTokensAction()]);
+  const [tokenResult] = await Promise.allSettled([listApiTokensAction(expectedAccount)]);
   if (tokenResult.status === "fulfilled") tokens = tokenResult.value;
 
-  const shared = sharedProjectMemoryAvailable() && accountId ? await searchParams : undefined;
+  const shared = sharedProjectMemoryAvailable() && accountId ? query : undefined;
   const sharedWorkspace = typeof shared?.sharedWorkspace === "string" && isUuid(shared.sharedWorkspace) ? shared.sharedWorkspace : undefined;
   const sharedFolder = typeof shared?.sharedFolder === "string" && validVaultItemId(shared.sharedFolder) ? shared.sharedFolder : undefined;
   const sharedActivity = typeof shared?.sharedActivity === "string" && isUuid(shared.sharedActivity) ? shared.sharedActivity : undefined;
@@ -120,7 +135,7 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
           accountId={accountId ?? undefined} activityId={sharedActivity}
           connections={tokens.filter(token => !token.authorizationExpired && token.kind !== "app")
             .map(token => ({ id: token.projectScopeConnectionId ?? token.id, name: token.name, canWrite: token.scopes?.split(/\s+/).includes("sync") ?? false }))} />}
-        <ConnectPanel initialTokens={tokens} origin={origin} memoryEnabled={memoryEnabled}>
+        <ConnectPanel initialTokens={tokens} expectedAccountId={expectedAccount} origin={origin} memoryEnabled={memoryEnabled}>
           <section className="connect-section connect-memory" aria-labelledby="project-memory-heading">
             <h2 className="connect-section-title" id="project-memory-heading">Project memory</h2>
             <p>{memoryEnabled ? "You allow connected agents to remember decisions and task changes across your projects. Each agent has its own setup." : "Let your agents bring back decisions and open work when you return to a project. Tentative ideas can stay in the conversation."}</p>

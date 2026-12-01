@@ -115,3 +115,23 @@ describe("workspace agent instruction actions", () => {
     expect(mocks.removeSettings).toHaveBeenCalledWith("blog-1", "user-1");
   });
 });
+
+describe("agent instruction settings target", () => {
+  const expected = { accountId: "user-1", workspaceId: "blog-1" };
+
+  it.each([
+    { isOwner: false, blogId: "blog-1", ownerId: "user-1" },
+    { isOwner: true, blogId: "blog-1", ownerId: "user-2" },
+    { isOwner: true, blogId: "blog-2", ownerId: "user-1" },
+  ])("refuses to read or change a different target (%j)", async access => {
+    vi.clearAllMocks();
+    mocks.getBlogEditAccess.mockResolvedValue(access);
+    await expect(getWorkspaceAgentSettingsAction("local", expected)).resolves.toMatchObject({ allowed: false, instructions: "" });
+    await expect(saveWorkspaceAgentSettingsAction("local", { instructions: "Text", skills: [] }, expected)).rejects.toThrow(/workspace/i);
+    await expect(removeWorkspaceAgentSettingsAction("local", expected)).rejects.toThrow(/workspace/i);
+    expect(mocks.getBlogEditAccess).toHaveBeenCalledWith("local", true);
+    expect(mocks.getSettings).not.toHaveBeenCalled();
+    expect(mocks.saveSettings).not.toHaveBeenCalled();
+    expect(mocks.removeSettings).not.toHaveBeenCalled();
+  });
+});

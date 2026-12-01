@@ -8,3 +8,13 @@ it("rejects local app URLs, insecure remote sites, credentials and invalid accou
   for (const site of ["file:///app", "javascript:alert(1)", "http://remote.test", "https://user:password@texttext.app", "bad"]) expect(accountManagementURL(site,"owner")).toBeNull();
   for (const id of ["", "../other", "x&account=other", "x".repeat(129)]) expect(accountManagementURL("https://texttext.app",id)).toBeNull();
 });
+
+it("pins account settings to the exact workspace in a vault URL", () => {
+  const workspace = "b1123456-1234-1234-1234-123456789abc";
+  expect(accountManagementURL(`https://texttext.app/vault/${workspace}?item=old#old`, "owner", "settings"))
+    .toBe(`https://texttext.app/account/settings?account=owner&workspace=${workspace}`);
+  for (const path of [`/somewhere/vault/${workspace}`, `/vault/${workspace}/other`, `/?workspace=${workspace}`, "/vault/My%20workspace"]) {
+    expect(accountManagementURL(`https://texttext.app${path}`, "owner", "settings"))
+      .toBe("https://texttext.app/account/settings?account=owner");
+  }
+});

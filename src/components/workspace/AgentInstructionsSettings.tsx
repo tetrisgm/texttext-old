@@ -34,7 +34,7 @@ function availableTrigger(skills: readonly DraftSkill[]): string {
   return "skill";
 }
 
-export function AgentInstructionsSettings({ handle }: { handle: string }) {
+export function AgentInstructionsSettings({ handle, accountId, workspaceId }: { handle: string; accountId: string; workspaceId: string }) {
   const [allowed, setAllowed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [instructions, setInstructions] = useState("");
@@ -45,7 +45,7 @@ export function AgentInstructionsSettings({ handle }: { handle: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    void getWorkspaceAgentSettingsAction(handle).then((next) => {
+    void getWorkspaceAgentSettingsAction(handle, { accountId, workspaceId }).then((next) => {
       if (cancelled) return;
       setAllowed(next.allowed);
       setInstructions(next.instructions);
@@ -55,7 +55,7 @@ export function AgentInstructionsSettings({ handle }: { handle: string }) {
     return () => {
       cancelled = true;
     };
-  }, [handle]);
+  }, [handle, accountId, workspaceId]);
 
   if (!loaded) {
     return <p className={styles.status}>Loading agent instructions.</p>;
@@ -77,7 +77,7 @@ export function AgentInstructionsSettings({ handle }: { handle: string }) {
             instructions: skillInstructions,
           }),
         ),
-      });
+      }, { accountId, workspaceId });
       setInstructions(next.instructions);
       setSkills(draftSkills(next.skills));
       setSaved(true);
@@ -98,7 +98,7 @@ export function AgentInstructionsSettings({ handle }: { handle: string }) {
     setSaved(false);
     setError(null);
     try {
-      const next = await removeWorkspaceAgentSettingsAction(handle);
+      const next = await removeWorkspaceAgentSettingsAction(handle, { accountId, workspaceId });
       setInstructions(next.instructions);
       setSkills([]);
       setSaved(true);
