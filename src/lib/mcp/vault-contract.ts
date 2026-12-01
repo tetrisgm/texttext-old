@@ -9,7 +9,7 @@ const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
   create_item_type: ["blueprint", "idempotency_key"],
   add_comment: ["id", "body", "parent_comment_id", "idempotency_key"],
   create_item: ["capture", "markdown", "title", "body", "excerpt", "kind", "fields", "folder_path", "idempotency_key", "template_id", "template_version", "project_memory"],
-  write_passage: ["id", "workspace_id", "subagent", "start", "end", "expected_text", "replacement_text", "if_match_hash", "idempotency_key"],
+  write_passage: ["id", "workspace_id", "subagent", "start", "end", "expected_text", "expected_path", "replacement_text", "if_match_hash", "idempotency_key"],
   update_item: ["id", "workspace_id", "subagent", "markdown", "title", "body", "excerpt", "tags", "fields", "asset_metadata", "section", "expected_section_body", "text_edit", "if_match_hash", "expected_path", "idempotency_key", "project_memory"],
 };
 const descriptions: Partial<Record<WorkspaceToolName, string>> = {

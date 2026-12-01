@@ -2677,10 +2677,13 @@ async function recoverPassageChunk(layout: Layout, file: string, stream: Passage
   return next;
 }
 
-async function authorizePassage(layout: Layout, input: PassageStreamLocation) {
+async function authorizePassage(layout: Layout, input: PassageStreamLocation & { expectedPath?: string }) {
   input.signal?.throwIfAborted();
   const relativePath = await collaborationPath(layout, input.itemId);
   if (!relativePath) throw new Error("The passage is unavailable.");
+  if (input.expectedPath !== undefined && relativePath !== input.expectedPath) {
+    throw new Error("The passage file moved. Open it at its current location.");
+  }
   await input.authorize(relativePath);
   input.signal?.throwIfAborted();
   return relativePath;
@@ -2691,14 +2694,16 @@ async function authorizePassage(layout: Layout, input: PassageStreamLocation) {
 export async function advanceVaultPassage(input: PassageStreamLocation & ExternalPassageEdit & {
   actorUserId: string;
   connectionId: string;
+  expectedPath?: string;
 }) {
-  const { itemId, actorUserId, connectionId, start, end, expectedText, replacement, baseRevision, idempotencyKey } = input;
+  const { itemId, actorUserId, connectionId, start, end, expectedText, replacement, baseRevision, idempotencyKey, expectedPath } = input;
   if (!input.onReceipt || input.receiptOnly || !actorUserId || !connectionId || !idempotencyKey ||
       idempotencyKey.length > 500 || expectedText.length > 12_000 || replacement.length > 12_000 ||
       !/^[a-f0-9]{64}$/.test(baseRevision) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
       start < 0 || end - start !== expectedText.length) throw new Error("Invalid passage edit.");
   const streamId = hash(json(["external-passage", actorUserId, idempotencyKey]));
-  const requestHash = hash(json([itemId, start, end, expectedText, replacement, baseRevision]));
+  const requestHash = hash(json([itemId, start, end, expectedText, replacement, baseRevision,
+    ...(expectedPath === undefined ? [] : [expectedPath])]));
   const layout = await setup(input);
   return locked(layout, async () => {
     await authorizePassage(layout, input);

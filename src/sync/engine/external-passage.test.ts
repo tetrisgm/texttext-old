@@ -8,7 +8,7 @@ import { documentText } from "@/lib/collab/document";
 import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import {
-  advanceVaultPassage, deleteVaultTextpack, mutateVaultDocument, readVaultCollaboration, readVaultTextpack,
+  advanceVaultPassage, deleteVaultTextpack, moveVaultTextpack, mutateVaultDocument, readVaultCollaboration, readVaultTextpack,
   restoreVaultTextpack, stopVaultPassage, writeVaultTextpack, type VaultMutationReceipt,
 } from "./store";
 
@@ -126,6 +126,35 @@ it("fences new content and terminal replay with current permission", async () =>
   await stopVaultPassage({ ...location(), streamId: first.streamId, authorize });
   await expect(advanceVaultPassage({ ...input, authorize: async () => { throw new Error("Access changed"); } })).rejects.toThrow("Access changed");
   expect(agentReceipts()).toHaveLength(1);
+});
+
+it("preserves partial text and refuses any further chunk after an exact-path item moves", async () => {
+  const input = { ...(await seed()), expectedPath: relativePath };
+  const first = await advanceVaultPassage(input);
+  expect(first.state).toBe("in_progress");
+  const movedPath = "Renamed.textpack";
+  const moved = await moveVaultTextpack({ ...location(), operationId: "move", basePath: relativePath,
+    baseRevision: first.revision, relativePath: movedPath });
+  expect(moved.status).toBe("moved");
+  await expect(advanceVaultPassage(input)).rejects.toThrow("passage file moved");
+  await expect(advanceVaultPassage({ ...input, expectedPath: movedPath })).rejects.toThrow("another request");
+  const stopped = await stopVaultPassage({ ...location(), streamId: first.streamId, authorize });
+  expect(stopped).toMatchObject({ state: "stopped", appliedChars: first.appliedChars });
+  expect((await current()).text).toBe(`Opening. ${replacement.slice(0, first.appliedChars)} Closing.`);
+  const returned = await moveVaultTextpack({ ...location(), operationId: "move-back", basePath: movedPath,
+    baseRevision: first.revision, relativePath });
+  expect(returned.status).toBe("moved");
+  expect(await advanceVaultPassage(input)).toEqual(stopped);
+  expect(agentReceipts()).toHaveLength(1);
+});
+
+it("preserves ID-following behavior for callers without a path fence", async () => {
+  const input = await seed();
+  const first = await advanceVaultPassage(input);
+  const moved = await moveVaultTextpack({ ...location(), operationId: "move", basePath: relativePath,
+    baseRevision: first.revision, relativePath: "Renamed.textpack" });
+  expect(moved.status).toBe("moved");
+  expect((await advanceVaultPassage(input)).appliedChars).toBeGreaterThan(first.appliedChars);
 });
 
 it("fences deletion and restoration that change the collaboration epoch", async () => {

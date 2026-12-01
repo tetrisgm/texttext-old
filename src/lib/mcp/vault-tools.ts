@@ -166,6 +166,9 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
           const authorized = itemScope ? await auth?.revalidateItem?.(input.id, true) : await auth?.revalidate?.(true);
           if (!authorized) throw new VaultAgentPresenceAuthorizationError("Item editing access changed.");
           const currentPath = path || (await readVaultTextpackIdentity({ ...location, itemId: input.id }))?.relativePath;
+          if (input.expected_path !== undefined && currentPath !== input.expected_path) {
+            throw new VaultAgentPresenceAuthorizationError("The passage file moved. Open it at its current location.");
+          }
           if (!currentPath || await itemRoleNow({ itemId: input.id, relativePath: currentPath }) !== "editor") {
             throw new VaultAgentPresenceAuthorizationError("Item editing access changed.");
           }

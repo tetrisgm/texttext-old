@@ -18,7 +18,7 @@ export async function executeVaultPassageCommand(args: WorkspaceToolInput<"write
   const command = {
     ...context, itemId: args.id, signal,
     start: args.start, end: args.end, expectedText: args.expected_text, replacement: args.replacement_text,
-    baseRevision: args.if_match_hash, idempotencyKey: args.idempotency_key,
+    baseRevision: args.if_match_hash, expectedPath: args.expected_path, idempotencyKey: args.idempotency_key,
   };
   const deadline = Date.now() + 8_000;
   let progress = await advanceVaultPassage(command);

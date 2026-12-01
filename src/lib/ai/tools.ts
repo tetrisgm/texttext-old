@@ -941,6 +941,7 @@ export const WORKSPACE_TOOL_DEFINITIONS = {
       start: z.number().int().nonnegative(),
       end: z.number().int().nonnegative(),
       expected_text: z.string().max(12_000),
+      expected_path: z.string().min(1).max(4096).optional(),
       replacement_text: z.string().max(12_000),
       if_match_hash: z.string().regex(/^[a-f0-9]{64}$/),
       idempotency_key: z.string().trim().min(1).max(500),
