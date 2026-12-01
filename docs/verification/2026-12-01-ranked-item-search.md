@@ -18,3 +18,7 @@ Oracle served `texttext-oracle-20261201T103822Z-cf210372` from the frozen [ranke
 - **Shared controls.** A signed-in owner received 404 for both shared-settings reads and writes, and the shared recall arguments were unavailable. Shared project memory stayed off.
 
 The 50-request hosted fixture revoked its grants and tokens and moved its documents and folders to recoverable Trash. The exact build was recorded once in the existing TextText changelog.
+
+## Scoped search follow-up
+
+Oracle then served `texttext-oracle-20261201T104625Z-acbbc46c`, including [scoped result revalidation](https://github.com/tetrisgm/TextText/commit/30e95543). Twelve targeted route tests passed. A 61-request hosted repeat verified the previous ranking, authorization and public results. A folder-granted viewer also saw one result in both modes before the owner moved the note out of that folder and zero afterward. The independent owner read retained the same ID and hash. Shared settings stayed off. The fixture was moved to recoverable Trash and its grants and tokens were revoked.

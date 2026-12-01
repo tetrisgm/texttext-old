@@ -10,3 +10,13 @@ On December 1, Oracle served `texttext-oracle-20261201T102308Z-f6037763` and the
 - **Shared memory.** The signed-in owner route returned 404 and shared recall was unavailable on the deployed default setting. Private recall and save continued to pass. The opt-in path passed separately in scratch PostgreSQL. [Local controls acceptance](2026-12-01-shared-memory-controls.md)
 
 The follow-up source passed 118 command checks across two accounts, 32 focused tests, four PostgreSQL feature tests and a fresh migration retry. The disposable documents and folders went to recoverable Trash, grants and tokens were revoked, and the Chromium sessions closed. Signed Mac 1343 remains installed. The next signed Mac build needs [refreshed provisioning profiles](2026-12-01-hosted-project-memory-release.md).
+
+## Hosted in-app assistant transport
+
+Oracle served `texttext-oracle-20261201T105426Z-eaea65ac` from the [dispatch change](https://github.com/tetrisgm/TextText/commit/eaea65ac). The frozen archive passed 46 focused assistant and command tests and the isolated web browser fixture. The latter used a scripted assistant response.
+
+The 27-request hosted check exercised the owner-session JSON transport for `bind_project`, `remember`, `recall` and `make_view`. Saved receipts replayed exactly. A separate MCP read returned the same decision, reason and source. Pausing blocked a new remember and resuming restored recall. A separate account and an anonymous request were refused. The disposable items and folders went to recoverable Trash and both tokens were revoked. The installed Mac renderer still needs the signed build.
+
+## Current notebook controls
+
+On `texttext-oracle-20261201T110640Z-2a6ba6a9`, 30 real HTTPS requests repeated the owner-session command checks and verified typed recall and remember guidance in the MCP startup response. The notebook instructions route returned owner connection status and refused a separate account. The archive passed 36 focused tests, 122 command checks and the setup and instructions browser fixtures. The disposable files went to recoverable Trash and the tokens were revoked. [Hosted Connect and device link](2026-12-01-codex-setup-actions.md#hosted-connect-and-device-link)

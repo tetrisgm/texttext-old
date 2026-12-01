@@ -16,3 +16,9 @@ A fresh isolated Codex CLI 0.172.0 profile installed the public plugin `0.2.0+co
 - Isolated Chromium verified one click requests consent and copies the exact command. It also exercised clipboard denial and a rejected consent request.
 - Twenty-four focused web tests and the 122-call PostgreSQL fixture passed. The database fixture confirmed link-only preserves disabled memory, combined linking enables it, and stale approval cannot re-enable it after a later disable.
 - The focused Swift suite checked the exact callback and rejection of URL variants. The changed app has yet to be verified in a signed installed build. [Mac provisioning requirements](../reviews/2026-12-01-claude-mac-provisioning.md) track the release prerequisite.
+
+## Hosted Connect and device link
+
+The initial web build `texttext-oracle-20261201T105920Z-75e860fd` rendered the signed-out Connect page at build time. Auth credentials are absent during packaging. [The follow-up](https://github.com/tetrisgm/TextText/commit/2a6ba6a9) moved session resolution for Connect, the landing page, Editor and Shared to request time. The regression failed against the initial archive. The build table and signed-in and anonymous responses verified all four routes on `texttext-oracle-20261201T110640Z-2a6ba6a9`.
+
+In isolated Chromium with an existing disposable account, **Link this app** issued one usable app token and left project memory disabled. Polling again returned no token. One explicit **Enable project memory and copy Codex setup** click enabled the preference and copied the exact installer command into the test clipboard. A fresh page showed the enabled preference. The normal control restored the disabled baseline and both fixture tokens were revoked. The cold-profile action count and signed native deep link still need acceptance.
