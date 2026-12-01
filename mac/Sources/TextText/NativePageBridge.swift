@@ -20,7 +20,13 @@ final class NativePageBridge {
           const post = handler.postMessage.bind(handler);
           const epoch = '\(epoch)';
           Object.defineProperty(handler, 'postMessage', {
-            value: body => post({...body, nativePageEpoch: epoch}),
+            value: body => {
+              const params = body.method === 'collaborationCancel' && typeof body.params?.requestId === 'string'
+                ? {...body.params, requestId: epoch + ':' + body.params.requestId} : body.params;
+              return post({...body, params,
+                id: typeof body.id === 'string' ? epoch + ':' + body.id : body.id,
+                nativePageEpoch: epoch});
+            },
             writable: false, configurable: false
           });
         })();
@@ -31,6 +37,23 @@ final class NativePageBridge {
     }
 
     func accepts(_ body: [String: Any]) -> Bool {
-        body["nativePageEpoch"] as? String == epoch
+        guard body["nativePageEpoch"] as? String == epoch,
+              let id = body["id"] as? String else { return false }
+        return originalRequestID(id) != nil
+    }
+
+    func originalRequestID(_ id: String) -> String? {
+        let prefix = epoch + ":"
+        guard id.hasPrefix(prefix) else { return nil }
+        let original = String(id.dropFirst(prefix.count))
+        return original.count <= 100 ? original : nil
+    }
+
+    func event(_ name: String, value: [String: Any]) -> [String: Any]? {
+        guard ["texttext:vault-reply", "texttext:vault-operation-start", "texttext:vault-picker-open"].contains(name) else { return value }
+        guard let id = value["id"] as? String, let original = originalRequestID(id) else { return nil }
+        var result = value
+        result["id"] = original
+        return result
     }
 }

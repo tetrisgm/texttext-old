@@ -904,7 +904,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "localVault", message.frameInfo.isMainFrame,
               message.frameInfo.request.url?.standardizedFileURL == entry.standardizedFileURL,
-              let body = message.body as? [String: Any], let id = body["id"] as? String, id.count <= 100,
+              let body = message.body as? [String: Any], let id = body["id"] as? String, id.count <= 137,
               let method = body["method"] as? String else { return }
         // A terminated page may already have posted messages to WebKit's
         // native queue. Reject new work before routing or initializing an
@@ -973,7 +973,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
 #endif
             if method == "collaborationCancel" {
-                if let requestId = params["requestId"] as? String, requestId.count <= 100 { collaboration?.cancel(requestId) }
+                if let requestId = params["requestId"] as? String, pageBridge.originalRequestID(requestId) != nil { collaboration?.cancel(requestId) }
                 reply(id, result: .success([:])); return
             }
             guard let root else {
@@ -1893,7 +1893,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         emit("texttext:vault-picker-open", value: ["id": id])
     }
     private func emit(_ event: String, value: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: value), let json = String(data: data, encoding: .utf8) else { return }
+        guard let value = pageBridge.event(event, value: value),
+              let data = try? JSONSerialization.data(withJSONObject: value), let json = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('\(event)',{detail:\(json)}))", completionHandler: nil)
     }
     /// Where a vault navigation goes. Anchor clicks with a `download` attribute
