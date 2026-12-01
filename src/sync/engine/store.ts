@@ -518,14 +518,18 @@ async function deliverReceipt(layout: Layout, receipt: Receipt<unknown>, publish
   if (!receipt.mutation) return;
   if (!layout.onReceipt) throw new Error("Vault mutation requires its audit sink");
   const result = receipt.mutation.result;
-  const accepted = (result.status === "written" || result.status === "restored") && result.revision;
+  if ((result.status !== "written" && result.status !== "restored") || !result.revision) {
+    await layout.onReceipt(receipt.mutation);
+    return;
+  }
+  const accepted = result.revision;
   // Defer opening history until the audit sink determines that this is the
   // first delivery. A later retry must not replay a superseded projection.
-  await layout.onReceipt(receipt.mutation, accepted ? async () => {
+  await layout.onReceipt(receipt.mutation, async () => {
     if (publishedBytes) return publishedBytes;
     const bytes = await maybeRead(path.join(layout.history, segment(result.itemId), `${segment(accepted)}.textpack`));
     return bytes && hash(bytes) === accepted ? bytes : null;
-  } : undefined);
+  });
 }
 
 async function createExclusive(target: string, bytes: Uint8Array): Promise<boolean> {
