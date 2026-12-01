@@ -21,6 +21,7 @@ import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolde
 import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
+import { ADOPTED_BOARD_NOTE_ID, isStandardAgentBoard } from "@/lib/presentation/agent-folder-view";
 import type { TemplateDefinition } from "@/lib/presentation/schema";
 
 import { validatePortableFolderPath } from "@/lib/vault/portable-folder-path";
@@ -704,7 +705,8 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       preview.document.content.fields.texttextRecordType === "template-retirement")) continue;
     let workflow: ReturnType<typeof workflowStatus>;
     if (group && layout && !preview.incompleteFields?.includes("*") && !preview.incompleteFields?.includes(FIELD_PREFIX + group.id)) {
-      if (reference.id === layout.id && reference.version === layout.version) {
+      if (reference.id === layout.id && reference.version === layout.version ||
+          reference.id === ADOPTED_BOARD_NOTE_ID && group.id === "status" && isStandardAgentBoard(layout)) {
         workflow = workflowStatus(preview.document, group);
       } else if (isPortableFolderDesign(layout.id)) {
         const pinned = await readVaultTemplate({ ...location, itemId: entry.itemId }).catch(() => null);

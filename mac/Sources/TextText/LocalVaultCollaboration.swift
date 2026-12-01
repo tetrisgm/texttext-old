@@ -504,13 +504,26 @@ final class LocalVaultCollaboration {
             throw LocalVaultCollaborationError(code: "400", message: "Invalid collaboration item.")
         }
         let decisionRequest = method == "decisionHistory" || method == "supersedeDecision"
+        let boardAdoption = method == "adoptBoardStatus"
         let endpoint = origin.appendingPathComponent("api/vault").appendingPathComponent(workspaceId)
             .appendingPathComponent("items").appendingPathComponent(itemId)
-            .appendingPathComponent(decisionRequest ? "supersession" : method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
+            .appendingPathComponent(boardAdoption ? "board-status" : decisionRequest ? "supersession" : method.hasPrefix("binary") ? "binary" : method.hasPrefix("presence") ? "presence" : method.hasPrefix("comments") ? "comments" : method.hasPrefix("publication") ? "publication" : "collaboration")
         var request = URLRequest(url: endpoint, timeoutInterval: 35)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if decisionRequest {
+        if boardAdoption {
+            guard Set(params.keys) == ["itemId", "operationId", "itemHash", "viewHash", "status"],
+                  let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil,
+                  let itemHash = params["itemHash"] as? String, let viewHash = params["viewHash"] as? String,
+                  [itemHash, viewHash].allSatisfy({ $0.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil }),
+                  let status = params["status"] as? String, ["not-started", "in-progress", "done"].contains(status) else {
+                throw LocalVaultCollaborationError(code: "400", message: "Choose the current note, board and destination status.")
+            }
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["operationId": operationId,
+                "itemHash": itemHash, "viewHash": viewHash, "status": status])
+        } else if decisionRequest {
             let writes = method == "supersedeDecision"
             let keys: Set<String> = writes ? ["itemId", "replacementId", "hash", "operationId"] : ["itemId"]
             guard Set(params.keys) == keys else {

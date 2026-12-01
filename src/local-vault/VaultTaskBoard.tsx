@@ -1,3 +1,4 @@
+import { ADOPTED_BOARD_NOTE_ID, STANDARD_BOARD_ID } from "@/lib/presentation/agent-folder-view";
 import { matchesPortableFolderDesign } from "./folder-view";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import { DecisionHistory, hasDecisionReplacement, type DecisionActions } from "./DecisionHistory";
@@ -10,7 +11,7 @@ import type { VaultItem } from "./bridge";
 import type { FolderPreview } from "./folder-collection";
 import type { BoardMove, BoardMoveOutcome } from "./board-move";
 
-export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove, decisionActions }: {
+export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove, decisionActions, standardBoard }: {
   items: readonly VaultItem[];
   previews: Record<string, FolderPreview>;
   template: TemplateDefinition;
@@ -18,6 +19,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
   onOpen: (path: string) => void;
   onMove?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
+  standardBoard?: { adoptViewHash?: string };
 }) {
   const drag = useRef<string | null>(null);
   const pending = useRef(false);
@@ -50,18 +52,24 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
       ? !preview.incompleteFields.some(key => key === "*" || key === `${FIELD_PREFIX}${field.id}`)
       : !preview?.metadataTruncated;
     const matching = reference && (reference.id === template.id && reference.version === template.version ||
+      standardBoard && template.id === STANDARD_BOARD_ID && field.id === "status" && reference.id === ADOPTED_BOARD_NOTE_ID ||
       matchesPortableFolderDesign(template, reference, preview?.templateJSON));
+    const adoptViewHash = standardBoard?.adoptViewHash;
+    const adopt = adoptViewHash && template.id === STANDARD_BOARD_ID && reference?.id === "texttext.note" &&
+      document && !["status", "texttextFolderView", "texttextRecordType"].some(key => Object.hasOwn(document.content.fields, key))
+      ? adoptViewHash : undefined;
     const fields = matching && complete
       ? document?.content.fields ?? {} : {};
     const value = fields[field.id];
-    const destinations = (statusWorkflowOptions(field, value)?.next ?? field.options).filter(option => option.value !== value);
+    const destinations = (adopt ? field.options : statusWorkflowOptions(field, value)?.next ?? field.options)
+      .filter(option => option.value !== value);
     const decision = Boolean(reference && isDecisionTemplate(reference.id,
       matching ? { ...template, id: reference.id } : undefined));
     const archived = decision && hasDecisionReplacement(document?.content.fields.supersededBy) &&
       !preview?.incompleteFields?.some(key => key === "*" || key === `${FIELD_PREFIX}supersededBy`);
     return { item, reference, decision, archived, title: preview?.title || item.title || item.path.split("/").at(-1) || "Untitled", fields,
-      editable: Boolean(!archived && onMove && item.itemId && item.canEditContent && matching && complete && (typeof value === "string" || value == null)),
-      destinations, value: typeof value === "string" ? value : null };
+      editable: Boolean(!archived && onMove && item.itemId && item.canEditContent && (matching || adopt) && complete && (typeof value === "string" || value == null)),
+      adopt, destinations, value: typeof value === "string" ? value : null };
   });
   const groups = collectionBoardGroups(rows.filter(row => !row.archived), template.collection, template.fields);
   if (!groups) return null;
@@ -73,7 +81,8 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
     setMoving(true);
     setFeedback(null);
     try {
-      const outcome = await onMove({ path, itemId: row.item.itemId, template: row.reference, field: field.id, from: row.value, to: value });
+      const outcome = await onMove({ path, itemId: row.item.itemId, template: row.reference, field: field.id, from: row.value, to: value,
+        ...(row.adopt && { adoptViewHash: row.adopt }) });
       const text = outcome === "local"
         ? `${row.title} moved to ${option.label} on this device. Sync is pending.`
         : `${row.title} moved to ${option.label}.`;

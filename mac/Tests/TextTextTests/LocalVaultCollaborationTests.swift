@@ -42,6 +42,23 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "feedOpmlImport", params: ["folder": "", "opml": String(repeating: "a", count: 2_000_001)]))
     }
 
+    func testBoardAdoptionRelayPinsItemAndBothRevisions() throws {
+        let origin = try XCTUnwrap(URL(string: "https://texttext.example"))
+        let operation = UUID().uuidString
+        let revision = String(repeating: "a", count: 64)
+        let view = String(repeating: "b", count: 64)
+        let body = ["itemId": "one", "operationId": operation, "itemHash": revision, "viewHash": view, "status": "done"]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+            token: "fixture-only", method: "adoptBoardStatus", params: body)
+        XCTAssertEqual(request.url?.path, "/api/vault/workspace-1/items/one/board-status")
+        XCTAssertEqual(request.httpMethod, "POST")
+        let encoded = try XCTUnwrap(request.httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: encoded) as? [String: String],
+            body.filter { $0.key != "itemId" })
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",
+            token: "fixture-only", method: "adoptBoardStatus", params: body.merging(["status": "anything"]) { _, value in value }))
+    }
+
     func testFolderQueryRequestsOnlyTheBoundWorkspaceAndProjection() throws {
         let origin = try XCTUnwrap(URL(string: "https://texttext.example"))
         let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: "workspace-1",

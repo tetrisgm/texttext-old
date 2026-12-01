@@ -544,6 +544,16 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       if (!response.ok) throw await failure(response);
       return response.json();
     }
+    if (method === "adoptBoardStatus") {
+      const itemId = String(params.itemId ?? "");
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("The card has an invalid identity.", "invalid_id");
+      const response = await request(`${base}/${encodeURIComponent(itemId)}/board-status`, {
+        method: "POST", credentials: "same-origin", signal, headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId: params.operationId, itemHash: params.itemHash, viewHash: params.viewHash, status: params.status }),
+      });
+      if (!response.ok) throw await failure(response);
+      return response.json();
+    }
     if (method === "decisionHistory" || method === "supersedeDecision") {
       const itemId = String(params.itemId ?? "");
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(itemId)) throw new VaultError("Invalid decision identity.", "invalid_id");

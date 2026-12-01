@@ -1,4 +1,5 @@
 import type { FolderRecordQuery } from "@/lib/documents/folder-record-query";
+import { ADOPTED_BOARD_NOTE_ID } from "@/lib/presentation/agent-folder-view";
 import { FOLDER_VIEW_FIELD } from "@/local-vault/folder-view";
 import { readVaultItemIndex } from "@/lib/store";
 import type { VaultIndexedItem, VaultIndexCandidate } from "./item-index.server";
@@ -21,6 +22,7 @@ function matches(query: FolderRecordQuery, row: VaultIndexedItem) {
   if (!query.record_type) return true;
   if (fields.texttextRecordType !== undefined) return query.record_type === fields.texttextRecordType;
   if (row.decisionTemplate) return query.record_type === "decision";
+  if (templateId === ADOPTED_BOARD_NOTE_ID && query.record_type === "note") return true;
   if (workflowStatusField) return query.record_type === "task";
   return templateId === `texttext.${query.record_type}`;
 }

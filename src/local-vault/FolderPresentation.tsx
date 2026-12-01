@@ -1,4 +1,5 @@
 import { FOLDER_RECORD_QUERY_FIELD } from "@/lib/documents/folder-record-query";
+import { isStandardAgentBoard } from "@/lib/presentation/agent-folder-view";
 import { safeTemplateFilename } from "@/lib/presentation/template-library";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { DecisionActions } from "./DecisionHistory";
@@ -214,7 +215,7 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
     </section>}
     {hasQuery && !query && <p role="status">{loading ? "Reading matching records…" : "Connect or open this query in the web workspace to see matching records."}</p>}
     {query?.incomplete && <p role="status">Showing some matching records.</p>}
-    <VaultDocumentGrid queryItemIds={hasQuery ? query?.itemIds ?? [] : undefined} readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
+    <VaultDocumentGrid standardBoard={view && !draft && isStandardAgentBoard(savedTemplate) ? { adoptViewHash: hasQuery ? undefined : view.hash } : undefined} queryItemIds={hasQuery ? query?.itemIds ?? [] : undefined} readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
       emptyMessage={hasQuery ? query ? "No matching records." : "" : editable ? "This folder has no documents yet." : "No shared files in this folder."} />
   </section>;
 }

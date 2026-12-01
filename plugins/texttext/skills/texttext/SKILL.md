@@ -129,9 +129,12 @@ If the user wants an answer only in chat, keep it in chat.
   To replace a different saved design at the user's request, first read
   `list_items` with `include_folder_view: true` and pass its current hash as
   `if_match_hash`. Keep the key and arguments identical when retrying.
-  Existing untyped notes remain in the board and keep their content. Report
+  The standard board can assign a status when an editor explicitly moves an
+  ordinary note for the first time. Its existing writing stays intact. Report
   `workflow_status.value` and its label for a typed card. Item `status` is its
-  publication state.
+  publication state. If the server's command schema includes `query`, add
+  filters such as `{"record_type":"task","workflow_status":"in-progress"}` to
+  use matching records from the viewer's accessible folders.
 - **Older connectors.** If the server does not advertise `make_view`, a board
   over an existing typed task can use
   `python3 scripts/attach_board.py <verified project id> <existing task id>`

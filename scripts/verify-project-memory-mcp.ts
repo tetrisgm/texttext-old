@@ -8,6 +8,7 @@ import { POST } from "@/app/api/mcp/route";
 import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
 import { POST as postNativeCommand } from "@/app/api/app/commands/route";
 import { GET as listWorkspaceItems } from "@/app/api/vault/[workspaceId]/items/route";
+import { POST as postBoardStatus } from "@/app/api/vault/[workspaceId]/items/[itemId]/board-status/route";
 import { changeVaultGrant, inviteVaultGrant } from "@/lib/vault/grants";
 import { GET as getNotebookInstructions } from "@/app/api/agent/notebook-instructions/route";
 import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/vault/[workspaceId]/items/[itemId]/collaboration/route";
@@ -67,10 +68,11 @@ async function main() {
       const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const listing = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/items$/);
+      const boardStatus = incoming.method === "POST" && pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/board-status$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
       const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
       const notebooks = incoming.method === "GET" && pathname === "/api/agent/notebook-instructions";
-      if (!listing && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      if (!listing && !boardStatus && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -82,6 +84,7 @@ async function main() {
       });
       const response = listing
         ? await listWorkspaceItems(request, { params: Promise.resolve({ workspaceId: listing[1] }) })
+        : boardStatus ? await postBoardStatus(request, { params: Promise.resolve({ workspaceId: boardStatus[1], itemId: boardStatus[2] }) })
         : collaboration
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
           params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
@@ -355,7 +358,7 @@ async function main() {
       idempotency_key: "one-call-board-card",
     });
     const notes = await write<SavedRecord>("create_item", {
-      title: "Ordinary cached note", body: "Keep this file intact.", kind: "note", folder_path: viewFolder,
+      title: "Ordinary cached note", body: "Keep this file intact.", kind: "note", folder_path: viewFolder, fields: { customPreserved: "Original field" },
       idempotency_key: "one-call-board-notes",
     });
     const prior = await fresh<BoardList>("list_items", board);
@@ -367,6 +370,31 @@ async function main() {
     assert.equal(after.items.find(item => item.id === card.itemId)?.workflow_status?.value, "in-progress");
     const originalNote = (await fresh<{ item: Item }>("read_item", { id: notes.itemId })).item;
     assert.equal(originalNote.hash, notes.revision);
+    const adoptionPath = new URL(`/api/vault/${workspace.id}/items/${notes.itemId}/board-status`, url);
+    const adoption = { operationId: crypto.randomUUID(), itemHash: originalNote.hash, viewHash: after.folder_view.hash, status: "done" };
+    const sendAdoption = async (token: string, body: unknown, status: number) => {
+      const result = await fetch(adoptionPath, {
+        method: "POST", signal: AbortSignal.timeout(8_000),
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(result.status, status, await result.clone().text());
+      return result.json();
+    };
+    await sendAdoption(appToken, { ...adoption, itemHash: "1".repeat(64) }, 409);
+    await sendAdoption(appToken, { ...adoption, viewHash: "2".repeat(64) }, 409);
+    await sendAdoption(writerToken, adoption, 403);
+    const adopted = await sendAdoption(appToken, adoption, 200) as SavedRecord;
+    assert.deepEqual(await sendAdoption(appToken, adoption, 200), adopted);
+    assert.equal(adopted.itemId, originalNote.id);
+    assert.equal(adopted.relativePath, originalNote.path);
+    const changedNote = (await fresh<{ item: Item }>("read_item", { id: originalNote.id })).item;
+    assert.equal(changedNote.body, originalNote.body);
+    assert.deepEqual(changedNote.document.content.fields, { ...originalNote.document.content.fields, status: "done" });
+    const withAdopted = await fresh<BoardList>("list_items", board);
+    assert.equal(withAdopted.items.find(item => item.id === originalNote.id)?.workflow_status?.value, "done");
+    await write("update_item", { id: originalNote.id, if_match_hash: changedNote.hash,
+      fields: { status: "not-started" }, idempotency_key: "move-adopted-note-again" });
+
     await write("make_view", { ...viewRequest, layout: "list" }, true);
     await write("make_view", { ...viewRequest, layout: "list", idempotency_key: "replace-with-list" }, true);
     const listView = await write<ViewReceipt>("make_view", {
@@ -452,6 +480,11 @@ async function main() {
     const changedCard = (await write<{ item: Item }>("read_item", { id: card.itemId })).item;
     await write("update_item", { id: card.itemId, if_match_hash: changedCard.hash, fields: { status: "done" }, idempotency_key: "move-out-of-query" });
     assert.deepEqual((await fresh<BoardList>("list_items", resultQuery)).items, []);
+    await write("make_view", {
+      ...queryRequest, query: { record_type: "note", source_folder_id: view.folder_id },
+      if_match_hash: scoped.revision, idempotency_key: "adopted-still-a-note",
+    });
+    assert.deepEqual((await fresh<BoardList>("list_items", resultQuery)).items.map(item => item.id), [notes.itemId]);
     const destination = await fresh<{ relativePath: string }>("create_folder", fork);
     let collaborationCalls = 0;
     for (const [starterId, from, to] of [["project-board", "not-started", "done"], ["decision-review", "open", "adopted"]] as const) {

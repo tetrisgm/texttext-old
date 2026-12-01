@@ -8735,6 +8735,17 @@ export function keepVaultFeedTextpack(input: Omit<VaultLocation, "onReceipt"> & 
   return mutateDirectoryDocument({ ...input, mutation: {}, audit: { actorUserId: input.actorUserId, actorType: input.actorType }, ...folderMoveCoordinator(input.root) });
 }
 
+export function adoptVaultBoardStatus(input: Omit<VaultLocation, "onReceipt"> & {
+  itemId: string; operationId: string; expectedRevision: string;
+  boardAdoption: NonNullable<Parameters<typeof mutateDirectoryDocument>[0]["boardAdoption"]>;
+  actorUserId: string; actorType: "human" | "external_agent";
+  beforeCommit: (relativePath: string) => Promise<void>; signal?: AbortSignal;
+}) {
+  if (!db) throw new Error(NO_DATABASE);
+  return mutateDirectoryDocument({ ...input, mutation: {}, audit: { actorUserId: input.actorUserId, actorType: input.actorType },
+    ...folderMoveCoordinator(input.root) });
+}
+
 export function mutateVaultDocument(input: Omit<VaultLocation, "onReceipt"> & {
   itemId: string; operationId: string; expectedRevision: string;
   mutation: import("./collab/document").DocumentMutation;

@@ -18,6 +18,8 @@ const bundle = await build({
     import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "./src/lib/presentation/item-type-blueprint";
     import { emptyDocumentSnapshot } from "./src/lib/documents/model";
     import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery } from "./src/lib/documents/folder-record-query";
+    import { ADOPTED_BOARD_NOTE_ID, defaultAgentFolderView } from "./src/lib/presentation/agent-folder-view";
+    import { parseFolderCollectionDesign } from "./src/local-vault/folder-view";
 
     const taskTemplate = compileItemTypeBlueprint({
       name: "Project tasks",
@@ -51,12 +53,26 @@ const bundle = await build({
     const root = createRoot(document.getElementById("root"));
     let status = "todo";
     let queryFixture = null;
+    let noteAdoption = null;
+    const adoptionViewHash = "a".repeat(64);
+    const adoptionBoard = createFolderViewPack(folder,
+      parseFolderCollectionDesign(JSON.stringify(defaultAgentFolderView("board"))));
+    const adoptionDesign = openPack(adoptionBoard.bytes, adoptionBoard.path, adoptionViewHash).file;
+    const originalNote = { path: "Project/Old note.textpack", itemId: "ordinary-old-note", title: "Old note", canEditContent: true };
     const queryItem = { path: "Source/Original task.textpack", itemId: "query-item", title: "Across folders", canEditContent: true };
     const unselected = { path: "Project/Immediate child.textpack", itemId: "unselected", title: "Immediate child", canEditContent: true };
     window.moves = [];
     window.sharedDesignReads = [];
     window.sharedOpens = [];
     setVaultTransport(async (method, params) => {
+      if (noteAdoption && method === "folderViews") return { files: [adoptionDesign] };
+      if (noteAdoption && method === "preview") {
+        const document = emptyDocumentSnapshot({ id: noteAdoption.status ? ADOPTED_BOARD_NOTE_ID : "texttext.note", version: 1 });
+        document.content.title = originalNote.title;
+        document.content.body = "Original prose.";
+        if (noteAdoption.status) document.content.fields.status = noteAdoption.status;
+        return { title: document.content.title, document, excerpt: "" };
+      }
       if (queryFixture && method === "folderViews") {
         const snapshot = JSON.parse(sharedDesign.documentJSON);
         snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD] = encodeFolderRecordQuery({ record_type: "task", workflow_status: "todo" });
@@ -149,6 +165,12 @@ const bundle = await build({
       onMoveBoardCard={async move => { window.moves.push(move); status = move.to; renderQuery(); return "server"; }} />);
     }
     window.openQueriedFolder = connected => { status = "todo"; queryFixture = { connected }; renderQuery(); };
+    function renderAdoption() {
+      root.render(<FolderPresentation key="adoption" listing={{ root: "workspace", items: [originalNote] }}
+        folder={folder} busy={false} onOpen={() => {}}
+        onMoveBoardCard={async move => { window.moves.push(move); noteAdoption.status = move.to; renderAdoption(); return "server"; }} />);
+    }
+    window.openAdoption = () => { queryFixture = null; noteAdoption = { status: null }; renderAdoption(); };
     render();
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, outdir: "/tmp/texttext-task-board-fixture", jsx: "automatic",
@@ -262,7 +284,14 @@ try {
   await page.evaluate(() => window.openQueriedFolder(false));
   await page.getByText("Connect or open this query in the web workspace").waitFor();
   assert.equal(await page.getByRole("button", { name: "Immediate child" }).count(), 0);
-  console.log("PASS board edits, decision resolution, query membership and writeback, scoped access, and narrow light/dark layout.");
+  await page.evaluate(() => window.openAdoption());
+  const ordinaryCard = page.getByRole("region", { name: "Unsorted", exact: true }).getByRole("combobox", { name: "Status for Old note" });
+  await ordinaryCard.selectOption("done");
+  const adoptedNote = page.getByRole("region", { name: "Done", exact: true }).getByRole("combobox", { name: "Status for Old note" });
+  await adoptedNote.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.moves.at(-1).adoptViewHash), "a".repeat(64));
+  assert.equal(await adoptedNote.inputValue(), "done");
+  console.log("PASS board edits, explicit note adoption, decision resolution, query writeback, scoped access, and narrow light/dark layout.");
 } finally {
   await browser.close();
 }

@@ -39,7 +39,7 @@ import { validateDocumentSnapshot } from "@/lib/documents/model";
 import { reconcileTextpacks } from "./pack-reconcile";
 import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
-import { agentRecordBoard, defaultAgentFolderView, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
+import { adoptStandardBoardNote, agentRecordBoard, defaultAgentFolderView, isStandardAgentBoard, STANDARD_BOARD_STATUSES, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
 import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
@@ -2287,6 +2287,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
   markdown?: string;
   undoActivityId?: string;
   decisionCorrection?: true;
+  boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number] };
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
@@ -2310,7 +2311,13 @@ export async function mutateVaultDocument(input: VaultLocation & {
   if (input.decisionCorrection && (input.markdown !== undefined || input.presentation || input.attachment || input.detachAssetId || input.decisionReplacement || input.feedKeep || input.undoActivityId || Object.keys(input.mutation).length)) {
     throw new Error("Correct the decision separately from other changes");
   }
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  const adoption = input.boardAdoption;
+  if (adoption && (input.markdown !== undefined || input.presentation || input.attachment || input.detachAssetId ||
+    input.decisionReplacement || input.decisionCorrection || input.feedKeep || input.undoActivityId || Object.keys(input.mutation).length ||
+    !/^[a-f0-9]{64}$/.test(adoption.viewRevision) || !STANDARD_BOARD_STATUSES.includes(adoption.status))) {
+    throw new Error("Choose a current standard board and one status.");
+  }
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(adoption ? ["board-adoption", adoption.viewRevision, adoption.status] : []), ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -2361,6 +2368,22 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     const baseline = await collaborationCheckpoint(layout, input.itemId, item);
     if (baseline.revision !== input.expectedRevision) throw new Error("The item changed. Read it again before editing.");
+    const boardFolder = path.posix.dirname(item.relativePath).replace(/^\.$/, "");
+    if (adoption) {
+      const view = await folderViewLocked(layout, boardFolder);
+      if (!view || view.revision !== adoption.viewRevision || view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD] ||
+          !isStandardAgentBoard(folderCollectionTemplate(view.view))) {
+        throw new Error("The board changed. Reopen it before adding this note.");
+      }
+      const file = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
+      const snapshot = readDocument(file);
+      if (readVaultPublicationFromPack(item.bytes) || isFolderPage({ path: item.relativePath, itemId: input.itemId }) ||
+          Object.hasOwn(snapshot.content.fields, "status") || Object.hasOwn(snapshot.content.fields, FOLDER_VIEW_FIELD) ||
+          Object.hasOwn(snapshot.content.fields, "texttextRecordType")) {
+        throw new Error("This note already has its own workflow or audience.");
+      }
+      template = adoptStandardBoardNote(readTemplate(file, snapshot), view.view.template);
+    }
     const decision = input.decisionReplacement;
     const decisionTarget = decision
       ? await requireDecisionReplacement(layout, input.itemId, decision.itemId, decision.allowed)
@@ -2410,7 +2433,9 @@ export async function mutateVaultDocument(input: VaultLocation & {
         // An explicitly applied collection design replaces the standard-layout fallback,
         // while the pinned default for future items remains independent.
         if (snapshot.content.fields[FOLDER_VIEW_FIELD] === "v1") delete snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD];
-        applyDocumentSnapshot(doc, { ...snapshot, presentation: { ...snapshot.presentation, template: { id: template.id, version: template.version } } }, "agent-template");
+        if (adoption) snapshot.content.fields.status = adoption.status;
+        applyDocumentSnapshot(doc, { ...snapshot, presentation: { ...snapshot.presentation, template: { id: template.id, version: template.version } } },
+          adoption ? "board-adoption" : "agent-template");
         workingBytes = encodePack(pack, { ...pack.file, templateJSON: json(template), templateAuthoringSourceJSON: authoring ? json(authoring) : null });
       } else {
         if (input.decisionReplacement) {
@@ -2437,6 +2462,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
       throw new DecisionSupersessionError("Decision history is unavailable.");
     }
     await input.beforeCommit?.(item.relativePath);
+    if (adoption && adoption.viewRevision !== (await folderViewLocked(layout, boardFolder))?.revision) throw new Error("The board changed. Reopen it.");
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);
     await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);

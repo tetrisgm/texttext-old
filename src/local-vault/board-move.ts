@@ -13,6 +13,7 @@ export type BoardMove = {
   field: string;
   from: string | null;
   to: string;
+  adoptViewHash?: string;
 };
 export type BoardMoveOutcome = "server" | "local";
 type NativeBoardScope = { accountId: string; assertCurrent: () => void };
@@ -48,6 +49,17 @@ export async function moveBoardCard(workspaceId: string, root: string, move: Boa
   nativeScope?.assertCurrent();
   if (file.path !== move.path || packIdentity(file.markdown) !== move.itemId) {
     throw new Error("This task moved. Reload the board and try again.");
+  }
+  if (move.adoptViewHash) {
+    const operationId = crypto.randomUUID();
+    const saved = await request<{ status: string; itemId: string; relativePath: string }>("adoptBoardStatus", {
+      itemId: move.itemId, itemHash: file.hash, viewHash: move.adoptViewHash, status: move.to, operationId,
+    });
+    nativeScope?.assertCurrent();
+    if (saved.status !== "written" || saved.itemId !== move.itemId || saved.relativePath !== move.path) {
+      throw new Error("The board move has not been confirmed. Reopen the board to check this note.");
+    }
+    return "server";
   }
   const handle = acquireVaultDocument({ ...config, ...(nativeScope ? { requireLocalHandoff: true } : {}) }, file, root, request);
   try {
