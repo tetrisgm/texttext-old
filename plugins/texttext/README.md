@@ -75,18 +75,19 @@ After either install, use the same visible connection proof:
 The first useful loop is three commands:
 
 ```sh
-printf '%s' "Launch brief\n\nKeep evidence beside each claim." \
+printf '%s\n' 'Launch brief' '' 'Keep evidence beside each claim.' \
   | texttext capture --json --as Codex --message "Save the launch brief" \
       --idempotency-key "launch-brief:first-capture"
 texttext search "launch brief evidence" --json
 texttext read "<returned item id>" --json
 ```
 
-Capture needs no folder inventory. Text goes to Notes, a lone URL goes to
-Bookmarks, and the JSON receipt contains the authoritative title, item id, and
-saved location. For multiline text, the first line becomes the title and the
-following lines become the body, so the title is not repeated in the document.
-Reuse the idempotency key after a timeout.
+Capture files at the workspace root by default. Text becomes a private note
+and a standalone URL becomes a private bookmark. Use `--folder` when you have
+a specific destination. The JSON receipt gives the title, item ID, and saved
+location. An empty `saved_to` means the workspace root. For multiline text, the
+first line becomes the title and the remaining text becomes the body. Reuse the
+idempotency key after a timeout.
 
 For retrieval, ask "find my notes about pricing." The plugin calls
 `texttext search "pricing" --json` directly, then reads the exact returned item
@@ -114,8 +115,11 @@ token or start a server to repair a local setup.
 ## Included skills
 
 - `texttext`: create, capture, find, read, and safely edit TextText documents
-  through the signed-in local command. Publishing, sharing, comments,
-  templates, and Trash require hosted MCP to be connected separately.
+  through the signed-in local command. Run `texttext commands` to see which
+  workspace commands and approval-based proposals the connection can use.
+  Hosted MCP also supports comments, template operations, feed subscriptions,
+  and recoverable Trash actions where authorized. Use the TextText app or web
+  workspace to publish or change access.
 - `live-document`: use one open document as a shared canvas for human and agent
   edits.
 - `capture-conversation`: turn a useful answer or discussion into a durable note.
@@ -125,8 +129,9 @@ token or start a server to repair a local setup.
   TextText Connect page. The hosted connection provisions a folder on first
   save or uses Project Memory Inbox until you identify the project.
 - `project-changelog`: maintain one project record without duplicate entries.
-- `publish-collaborate`: when hosted MCP is already connected, apply a
-  validated look, publish safely, and manage collaborators.
+- `project-wiki`: turn records and sources into a private project wiki.
+- `publish-collaborate`: prepare a draft with a validated look, use comments for
+  review, and identify where to publish or manage access in TextText.
 
 ## Remote and TestFlight clients
 
@@ -136,8 +141,8 @@ the sandboxed TextText app open while a separately connected external client
 uses hosted MCP. The TestFlight app itself is not an MCP client, and hosted MCP
 is not bundled with the local Claude or Codex plugin.
 
-Use `https://texttext.app/api/mcp` as the remote server and create a revocable
-workspace token at `https://texttext.app/connect`. Save the token in the
-client's protected credential field, not in the plugin, source code, or an
-install command. TextText keeps authorization, content rules, and audit logging
-below the client-specific integration layer.
+Use `https://texttext.app/api/mcp` as the remote server. Follow the browser
+sign-in instructions on [TextText Connect](https://texttext.app/connect) if
+your client supports OAuth. For clients that require a workspace token, use
+Connect to create one and put it in the client's protected credential field.
+TextText applies the same authorization, content rules, and audit logging across clients.

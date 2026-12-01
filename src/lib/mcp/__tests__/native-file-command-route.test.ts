@@ -4,6 +4,11 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 const mocks = vi.hoisted(() => ({ audit: vi.fn(async () => {}), presence: vi.fn() }));
+vi.mock("@/lib/api-tokens", () => ({
+  resolveApiToken: async (authorization: string | null) => authorization === "Bearer fixture"
+    ? { id: "connection", kind: "app", sub: "subject", userId: "owner", scopes: "sync" }
+    : null,
+}));
 vi.mock("@/auth", () => ({ auth: vi.fn(), isAuthConfigured: () => false }));
 vi.mock("@/app/api/sync/v1/auth", () => ({ resolveSyncWorkspace: async () => ({ sub: "subject", userId: "owner", blog: { handle: "fixture" } }) }));
 vi.mock("../vault-agent-presence", () => ({ withVaultAgentPresence: mocks.presence }));
@@ -31,6 +36,9 @@ vi.mock("@/lib/store", async () => {
   };
 });
 import { POST } from "@/app/api/app/commands/route";
+import { POST as runCLICommand } from "@/app/api/agent/commands/route";
+import { MCP_PROTOCOL_VERSION } from "../protocol";
+import { handleMcpRequest } from "../streamable-http";
 let root: string;
 beforeEach(async () => { vi.clearAllMocks(); root = await fs.mkdtemp(path.join(os.tmpdir(), "texttext-native-contract-")); vi.stubEnv("TEXTTEXT_VAULT_ROOT", root); });
 afterEach(async () => { vi.unstubAllEnvs(); await fs.rm(root, { recursive: true, force: true }); });
@@ -95,6 +103,43 @@ describe("native file command response and human attribution", () => {
       { id: moved.item.id, updated_at: newTime.toISOString(), kind: "bookmark", source_url: url, folder_path: "" },
       { id: older.item.id, updated_at: oldTime.toISOString(), kind: "note", folder_path: "" },
     ]);
+  });
+
+  it("files a Shortcut, CLI note and hosted MCP bookmark privately at root with legacy-named folders present", async () => {
+    for (const name of ["Notes", "Bookmarks"]) {
+      await command("create_folder", { parent_path: "", name, idempotency_key: name });
+    }
+    const shortcut = await command("create_item", { kind: "note", title: "Shortcut note", idempotency_key: "shortcut" });
+    const cliResponse = await runCLICommand(new Request("https://texttext.app/api/agent/commands", {
+      method: "POST", headers: { "Content-Type": "application/json", authorization: "Bearer fixture" },
+      body: JSON.stringify({ name: "create_item", arguments: { capture: "CLI note", idempotency_key: "cli" } }),
+    }));
+    const cli = await cliResponse.json();
+    expect(cliResponse.status, JSON.stringify(cli)).toBe(200);
+    const mcpResponse = await handleMcpRequest(new Request("https://texttext.app/api/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", authorization: "Bearer fixture",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION, "mcp-method": "tools/call", "mcp-name": "create_item" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        _meta: { "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "fixture", version: "1.0.0" } },
+        name: "create_item", arguments: { capture: "https://example.test/reference", idempotency_key: "hosted-mcp" },
+      } }),
+    }));
+    const mcp = await mcpResponse.json();
+    expect(mcpResponse.status, JSON.stringify(mcp)).toBe(200);
+    for (const [result, kind] of [[shortcut, "note"], [cli.structuredContent, "note"], [mcp.result?.structuredContent, "bookmark"]]) {
+      expect(result).toMatchObject({
+        item: { folder_path: "", status: "draft", kind, path: expect.stringMatching(/^[^/]+\.textpack$/) },
+        receipt: { saved_to: "", kind },
+      });
+    }
+    const { listVaultTextpacks } = await import("@/sync/engine/store");
+    const manifest = await listVaultTextpacks({ root, workspaceId: "workspace" });
+    expect(manifest.items.map(entry => entry.relativePath).sort()).toEqual(
+      [shortcut, cli.structuredContent, mcp.result.structuredContent].map(result => result.item.path).sort(),
+    );
   });
 
   it("decodes create, capture, read, append and search using the production Swift response structs", async () => {

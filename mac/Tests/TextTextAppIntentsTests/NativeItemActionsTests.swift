@@ -25,6 +25,8 @@ final class NativeItemActionsTests: XCTestCase {
                 return ["status": "folder_created", "relativePath": "Projects"]
             case "list_folders":
                 return ["folders": [["id": "folder_identity", "path": "Projects", "title": "Projects"]]]
+            case "create_item":
+                folder = args["folder_path"] as? String ?? ""
             case "move_item":
                 folder = args["folder_path"] as! String
                 return ["status": "moved", "itemId": "one", "relativePath": itemPath]
@@ -55,6 +57,20 @@ final class NativeItemActionsTests: XCTestCase {
         XCTAssertEqual(server.calls.first?.1["folder_path"] as? String, "Notes")
         XCTAssertNotNil(server.calls.first?.1["idempotency_key"])
     }
+    func testNewNoteAndBookmarkFileAtRootWithoutChoosingAFolder() throws {
+        let server = Server()
+        let actions = try NativeItemActions(server: server)
+        let note = try actions.create(title: "Root note", body: "Text", folder: "")
+        let url = try XCTUnwrap(URL(string: "https://example.test/receipt"))
+        let bookmark = try actions.createBookmark(from: url, title: nil, folder: "")
+        XCTAssertEqual(note.folderPath, "")
+        XCTAssertEqual(bookmark.folderPath, "")
+        XCTAssertEqual(bookmark.sourceURL, url)
+        XCTAssertEqual(server.calls.map { $0.0 }, ["create_item", "create_item"])
+        XCTAssertNil(server.calls[0].1["folder_path"])
+        XCTAssertEqual(server.calls[1].1["folder_path"] as? String, "")
+    }
+
     func testAppendReadsAndPassesVersionToSharedAppend() throws {
         let server = Server()
         _ = try NativeItemActions(server: server).append(id: "one", text: "More")

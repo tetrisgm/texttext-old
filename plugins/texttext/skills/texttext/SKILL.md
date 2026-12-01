@@ -1,6 +1,6 @@
 ---
 name: texttext
-description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command captures, finds, reads, creates, and edits documents; an already connected hosted MCP adds publishing, sharing, comments, templates, and Trash. Use for TextText content and when the user asks to turn an active TextText project’s records into a saved draft, brief, or editable project view, even if they describe the output without naming TextText.
+description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command and hosted MCP capture, find, read, create, and edit documents. Use the TextText app or web workspace for publication and sharing. Use for TextText content and when the user asks to turn an active TextText project’s records into a saved draft, brief, or editable project view, even if they describe the output without naming TextText.
 ---
 
 # TextText
@@ -54,15 +54,21 @@ Prefer `--section` over rewriting a whole document because it narrows the
 intended change. If TextText reports a conflict, read the latest document,
 merge only that section, and retry.
 
-Use hosted MCP only when its tools are already connected and the local command
-is unavailable, such as TestFlight, a browser, or another machine. Do not turn a
-missing local app into a token setup flow. MCP also covers publishing, audience and sharing, comments, templates, live folder designs, feed subscriptions, and Trash.
-For a request to follow a public feed, use hosted `add_feed` with the chosen
-`parent_path` and a stable `idempotency_key`. Pass an empty path for the
-workspace root. The subscription and incoming articles are ordinary private
-TextPacks in that folder. List or open the articles through the usual file tools.
-The plugin does not add hosted MCP itself. Never imply that the local command
-can publish, share, comment, manage templates, or operate Trash.
+For operations beyond the common local verbs, run `texttext commands` to see
+which commands are available through `texttext do` and which actions can be
+staged for owner approval through `texttext propose`. This includes comment
+and template commands on supported connections.
+
+An already-connected hosted MCP can serve requests from another machine or
+provide an action the local command cannot run. Discover the connected tools
+before relying on them. Hosted tools can cover comments, templates, live folder
+designs, feed subscriptions, and recoverable Trash actions. Use the app or web
+workspace for publication and sharing.
+
+To follow a public feed from hosted MCP, use `add_feed` with the chosen
+`parent_path` and a stable `idempotency_key`. An empty path means the workspace
+root. The subscription and incoming articles are private TextPacks in that
+folder. List or open them through the usual file tools.
 
 ## Find before inventory
 
@@ -94,9 +100,11 @@ With MCP:
 For a direct request such as "save this," do not make the user choose a folder
 or document shape. With the CLI, pipe the exact content to `texttext capture`.
 With hosted MCP, call `create_item` with `capture` and a stable
-`idempotency_key`. TextText routes text to Notes and a URL to Bookmarks. Report
-the returned receipt, then read the item back only when the user asked for
-verification or the next step needs its content.
+`idempotency_key`. Both surfaces save at the workspace root by default. Text
+becomes a private note and a standalone URL becomes a private bookmark. An
+empty `saved_to` in the receipt means the root. Report the returned receipt,
+then read the item back when the user requested verification or the next step
+needs its content.
 
 ## Make an output from project records
 
@@ -139,11 +147,11 @@ If the user wants an answer only in chat, keep it in chat.
 - Use `if_match_hash` for guarded item mutations.
 - Report the durable receipt after capture. Read the item back when the user
   asks for verification or the next step needs its content.
-- Keep notes and bookmarks unlisted. Never try to publish them.
+- Keep captures private. Publication is a separate action in the app or web workspace.
 - Ask before publishing, changing audience, deleting, or revoking access unless
   the user already gave explicit permission for that exact action.
-- Use Trash for deletion. Do not imply that `delete_item` or `delete_folder`
-  permanently erases content.
+- Use recoverable Trash for deletion. Hosted `delete_item` and
+  `trash_folder_tree` retain recovery copies.
 
 ## Common work
 
