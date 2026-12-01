@@ -7,6 +7,8 @@ import path from "node:path";
 import { POST } from "@/app/api/mcp/route";
 import { POST as postAgentCommand } from "@/app/api/agent/commands/route";
 import { POST as postNativeCommand } from "@/app/api/app/commands/route";
+import { GET as listWorkspaceItems } from "@/app/api/vault/[workspaceId]/items/route";
+import { changeVaultGrant, inviteVaultGrant } from "@/lib/vault/grants";
 import { GET as getNotebookInstructions } from "@/app/api/agent/notebook-instructions/route";
 import { GET as readCollaboration, POST as pushCollaboration } from "@/app/api/vault/[workspaceId]/items/[itemId]/collaboration/route";
 import * as Y from "yjs";
@@ -47,7 +49,7 @@ async function main() {
   assert(db);
   const accounts = await db.insert(users).values([
     { appleSub: "memory-owner", username: "memory-owner", name: "Memory Owner" },
-    { appleSub: "memory-other", username: "memory-other", name: "Memory Other" },
+    { appleSub: "memory-other", username: "memory-other", name: "Memory Other", email: "memory-other@example.test" },
   ]).returning();
   const [workspace] = await db.insert(blogs).values(accounts.map(account => ({
     ownerId: account.id, handle: account.username!, name: account.name!,
@@ -64,10 +66,11 @@ async function main() {
     try {
       const pathname = new URL(incoming.url ?? "/", "http://127.0.0.1").pathname;
       const collaboration = pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
+      const listing = incoming.method === "GET" && pathname.match(/^\/api\/vault\/([^/]+)\/items$/);
       const mcp = incoming.method === "POST" && pathname === "/api/mcp";
       const command = incoming.method === "POST" && ["/api/agent/commands", "/api/app/commands"].includes(pathname);
       const notebooks = incoming.method === "GET" && pathname === "/api/agent/notebook-instructions";
-      if (!mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
+      if (!listing && !mcp && !command && !notebooks && (!collaboration || (incoming.method !== "GET" && incoming.method !== "POST"))) {
         outgoing.writeHead(404).end();
         return;
       }
@@ -77,7 +80,9 @@ async function main() {
         method: incoming.method, headers: incoming.headers as HeadersInit,
         ...(incoming.method === "POST" ? { body: Buffer.concat(chunks) } : {}),
       });
-      const response = collaboration
+      const response = listing
+        ? await listWorkspaceItems(request, { params: Promise.resolve({ workspaceId: listing[1] }) })
+        : collaboration
         ? await (incoming.method === "GET" ? readCollaboration : pushCollaboration)(request, {
           params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
         })
@@ -364,12 +369,12 @@ async function main() {
     assert.equal(originalNote.hash, notes.revision);
     await write("make_view", { ...viewRequest, layout: "list" }, true);
     await write("make_view", { ...viewRequest, layout: "list", idempotency_key: "replace-with-list" }, true);
-    const list = await write<ViewReceipt>("make_view", {
+    const listView = await write<ViewReceipt>("make_view", {
       ...viewRequest, layout: "list", idempotency_key: "replace-with-list", if_match_hash: after.folder_view.hash,
     });
-    assert.equal(list.folder_id, view.folder_id);
-    assert.equal(list.itemId, view.itemId);
-    assert.equal(list.url, view.url);
+    assert.equal(listView.folder_id, view.folder_id);
+    assert.equal(listView.itemId, view.itemId);
+    assert.equal(listView.url, view.url);
     assert.equal((await fresh<BoardList>("list_items", board)).folder_view.layout, "list");
     await isolated("make_view", { ...viewRequest, idempotency_key: "foreign-board" }, true);
     const readOnlyToken = (await createApiToken(owner.id, "Fixture view-only reader", { scopes: "read" })).raw;
@@ -383,6 +388,59 @@ async function main() {
       assert.equal(opened.folder_view.layout, collection);
     }
 
+    const queryFolder = (await fresh<{ relativePath: string }>("create_folder", {
+      parent_path: "", name: "Current task query", idempotency_key: "current-task-query-folder",
+    })).relativePath;
+    const queryRequest = {
+      folder_path: queryFolder, layout: "list", idempotency_key: "current-task-query",
+      query: { record_type: "task", workflow_status: "in-progress" },
+    };
+    const queryView = await fresh<ViewReceipt>("make_view", queryRequest);
+    assert.deepEqual(await write<ViewReceipt>("make_view", queryRequest), queryView);
+    const resultQuery = { folder_id: queryView.folder_id, include_folder_view: true };
+    const matching = await fresh<BoardList>("list_items", resultQuery);
+    assert.deepEqual(new Set(matching.items.map(item => item.id)), new Set([task.itemId, card.itemId]));
+    assert.equal(new Set(matching.items.map(item => item.id)).size, 2);
+    const queryPath = new URL(`/api/vault/${workspace.id}/items`, url);
+    queryPath.searchParams.set("folderViews", queryFolder);
+    const browserQuery = async (token: string) => {
+      const response = await fetch(queryPath, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) });
+      assert.equal(response.status, 200, await response.clone().text());
+      return (await response.json()).query as { itemIds: string[]; incomplete: boolean };
+    };
+    assert.deepEqual(new Set((await browserQuery(appToken)).itemIds), new Set([task.itemId, card.itemId]));
+    const grant = { root: process.env.TEXTTEXT_VAULT_ROOT!, workspaceId: workspace.id, actorUserId: owner.id };
+    const recipient = "memory-other@example.test";
+    const viewer = (await createApiToken(other.id, "Fixture query viewer", { kind: "app", scopes: "sync" })).raw;
+    await inviteVaultGrant({ ...grant, scope: { type: "folder", key: queryFolder }, email: recipient, role: "viewer" });
+    assert.deepEqual((await browserQuery(viewer)).itemIds, []);
+    const readCard = await inviteVaultGrant({ ...grant, scope: { type: "item", key: card.itemId }, email: recipient, role: "viewer" });
+    assert.deepEqual((await browserQuery(viewer)).itemIds, [card.itemId]);
+    assert(await changeVaultGrant({ ...grant, scope: { type: "item", key: card.itemId }, grantId: readCard.id, revoke: true }));
+    assert.deepEqual((await browserQuery(viewer)).itemIds, []);
+
+    await isolated("list_items", resultQuery, true);
+    await write("make_view", { ...queryRequest, query: {}, idempotency_key: "empty-query" }, true);
+    const scoped = await write<ViewReceipt>("make_view", {
+      ...queryRequest, layout: "board", source_record_id: card.itemId,
+      query: { ...queryRequest.query, source_folder_id: view.folder_id }, if_match_hash: queryView.revision,
+      idempotency_key: "folder-scoped-query",
+    });
+    assert.equal(scoped.url, queryView.url);
+    const narrowed = await fresh<BoardList>("list_items", resultQuery);
+    assert.deepEqual(narrowed.items.map(item => [item.id, item.workflow_status?.value]), [[card.itemId, "in-progress"]]);
+    const queryMetadata = await fetch(queryPath, {
+      headers: { Authorization: `Bearer ${appToken}` }, signal: AbortSignal.timeout(8_000),
+    });
+    assert.equal(queryMetadata.status, 200);
+    const queryDesign = await queryMetadata.json() as { files: { templateJSON: string }[] };
+    const layoutExport = exportFolderDesign(JSON.parse(queryDesign.files[0].templateJSON));
+    for (const privateValue of [view.folder_id, card.itemId, "Original annotations remain."]) {
+      assert(!layoutExport.includes(privateValue));
+    }
+    const changedCard = (await write<{ item: Item }>("read_item", { id: card.itemId })).item;
+    await write("update_item", { id: card.itemId, if_match_hash: changedCard.hash, fields: { status: "done" }, idempotency_key: "move-out-of-query" });
+    assert.deepEqual((await fresh<BoardList>("list_items", resultQuery)).items, []);
     const destination = await fresh<{ relativePath: string }>("create_folder", fork);
     let collaborationCalls = 0;
     for (const [starterId, from, to] of [["project-board", "not-started", "done"], ["decision-review", "open", "adopted"]] as const) {

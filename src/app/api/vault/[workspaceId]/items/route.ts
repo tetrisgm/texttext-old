@@ -4,6 +4,9 @@ import { authorizeVaultWorkspaceOrScoped, canSeeVaultFolder, canSeeVaultItem } f
 import { listVaultTextpacks, listVaultFolderViews, listVaultKeptFeedEntries, listVaultReadFeedEntries, waitVaultTextpacks, VaultBusyError } from "@/lib/store";
 import { roleForVaultItem } from "@/lib/vault/grants";
 import { FOLDER_IDENTITIES_HEADER } from "@/local-vault/shared-vaults";
+import { resolveFolderView } from "@/local-vault/folder-view";
+import { FOLDER_RECORD_QUERY_FIELD, readFolderRecordQuery } from "@/lib/documents/folder-record-query";
+import { queryVaultFolderRecords } from "@/lib/vault/folder-record-query.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,13 +103,38 @@ export async function GET(request: Request, context: { params: Promise<{ workspa
         return Response.json({ error: "Folder not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
       }
       const views = await listVaultFolderViews({ ...authorized, folder });
+      const view = resolveFolderView(views.files, folder);
+      const descriptor = readFolderRecordQuery(view?.document.content.fields[FOLDER_RECORD_QUERY_FIELD]);
+      const queryManifest = descriptor ? await listVaultTextpacks({ ...authorized, includeModifiedDates: true }) : null;
+      const query = descriptor && queryManifest ? await queryVaultFolderRecords(authorized, descriptor, queryManifest, {
+        allows: item => authorized.fullAccess || canSeeVaultItem(authorized.grants, item.itemId, item.relativePath),
+        allowsFolder: async path => authorized.fullAccess || canSeeVaultFolder(authorized.grants, path),
+        signal: request.signal,
+      }) : null;
       const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
       if (current instanceof Response) return current;
       if (!current.fullAccess && !canSeeVaultFolder(current.grants, folder)) {
         return Response.json({ error: "Folder not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
       }
       if (request.signal.aborted) return new Response(null, { status: 204 });
-      return Response.json(views, { headers: { "Cache-Control": "no-store" } });
+      if (!query || !descriptor) return Response.json(views, { headers: { "Cache-Control": "no-store" } });
+      const latest = await listVaultTextpacks(current);
+      const final = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
+      if (final instanceof Response) return final;
+      if (!final.fullAccess && !canSeeVaultFolder(final.grants, folder)) {
+        return Response.json({ error: "Folder not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+      }
+      const source = descriptor.source_folder_id && latest.folderIdentities.find(entry => entry.itemId === descriptor.source_folder_id);
+      const sourceAvailable = !descriptor.source_folder_id || source && (final.fullAccess || canSeeVaultFolder(final.grants, source.relativePath));
+      const currentItems = new Map(latest.items.map(item => [item.itemId, item]));
+      const matching = sourceAvailable ? query.items.filter(item => {
+        const candidate = currentItems.get(item.itemId);
+        return candidate?.revision === item.revision && candidate.relativePath === item.relativePath &&
+          (!source || item.relativePath.startsWith(source.relativePath + "/")) &&
+          (final.fullAccess || canSeeVaultItem(final.grants, item.itemId, item.relativePath));
+      }) : [];
+      return Response.json({ ...views, query: { itemIds: matching.slice(0, 100).map(item => item.itemId),
+        incomplete: query.incomplete || matching.length > 100 } }, { headers: { "Cache-Control": "no-store" } });
     }
     const previous = request.headers.get("If-None-Match");
     const options = new URL(request.url).searchParams;

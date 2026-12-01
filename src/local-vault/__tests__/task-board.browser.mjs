@@ -17,6 +17,7 @@ const bundle = await build({
     import { setVaultTransport } from "./src/local-vault/bridge";
     import { compileItemTypeBlueprint, ITEM_TYPE_STARTERS } from "./src/lib/presentation/item-type-blueprint";
     import { emptyDocumentSnapshot } from "./src/lib/documents/model";
+    import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery } from "./src/lib/documents/folder-record-query";
 
     const taskTemplate = compileItemTypeBlueprint({
       name: "Project tasks",
@@ -49,10 +50,26 @@ const bundle = await build({
     const readOnly = { path: "Project/Other.textpack", itemId: "other", canEditContent: false };
     const root = createRoot(document.getElementById("root"));
     let status = "todo";
+    let queryFixture = null;
+    const queryItem = { path: "Source/Original task.textpack", itemId: "query-item", title: "Across folders", canEditContent: true };
+    const unselected = { path: "Project/Immediate child.textpack", itemId: "unselected", title: "Immediate child", canEditContent: true };
     window.moves = [];
     window.sharedDesignReads = [];
     window.sharedOpens = [];
     setVaultTransport(async (method, params) => {
+      if (queryFixture && method === "folderViews") {
+        const snapshot = JSON.parse(sharedDesign.documentJSON);
+        snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD] = encodeFolderRecordQuery({ record_type: "task", workflow_status: "todo" });
+        const files = [{ ...sharedDesign, documentJSON: JSON.stringify(snapshot) }];
+        const itemIds = status === "todo" ? [queryItem.itemId] : [];
+        return queryFixture.connected ? { files, query: { itemIds, incomplete: false } } : { files };
+      }
+      if (queryFixture && method === "preview") {
+        const document = emptyDocumentSnapshot(taskTemplate);
+        document.content.title = params.path === queryItem.path ? queryItem.title : unselected.title;
+        document.content.fields.status = status;
+        return { title: document.content.title, document, excerpt: "" };
+      }
       if (sharedOpen && method === "folderViews") {
         window.sharedDesignReads.push(params.folder);
         return { files: [sharedDesign] };
@@ -120,6 +137,13 @@ const bundle = await build({
         busy={false} onOpen={path => window.sharedOpens.push(path)}
         onMoveBoardCard={async move => { window.moves.push(move); return "server"; }} />);
     };
+    function renderQuery() {
+      root.render(<FolderPresentation key={queryFixture.connected ? "query" : "offline-query"} listing={{
+        root: "workspace", items: [queryItem, unselected],
+      }} folder={folder} busy={false} onOpen={() => {}}
+      onMoveBoardCard={async move => { window.moves.push(move); status = move.to; renderQuery(); return "server"; }} />);
+    }
+    window.openQueriedFolder = connected => { status = "todo"; queryFixture = { connected }; renderQuery(); };
     render();
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, outdir: "/tmp/texttext-task-board-fixture", jsx: "automatic",
@@ -218,7 +242,17 @@ try {
   await sharedBoard.waitFor({ state: "detached" });
   await page.getByRole("button", { name: /Release notes/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.sharedDesignReads), ["Project"]);
-  console.log("PASS board edits, decision resolution, shared folder viewing, item-only isolation, and narrow light/dark layout.");
+  await page.evaluate(() => window.openQueriedFolder(true));
+  const queryCard = page.getByRole("combobox", { name: "Status for Across folders" });
+  await queryCard.waitFor();
+  assert.equal(await page.getByRole("button", { name: "Immediate child" }).count(), 0);
+  await queryCard.selectOption("done");
+  await queryCard.waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => window.moves.at(-1).path), "Source/Original task.textpack");
+  await page.evaluate(() => window.openQueriedFolder(false));
+  await page.getByText("Open this query view in the connected web workspace").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Immediate child" }).count(), 0);
+  console.log("PASS board edits, decision resolution, query membership and writeback, scoped access, and narrow light/dark layout.");
 } finally {
   await browser.close();
 }

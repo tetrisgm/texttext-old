@@ -1,3 +1,4 @@
+import { FOLDER_RECORD_QUERY_FIELD } from "@/lib/documents/folder-record-query";
 import { safeTemplateFilename } from "@/lib/presentation/template-library";
 import { isDecisionTemplate } from "@/lib/documents/decision-supersession";
 import type { DecisionActions } from "./DecisionHistory";
@@ -6,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { vaultRequest, type VaultFile, type VaultListing } from "./bridge";
 import { boardItemDefault, createFolderViewPack, resolveFolderView, folderCollectionTemplate, explicitFolderDesignPayload, exportFolderDesign, parsePortableFolderDesign, folderDefaultPayload, folderItemDefaultValue, readFolderItemDefault, FOLDER_DEFAULT_FIELD, FOLDER_STANDARD_LAYOUT_FIELD, type FolderView, type FolderViewMetadata } from "./folder-view";
 import { FOLDER_PRESETS } from "./folder-presets";
+import { folderForItem } from "./folders";
 import { encodeBase64 } from "./image-import";
 import { prepareTemplateProposal } from "./template-proposal";
 import type { CollectionRenderSpec, TemplateDefinition } from "@/lib/presentation/schema";
@@ -30,6 +32,7 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
   designOpen?: boolean; onCloseDesign?: () => void; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
 }) {
   const [view, setView] = useState<FolderView | null>(null);
+  const [queryView, setQueryView] = useState<{ folder: string; itemIds: string[]; incomplete: boolean } | null>(null);
   const [draft, setDraft] = useState<TemplateDefinition | null>(null);
   const draftBase = useRef<FolderView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,10 +44,10 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
   const portableInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let active = true;
-    void vaultRequest<{ files: FolderViewMetadata[] }>("folderViews", { folder }).then(({ files }) => {
+    void vaultRequest<{ files: FolderViewMetadata[]; query?: { itemIds: string[]; incomplete: boolean } }>("folderViews", { folder }).then(({ files, query }) => {
       const found = resolveFolderView(files, folder);
-      if (active) { setView(found); setError(""); }
-    }).catch((error: Error) => { if (active) { setView(null); setError(error.message); } })
+      if (active) { setView(found); setQueryView(query ? { folder, ...query } : null); setError(""); }
+    }).catch((error: Error) => { if (active) { setView(null); setQueryView(null); setError(error.message); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [listing, folder]);
@@ -101,6 +104,8 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
   try { currentDefault = readFolderItemDefault(view); }
   catch (cause) { defaultError = cause instanceof Error ? cause.message : "This folder's default could not be read."; }
   const savedTemplate = folderCollectionTemplate(view);
+  const hasQuery = view && folderForItem(view.path) === folder && Object.hasOwn(view.document.content.fields, FOLDER_RECORD_QUERY_FIELD);
+  const query = queryView?.folder === folder ? queryView : null;
   const displayTemplate = editable ? draft ?? savedTemplate : savedTemplate;
   useEffect(() => { onSurface?.(savedTemplate?.collection.surface); }, [onSurface, savedTemplate]);
   const collectionDefault = boardItemDefault(savedTemplate);
@@ -195,7 +200,9 @@ export function FolderPresentation({ listing, folder, childFolders, onOpenFolder
         </button>
       </li>)}</ul>
     </section>}
-    <VaultDocumentGrid readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
-      emptyMessage={editable ? "This folder has no documents yet." : "No shared files in this folder."} />
+    {hasQuery && !query && <p role="status">Open this query view in the connected web workspace to see matching records.</p>}
+    {query?.incomplete && <p role="status">Showing some matching records.</p>}
+    <VaultDocumentGrid queryItemIds={hasQuery ? query?.itemIds ?? [] : undefined} readOnly={!editable} key={`${listing.root}:${folder}`} listing={listing} folder={folder} childFolders={childFolders} onOpenFolder={onOpenFolder} busy={busy || saving} onOpen={onOpen} onEditNote={editable ? onEditNote : undefined} onCreateNote={editable ? onCreateNote : undefined} onCreateCard={editable ? onCreateCard : undefined} onQuickSaveBookmark={editable ? onQuickSaveBookmark : undefined} onAskBookmarkAgent={onAskBookmarkAgent} onAskGalleryAgent={onAskGalleryAgent} preferredBookmarkPath={preferredBookmarkPath} folderTemplate={displayTemplate} excludedPath={view?.path} galleryCommentsAccess={galleryCommentsAccess} onMoveBoardCard={draft ? undefined : onMoveBoardCard} decisionActions={draft ? undefined : decisionActions}
+      emptyMessage={hasQuery ? query ? "No matching records." : "" : editable ? "This folder has no documents yet." : "No shared files in this folder."} />
   </section>;
 }

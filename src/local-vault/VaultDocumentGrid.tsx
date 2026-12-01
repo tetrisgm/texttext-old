@@ -79,7 +79,7 @@ function GalleryTile({ source, title, disabled, onOpen, onMeasured, width, heigh
     }} /> : <span>{title}</span>}
   </button>;
 }
-export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder, busy, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, readOnly = false, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions }: {
+export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder, busy, onOpen, onEditNote, onCreateNote, onCreateCard, onQuickSaveBookmark, onAskBookmarkAgent, onAskGalleryAgent, folderTemplate, excludedPath, previewOnly = false, readOnly = false, emptyMessage, preferredBookmarkPath, galleryCommentsAccess, onMoveBoardCard, decisionActions, queryItemIds }: {
   listing: VaultListing; folder: string; busy: boolean; onOpen: (path: string) => void;
   onEditNote?: (path: string) => void;
   childFolders?: readonly string[];
@@ -92,6 +92,7 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
   folderTemplate?: TemplateDefinition; excludedPath?: string; previewOnly?: boolean; readOnly?: boolean; emptyMessage?: string; preferredBookmarkPath?: string; galleryCommentsAccess?: GalleryCommentsAccess;
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
+  queryItemIds?: readonly string[];
 }) {
   const [page, setPage] = useState(0);
   const [view, setView] = useState("");
@@ -110,7 +111,14 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
   const previews = previewState.listing === listing ? previewState.values : previewLabels(listing);
   const [query, setQuery] = useState<{ key: string; listing?: VaultListing; previews: Record<string, FolderPreview>; done: boolean; error?: string }>({ key: "", previews: {}, done: false });
   const template = useMemo(() => folderTemplate ? { ...folderTemplate, collection: selectCollectionView(folderTemplate.collection, view || folderTemplate.collection.defaultView || "") } : undefined, [folderTemplate, view]);
-  const members = useMemo(() => collectionMembers(listing.items, folder, excludedPath), [listing, folder, excludedPath]);
+  const members = useMemo(() => {
+    if (!queryItemIds) return collectionMembers(listing.items, folder, excludedPath);
+    const byId = new Map(listing.items.filter(item => item.path !== excludedPath).map(item => [item.itemId, item]));
+    return queryItemIds.flatMap(id => {
+      const item = byId.get(id);
+      return item ? [item] : [];
+    });
+  }, [listing, folder, excludedPath, queryItemIds]);
   const needsQuery = Boolean(template && (template.collection.sort.length || template.collection.filters.length));
   const queryKey = JSON.stringify([listing.root, folder, members.map((item) => item.path), template?.collection.sort, template?.collection.filters]);
   useEffect(() => {

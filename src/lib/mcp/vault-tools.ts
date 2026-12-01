@@ -16,6 +16,7 @@ import { isFolderPage } from "@/local-vault/folder-page";
 import { sharedFileHref, sharedFolderHref, sharedFolderIdHref, sharedWorkspaceHref } from "@/local-vault/shared-vaults";
 import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
+import { FOLDER_RECORD_QUERY_FIELD, readFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
 import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
@@ -346,7 +347,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       if (name === "make_view") {
         const { makeVaultFolderView } = await import("./vault-views");
         const result = await makeVaultFolderView(args as WorkspaceToolInput<"make_view">, {
-          ...context, authorizeFolder: async folder => {
+          ...context, canReadFolder, authorizeFolder: async folder => {
             if (auth?.revalidate && !await auth.revalidate(true)) throw new Error("Folder editing is not allowed.");
             await authorizeFolder(folder);
           },
@@ -557,7 +558,7 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
       ...(decisionHistory?.hash === item.hash && { decision_history: { previous: decisionHistory.previous, next: decisionHistory.next, current: decisionHistory.current } }) });
   }
   const recent = name === "list_items" && args.sort === "modified";
-  const manifest = await listVaultTextpacks(recent ? { ...location, includeModifiedDates: true } : location);
+  const manifest = await listVaultTextpacks(recent || args.include_folder_view === true ? { ...location, includeModifiedDates: true } : location);
   const visible = manifest.items.filter(allowed);
   const modifiedDates = manifest.modifiedDates;
   if (recent && modifiedDates) visible.sort((left, right) => (modifiedDates[right.itemId] ?? 0) - (modifiedDates[left.itemId] ?? 0));
@@ -655,19 +656,25 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
     return json({ query: args.query, results: items, items, truncated: previewSkipped || found.truncated || found.items.length > limit });
   }
   let design: ReturnType<typeof resolveFolderView> = null;
+  let query: FolderRecordQuery | null = null;
   if (includeView) {
     if (folder === null || !validFolderAgentPath(folder)) return error("Provide a folder ID or an exact folder path to read its view.");
     if (!await canReadFolder(folder) || !manifest.folders.includes(folder) && folder !== "") return error("Folder not found.");
-    try { design = resolveFolderView((await listVaultFolderViews({ ...location, folder })).files, folder); }
+    try {
+      design = resolveFolderView((await listVaultFolderViews({ ...location, folder })).files, folder);
+      query = readFolderRecordQuery(design?.document.content.fields[FOLDER_RECORD_QUERY_FIELD]);
+    }
     catch (cause) { return error(cause instanceof Error ? cause.message : "The folder view could not be read."); }
   }
   const layout = folderCollectionTemplate(design);
   const collection = layout ? selectCollectionView(layout.collection, layout.collection.defaultView ?? "") : undefined;
   const group = layout && collection ? statusField({ ...layout, collection }, true) : undefined;
   const boardItems: { id: string; field: string; value: string; path: string }[] = [];
+  const queried = query ? await import("@/lib/vault/folder-record-query.server").then(({ queryVaultFolderRecords }) =>
+    queryVaultFolderRecords(location, query!, manifest, { allows: entry => Boolean(allowed(entry)), allowsFolder: canReadFolder })) : null;
   let scanned = 0;
-  for (const entry of visible) {
-    if (!matchesParent(entry.relativePath) || entry.relativePath === design?.path || folderPageIds.has(entry.itemId)) continue;
+  for (const entry of queried?.items ?? visible) {
+    if ((!queried && !matchesParent(entry.relativePath)) || entry.relativePath === design?.path || folderPageIds.has(entry.itemId)) continue;
     if (++scanned > 500) break;
     if (!await allowedNow(entry)) continue;
     const preview = await readVaultPreview({ ...location, itemId: entry.itemId, metadataOnly: true });
@@ -735,10 +742,11 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   return json({ ...(container && { item: container }), items: [...visibleItems.map(item => {
     const time = moveTimes.get(item.id);
     return { ...item, ...(time && { last_human_board_move_at: time }), ...(access && { parent_path: browsableParent(item.path) }) };
-  }), ...visibleFolders.slice(0, Math.max(0, limit - visibleItems.length))], truncated: scanned > 500 || items.length >= limit || visibleItems.length + visibleFolders.length > limit,
+  }), ...visibleFolders.slice(0, Math.max(0, limit - visibleItems.length))], truncated: Boolean(queried?.incomplete) || scanned > 500 || items.length >= limit || visibleItems.length + visibleFolders.length > limit,
     ...(includeView && folder !== null && { folder_view: {
       path: folder, hash: design?.hash ?? null, url: workspaceLink(location.workspaceId, { folder, folderId: idsByPath.get(folder) }),
       layout: collection?.layout ?? "standard",
+      ...(queried && { scope: "query", query_incomplete: queried.incomplete }),
       ...(layout && { template_id: layout.id, template_version: layout.version }),
       ...(group && { group_by: group.id, columns: group.options }),
     } }) });

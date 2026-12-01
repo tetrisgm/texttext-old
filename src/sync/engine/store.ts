@@ -40,6 +40,7 @@ import { reconcileTextpacks } from "./pack-reconcile";
 import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
 import { agentRecordBoard, defaultAgentFolderView, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
+import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
 import { changeVaultPublicationInPack, samePublicationEntries } from "@/lib/vault/publication";
@@ -1957,7 +1958,7 @@ async function folderViewLocked(layout: Layout, folder: string) {
 }
 
 type FolderViewSource = { itemId: string; relativePath: string; revision: string };
-type MakeFolderView = { layout: AgentFolderLayout; folderId: string | null; sourceRecordId?: string };
+type MakeFolderView = { layout: AgentFolderLayout; folderId: string | null; sourceRecordId?: string; query?: FolderRecordQuery };
 type FolderTemplateTarget = { templateId: string; templateVersion: number; source?: { itemId: string; revision: string }; target?: "collection"; makeView?: never }
   | { makeView: MakeFolderView; target: "collection"; templateId?: never; templateVersion?: never; source?: never };
 
@@ -1965,8 +1966,13 @@ async function resolveAgentBoard(layout: Layout, folder: string, request: MakeFo
   authorize: (id: string, path: string) => Promise<void>) {
   const explicitId = request.sourceRecordId;
   const manifest = await manifestSnapshot(layout);
-  const candidates = manifest.items.filter(item => path.posix.dirname(item.relativePath) === (folder || ".") &&
-    (!explicitId || item.itemId === explicitId));
+  const sourceFolder = request.query?.source_folder_id && manifest.folderIdentities.find(entry => entry.itemId === request.query?.source_folder_id);
+  const candidates = manifest.items.filter(item => {
+    if (explicitId && item.itemId !== explicitId) return false;
+    if (request.query && explicitId) return !request.query.source_folder_id ||
+      Boolean(sourceFolder && item.relativePath.startsWith(sourceFolder.relativePath + "/"));
+    return path.posix.dirname(item.relativePath) === (folder || ".");
+  });
   if (candidates.length > 100) throw new Error("Choose a source record to identify this folder's board workflow.");
   let chosen: { template: TemplateDefinition; source: FolderViewSource } | undefined;
   let remaining = 64 * 1024 * 1024;
@@ -1993,7 +1999,7 @@ async function resolveAgentBoard(layout: Layout, folder: string, request: MakeFo
     }
     chosen ??= { template, source: { itemId: candidate.itemId, relativePath: item.relativePath, revision: item.revision } };
   }
-  if (!chosen && explicitId) throw new Error("Choose a readable record in this folder with a declared board workflow.");
+  if (!chosen && explicitId) throw new Error("Choose a readable record in the view’s source with a declared board workflow.");
   return chosen;
 }
 
@@ -2053,7 +2059,9 @@ export async function setVaultFolderTemplate(input: VaultLocation & FolderTempla
     if ((await retiredTemplateIds(layout)).has(template.id)) throw new Error("This template is retired");
     await discoverFiles(layout, []);
     const existing = await folderViewLocked(layout, input.folder);
+    const query = makeView?.query ? encodeFolderRecordQuery(makeView.query) : undefined;
     if (makeView && input.expectedRevision === null && existing &&
+        existing.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD] === query &&
         existing.view.document.content.fields[FOLDER_STANDARD_LAYOUT_FIELD] !== "v1" &&
         json(existing.view.template) === json(parseFolderCollectionDesign(json(template)))) {
       return { status: "written", itemId: existing.itemId, relativePath: existing.relativePath, revision: existing.revision };
@@ -2076,6 +2084,8 @@ export async function setVaultFolderTemplate(input: VaultLocation & FolderTempla
     if (input.target === "collection") {
       const design = parseFolderCollectionDesign(json(template));
       delete snapshot.content.fields[FOLDER_STANDARD_LAYOUT_FIELD];
+      if (query) snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD] = query;
+      else if (makeView) delete snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD];
       snapshot.presentation.template = { id: design.id, version: design.version };
       pack.file.templateJSON = json(design);
       pack.file.templateAuthoringSourceJSON = null;
