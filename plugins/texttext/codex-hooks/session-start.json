@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "^startup$",
+        "matcher": "^(startup|resume|compact)$",
         "hooks": [
           {
             "type": "command",

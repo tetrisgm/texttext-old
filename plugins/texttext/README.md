@@ -54,12 +54,14 @@ lets supported Codex clients use the bundled session hook.
 3. Open a fresh Codex session in a GitHub checkout with one `origin` URL.
    The hook needs `python3`, `git`, and an already authorized `gh` on PATH.
 
-At session start, TextText resolves the repository's GitHub ID, checks account
-consent and private project scope, and supplies a short set of record references
-for the project-memory skill. Codex reads details when it needs them. A new
-project's memory folder is created on the first agreed change. The hook writes
-no notes. If project identity, consent, authorization, or hook trust is
-unavailable, you can still request TextText directly.
+On startup, resume, and after compaction, the trusted hook resolves the
+repository's GitHub ID and calls TextText for a bounded brief. TextText checks
+account consent and private project access before returning current decisions,
+active tasks, the latest session note, and the effective owner rule. Codex
+shows a one-line result when the hook runs. A new project's notebook is
+created on the first agreed save. The hook itself is read-only. If the hook
+requires trust review or automatic recall is unavailable, you can still
+request TextText directly.
 
 [codex-plugins]: https://developers.openai.com/plugins/build/plugins
 [codex-hooks]: https://learn.chatgpt.com/docs/hooks

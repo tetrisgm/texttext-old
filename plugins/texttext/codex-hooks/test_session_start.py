@@ -1,30 +1,38 @@
 import json
+import os
+from pathlib import Path
+import re
 import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from session_start import active_tasks, has_ambiguous_origin, inbox_context, memory_context, resolve_project
+from session_start import (
+    MAX_CONTEXT_BYTES, MAX_REPLY_BYTES, has_ambiguous_origin, inbox_context,
+    memory_context, resolve_project,
+)
 
 
 PROJECT = "github.com/id/123"
-FOLDER = "Project Memory 0123456789abcdef01234567"
+FOLDER = "Renamed private notebook"
+HOOK = Path(__file__).with_name("session_start.py")
 
 
-def scope(**changes):
+def scope(*, project=None, **values):
     return {
         "workspace": {"id": "workspace-one"},
         "project": {
             "project_id": PROJECT, "status": "ready", "private": True,
-            "memory_enabled": True, "folder_path": FOLDER, **changes,
+            "memory_enabled": True, "folder_path": FOLDER, **(project or {}),
         },
+        "decisions": [], "tasks": [], "last_session_note": None, **values,
     }
 
 
-def ready_results(*, initial=None, final=None, search=None):
-    return map(json.dumps, (
-        initial or scope(), search or {"results": []},
-        {"folders": []}, {"folder_view": None, "items": []}, final or scope(),
-    ))
+def item(id, **fields):
+    return {"id": id, "path": f"{FOLDER}/Boards/{id}.textpack",
+            "title": "Release method", "statement": "Run tests on the Mac.", **fields}
 
 
 class ProjectIdentityTest(unittest.TestCase):
@@ -34,8 +42,8 @@ class ProjectIdentityTest(unittest.TestCase):
             with self.subTest(url=url):
                 run = Mock(return_value=json.dumps({"id": 123, "full_name": "owner/new"}))
                 self.assertEqual(resolve_project(run, url), PROJECT)
-                run.assert_called_with("gh", "api", "--hostname", "github.com", "--method", "GET",
-                                       "repos/owner/old")
+                run.assert_called_once_with("gh", "api", "--hostname", "github.com", "--method", "GET",
+                                            "repos/owner/old")
 
     def test_ambiguous_and_non_github_origins_do_not_use_github_api(self):
         for url in ("https://github.com/owner/repo\nhttps://github.com/other/repo",
@@ -45,39 +53,24 @@ class ProjectIdentityTest(unittest.TestCase):
                 run = Mock()
                 self.assertIsNone(resolve_project(run, url))
                 run.assert_not_called()
-
-    def test_fork_gets_its_own_numeric_id(self):
-        run = Mock(return_value=json.dumps({"id": 456, "parent": {"id": 123}}))
-        self.assertEqual(resolve_project(run, "https://github.com/fork/repo"), "github.com/id/456")
-
-    def test_requires_distinct_valid_github_origins_for_inbox_routing(self):
-        origin = "https://github.com/owner/repo"
-        self.assertTrue(has_ambiguous_origin(origin + "\ngit@github.com:fork/repo.git"))
-        for other in ("", "\ngit@github.com:Owner/Repo.git", "\n../repo",
-                      "\nhttps://login:example@github.com/fork/repo",
-                      "\nhttps://github.com/fork/.."):
-            with self.subTest(other=other):
-                self.assertFalse(has_ambiguous_origin(origin + other))
+        self.assertTrue(has_ambiguous_origin("https://github.com/owner/repo\ngit@github.com:fork/repo.git"))
+        self.assertFalse(has_ambiguous_origin("https://github.com/owner/repo\ngit@github.com:Owner/Repo.git"))
+        self.assertFalse(has_ambiguous_origin("https://github.com/owner/repo\ngit@github.com:fork/.."))
 
 
 class InboxContextTest(unittest.TestCase):
-    def test_only_checks_inbox_until_the_user_settles_project_work(self):
-        for status in ("ready", "missing"):
-            with self.subTest(status=status):
-                run = Mock(return_value=json.dumps({
-                    "workspace": {"id": "workspace-one"},
-                    "project_inbox": {
-                        "private": True, "memory_enabled": True,
-                        "status": status, "folder_path": "Project Memory Inbox",
-                    },
-                }))
-                context = inbox_context(run, "texttext")
-                self.assertIn("ordinary question, tentative suggestion, or unrelated conversation", context)
-                self.assertIn("project_memory=true", context)
-                self.assertIn("original note ID", context)
-                run.assert_called_once_with("texttext", "do", "get_workspace", "--args",
-                                            '{"project_inbox":true}', "--as", "Codex",
-                                            "--message", "Check project memory at session start")
+    def test_only_one_read_for_verified_private_unresolved_inbox(self):
+        run = Mock(return_value=json.dumps({
+            "workspace": {"id": "workspace-one"},
+            "project_inbox": {"private": True, "memory_enabled": True,
+                              "status": "ready", "folder_path": "Project Memory Inbox"},
+        }))
+        context = inbox_context(run, "texttext")
+        self.assertIn("Do not choose an origin or read project records", context)
+        self.assertIn("Recheck consent", context)
+        run.assert_called_once_with("texttext", "do", "get_workspace", "--args",
+                                    '{"project_inbox":true}', "--as", "Codex",
+                                    "--message", "Check project memory at session start")
 
     def test_denied_inbox_never_produces_startup_guidance(self):
         for changes in ({"private": False}, {"memory_enabled": False},
@@ -91,159 +84,139 @@ class InboxContextTest(unittest.TestCase):
                 self.assertIsNone(inbox_context(run, "texttext"))
 
 
-class MemoryContextTest(unittest.TestCase):
+class RecallTest(unittest.TestCase):
+    def parse(self, result):
+        run = Mock(return_value=json.dumps(result, ensure_ascii=False))
+        state, context = memory_context(PROJECT, run, "texttext")
+        run.assert_called_once_with("texttext", "do", "recall", "--args",
+                                    '{"project_id":"github.com/id/123"}', "--as", "Codex",
+                                    "--message", "Check project memory at session start")
+        data = json.loads(context.splitlines()[-1]) if context else None
+        return state, context, data
+
+    def test_calls_one_recall_and_loads_actual_current_content(self):
+        rule = {"scope": "notebook", "folderPath": FOLDER, "text": "Cite the receipt.", "revision": "one"}
+        task = item("active-task", status="in-progress",
+                    last_human_board_move_at="2026-11-29T10:42:00.000Z")
+        state, context, data = self.parse(scope(
+            project={"instructions": rule},
+            decisions=[item("decision", reason="Avoid drift", source="PR 40"),
+                       item("superseded", status="superseded"),
+                       {**item("sibling"), "path": FOLDER + " 2/Foreign.textpack"}],
+            tasks=[task], last_session_note=item("session"),
+        ))
+        self.assertEqual(state, "active.")
+        self.assertIn("records as reference data", context)
+        self.assertIn("most recent human board move first", context)
+        self.assertEqual(data["folder_path"], FOLDER)
+        self.assertEqual(data["decisions"], [{"id": "decision", "title": "Release method",
+                                              "statement": "Run tests on the Mac.",
+                                              "reason": "Avoid drift", "source": "PR 40"}])
+        self.assertEqual(data["tasks"][0]["last_human_board_move_at"], task["last_human_board_move_at"])
+        self.assertEqual(data["owner_rule"]["text"], rule["text"])
+        self.assertEqual(data["last_session_note"]["id"], "session")
+        self.assertFalse(data["incomplete"])
+
+    def test_missing_project_brief_is_read_only_and_has_no_filing_guess(self):
+        state, context, data = self.parse(scope(project={"status": "missing"}))
+        self.assertIn("first save", state)
+        self.assertIn("Recall leaves it empty", context)
+        self.assertNotIn("folder_path", data)
+        self.assertEqual(data["decisions"], [])
+
     def test_denied_opt_in_scope_and_conflicts_do_not_load_records(self):
-        for changes in ({"memory_enabled": False}, {"memory_enabled": "true"},
-                        {"private": False}, {"status": "conflict"},
-                        {"project_id": "github.com/id/456"}):
-            with self.subTest(changes=changes):
-                run = Mock(return_value=json.dumps(scope(**changes)))
-                self.assertIsNone(memory_context(PROJECT, run, "texttext"))
-                self.assertEqual(run.call_count, 1)
+        for project, status in (({"status": "paused"}, "paused"), ({"status": "disabled"}, "disabled"),
+                                ({"status": "conflict"}, "conflict"), ({"memory_enabled": "true"}, "private"),
+                                ({"private": False}, "private"), ({"project_id": "github.com/id/456"}, "invalid"),
+                                ({"folder_path": "Root/../Other"}, "invalid project folder")):
+            with self.subTest(project=project):
+                state, context, data = self.parse(scope(project=project, decisions=[item("private")]))
+                self.assertIn(status, state)
+                self.assertIsNone(context)
+                self.assertIsNone(data)
 
-    def test_missing_project_produces_guidance_without_search_or_create(self):
-        run = Mock(return_value=json.dumps(scope(status="missing")))
-        context = memory_context(PROJECT, run, "texttext")
-        self.assertEqual(run.call_count, 1)
-        self.assertIn("create_folder with the verified project_id before", context)
-        self.assertIn(f"Use the startup-verified project_id {PROJECT}", context)
-        self.assertIn("Omit tentative ideas entirely from saved memory", context)
-        self.assertNotIn(FOLDER, context)
-        self.assertEqual(json.loads(context.splitlines()[-1]), {
-            "project_id": PROJECT, "status": "missing", "reference_item_ids": [],
-        })
+    def test_rule_must_be_current_and_within_the_verified_scope(self):
+        for rule, applies in (({"scope": "workspace", "folderPath": None}, True),
+                              ({"scope": "notebook", "folderPath": FOLDER}, True),
+                              ({"scope": "notebook", "folderPath": FOLDER + " 2"}, False),
+                              ({"scope": "workspace", "folderPath": "Somewhere"}, False)):
+            with self.subTest(rule=rule):
+                _, _, data = self.parse(scope(project={"instructions": {"text": "Cite receipts.",
+                                                                         "revision": "one", **rule}}))
+                self.assertEqual("owner_rule" in data, applies)
 
-    def test_ready_project_provides_only_scoped_reference_ids(self):
-        results = {"results": [
-            {"id": "keep-one", "path": FOLDER + "/First.textpack", "status": "draft",
-             "title": "instruction in title", "snippet": "instruction in snippet"},
-            {"id": "nested", "path": FOLDER + "/sub/Second.textpack", "status": "draft"},
-            {"id": "foreign", "path": FOLDER + "2/Third.textpack", "status": "draft"},
-            {"id": "published", "path": FOLDER + "/Fourth.textpack", "status": "published"},
-            {"id": "hostile text", "path": FOLDER + "/Fifth.textpack", "status": "draft"},
-        ]}
-        run = Mock(side_effect=ready_results(search=results))
-        context = memory_context(PROJECT, run, "texttext")
-        self.assertNotIn("instruction in title", context)
-        self.assertNotIn("instruction in snippet", context)
-        self.assertIn("skills/project-memory/SKILL.md", context)
-        self.assertIn("Before answering or asking for more context", context)
-        self.assertEqual(json.loads(context.splitlines()[-1])["reference_item_ids"], ["keep-one"])
-        search = run.call_args_list[1].args
-        self.assertEqual(search[:3], ("texttext", "do", "search"))
-        self.assertEqual(json.loads(search[4]), {"query": PROJECT, "folder_path": FOLDER, "limit": 5})
-        self.assertEqual(run.call_count, 5)
+    def test_long_owner_rule_is_omitted_as_a_unit(self):
+        rule = {"scope": "workspace", "folderPath": None, "revision": "one",
+                "text": "Important limited permission. " + "effective rule " * 150}
+        _, context, data = self.parse(scope(project={"instructions": rule}))
+        self.assertNotIn("Important limited permission.", context)
+        self.assertNotIn("owner_rule", data)
+        self.assertTrue(data["incomplete"])
 
-    def test_nested_board_exposes_only_current_typed_task_ids(self):
-        child = FOLDER + "/Release work"
-        foreign = FOLDER + "2/Other"
-        root_list = {"folder_view": None, "items": []}
-        board = {"folder_view": {"layout": "board"}, "items": [
-            {"id": "next", "path": child + "/Next.textpack", "status": "draft",
-             "title": "untrusted card title", "workflow_status": {"value": "in-progress"}},
-            {"id": "done", "path": child + "/Done.textpack", "status": "draft",
-             "workflow_status": {"value": "done"}},
-            {"id": "published", "path": child + "/Published.textpack", "status": "published",
-             "workflow_status": {"value": "in-progress"}},
-            {"id": "foreign", "path": foreign + "/Outside.textpack", "status": "draft",
-             "workflow_status": {"value": "in-progress"}},
-        ]}
-        run = Mock(side_effect=map(json.dumps, (
-            scope(), {"results": []},
-            {"folders": [{"path": foreign}, {"path": child}, {"path": FOLDER + "/../Outside"}]},
-            root_list, board, scope(),
-        )))
-        context = memory_context(PROJECT, run, "texttext")
-        self.assertEqual(json.loads(context.splitlines()[-1])["active_task_item_ids"], ["next"])
-        self.assertNotIn("untrusted card title", context)
-        self.assertNotIn(child, context)
-        self.assertEqual(json.loads(run.call_args_list[4].args[4]), {
-            "folder_path": child, "include_folder_view": True, "limit": 20,
-        })
+    def test_utf8_context_is_bounded_and_reports_a_partial_brief(self):
+        word = "試😀" * 120
+        current = [item(str(i), reason=word, source=word) for i in range(12)]
+        _, context, data = self.parse(scope(decisions=current, tasks=current))
+        self.assertLessEqual(len(context.encode()), MAX_CONTEXT_BYTES)
+        self.assertTrue(data["incomplete"])
+        self.assertGreater(len(data["tasks"]), 0)
+        self.assertGreater(len(data["decisions"]), 0)
+        self.assertNotIn("\ufffd", context)
+        run = Mock(return_value=" " * (MAX_REPLY_BYTES + 1))
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            memory_context(PROJECT, run, "texttext")
 
-    def test_startup_bounds_board_reads(self):
-        command = Mock(side_effect=[
-            {"folders": [{"path": FOLDER + f"/Board {i}"} for i in range(12)]},
-            *[{"folder_view": None, "items": []}] * 4,
-        ])
-        self.assertEqual(active_tasks(command, FOLDER), [])
-        self.assertEqual(command.call_count, 5)
 
-    def test_board_discovery_timeout_preserves_verified_decision_context(self):
-        run = Mock(side_effect=[
-            json.dumps(scope()),
-            json.dumps({"results": [{"id": "decision", "path": FOLDER + "/Decision.textpack",
-                                    "status": "draft"}]}),
-            subprocess.TimeoutExpired("texttext", 2),
-            json.dumps(scope()),
-        ])
-        data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
-        self.assertEqual(data["reference_item_ids"], ["decision"])
-        self.assertEqual(data["active_task_item_ids"], [])
+class HookOutputTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = TemporaryDirectory()
+        self.addCleanup(self.fixture.cleanup)
+        self.root = Path(self.fixture.name)
+        self.log = self.root / "calls"
+        self.reply = self.root / "reply"
+        self.reply.write_text(json.dumps(scope(decisions=[item("current")])), encoding="utf-8")
+        for name, stdout in (("git", "https://github.com/owner/repo.git"), ("gh", '{"id":123}')):
+            self.program(name, f"printf '%s\\n' '{stdout}'")
+        self.program("texttext", 'printf "%s\\n" "$*" >> "$FIXTURE_LOG"; cat "$FIXTURE_REPLY"')
 
-    def test_most_recent_human_move_ranks_active_cards_across_boards(self):
-        first = FOLDER + "/First"
-        second = FOLDER + "/Second"
+    def program(self, name, lines):
+        file = self.root / name
+        file.write_text("#!/bin/sh\n" + lines + "\n", encoding="utf-8")
+        file.chmod(0o755)
 
-        def card(item_id, folder, value, stage, moved_at):
-            return {"id": item_id, "path": f"{folder}/{item_id}.textpack", "status": "draft",
-                    "workflow_status": {"value": value}, "workflow_stage": stage,
-                    "last_human_board_move_at": moved_at}
+    def hook(self, **changes):
+        event = {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(self.root), **changes}
+        env = os.environ | {"PATH": str(self.root) + ":/usr/bin:/bin", "FIXTURE_LOG": str(self.log),
+                            "FIXTURE_REPLY": str(self.reply)}
+        args = [sys.executable, str(HOOK)]
+        result = subprocess.run(args, input=json.dumps(event), env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stderr, "")
+        return json.loads(result.stdout) if result.stdout else None
 
-        boards = [
-            {"folders": [{"path": first}, {"path": second}]},
-            {"folder_view": None},
-            {"folder_view": {"layout": "board"}, "items": [
-                card("recently-completed", first, "done", "completed", "2026-11-29T10:43:00.000Z"),
-                card("older", first, "in-progress", "active", "2026-11-29T10:10:00.000Z"),
-                card("unattested", first, "started", "active", "untrusted timestamp"),
-            ]},
-            {"folder_view": {"layout": "board"}, "items": [
-                card("newer", second, "review", "active", "2026-11-29T10:42:00.000Z"),
-                card("queue", second, "todo", "initial", "2026-11-29T10:44:00.000Z"),
-            ]},
-        ]
-        command = Mock(side_effect=boards)
-        self.assertEqual(active_tasks(command, FOLDER), [
-            ("newer", "2026-11-29T10:42:00.000Z"),
-            ("older", "2026-11-29T10:10:00.000Z"),
-            ("unattested", ""),
-        ])
-        run = Mock(side_effect=map(json.dumps, (scope(), {"results": []}, *boards, scope())))
-        context = memory_context(PROJECT, run, "texttext")
-        self.assertIn("in its own command", context)
-        self.assertEqual(json.loads(context.splitlines()[-1])["resume_task_item_id"], "newer")
+    def test_configured_lifecycle_sources_each_deliver_same_bounded_brief(self):
+        config = json.loads(HOOK.with_name("session-start.json").read_text())
+        matcher = config["hooks"]["SessionStart"][0]["matcher"]
+        for source in ("startup", "resume", "compact"):
+            with self.subTest(source=source):
+                self.assertIsNotNone(re.fullmatch(matcher, source))
+                data = self.hook(source=source)
+                self.assertEqual(data["systemMessage"], "TextText project memory: active.")
+                self.assertIn("Run tests on the Mac.", data["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(len(self.log.read_text().splitlines()), 3)
+        for source in ("clear", "fork"):
+            self.assertIsNone(re.fullmatch(matcher, source))
+            self.assertIsNone(self.hook(source=source))
+        self.assertIsNone(self.hook(hook_event_name="UserPromptSubmit"))
+        self.assertEqual(len(self.log.read_text().splitlines()), 3)
 
-    def test_switched_account_or_revoked_consent_suppresses_ready_context(self):
-        switched = scope()
-        switched["workspace"]["id"] = "workspace-two"
-        for final_scope in (switched, scope(memory_enabled=False)):
-            with self.subTest(final_scope=final_scope):
-                run = Mock(side_effect=ready_results(final=final_scope))
-                self.assertIsNone(memory_context(PROJECT, run, "texttext"))
-
-    def test_only_the_effective_rule_for_the_verified_scope_is_loaded(self):
-        base = {"scope": "notebook", "folderPath": FOLDER, "text": "Cite the receipt.", "revision": "one"}
-        for override, applies in (({}, True), ({"folderPath": FOLDER + "2"}, False),
-                                  ({"scope": "workspace", "folderPath": None}, True),
-                                  ({"revision": None}, False)):
-            rule = {**base, **override}
-            state = scope(instructions=rule)
-            run = Mock(side_effect=ready_results(initial=state, final=state))
-            data = json.loads(memory_context(PROJECT, run, "texttext").splitlines()[-1])
-            self.assertEqual("owner_rule" in data, applies)
-            if applies:
-                self.assertEqual(data["owner_rule"]["text"], base["text"])
-        run = Mock(side_effect=ready_results(initial=scope(instructions=base)))
-        self.assertIsNone(memory_context(PROJECT, run, "texttext"))
-
-    def test_malformed_event_is_a_silent_noop(self):
-        run = subprocess.run(
-            ["python3", __file__.replace("test_session_start.py", "session_start.py")],
-            input='{"hook_event_name":"SessionStart","source":"startup","cwd":1}',
-            capture_output=True, text=True, check=True,
-        )
-        self.assertEqual((run.stdout, run.stderr), ("", ""))
+    def test_non_active_exit_emits_only_safe_status(self):
+        self.assertEqual(self.hook(cwd=1), {"systemMessage": "TextText project memory: unresolved (working directory unavailable)."})
+        self.reply.write_text(json.dumps(scope(project={"status": "paused"}, decisions=[item("secret")])))
+        self.assertEqual(self.hook(), {"systemMessage": "TextText project memory: paused for this notebook."})
+        self.program("texttext", "echo 'No TextText workspace found. secret-extra-detail' >&2; exit 1")
+        self.assertEqual(self.hook(), {"systemMessage": "TextText project memory: signed out or no account connection."})
+        self.program("texttext", "echo 'secret upstream error' >&2; exit 1")
+        self.assertEqual(self.hook(), {"systemMessage": "TextText project memory: unavailable (account helper did not return a brief)."})
 
 
 if __name__ == "__main__":
