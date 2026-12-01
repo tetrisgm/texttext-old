@@ -145,6 +145,30 @@ final class NativeItemActionsTests: XCTestCase {
         XCTAssertEqual(server.calls.first?.1["limit"] as? Int, 100)
     }
 
+    func testDocumentPickerUsesBoundedWorkspaceRecentsAndDoesNotRetainThemAfterSignOut() async throws {
+        let server = Server()
+        let previous = NativeWorkspaceCommandRegistry.makeServer
+        defer { NativeWorkspaceCommandRegistry.makeServer = previous }
+        NativeWorkspaceCommandRegistry.makeServer = { server }
+
+        let query = TextTextDocumentEntityQuery()
+        let documents = try await query.suggestedEntities()
+        XCTAssertEqual(documents.map(\.id), ["one"])
+        XCTAssertEqual(documents.first?.folderPath, "Projects/Research")
+        XCTAssertEqual(server.calls.map { $0.0 }, ["list_items"])
+        XCTAssertEqual(server.calls.first?.1["sort"] as? String, "modified")
+        XCTAssertEqual(server.calls.first?.1["limit"] as? Int, 20)
+
+        NativeWorkspaceCommandRegistry.makeServer = { nil }
+        do {
+            _ = try await query.suggestedEntities()
+            XCTFail("A signed-out picker must not return documents")
+        } catch {
+            XCTAssertEqual(error as? WorkspaceIntentError, .notSignedIn)
+        }
+        XCTAssertEqual(server.calls.count, 1)
+    }
+
     func testPublicationUsesOwnerWorkspaceAndCurrentItemVersion() throws {
         let server = Server()
         let actions = try NativeItemActions(server: server)

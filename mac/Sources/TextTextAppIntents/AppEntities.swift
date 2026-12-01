@@ -52,8 +52,7 @@ public struct TextTextDocumentEntityQuery: EntityStringQuery {
     }
 
     public func suggestedEntities() async throws -> [TextTextDocumentEntity] {
-        // Search supplies choices; no stale local suggestions survive sign-out.
-        return []
+        try NativeItemActions().recentDocuments(limit: 20).map(TextTextDocumentEntity.init(record:))
     }
 }
 
