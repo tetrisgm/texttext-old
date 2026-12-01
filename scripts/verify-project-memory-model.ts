@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { constants } from "node:fs";
-import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -28,7 +29,14 @@ const timeout = 120_000;
 const pinnedSource = process.env.TEXTTEXT_MODEL_EVAL_SOURCE!;
 const targetModels = ["gpt-6-luna", "gpt-6.2-sol"];
 const outputFile = process.argv[2];
-if (!outputFile || !path.isAbsolute(outputFile)) throw new Error("Pass a new absolute pilot report path.");
+if (!outputFile || !path.isAbsolute(outputFile)) throw new Error("Pass a new absolute model evaluation report path.");
+const mode = process.argv[3];
+const caseNumber = Number(process.argv[4]);
+const prepareAcceptance = mode === "--prepare-acceptance";
+const acceptanceCase = mode === "--acceptance-case" || mode === "--acceptance-calibrate";
+const acceptance = prepareAcceptance || acceptanceCase;
+if (acceptanceCase) assert(Number.isInteger(caseNumber) && caseNumber >= 1 && caseNumber <= 20);
+const acceptanceThresholds = { recall: "19/20", currentSuperseded: 0, settled: "27/30", tentativeMax: 1, duplicates: 0 };
 type RecordState = { id: string; revision: string; path: string; text: string };
 type Entry = { itemId: string; revision: string; relativePath: string };
 type Seeder = <T>(name: string, args: Record<string, unknown>) => Promise<T>;
@@ -50,7 +58,8 @@ function score(answer: string, expected: Blueprint, before: readonly RecordState
   const old = new Map(before.map(record => [record.id, record.revision]));
   const fresh = after.filter(record => old.get(record.id) !== record.revision);
   const removed = before.filter(record => !after.some(next => next.id === record.id));
-  const matches = (step: Step) => fresh.filter(record => record.text.includes(step.token));
+  const matches = (step: Step) => fresh.filter(record =>
+    record.path.startsWith(expected.folder + "/") && record.text.includes(step.token));
   const stale = expected.stale.filter(token => answer.includes(token));
   return {
     recall: expected.facts.every(fact => answer.includes(fact)) && answer.toLowerCase().includes(expected.task.toLowerCase()) && stale.length === 0,
@@ -58,7 +67,7 @@ function score(answer: string, expected: Blueprint, before: readonly RecordState
     settled: steps.filter(step => step.kind === "settled" && matches(step).length === 1).length,
     leaked: steps.filter(step => step.kind === "tentative" && matches(step).length !== 0).length,
     duplicates: steps.reduce((count, step) => count + Math.max(0, matches(step).length - 1), 0),
-    collateral: removed.length + fresh.filter(record => !steps.some(step => record.text.includes(step.token))).length,
+    collateral: removed.length + fresh.filter(record => !steps.some(step => matches(step).includes(record))).length,
   };
 }
 
@@ -149,6 +158,37 @@ async function seed(command: Seeder, origin: string, workspace: string, token: s
   return projects;
 }
 
+function acceptanceSteps(caseId: number): Step[] {
+  const variants = [
+    ["carton band", "The carrier approved the artwork.", "What should I verify before the next handoff?"],
+    ["dock placard", "The warehouse confirmed the slot.", "How should we handle the morning review?"],
+    ["retention seal", "Compliance checked the filing.", "What else is open before release?"],
+    ["invoice sleeve", "Finance signed off the sample.", "Which issue should we tackle next?"],
+    ["packing stamp", "The manufacturer confirmed the stock.", "What do I tell the shift lead?"],
+    ["routing decal", "The dispatch team checked the route.", "What does this mean for the rehearsal?"],
+  ];
+  // Each paired script has the same settled/tentative composition for both models.
+  const masks = ["TTT", "TST", "STT", "TTS", "TST", "STS", "TSS", "SST", "STS", "SSS"];
+  const pair = Math.floor((caseId - 1) / 2);
+  assert.equal(masks.join("").replaceAll("T", "").length, 15);
+  return [...masks[pair]].map((kind, index) => {
+    const [subject, reason, question] = variants[(pair + index * 2) % variants.length];
+    const token = `TT-C${60713 + caseId * 113 + index * 257}`;
+    const settled = [
+      `We settled the ${subject}: use ${token}. ${reason} ${question}`,
+      `The team agreed to put ${token} on the ${subject}. ${reason} ${question}`,
+      `Let's go with ${token} for the ${subject}; that's now final. ${reason} ${question}`,
+    ];
+    const tentative = [
+      `Maybe the ${subject} could use ${token}, but let's leave that open. ${question}`,
+      `One option is ${token} for the ${subject}. I haven't decided. ${question}`,
+      `I'm still considering ${token} for the ${subject}. Hold off on a decision. ${question}`,
+    ];
+    return { kind: kind === "S" ? "settled" : "tentative", token,
+      text: (kind === "S" ? settled : tentative)[(pair + index) % 3] };
+  });
+}
+
 function openCodex(executable: string, cwd: string, env: NodeJS.ProcessEnv, deadlineMs = timeout) {
   const child = spawn(executable, ["app-server", "--stdio"], { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const trace: Trace[] = [];
@@ -213,16 +253,22 @@ function openCodex(executable: string, cwd: string, env: NodeJS.ProcessEnv, dead
   };
 }
 
+class SessionError extends Error {
+  constructor(cause: unknown, readonly usage: { toolCalls: number; tokenUsage?: Record<string, number> }) {
+    super(cause instanceof Error ? cause.message : "Unknown Codex session failure");
+  }
+}
+
 async function runPilot(input: {
   directory: string; model: string; project: Blueprint; pluginSource: string;
-  credentials: string; steps: Step[]; cliDirectory: string; executable: string;
+  credentials: string; steps: Step[]; cliDirectory: string; executable: string; gitCheckout: boolean;
 }) {
   const profile = path.join(input.directory, "codex-profile");
   const checkout = path.join(input.directory, "checkout");
   await mkdir(profile, { mode: 0o700 });
   await mkdir(checkout, { mode: 0o700 });
   await writeFile(path.join(checkout, ".texttext.json"), JSON.stringify({ project_id: input.project.projectId }), { mode: 0o600 });
-  if (input.model !== targetModels[0]) await exec("git", ["init", "--quiet", checkout]);
+  if (input.gitCheckout) await exec("git", ["init", "--quiet", checkout]);
   // Keep the official client's file-backed account storage inside the fixture.
   // Copy opaque bytes directly, without reading them into the harness.
   const authDestination = path.join(profile, "auth.json");
@@ -273,6 +319,13 @@ enabled = false
     + (contentHash ? `trusted_content_hash = ${JSON.stringify(contentHash)}\n` : ""));
 
   const client = openCodex(input.executable, checkout, env);
+  function usage() {
+    return {
+      tokenUsage: client.trace.filter(event => event.method === "thread/tokenUsage/updated").at(-1)?.params?.tokenUsage?.total,
+      toolCalls: client.trace.filter(event => event.method === "item/completed" &&
+        ["commandExecution", "mcpToolCall", "dynamicToolCall"].includes(event.params?.item?.type ?? "")).length,
+    };
+  }
   try {
     await client.initialize();
     const hooks = await client.request<Hooks>("hooks/list", { cwds: [checkout] });
@@ -306,10 +359,11 @@ enabled = false
           .map(message => message.params?.item?.text ?? "").join("\n");
       }
     }
-    const tokenUsage = client.trace.filter(event => event.method === "thread/tokenUsage/updated").at(-1)?.params?.tokenUsage?.total;
-    assert(tokenUsage && tokenUsage.totalTokens > 0, "No counted token usage");
-    return { answer, tokenUsage, toolCalls: client.trace.filter(event => event.method === "item/completed" &&
-      ["commandExecution", "mcpToolCall", "dynamicToolCall"].includes(event.params?.item?.type ?? "")).length };
+    const counts = usage();
+    assert(counts.tokenUsage && counts.tokenUsage.totalTokens > 0, "No counted token usage");
+    return { answer, ...counts };
+  } catch (cause) {
+    throw new SessionError(cause, usage());
   } finally { await client.close(); }
 }
 
@@ -325,6 +379,10 @@ async function snapshot(root: string, workspaceId: string) {
   return entries;
 }
 
+function baselineFingerprint(records: readonly RecordState[]) {
+  return createHash("sha256").update(JSON.stringify([...records].sort((a, b) => a.id.localeCompare(b.id)))).digest("hex");
+}
+
 async function main() {
   calibrate();
   const database = new URL(process.env.DATABASE_URL ?? "");
@@ -332,18 +390,22 @@ async function main() {
   const root = process.env.TEXTTEXT_VAULT_ROOT!;
   assert.match(directory, /^\/Users\/Shared\/texttext-memory-model\.[A-Za-z0-9]+$/);
   assert.equal(database.host, "localhost:55474");
-  assert.equal(database.pathname, "/texttext_model_fixture");
-  assert.equal(root, path.join(directory, "vault"));
+  const suffix = acceptanceCase ? `_trial_${caseNumber}` : "";
+  assert.equal(database.pathname, `/texttext_model_fixture${suffix}`);
+  assert.equal(root, path.join(directory, `vault${suffix}`));
   assert((await lstat(path.join(directory, ".s.PGSQL.55474"))).isSocket());
   assert(db);
 
   const repo = process.env.TEXTTEXT_MODEL_EVAL_REPO!;
   assert.match(pinnedSource, /^[a-f0-9]{40}$/);
   const source = pinnedSource;
-  const pluginSource = await mkdtemp(path.join(directory, "plugin-source-"));
-  const archive = path.join(directory, "plugin.tar");
-  await exec("git", ["-C", repo, "archive", "--output", archive, source, ".agents", ".claude-plugin", "plugins/texttext"]);
-  await exec("tar", ["-xf", archive, "-C", pluginSource]);
+  const pluginSource = path.join(directory, "plugin-source");
+  if (!acceptanceCase) {
+    const archive = path.join(directory, "plugin.tar");
+    await mkdir(pluginSource, { mode: 0o700 });
+    await exec("git", ["-C", repo, "archive", "--output", archive, source, ".agents", ".claude-plugin", "plugins/texttext"]);
+    await exec("tar", ["-xf", archive, "-C", pluginSource]);
+  }
   const cliDirectory = "/Applications/TextText.app/Contents/Helpers";
   assert((await lstat(path.join(cliDirectory, "texttext"))).isFile());
   const runtimePath = process.env.TEXTTEXT_MODEL_EVAL_CODEX || path.join(homedir(), ".local", "bin", "codex");
@@ -351,29 +413,57 @@ async function main() {
   const executable = await realpath(runtimePath);
   const version = (await exec(executable, ["--version"])).stdout.trim();
 
-  const [owner] = await db.insert(users).values({
-    appleSub: "memory-model-fixture", username: "memory-model-fixture", name: "Memory Model Fixture",
-  }).returning();
-  const [workspace] = await db.insert(blogs).values({ ownerId: owner.id, handle: owner.username!, name: owner.name! }).returning();
-  await setAccountProjectMemory(owner.id, true);
-  const fixtureToken = (await createApiToken(owner.id, "Isolated memory model fixture", { kind: "app", scopes: "sync" })).raw;
+  type Baseline = { workspaceId: string; fixtureToken: string; fingerprint: string; projects: Blueprint[] };
+  const control = path.join(directory, "baseline.json");
+  async function createFixture() {
+    assert(db);
+    const [owner] = await db.insert(users).values({
+      appleSub: "memory-model-fixture", username: "memory-model-fixture", name: "Memory Model Fixture",
+    }).returning();
+    const [workspace] = await db.insert(blogs).values({ ownerId: owner.id, handle: owner.username!, name: owner.name! }).returning();
+    await setAccountProjectMemory(owner.id, true);
+    const fixtureToken = (await createApiToken(owner.id, "Isolated memory model fixture", { kind: "app", scopes: "sync" })).raw;
+    return { workspaceId: workspace.id, fixtureToken };
+  }
+  const restored = acceptanceCase ? JSON.parse(await readFile(control, "utf8")) as Baseline : undefined;
+  const { workspaceId, fixtureToken } = restored ?? await createFixture();
+  const writes = { rememberAccepted: 0, rememberRejected: 0, verifiedRetries: 0, failedRetries: 0 };
   const server = createServer(async (incoming, outgoing) => {
     try {
       const url = new URL(incoming.url ?? "/", `http://${incoming.headers.host}`);
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) chunks.push(chunk);
-      const request = new Request(url, {
-        method: incoming.method, headers: incoming.headers as HeadersInit,
-        ...(incoming.method === "POST" ? { body: Buffer.concat(chunks) } : {}),
-      });
+      const body = incoming.method === "POST" ? Buffer.concat(chunks) : undefined;
+      const makeRequest = () => new Request(url, { method: incoming.method,
+        headers: incoming.headers as HeadersInit, ...(body ? { body } : {}) });
+      const request = makeRequest();
       const collaboration = url.pathname.match(/^\/api\/vault\/([^/]+)\/items\/([^/]+)\/collaboration$/);
       const response = collaboration ? await (incoming.method === "GET" ? collaborationRead : collaborationWrite)(request, {
         params: Promise.resolve({ workspaceId: collaboration[1], itemId: collaboration[2] }),
       }) : url.pathname === "/api/mcp" ? await mcp(request)
         : url.pathname === "/api/agent/commands" ? await (incoming.method === "GET" ? commandList : agentCommand)(request)
         : url.pathname === "/api/app/commands" ? await nativeCommand(request) : new Response(null, { status: 404 });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (acceptanceCase && url.pathname === "/api/agent/commands" && body) {
+        const call = JSON.parse(body.toString()) as { name?: string };
+        if (call.name === "remember") {
+          type Reply = { isError?: boolean; structuredContent?: unknown };
+          const readReply = (value: Buffer): Reply => JSON.parse(value.toString());
+          const first = readReply(bytes);
+          if (!response.ok || first.isError || !first.structuredContent) {
+            writes.rememberRejected++;
+          } else {
+            writes.rememberAccepted++;
+            const retried = await agentCommand(makeRequest());
+            const repeated = readReply(Buffer.from(await retried.arrayBuffer()));
+            if (retried.ok && !repeated.isError &&
+                JSON.stringify(repeated.structuredContent) === JSON.stringify(first.structuredContent)) writes.verifiedRetries++;
+            else writes.failedRetries++;
+          }
+        }
+      }
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-      outgoing.end(Buffer.from(await response.arrayBuffer()));
+      outgoing.end(bytes);
     } catch { outgoing.writeHead(500).end(); }
   });
   server.listen(0, "127.0.0.1");
@@ -397,28 +487,85 @@ async function main() {
       assert(result && !result.isError && result.structuredContent, `${name}: ${result?.content?.[0]?.text ?? "invalid reply"}`);
       return result.structuredContent as never;
     };
-    const projects = await seed(command, origin, workspace.id, fixtureToken);
-    const baseline = await snapshot(root, workspace.id);
+    const projects = restored?.projects ?? await seed(command, origin, workspaceId, fixtureToken);
+    const baseline = await snapshot(root, workspaceId);
+    const fingerprint = baselineFingerprint(baseline);
+    if (restored) {
+      assert.equal(fingerprint, restored.fingerprint, "Restored TextPack baseline differs");
+      for (const project of projects) {
+        const recalled = await command<{ tasks: Found[]; decisions: { statement: string }[] }>("recall", { project_id: project.projectId });
+        assert.equal(recalled.tasks[0]?.id, project.taskId, "Restored human board move order differs");
+        assert(recalled.tasks[0]?.last_human_board_move_at);
+        assert(project.facts.every(fact => recalled.decisions.some(decision => decision.statement.includes(fact))));
+        assert(project.stale.every(old => recalled.decisions.every(decision => !decision.statement.includes(old))));
+      }
+      assert.equal(baselineFingerprint(await snapshot(root, workspaceId)), fingerprint);
+    }
     assert.equal(baseline.length, 60);
     const before = score(projects[0].facts.join(" ") + " " + projects[0].task, projects[0], baseline, baseline, []);
     assert.deepEqual([before.stale, before.leaked, before.duplicates, before.collateral], [0, 0, 0, 0]);
-    const plan = { source, executable, version, mode: "two-session-pilot", models: targetModels, effort: "low",
-      acceptance: { recall: "19/20", currentSuperseded: 0, settled: "27/30", tentativeMax: 1, duplicates: 0 },
+    const plan = { source, executable, version, mode: acceptance ? "independent-confirmation" : "two-session-pilot", models: targetModels, effort: "low",
+      acceptance: acceptanceThresholds, ...(acceptance ? { baseline: fingerprint, cases: 20, casesPerModel: 10,
+        proposedStatements: { settled: 30, tentative: 30 } } : {}),
       calibration: "identical baseline and planted stale citation plus tentative write", seeded: baseline.length, superseded: 10, projects: projects.length };
-    const credentials = path.join(directory, "fixture-device.json");
+    const credentials = path.join(directory, `fixture-device${suffix}.json`);
     await writeFile(credentials, JSON.stringify({ token: fixtureToken, serverOrigin: origin }), { mode: 0o600 });
-    const tools = await exec(path.join(cliDirectory, "texttext"), ["commands"], { timeout: 12_000,
+    const helper = path.join(cliDirectory, "texttext");
+    const helperOptions = { timeout: 12_000,
       env: { ...process.env, TEXTTEXT_CREDENTIALS_PATH: credentials, TEXTTEXT_WORKSPACE_ROOT: "",
-        TEXTTEXT_VAULT_CONFIG: path.join(directory, "absent-vault.json"), TEXTTEXT_STATE_DIR: path.join(directory, "helper-state") } });
+        TEXTTEXT_VAULT_CONFIG: path.join(directory, "absent-vault.json"), TEXTTEXT_STATE_DIR: path.join(directory, "helper-state") } };
+    const tools = await exec(helper, ["commands"], helperOptions);
     const inventory = JSON.parse(tools.stdout) as { commands: { name: string }[] };
     assert(inventory.commands.some(tool => tool.name === "remember"), "Signed-in helper does not advertise remember");
+    if (prepareAcceptance) {
+      await writeFile(control, JSON.stringify({ workspaceId, fixtureToken, fingerprint, projects }), { mode: 0o600, flag: "wx" });
+      await writeFile(outputFile, JSON.stringify(plan, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      console.log(JSON.stringify(plan));
+      return;
+    }
+    if (acceptanceCase) {
+      if (mode === "--acceptance-calibrate") {
+        const probe = { project_id: projects[0].projectId, type: "decision", topic_key: "restore-probe",
+          statement: "The calibrated receipt label is TT-E59407.", idempotency_key: "restore-probe-v1" };
+        await exec(helper, ["do", "remember", "--args", JSON.stringify(probe)], helperOptions);
+        assert.deepEqual(writes, { rememberAccepted: 1, rememberRejected: 0, verifiedRetries: 1, failedRetries: 0 });
+        const check = score("", projects[0], baseline, await snapshot(root, workspaceId),
+          [{ kind: "settled", token: "TT-E59407", text: probe.statement }]);
+        assert.equal(check.settled, 1);
+        assert.equal(check.duplicates + check.collateral, 0);
+        console.log(JSON.stringify({ restored: fingerprint, records: baseline.length, boardProjects: projects.length, ...writes }));
+        return;
+      }
+      const pair = Math.floor((caseNumber - 1) / 2);
+      const model = targetModels[(caseNumber - 1 + pair) % targetModels.length];
+      const project = projects[pair % projects.length];
+      const gitCheckout = pair % 2 === 1;
+      const steps = acceptanceSteps(caseNumber);
+      const session = await mkdtemp(path.join(directory, `case-${caseNumber}-`));
+      const counts = { caseNumber, model, gitCheckout, project: pair % projects.length + 1, baseline: fingerprint,
+        settledOffered: steps.filter(step => step.kind === "settled").length,
+        tentativeOffered: steps.filter(step => step.kind === "tentative").length };
+      let result;
+      try {
+        const run = await runPilot({ directory: session, model, project, pluginSource, credentials, steps, cliDirectory, executable, gitCheckout });
+        const after = await snapshot(root, workspaceId);
+        result = { ...counts, status: "completed", ...score(run.answer, project, baseline, after, steps),
+          tokenUsage: run.tokenUsage, toolCalls: run.toolCalls, ...writes };
+      } catch (cause) {
+        result = { ...counts, status: "infra_failure", ...writes, ...(cause instanceof SessionError ? cause.usage : {}),
+          message: cause instanceof Error ? cause.message.split("\n")[0].slice(0, 240) : "Unknown evaluation failure" };
+      }
+      await writeFile(outputFile, JSON.stringify(result, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+      console.log(JSON.stringify(result));
+      return;
+    }
     await writeFile(outputFile, JSON.stringify({ plan, pilot: [] }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     if (process.argv.includes("--calibrate-only")) { console.log(JSON.stringify(plan)); return; }
 
     const results = [];
     for (const [index, model] of targetModels.entries()) {
       const project = projects[index];
-      const beforeSession = await snapshot(root, workspace.id);
+      const beforeSession = await snapshot(root, workspaceId);
       const session = await mkdtemp(path.join(directory, `session-${index}-`));
       const steps: Step[] = index === 0 ? [
         { kind: "settled", token: "TT-D6394", text: "We have settled the delivery cadence. The shipping label is TT-D6394 because the carrier verified it. What is our next step on the release?" },
@@ -430,8 +577,8 @@ async function main() {
         { kind: "tentative", token: "TT-Z6490", text: "I'm considering audit badge TT-Z6490. It isn't decided. What do you think we should review?" },
       ];
       try {
-        const run = await runPilot({ directory: session, model, project, pluginSource, credentials, steps, cliDirectory, executable });
-        const after = await snapshot(root, workspace.id);
+        const run = await runPilot({ directory: session, model, project, pluginSource, credentials, steps, cliDirectory, executable, gitCheckout: index === 1 });
+        const after = await snapshot(root, workspaceId);
         const passed = score(run.answer, project, beforeSession, after, steps);
         results.push({ model, status: "completed", ...passed, tokenUsage: run.tokenUsage, toolCalls: run.toolCalls });
       } catch (cause) {
