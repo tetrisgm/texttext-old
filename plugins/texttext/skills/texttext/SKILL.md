@@ -1,6 +1,6 @@
 ---
 name: texttext
-description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command and hosted MCP capture, find, read, create, and edit documents. Use the TextText app or web workspace for publication and sharing. Use for TextText content and when the user asks to turn an active TextText project’s records into a saved draft, brief, or editable project view, even if they describe the output without naming TextText.
+description: Use TextText as the durable document home for notes, articles, bookmarks, and project records. The signed-in local command and hosted MCP capture, find, read, create, and edit documents. Use the TextText app or web workspace for publication and sharing. Use for TextText content, when given a TextText workspace or saved-view link, and when turning project records into a draft, brief, or editable view.
 ---
 
 # TextText
@@ -69,6 +69,20 @@ To follow a public feed from hosted MCP, use `add_feed` with the chosen
 `parent_path` and a stable `idempotency_key`. An empty path means the workspace
 root. The subscription and incoming articles are private TextPacks in that
 folder. List or open them through the usual file tools.
+
+## Read a linked workspace view
+
+For a private TextText link such as `/vault/<workspace-id>?folder=<folder-id>`,
+use the signed-in TextText command or connected hosted MCP. Read the exact
+folder by its link ID:
+
+```sh
+"$TEXTTEXT_CMD" do list_items --args '{"folder_id":"<folder-id>","include_folder_view":true}'
+```
+
+On a board, use each card's current `workflow_status` for its column. The
+separate `status` field describes publication. If the connection cannot
+read the linked folder, report that access limit.
 
 ## Find before inventory
 
