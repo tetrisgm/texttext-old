@@ -25,6 +25,7 @@ import {
   bindVaultProject as bindDirectoryProject,
   listVaultProjectBindings as listDirectoryProjectBindings,
   vaultProjectFolderMatches as directoryProjectFolderMatches,
+  vaultProjectNotebookFolder as directoryProjectNotebookFolder,
   moveVaultFolder as moveDirectoryFolder,
   moveVaultFolderCase as moveDirectoryFolderCase,
   recoverVaultFolderCase as recoverDirectoryFolderCase,
@@ -8802,6 +8803,10 @@ export function resolveVaultProjectBindingId(input: Parameters<typeof resolveDir
 
 export function vaultProjectFolderUnpublished(input: Parameters<typeof directoryProjectFolderUnpublished>[0]) {
   return directoryProjectFolderUnpublished(input);
+}
+
+export function vaultProjectNotebookFolder(input: Parameters<typeof directoryProjectNotebookFolder>[0]) {
+  return directoryProjectNotebookFolder(input);
 }
 
 export function vaultProjectFolderMatches(input: Parameters<typeof directoryProjectFolderMatches>[0]) {

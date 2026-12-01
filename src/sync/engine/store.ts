@@ -3118,7 +3118,7 @@ async function requireProvisionedProjectMemoryFolder(layout: Layout, input: Vaul
   if (!child || !isReservedProjectMemoryFolder(folder)) return;
   const actor = input.audit?.actorUserId;
   if (!actor) throw new Error("Automatic project memory requires an authenticated owner.");
-  if (await boundProjectNotebookPath(layout, actor, path.posix.dirname(input.relativePath))) return;
+  if (await boundProjectNotebookFolder(layout, actor, path.posix.dirname(input.relativePath))) return;
   const operationId = folder === PROJECT_MEMORY_INBOX ? projectMemoryFolderOperationId(input.workspaceId, actor) : undefined;
   if (await projectFolderStatus(layout.workspace, folder, operationId) !== "ready") {
     throw new Error("Provision the project memory folder with create_folder before saving to it.");
@@ -3228,10 +3228,15 @@ export async function vaultProjectFolderUnpublished(input: VaultLocation & { rel
  * Used for existing preferences inside guarded mutation callbacks. */
 export async function vaultProjectNotebookPath(input: VaultLocation & { ownerId: string; relativePath: string }) {
   if (!validVaultFolderPath(input.relativePath)) return null;
-  return boundProjectNotebookPath(await setup(input), input.ownerId, input.relativePath);
+  return (await vaultProjectNotebookFolder(input))?.relativePath ?? null;
 }
 
-async function boundProjectNotebookPath(layout: Layout, ownerId: string, inputPath: string) {
+export async function vaultProjectNotebookFolder(input: VaultLocation & { ownerId: string; relativePath: string }) {
+  if (!validVaultFolderPath(input.relativePath)) return null;
+  return boundProjectNotebookFolder(await setup(input), input.ownerId, input.relativePath);
+}
+
+async function boundProjectNotebookFolder(layout: Layout, ownerId: string, inputPath: string) {
   const bindings = await readProjectBindings(bindingIO(layout), ownerId);
   if (!bindings.length) return null;
   const ids = new Set(bindings.map(binding => binding.folderId));
@@ -3241,7 +3246,7 @@ async function boundProjectNotebookPath(layout: Layout, ownerId: string, inputPa
     const directory = await existingFolder(layout, relativePath).catch(() => null);
     if (!directory) continue;
     const id = await readFolderMarker(directory);
-    if (id && ids.has(id) && await matchesClaimedFolderMarker({ ...layout, directory, id, read: maybeRead })) return relativePath;
+    if (id && ids.has(id) && await matchesClaimedFolderMarker({ ...layout, directory, id, read: maybeRead })) return { relativePath, folderId: id };
   }
   return null;
 }

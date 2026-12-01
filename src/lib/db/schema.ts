@@ -17,6 +17,7 @@ import {
   text,
   timestamp,
   uuid,
+  varchar,
   uniqueIndex,
   pgEnum,
   type AnyPgColumn,
@@ -687,6 +688,13 @@ export const projectMemoryConnectionActivity = pgTable("project_memory_connectio
   recallAt: timestamp("recall_at", { withTimezone: true }),
   saveAt: timestamp("save_at", { withTimezone: true }),
 }, (t) => [primaryKey({ columns: [t.userId, t.connectionId] })]);
+
+export const projectMemoryNotebookRecall = pgTable("project_memory_notebook_recall", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  folderId: varchar("folder_id", { length: 128 }).notNull(),
+  recallAt: timestamp("recall_at", { withTimezone: true }).notNull(),
+}, (t) => [primaryKey({ columns: [t.workspaceId, t.ownerId, t.folderId] })]);
 
 // OAuth 2.1 authorization-code + PKCE grants for public connector clients.
 // The raw authorization code is shown only in the redirect response; only its

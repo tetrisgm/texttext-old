@@ -245,15 +245,21 @@ async function main() {
     await mkdir(path.join(bindingRoot, workspace.id, "Archive"));
     await rename(path.join(bindingRoot, workspace.id, chosen.relativePath), path.join(bindingRoot, workspace.id, newPath));
     await mkdir(path.join(bindingRoot, workspace.id, chosen.relativePath));
+    const panelUrl = new URL("/api/agent/notebook-instructions", url);
+    panelUrl.search = new URLSearchParams({ workspaceId: workspace.id, folderPath: newPath, connections: "1" }).toString();
     const pausedRecall = await fresh<RecalledProject>("recall", { project_id: locator });
     assert.equal(pausedRecall.project.status, "paused");
     assert.deepEqual(pausedRecall.decisions, []);
+    const pausedPanel = await fetch(panelUrl, { headers: { Authorization: `Bearer ${appToken}` } });
+    assert.equal(pausedPanel.status, 200);
+    assert.equal((await pausedPanel.json()).lastNotebookRecall, null);
     const renamedTarget = { ...projectTarget, folderPath: newPath };
     assert.deepEqual(await readProjectMemoryPreference(renamedTarget), paused);
     await saveProjectMemoryPreference(renamedTarget, { memoryPaused: false, expectedRevision: paused.revision });
     for (const project_id of [locator, binding.project_id]) {
       const afterMove = await fresh<RecalledProject>("recall", { project_id });
       assert.equal(afterMove.project.folder_path, newPath);
+      assert.equal(afterMove.incomplete, false);
       assert.deepEqual(afterMove.decisions.map(decision => decision.id), [markerRecord.itemId]);
     }
     assert.deepEqual((await isolated<RecalledProject>("recall", { project_id: binding.project_id })).decisions, []);
@@ -264,11 +270,10 @@ async function main() {
     assert(paths.includes(newPath));
     assert(!paths.includes(chosen.relativePath));
     assert.equal((await fetch(notebookList, { headers: { Authorization: `Bearer ${otherToken}` } })).status, 404);
-    const panelUrl = new URL("/api/agent/notebook-instructions", url);
-    panelUrl.search = new URLSearchParams({ workspaceId: workspace.id, folderPath: newPath, connections: "1" }).toString();
     const panelResponse = await fetch(panelUrl, { headers: { Authorization: `Bearer ${appToken}` } });
     assert.equal(panelResponse.status, 200);
-    const panel = await panelResponse.json() as { connections: Array<Record<string, unknown>> };
+    const panel = await panelResponse.json() as { connections: Array<Record<string, unknown>>; lastNotebookRecall: string };
+    assert(Number.isFinite(Date.parse(panel.lastNotebookRecall)));
     assert(panel.connections.some(connection => connection.name === "Fixture board editor"));
     assert(panel.connections.every(connection => Object.keys(connection).sort().join(",") === "name,recallAt,status"));
     assert.equal((await fetch(panelUrl, { headers: { Authorization: `Bearer ${writerToken}` } })).status, 403);
@@ -276,7 +281,9 @@ async function main() {
     panelUrl.searchParams.set("folderPath", chosen.relativePath);
     const replacementPanel = await fetch(panelUrl, { headers: { Authorization: `Bearer ${appToken}` } });
     assert.equal(replacementPanel.status, 200);
-    assert(!("connections" in await replacementPanel.json()));
+    const replacementSummary = await replacementPanel.json();
+    assert(!("connections" in replacementSummary));
+    assert(!("lastNotebookRecall" in replacementSummary));
     const revisedBinding = await write<SavedRecord>("remember", {
       project_id: locator, type: "decision", topic_key: "verify-notebook-binding",
       statement: "Revise the same decision at its new location.", idempotency_key: "binding-decision-update", if_match_hash: markerRecord.revision,

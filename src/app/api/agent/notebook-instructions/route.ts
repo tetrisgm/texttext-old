@@ -3,7 +3,8 @@ import { authorizeVaultWorkspaceOrScoped } from "@/app/api/vault/scoped-auth";
 import { listApiTokens } from "@/lib/api-tokens";
 import { resolveMcpScopeAccess } from "@/lib/mcp/scope-access";
 import { readBoundedJson } from "@/lib/http/bounded-json";
-import { listVaultProjectBindings, projectNotebookPath, NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference } from "@/lib/store";
+import { listVaultProjectBindings, projectNotebookPath, NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference, vaultProjectNotebookFolder } from "@/lib/store";
+import { readProjectMemoryNotebookRecall } from "@/lib/vault/project-memory-connection-activity";
 import { validVaultFolderPath } from "@/lib/vault/folder-identity";
 
 export const runtime = "nodejs";
@@ -40,6 +41,9 @@ async function handle(request: Request, write: boolean) {
       return Response.json({ paths }, { headers });
     }
     const isNotebook = folderPath !== null && await projectNotebookPath(target) === folderPath;
+    const requestedPanel = !write && isNotebook && query.get("connections") === "1";
+    const panelFolder = requestedPanel
+      ? await vaultProjectNotebookFolder({ ...target, relativePath: folderPath }) : null;
     let rules;
     if (write) {
       const decoded = await readBoundedJson(request, 25000);
@@ -54,8 +58,12 @@ async function handle(request: Request, write: boolean) {
       rules = await readNotebookInstructions(target);
     }
     const memory = isNotebook ? await readProjectMemoryPreference(target) : undefined;
-    if (!write && isNotebook && query.get("connections") === "1") {
-      const connections = (await listApiTokens(target.ownerId)).flatMap(token => {
+    if (requestedPanel && panelFolder && panelFolder.relativePath === folderPath) {
+      const [tokens, lastNotebookRecall] = await Promise.all([
+        listApiTokens(target.ownerId),
+        readProjectMemoryNotebookRecall({ ...target, folderId: panelFolder.folderId }),
+      ]);
+      const connections = tokens.flatMap(token => {
         const access = resolveMcpScopeAccess(token.scopes?.split(/\s+/) ?? []);
         return access === "none" ? [] : [{
           name: token.name,
@@ -67,8 +75,10 @@ async function handle(request: Request, write: boolean) {
       }).slice(0, 50);
       const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
       if (current instanceof Response || !current.canManageShares || current.actorUserId !== target.ownerId ||
-          await projectNotebookPath(target) !== folderPath) return fail(404, "Notebook not found.");
-      return Response.json({ ...rules, memory, connections }, { headers });
+          (await vaultProjectNotebookFolder({ ...target, relativePath: folderPath }))?.folderId !== panelFolder.folderId) {
+        return fail(404, "Notebook not found.");
+      }
+      return Response.json({ ...rules, memory, connections, lastNotebookRecall }, { headers });
     }
     return Response.json({ ...rules, memory }, { headers });
   } catch (error) {

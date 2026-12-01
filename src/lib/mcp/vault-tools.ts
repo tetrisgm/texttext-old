@@ -18,7 +18,7 @@ import { rootDomainUrl } from "@/lib/site-url";
 import { FIELD_PREFIX } from "@/lib/documents/collection-query";
 import { FOLDER_RECORD_QUERY_FIELD, readFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
 import { isReservedProjectMemoryFolder, PROJECT_MEMORY_INBOX, projectMemoryFolderOperationId } from "@/lib/vault/project-memory-folder";
-import { recordProjectMemoryConnectionActivity } from "@/lib/vault/project-memory-connection-activity";
+import { recordProjectMemoryConnectionActivity, recordProjectMemoryNotebookRecall } from "@/lib/vault/project-memory-connection-activity";
 import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { selectCollectionView } from "@/lib/presentation/collection-views";
 import { ADOPTED_BOARD_NOTE_ID, isStandardAgentBoard } from "@/lib/presentation/agent-folder-view";
@@ -289,6 +289,11 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
             records.incomplete = true;
           }
           await recordMemoryActivity("recallAt");
+          if (!records.incomplete && folderId) {
+            await authorizeProject();
+            await requireBinding(relativePath, folderId);
+            await recordProjectMemoryNotebookRecall({ workspaceId: location.workspaceId, ownerId: userId, folderId }).catch(() => {});
+          }
           return json({ workspace, project, ...records });
         }
         return json({ workspace,

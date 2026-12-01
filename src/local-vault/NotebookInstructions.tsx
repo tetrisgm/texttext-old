@@ -4,7 +4,7 @@ import { VaultError, vaultRequest } from "./bridge";
 type Rule = { scope: "workspace" | "notebook"; folderPath: string | null; text: string | null; revision: string };
 type MemoryPreference = { accountEnabled: boolean; paused: boolean; revision: string | null };
 type ConnectionSummary = { name: string; status: string; recallAt: string | null };
-type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null; memory?: MemoryPreference; connections?: ConnectionSummary[] };
+type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null; memory?: MemoryPreference; connections?: ConnectionSummary[]; lastNotebookRecall?: string | null };
 type Scope = "notebook" | "workspace";
 type Undo = { scope: Scope; text: string | null; expectedRevision: string };
 const MAX_INSTRUCTION = 4000;
@@ -99,7 +99,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
       const revision = undoing ? undo?.expectedRevision : rules.local?.revision ?? null;
       const next = await vaultRequest<Rules>("notebookInstructionsSave", { ...params, text, expectedRevision: revision }, signal);
       if (signal?.aborted) return;
-      setRules(current => ({ ...next, connections: current?.connections }));
+      setRules(current => ({ ...next, connections: current?.connections, lastNotebookRecall: current?.lastNotebookRecall }));
       setDraft(next.local?.text ?? "");
       setPreview(false);
       setUndo(undoing || !next.local ? null : { scope, text: previousText, expectedRevision: next.local.revision });
@@ -184,6 +184,9 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
         </section>
         {correction === undefined && memory && <section aria-label="Notebook memory">
           <h3>Notebook memory</h3>
+          {agentPanel && <p>Last confirmed notebook recall {rules.lastNotebookRecall
+            ? <time dateTime={rules.lastNotebookRecall}>{new Date(rules.lastNotebookRecall).toLocaleString()}</time>
+            : "none yet"}</p>}
           <p role="status">{memory.paused ? "This notebook saves only when asked." : memory.accountEnabled
             ? "This notebook follows your account's automatic memory setting." : "Automatic memory is off for your account."}</p>
           <button type="button" disabled={writing} onClick={() => void saveMemory(memory)}>

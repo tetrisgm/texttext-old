@@ -34,7 +34,7 @@ const fixture = `
       if (method === "notebookList") return { paths: ["Projects/Release", "Projects/Design"] };
       if (method === "notebookInstructionsRead") return {
         ...readRules(path),
-        ...(params.connections === true && { connections: [{ name: "Codex test connection", status: "Automatic recall observed", recallAt: "2026-12-01T10:00:00Z" }] }),
+        ...(params.connections === true && { connections: [{ name: "Codex test connection", status: "Automatic recall observed", recallAt: "2026-12-01T10:00:00Z" }], lastNotebookRecall: "2026-12-01T09:59:00Z" }),
       };
       if (method === "notebookMemorySave") {
         if ((memory.get(path)?.revision ?? null) !== params.expectedRevision) throw new VaultError("Project memory changed.", "409");
@@ -105,6 +105,7 @@ try {
   await connections.getByText(/Last confirmed account recall/).waitFor();
   await panel.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();
   await panel.getByRole("region", { name: "Notebook memory" }).getByRole("button", { name: "Save only when asked" }).waitFor();
+  assert.equal(await panel.getByRole("region", { name: "Notebook memory" }).locator("time").getAttribute("datetime"), "2026-12-01T09:59:00Z");
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.textContent === "Agents");
   assert.deepEqual(await page.evaluate(() => window.calls.find(call => call.params?.connections === true).params),
