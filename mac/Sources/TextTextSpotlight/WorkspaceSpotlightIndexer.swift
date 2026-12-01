@@ -2,9 +2,9 @@ import CoreSpotlight
 import Foundation
 import UniformTypeIdentifiers
 
-public struct WorkspaceSpotlightDocument: Equatable {
+public struct WorkspaceSpotlightDocument: Equatable, Sendable {
     public var textTextId: String
-    public var workspaceHandle: String
+    public var workspaceId: String
     public var title: String
     public var kind: String
     public var status: String
@@ -17,7 +17,7 @@ public struct WorkspaceSpotlightDocument: Equatable {
 
     public init(
         textTextId: String,
-        workspaceHandle: String,
+        workspaceId: String,
         title: String,
         kind: String,
         status: String,
@@ -29,7 +29,7 @@ public struct WorkspaceSpotlightDocument: Equatable {
         modifiedAt: Date? = nil
     ) {
         self.textTextId = textTextId
-        self.workspaceHandle = workspaceHandle
+        self.workspaceId = workspaceId
         self.title = title
         self.kind = kind
         self.status = status
@@ -51,10 +51,7 @@ public final class WorkspaceSpotlightIndexer {
         self.index = index
     }
 
-    /// Index pre-built documents whose metadata comes from the server manifest
-    /// (the authoritative source of a post's id + title). The File Provider mount
-    /// is the sole writer now, and its `.textpack` bodies are zipped and carry no
-    /// textTextId, so they cannot be scanned into an index - the manifest is.
+    /// Index pre-built, caller-verified canonical documents.
     public func indexDocuments(
         _ documents: [WorkspaceSpotlightDocument],
         completion: ((Error?) -> Void)? = nil
@@ -128,13 +125,13 @@ public final class WorkspaceSpotlightIndexer {
         keywords.insert(document.kind)
         keywords.insert(document.status)
         if !folderPath.isEmpty { keywords.insert(folderPath) }
-        if !document.workspaceHandle.isEmpty { keywords.insert(document.workspaceHandle) }
+        if !document.workspaceId.isEmpty { keywords.insert(document.workspaceId) }
         for keyword in document.keywords where !keyword.isEmpty {
             keywords.insert(keyword)
         }
         attributes.keywords = Array(keywords).sorted()
 
-        setCustomValue(document.workspaceHandle, key: CustomKeys.blogHandle, attributes: attributes)
+        setCustomValue(document.workspaceId, key: CustomKeys.workspaceId, attributes: attributes)
         setCustomValue(folderPath, key: CustomKeys.folderPath, attributes: attributes)
         setCustomValue(document.status, key: CustomKeys.publicationState, attributes: attributes)
         setCustomValue(document.canonicalURL, key: CustomKeys.publishedURL, attributes: attributes)
@@ -142,7 +139,7 @@ public final class WorkspaceSpotlightIndexer {
     }
 
     private enum CustomKeys {
-        static let blogHandle = CSCustomAttributeKey(keyName: "com_texttext_blog_handle")!
+        static let workspaceId = CSCustomAttributeKey(keyName: "com_texttext_workspace_id")!
         static let folderPath = CSCustomAttributeKey(keyName: "com_texttext_folder_path")!
         static let publicationState = CSCustomAttributeKey(keyName: "com_texttext_publication_state")!
         static let publishedURL = CSCustomAttributeKey(keyName: "com_texttext_published_url")!

@@ -40,6 +40,7 @@ final class LocalVaultConnectionController {
     private(set) var message: String?
     private(set) var requiresAccountReview = false
     private var watchFailureIsCurrent = false
+    private var spotlightPermissionDenied = false
     private var hasConflicts = false
     private var attentionPaths: [String] = []
     private var mirrorPending = true
@@ -58,6 +59,12 @@ final class LocalVaultConnectionController {
             .compactMapValues { $0.count == 1 ? $0[0].key : nil }
     }
     func indexedItemPath(_ itemId: String) -> String? { itemPaths[itemId] }
+    static func permitsSpotlight(outcome: LocalVaultMirrorScheduleOutcome?) -> Bool {
+        outcome != .permission && outcome != .authRequired && outcome != .stopped
+    }
+    var spotlightIdentities: [String: String]? {
+        !spotlightPermissionDenied && Self.permitsSpotlight(outcome: schedulingWait) ? capabilities?.pathIdentities : nil
+    }
     private var catalogIssues: [LocalVaultCatalogIssue] = []
     private var onlineReady = false
     private var earlierPageIssue: (outcome: LocalVaultMirrorScheduleOutcome, message: String?, paths: [String])?
@@ -238,6 +245,10 @@ final class LocalVaultConnectionController {
         guard !stopped, !Task.isCancelled else { return nil }
         // Stop unauthorized work immediately, including watch/discovery callers
         // whose own task is cancelled by this account fence.
+        if outcome == .permission {
+            spotlightPermissionDenied = true
+            onChange?(status, false)
+        }
         if outcome == .authRequired { park(outcome); return nil }
         if outcome == .policyUnavailable { park(outcome); return nil }
         do {
@@ -317,6 +328,7 @@ final class LocalVaultConnectionController {
             var value = await transport.capabilities()
             value.knownPaths.formUnion(await engine.knownLocalPaths())
             let changed = capabilities != value
+            spotlightPermissionDenied = false
             capabilities = value
             try? LocalVaultCapabilityCache.write(value, root: root, binding: binding, accountId: account.accountId)
             if changed { onChange?(status, true) }
@@ -488,6 +500,7 @@ final class LocalVaultConnectionController {
                     value.knownPaths.formUnion(await engine.knownLocalPaths())
                     guard self.runID == id, generation == self.credentialGeneration, !Task.isCancelled, !self.stopped else { return }
                     capabilityChanged = self.capabilities != value
+                    self.spotlightPermissionDenied = false
                     self.capabilities = value
                     if let binding = self.binding { try? LocalVaultCapabilityCache.write(value, root: self.root, binding: binding, accountId: owner.accountId) }
                 }

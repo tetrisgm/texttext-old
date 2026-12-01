@@ -126,7 +126,8 @@ let package = Package(
                 "TextTextShareCore",
                 "TextTextWorkspaceCore",
                 "TextTextAppIntents",
-                "TextTextFileProviderKit"
+                "TextTextFileProviderKit",
+                "TextTextSpotlight"
             ] + updaterDependencies,
             path: "Sources/TextText",
             swiftSettings: editionSwiftSettings

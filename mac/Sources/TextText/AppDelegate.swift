@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private let workspaceRuntime: WorkspaceRuntime
     private let revealCodexSetup: (AppDelegate) -> Void
     private let canonicalFinderDomain = CanonicalFinderDomainController()
+    private var canonicalSpotlight: CanonicalWorkspaceSpotlight?
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
          bundledVaultEntry: URL? = LocalVaultWindowController.entryURL,
@@ -135,6 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         #endif
 
         if terminateIfAnotherInstanceIsAlreadyRunning() { return }
+
+        canonicalSpotlight = CanonicalWorkspaceSpotlight(backend: .system())
+        canonicalSpotlight?.update(nil)
 
         LocalVaultDeviceState.configure(base: store.deviceStateBaseDir)
 
@@ -1594,6 +1598,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             localVaultWindow?.onVerifyAccount = { [weak self] in
                 self?.refreshLegacyAccountIdentityIfNeeded()
                 return self?.store.loadCredentials()?.accountId != nil
+            }
+            localVaultWindow?.onSpotlightChange = { [weak self] scope in
+                DispatchQueue.main.async { self?.canonicalSpotlight?.update(scope) }
             }
             localVaultWindow?.onRemoteFilesChanged = { [weak self] in
                 DispatchQueue.main.async {

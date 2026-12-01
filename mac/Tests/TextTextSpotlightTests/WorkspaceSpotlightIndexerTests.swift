@@ -7,7 +7,7 @@ final class WorkspaceSpotlightIndexerTests: XCTestCase {
     func testAttributeMappingUsesCanonicalMetadataAndDeepLink() throws {
         let document = WorkspaceSpotlightDocument(
             textTextId: "texttext-1",
-            workspaceHandle: "demo",
+            workspaceId: "demo",
             title: "Spotlight Note",
             kind: "article",
             status: "published",
@@ -32,7 +32,7 @@ final class WorkspaceSpotlightIndexerTests: XCTestCase {
 
     func testTrashedItemsAreExcluded() {
         var document = WorkspaceSpotlightDocument(
-            textTextId: "one", workspaceHandle: "demo", title: "One", kind: "article",
+            textTextId: "one", workspaceId: "demo", title: "One", kind: "article",
             status: "published", relativePath: "Blog/One.textpack",
             fileURL: URL(fileURLWithPath: "/tmp/One.textpack"))
         XCTAssertNotNil(WorkspaceSpotlightIndexer.searchableItem(for: document))
@@ -42,7 +42,7 @@ final class WorkspaceSpotlightIndexerTests: XCTestCase {
     func testInternalWorkspacePathsAreExcluded() throws {
         let document = WorkspaceSpotlightDocument(
             textTextId: "hidden",
-            workspaceHandle: "demo",
+            workspaceId: "demo",
             title: "Hidden",
             kind: "note",
             status: "draft",
@@ -56,7 +56,7 @@ final class WorkspaceSpotlightIndexerTests: XCTestCase {
     func testDeepLinkCarriesTheTextTextId() throws {
         let document = WorkspaceSpotlightDocument(
             textTextId: "abc-123",
-            workspaceHandle: "demo",
+            workspaceId: "demo",
             title: "A",
             kind: "note",
             status: "draft",
@@ -70,7 +70,7 @@ final class WorkspaceSpotlightIndexerTests: XCTestCase {
     func testIdentityMetadataNeverBecomesSearchableContent() throws {
         let document = WorkspaceSpotlightDocument(
             textTextId: "secret-id",
-            workspaceHandle: "demo",
+            workspaceId: "demo",
             title: "Visible Title",
             kind: "note",
             status: "draft",

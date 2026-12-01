@@ -132,6 +132,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var agent: LocalVaultAgentController?
     var onSelectedFolder: (() -> Void)?
     var onVerifyAccount: (() -> Bool)?
+    var onSpotlightChange: ((CanonicalSpotlightScope?) -> Void)?
     var onRemoteFilesChanged: (() -> Void)?
     var onSignIn: (() -> Void)?
     var onSignOut: ((@escaping (Result<Void, Error>) -> Void) -> Void)?
@@ -265,6 +266,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
         legacyRecoveryGeneration = UUID()
         legacyDraftsWindow?.close(); legacyDraftsWindow = nil
@@ -346,6 +348,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func credentialsChanged() {
+        onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
         let current = credentials()
         let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
@@ -370,12 +373,22 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.onChange = { [weak self] state, changed in
             self?.emit("texttext:vault-sync-status", value: state)
             if changed { self?.emit("texttext:vault-changed", value: [:]) }
+            self?.refreshSpotlight()
             self?.retryPendingItemLink()
         }
         connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
         emit("texttext:vault-sync-status", value: connection?.status ?? [:])
         connection?.connectAutomatically()
     }
+    private func refreshSpotlight() {
+        guard let root, let connection, let account = credentials(), let accountId = account.accountId,
+              profileAccount?.sameAccount(as: account) == true,
+              connection.status["accountId"] as? String == accountId,
+              let workspaceId = connection.status["workspaceId"] as? String,
+              let identities = connection.spotlightIdentities else { onSpotlightChange?(nil); return }
+        onSpotlightChange?(CanonicalSpotlightScope(root: root, accountId: accountId, origin: account.origin, workspaceId: workspaceId, identities: identities))
+    }
+
     func recoverOlderDrafts(captureBaseDirs: [URL] = []) {
         // Explicit reopening refreshes the read-only snapshot. Disk reads stay
         // off the UI thread and cannot present after a root/account transition.
@@ -742,6 +755,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             pendingItemLink = nil
         }
         rendererRecoveryGeneration = UUID()
+        onSpotlightChange?(nil)
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
@@ -795,6 +809,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         connection?.onChange = { [weak self] state, filesChanged in
             self?.emit("texttext:vault-sync-status", value: state)
             if filesChanged { self?.emit("texttext:vault-changed", value: [:]) }
+            self?.refreshSpotlight()
             self?.retryPendingItemLink()
         }
         connection?.onServerManifestChange = { [weak self] in self?.onRemoteFilesChanged?() }
