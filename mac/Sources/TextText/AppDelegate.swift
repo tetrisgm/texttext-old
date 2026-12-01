@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         label: "app.texttext.quick-capture", qos: .userInitiated)
     private let openFileQueue = DispatchQueue(
         label: "com.example.texttext.mac.open-files", qos: .userInitiated)
-    private var pendingExternalImports: [ExternalNoteImport] = []
+    private var pendingExternalImports: [PendingExternalImport] = []
     // Spotlight state is owned by spotlightQueue exclusively; the main
     // thread only ever schedules work onto it.
     private var spotlightIndexer: WorkspaceSpotlightIndexer?
@@ -365,22 +365,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func openExternalOrFileProviderItem(_ url: URL) {
-        if let localVaultWindow {
-            if localVaultWindow.openFile(url) { return }
-            NSFileProviderManager.getIdentifierForUserVisibleFile(at: url) { [weak self, weak localVaultWindow] identifier, domain, _ in
+        if !usesLegacyWorkspace {
+            if let localVaultWindow, localVaultWindow.openFile(url) { return }
+            let account = externalImportAccount
+            let root = localVaultWindow?.externalImportRoot
+            NSFileProviderManager.getIdentifierForUserVisibleFile(at: url) { [weak self] identifier, domain, _ in
                 DispatchQueue.main.async {
-                    guard let self, let localVaultWindow, self.localVaultWindow === localVaultWindow else { return }
+                    guard let self else { return }
                     if let scope = domain?.rawValue, scope.hasPrefix(CanonicalFinderWorkspace.domainPrefix) {
                         guard let identifier, case let .file(handle, itemId)? = TextTextItemIdentifier(rawValue: identifier.rawValue),
                               handle == scope, let workspaceId = self.canonicalFinderDomain.workspaceId(for: scope),
-                              localVaultWindow.openMirroredFile(itemId: itemId, workspaceId: workspaceId) else {
+                              self.localVaultWindow?.openMirroredFile(itemId: itemId, workspaceId: workspaceId) == true else {
                             self.appendActivity("Open the matching TextText workspace and wait for the file to sync.")
+                            self.showMainWindow()
                             return
                         }
+                    } else if domain?.rawValue == Self.fileProviderDomainId {
+                        self.resolveAndOpenManagedFile(url, fileProviderIdentifier: identifier?.rawValue)
+                    } else if OpenFileHandler.isTextTextFileProviderItem(identifier?.rawValue) {
+                        self.appendActivity("Open the matching TextText workspace and wait for the file to sync.")
+                        self.showMainWindow()
+                    } else if OpenFileHandler.isPlainTextSource(url) {
+                        self.prepareExternalImport(url, account: account, root: root)
                     } else {
-                        localVaultWindow.chooseFolder(directory: url.deletingLastPathComponent()) { [weak localVaultWindow] result in
-                            if case .success = result { _ = localVaultWindow?.openFile(url) }
-                        }
+                        self.appendActivity("Open the folder containing this TextText file, or choose Import file in your workspace to keep a copy.")
+                        self.showMainWindow()
                     }
                 }
             }
@@ -395,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 self.resolveAndOpenManagedFile(
                     url, fileProviderIdentifier: identifier?.rawValue)
             } else {
-                self.prepareExternalImport(url)
+                self.appendActivity("The file editor is unavailable. Open the original file again after restoring the app.")
             }
         }
     }
@@ -427,14 +436,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
-    private func prepareExternalImport(_ url: URL) {
+    private func prepareExternalImport(_ url: URL, account: LocalVaultAccountCredential?, root: URL?) {
         openFileQueue.async { [weak self] in
             guard let self else { return }
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
-                let item = try OpenFileHandler.externalNoteImport(for: url)
-                DispatchQueue.main.async { self.importExternalNote(item) }
+                let item = try OpenFileHandler.externalPlainTextImport(for: url)
+                DispatchQueue.main.async { self.enqueueExternalImport(item, account: account, root: root) }
             } catch {
                 DispatchQueue.main.async {
                     self.appendActivity(
@@ -445,18 +454,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
     }
 
-    private func importExternalNote(_ item: ExternalNoteImport) {
-        guard store.loadCredentials() != nil else {
-            pendingExternalImports.append(item)
-            showMainWindow()
+    private var externalImportAccount: LocalVaultAccountCredential? {
+        guard let credentials = store.loadCredentials() else { return nil }
+        return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: credentials),
+            token: credentials.token, accountId: credentials.accountId)
+    }
+
+    private func enqueueExternalImport(_ item: ExternalNoteImport, account: LocalVaultAccountCredential?, root: URL?) {
+        let bytes = pendingExternalImports.reduce(item.body.utf8.count) { $0 + $1.item.body.utf8.count }
+        guard pendingExternalImports.count < 32, bytes <= OpenFileHandler.maximumPendingImportBytes else {
+            appendActivity("The import queue is full. Open the original file again after filing the pending imports.")
             return
         }
+        pendingExternalImports.append(PendingExternalImport(item: item, account: account, root: root))
         showMainWindow()
-        guard let localVaultWindow else {
-            appendActivity("The file editor is unavailable. Open the original file again after restoring the app.")
-            return
+        if localVaultWindow?.externalImportRoot == nil {
+            appendActivity("Open a workspace folder to file the pending import.")
         }
-        localVaultWindow.importExternalNote(item)
+        drainPendingExternalImports()
     }
 
     private func openInMainWindow(
@@ -1725,6 +1740,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             refreshCanonicalFinderDomain()
             localVaultWindow.credentialsChanged()
             retryShareInboxDrain()
+            drainPendingExternalImports()
             localVaultWindow.present()
             refreshUI()
             return
@@ -1861,7 +1877,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     guard self.store.cacheVerifiedAccountId(verifiedAccountId, for: credentials) else { return }
                     self.localVaultWindow?.credentialsChanged()
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: true)
-                    if self.localVaultWindow != nil { self.retryShareInboxDrain() }
+                    if self.localVaultWindow != nil {
+                        self.retryShareInboxDrain()
+                        self.drainPendingExternalImports()
+                    }
                     self.refreshCanonicalFinderDomain()
                 } else if current.accountId == nil {
                     self.localVaultWindow?.accountIdentityVerificationStatus(verified: false)
@@ -2863,13 +2882,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // MARK: Menu actions
 
     @objc private func newNoteAction() {
-        if let localVaultWindow { localVaultWindow.newDocument(); return }
-        importExternalNote(ExternalNoteImport(
-            title: "Untitled",
-            body: "",
-            representation: .textpack,
-            idempotencyKey: "new-note:\(UUID().uuidString)"
-        ))
+        localVaultWindow?.newDocument()
     }
 
     @objc private func openLocalVaultAction() {
@@ -2901,6 +2914,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.healthReporter = nil
             self.webWindow?.hide()
             self.retryShareInboxDrain()
+            self.drainPendingExternalImports()
             controller.present()
         }
         // Hold the picker/controller until completion, including on first use.
@@ -3189,7 +3203,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     if !self.canonicalFinderDomain.signal() { self.refreshCanonicalFinderDomain() }
                 }
             }
-            localVaultWindow?.onSelectedFolder = { [weak self] in self?.retryShareInboxDrain() }
+            localVaultWindow?.onSelectedFolder = { [weak self] in
+                self?.retryShareInboxDrain()
+                DispatchQueue.main.async { self?.drainPendingExternalImports() }
+            }
             localVaultWindow?.onSignIn = { [weak self] in self?.signIn() }
             localVaultWindow?.onSignOut = { [weak self] in self?.signOut() }
             localVaultWindow?.onSettings = { [weak self] in self?.showStatusWindow() }
@@ -3246,9 +3263,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     private func drainPendingExternalImports() {
-        let pending = pendingExternalImports
-        pendingExternalImports.removeAll()
-        for item in pending { importExternalNote(item) }
+        guard !pendingExternalImports.isEmpty, let window = localVaultWindow,
+              let account = externalImportAccount else { return }
+        for index in pendingExternalImports.indices where !pendingExternalImports[index].filing {
+            let destination = pendingExternalImports[index].destination(account: account, root: window.externalImportRoot)
+            guard let destination, window.acceptsQueuedFiling(account: account, root: destination) else { continue }
+            pendingExternalImports[index].filing = true
+            let pending = pendingExternalImports[index]
+            window.importExternalNote(pending.item, account: account, root: destination) { [weak self] result in
+                guard let self, let index = self.pendingExternalImports.firstIndex(where: { $0.id == pending.id }) else { return }
+                switch result {
+                case .success:
+                    self.pendingExternalImports.remove(at: index)
+                case .failure(let error):
+                    self.pendingExternalImports[index].filing = false
+                    self.appendActivity("Could not file the pending import: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     // MARK: Status / settings window

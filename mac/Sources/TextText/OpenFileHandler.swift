@@ -53,6 +53,33 @@ struct ExternalNoteImport: Equatable {
     }
 }
 
+/// A Launch Services import can arrive before sign-in or folder selection.
+struct PendingExternalImport {
+    let id = UUID()
+    let item: ExternalNoteImport
+    private(set) var account: LocalVaultAccountCredential?
+    private(set) var root: URL?
+    var filing = false
+
+    init(item: ExternalNoteImport, account: LocalVaultAccountCredential?, root: URL?) {
+        self.item = item
+        self.account = account
+        self.root = root
+    }
+
+    mutating func destination(account current: LocalVaultAccountCredential?, root selected: URL?) -> URL? {
+        guard let current, current.accountId != nil else { return nil }
+        if let account {
+            guard account.origin == current.origin,
+                  account.accountId.map({ $0 == current.accountId }) ?? (account.token == current.token) else { return nil }
+        }
+        if account?.accountId == nil { account = current }
+        guard let selected, root == nil || root == selected else { return nil }
+        root = selected
+        return selected
+    }
+}
+
 /// Classifies files delivered by Launch Services. TextText workspace files retain
 /// their metadata-aware behavior, while ordinary text files open literally.
 enum OpenFileHandler {
@@ -64,6 +91,10 @@ enum OpenFileHandler {
     /// decides whether a supported file is managed or an external import.
     static func isSupported(_ url: URL) -> Bool {
         supportedExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    static func isPlainTextSource(_ url: URL) -> Bool {
+        plainTextExtensions.contains(url.pathExtension.lowercased())
     }
 
     static func managedTarget(
@@ -94,6 +125,20 @@ enum OpenFileHandler {
             slug: slug,
             kind: kind
         )
+    }
+
+    static let maximumPendingImportBytes = 32 * 1024 * 1024
+
+    static func externalPlainTextImport(for url: URL) throws -> ExternalNoteImport {
+        guard isPlainTextSource(url), try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: maximumPendingImportBytes + 1) ?? Data()
+        guard data.count <= maximumPendingImportBytes else { throw CocoaError(.fileReadTooLarge) }
+        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return externalNoteImport(for: url, text: text)
     }
 
     static func externalNoteImport(for url: URL) throws -> ExternalNoteImport {
@@ -134,9 +179,8 @@ enum OpenFileHandler {
     }
 
     private static let markdownType = UTType(importedAs: "net.daringfireball.markdown")
-    private static let supportedExtensions: Set<String> = [
-        "md", "markdown", "txt", "textbundle", "textpack",
-    ]
+    private static let plainTextExtensions: Set<String> = ["md", "markdown", "txt"]
+    private static let supportedExtensions = plainTextExtensions.union(["textbundle", "textpack"])
 
     private static func text(at url: URL) throws -> String {
         // `.textpack` is a zipped textbundle and `.textbundle` an open directory;

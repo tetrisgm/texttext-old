@@ -242,6 +242,71 @@ final class OpenFileHandlerTests: XCTestCase {
         )
     }
 
+    func testColdMarkdownImportWaitsForVerifiedAccountAndFolderAndCreatesOneCopy() throws {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = temporary.appendingPathComponent("Workspace")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let source = temporary.appendingPathComponent("Original.md")
+        let bytes = Data("# Original\n\nKeep these contents.\n".utf8)
+        try bytes.write(to: source)
+        let origin = URL(string: "https://texttext.test")!
+        let owner = LocalVaultAccountCredential(origin: origin, token: "fixture-owner", accountId: "owner")
+        let other = LocalVaultAccountCredential(origin: origin, token: "fixture-other", accountId: "other")
+        var pending = PendingExternalImport(item: try OpenFileHandler.externalPlainTextImport(for: source), account: nil, root: nil)
+
+        XCTAssertNil(pending.destination(account: nil, root: nil))
+        XCTAssertNil(pending.destination(account: owner, root: nil))
+        XCTAssertNil(pending.destination(account: other, root: root))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
+        let target = try XCTUnwrap(pending.destination(account: owner, root: root))
+        let first = try LocalVaultWindowController.writeExternalNote(pending.item, account: owner, root: target)
+        XCTAssertEqual(try LocalVaultWindowController.writeExternalNote(pending.item, account: owner, root: target), first)
+        let saved = try LocalVaultDocumentStore(root: root).read(path: first.lastPathComponent)
+        XCTAssertTrue(saved.contents.markdown.contains("Keep these contents."))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".textpack") }.count, 1)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testWarmMarkdownImportRetainsItsAccountAndRootAfterFilingRefusal() throws {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = temporary.appendingPathComponent("Workspace")
+        let otherRoot = temporary.appendingPathComponent("Another workspace")
+        for directory in [root, otherRoot] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let source = temporary.appendingPathComponent("Source.md")
+        let bytes = Data("Import this only into the original workspace.".utf8)
+        try bytes.write(to: source)
+        let origin = URL(string: "https://texttext.test")!
+        let signingIn = LocalVaultAccountCredential(origin: origin, token: "fixture-owner")
+        let owner = LocalVaultAccountCredential(origin: origin, token: "fixture-owner", accountId: "owner")
+        let other = LocalVaultAccountCredential(origin: origin, token: "fixture-other", accountId: "other")
+        var pending = PendingExternalImport(item: try OpenFileHandler.externalPlainTextImport(for: source), account: signingIn, root: root)
+        let binding = try LocalVaultSyncBinding(origin: origin, workspaceId: "fixture")
+        try PortableWorkspaceBinding.bindVerified(root: root, binding: binding)
+        try LocalVaultAccountRootOwnership.open(root: root, binding: binding, accountId: "owner")
+
+        XCTAssertNil(pending.destination(account: other, root: root))
+        XCTAssertNil(pending.destination(account: owner, root: otherRoot))
+        let target = try XCTUnwrap(pending.destination(account: owner, root: root))
+        XCTAssertThrowsError(try LocalVaultWindowController.writeExternalNote(pending.item, account: other, root: target))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: otherRoot.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".textpack") }, [])
+        XCTAssertEqual(try LocalVaultWindowController.writeExternalNote(pending.item, account: owner, root: target).pathExtension, "textpack")
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testPackageTypesStayOutsideTheLaunchServicesPlainTextImporter() throws {
+        for name in ["Document.textpack", "Document.textbundle"] {
+            let source = URL(fileURLWithPath: "/fixture/\(name)")
+            XCTAssertTrue(OpenFileHandler.isSupported(source))
+            XCTAssertFalse(OpenFileHandler.isPlainTextSource(source))
+            XCTAssertThrowsError(try OpenFileHandler.externalPlainTextImport(for: source))
+        }
+    }
+
     func testExternalTextFileBecomesANormalNote() throws {
         let file = try temporaryFile(
             named: "Outside note.txt",

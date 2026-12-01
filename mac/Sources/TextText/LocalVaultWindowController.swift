@@ -401,27 +401,48 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func editHistory(_ direction: String) {
         emit(direction == "redo" ? "texttext:document-redo" : "texttext:document-undo", value: [:])
     }
-    func importExternalNote(_ item: ExternalNoteImport) {
-        guard let root else {
-            chooseFolder { [weak self] result in
-                if case .success = result { self?.importExternalNote(item) }
-            }
-            return
-        }
+    var externalImportRoot: URL? { root?.standardizedFileURL.resolvingSymlinksInPath() }
+
+    func acceptsQueuedFiling(account: LocalVaultAccountCredential, root selectedRoot: URL?) -> Bool {
+        guard !switchingWorkspace, accountFence == nil, externalImportRoot == selectedRoot,
+              connection?.requiresAccountReview != true, let active = credentials(),
+              active.origin == account.origin, active.token == account.token else { return false }
+        return active.accountId == nil || active.accountId == account.accountId
+    }
+
+    func importExternalNote(_ item: ExternalNoteImport, account: LocalVaultAccountCredential, root: URL,
+                            completion: @escaping (Result<URL, Error>) -> Void) {
         io.async { [weak self] in
-            do {
-                let store = DocumentStore(root: root)
-                let file = try LocalVaultEditOriginJournal(root: root).recordingNativeSave {
-                    let url = try store.createWithRetryKey(title: item.title, body: item.body,
-                        folder: "", kind: "note", key: item.idempotencyKey)
-                    return try LocalVaultDocumentStore(root: root).read(path: store.relativePath(of: url))
-                }
-                DispatchQueue.main.async {
+            let current = DispatchQueue.main.sync { self?.acceptsQueuedFiling(account: account, root: root) == true }
+            let result = Result {
+                guard current else { throw VaultBridgeError("Return to the original account and workspace to file this import.") }
+                return try Self.writeExternalNote(item, account: account, root: root)
+            }
+            DispatchQueue.main.async {
+                if case .success(let url) = result, self?.acceptsQueuedFiling(account: account, root: root) == true {
                     self?.emit("texttext:vault-changed", value: [:])
-                    _ = self?.openFile(root.appendingPathComponent(file.path))
+                    _ = self?.openFile(url)
                 }
-            } catch { DispatchQueue.main.async { NSAlert(error: error).runModal() } }
+                completion(result)
+            }
         }
+    }
+
+    nonisolated static func writeExternalNote(_ item: ExternalNoteImport, account: LocalVaultAccountCredential, root: URL) throws -> URL {
+        guard let accountId = account.accountId else { throw VaultBridgeError("Sign in to file this import.") }
+        if let binding = try PortableWorkspaceBinding.read(root: root) {
+            guard binding.origin == account.origin else {
+                throw VaultBridgeError("Open the original workspace to file this import.")
+            }
+            try LocalVaultAccountRootOwnership.open(root: root, binding: binding, accountId: accountId)
+        }
+        let store = DocumentStore(root: root)
+        let file = try LocalVaultEditOriginJournal(root: root).recordingNativeSave {
+            let url = try store.createWithRetryKey(title: item.title, body: item.body,
+                folder: "", kind: "note", key: item.idempotencyKey)
+            return try LocalVaultDocumentStore(root: root).read(path: store.relativePath(of: url))
+        }
+        return root.appendingPathComponent(file.path)
     }
     func captureURL(_ url: URL) {
         guard let root else { chooseFolder { [weak self] result in if case .success = result { self?.captureURL(url) } }; return }
@@ -441,17 +462,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func fileShareInbox(_ records: [InboxRecord], reader: InboxReader, account: LocalVaultAccountCredential,
                         completion: @escaping ([String]) -> Void) {
-        let selectedRoot = root
+        let selectedRoot = externalImportRoot
         io.async { [weak self] in
             var failures: [String] = []
             var filed = false
             for record in records {
                 let current = DispatchQueue.main.sync { [weak self] in
-                    guard let self, !self.switchingWorkspace, self.accountFence == nil,
-                          self.root == selectedRoot, self.connection?.requiresAccountReview != true,
-                          let active = self.credentials(), active.origin == account.origin,
-                          active.token == account.token else { return false }
-                    return active.accountId == nil || active.accountId == account.accountId
+                    self?.acceptsQueuedFiling(account: account, root: selectedRoot) == true
                 }
                 guard current else { break }
                 do {
