@@ -41,9 +41,7 @@ import { reconcileTextpacks } from "./pack-reconcile";
 import { seedVaultCollaboration, applyVaultCollaboration, prepareVaultMarkdownReplacement, replaceVaultCollaborationBody, projectVaultFileEdit, reconcileVaultCollaborationEpoch, type RetainedCollaborationEpoch, type VaultCollaborationState } from "./collaboration";
 import { validateTemplateDefinition, type TemplateDefinition } from "@/lib/presentation/schema";
 import { adoptStandardBoardNote, agentRecordBoard, defaultAgentFolderView, isStandardAgentBoard, STANDARD_BOARD_STATUSES, type AgentFolderLayout } from "@/lib/presentation/agent-folder-view";
-import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, readFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
-import { matchesFolderRecordQuery } from "@/lib/vault/folder-record-match";
-import { projectVaultItem } from "@/lib/vault/item-index";
+import { FOLDER_RECORD_QUERY_FIELD, encodeFolderRecordQuery, type FolderRecordQuery } from "@/lib/documents/folder-record-query";
 import { validatedLookSource } from "@/lib/presentation/template-library";
 import { mutateVaultItemCommentsInPack, type VaultCommentActor, type VaultCommentMutation } from "@/lib/vault/item-comments";
 import { changeVaultPublicationInPack, samePublicationEntries } from "@/lib/vault/publication";
@@ -2307,9 +2305,7 @@ export async function mutateVaultDocument(input: VaultLocation & {
   undoActivityId?: string;
   sharedMemoryProjectId?: string;
   decisionCorrection?: true;
-  boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number];
-    queryBoard?: { folderPath: string; folderId: string | null };
-    authorizeQueryBoard?: (folderPath: string, sourcePath?: string) => Promise<void> };
+  boardAdoption?: { viewRevision: string; status: typeof STANDARD_BOARD_STATUSES[number] };
   decisionReplacement?: { itemId: string; allowed: DecisionAccess };
   detachAssetId?: string;
   attachment?: VaultAssetAttachment;
@@ -2336,11 +2332,10 @@ export async function mutateVaultDocument(input: VaultLocation & {
   const adoption = input.boardAdoption;
   if (adoption && (input.markdown !== undefined || input.presentation || input.attachment || input.detachAssetId ||
     input.decisionReplacement || input.decisionCorrection || input.feedKeep || input.undoActivityId || Object.keys(input.mutation).length ||
-    !/^[a-f0-9]{64}$/.test(adoption.viewRevision) || !STANDARD_BOARD_STATUSES.includes(adoption.status) ||
-    Boolean(adoption.queryBoard) !== Boolean(adoption.authorizeQueryBoard))) {
+    !/^[a-f0-9]{64}$/.test(adoption.viewRevision) || !STANDARD_BOARD_STATUSES.includes(adoption.status))) {
     throw new Error("Choose a current standard board and one status.");
   }
-  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(adoption ? ["board-adoption", adoption.viewRevision, adoption.status, ...(adoption.queryBoard ? [adoption.queryBoard] : [])] : []), ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
+  const requestHash = hash(json(["document-command", input.itemId, input.expectedRevision, input.mutation, input.audit, ...(adoption ? ["board-adoption", adoption.viewRevision, adoption.status] : []), ...(input.undoActivityId ? ["activity-undo", input.undoActivityId] : []), ...(input.decisionCorrection ? ["decision-correction"] : []), ...(input.feedKeep ? [input.feedKeep] : []), ...(input.markdown !== undefined ? [{ markdown: input.markdown }] : []), ...(input.decisionReplacement ? ["decision", input.decisionReplacement.itemId] : []), ...(input.presentation ? [input.presentation] : []), ...(input.attachment ? [input.attachment.request] : []), ...(input.detachAssetId !== undefined ? [{ detachAssetId: input.detachAssetId }] : [])]));
   if (json(input.mutation).length > 2 * 1024 * 1024) throw new Error("Document command exceeds limits");
   const layout = await setup(input);
   const preparation: { value?: Awaited<ReturnType<VaultAssetAttachment["prepare"]>> } = {};
@@ -2367,11 +2362,6 @@ export async function mutateVaultDocument(input: VaultLocation & {
         }
       }
       await input.beforeCommit?.(receipt.result.relativePath);
-      if (adoption?.queryBoard) {
-        const board = adoption.queryBoard;
-        await requireFinderParent(layout, folderViewPath(board.folderPath), board.folderId);
-        await adoption.authorizeQueryBoard?.(board.folderPath);
-      }
       input.signal?.throwIfAborted();
       if (!input.receiptOnly) await deliverReceipt(layout, receipt);
       return receipt.result;
@@ -2396,30 +2386,12 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     const baseline = await collaborationCheckpoint(layout, input.itemId, item);
     if (baseline.revision !== input.expectedRevision) throw new Error("The item changed. Read it again before editing.");
-    const queryBoard = adoption?.queryBoard;
-    const boardFolder = queryBoard?.folderPath ?? path.posix.dirname(item.relativePath).replace(/^\.$/, "");
-    let querySource: string | undefined;
+    const boardFolder = path.posix.dirname(item.relativePath).replace(/^\.$/, "");
     if (adoption) {
       const view = await folderViewLocked(layout, boardFolder);
-      if (!view || view.revision !== adoption.viewRevision ||
-          Boolean(view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD]) !== Boolean(queryBoard) ||
+      if (!view || view.revision !== adoption.viewRevision || view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD] ||
           !isStandardAgentBoard(folderCollectionTemplate(view.view))) {
         throw new Error("The board changed. Reopen it before adding this note.");
-      }
-      if (queryBoard) {
-        await requireFinderParent(layout, folderViewPath(boardFolder), queryBoard.folderId);
-        const query = readFolderRecordQuery(view.view.document.content.fields[FOLDER_RECORD_QUERY_FIELD]);
-        const projection = projectVaultItem(item.bytes, item.relativePath, item.revision);
-        if (!query || !projection || !matchesFolderRecordQuery(query, projection)) throw new Error("This note no longer matches the board query.");
-        if (query.source_folder_id) {
-          let candidate = path.posix.dirname(item.relativePath);
-          while (candidate && candidate !== ".") {
-            if (await finderParentMatches(layout, folderViewPath(candidate), query.source_folder_id)) { querySource = candidate; break; }
-            candidate = path.posix.dirname(candidate);
-          }
-          if (!querySource) throw new Error("This note is outside the board query source.");
-        }
-        await adoption.authorizeQueryBoard?.(boardFolder, querySource);
       }
       const file = openPack(item.bytes, item.relativePath, item.revision, input.itemId).file;
       const snapshot = readDocument(file);
@@ -2514,10 +2486,6 @@ export async function mutateVaultDocument(input: VaultLocation & {
     }
     await input.beforeCommit?.(item.relativePath);
     if (adoption && adoption.viewRevision !== (await folderViewLocked(layout, boardFolder))?.revision) throw new Error("The board changed. Reopen it.");
-    if (queryBoard && adoption) {
-      await requireFinderParent(layout, folderViewPath(boardFolder), queryBoard.folderId);
-      await adoption.authorizeQueryBoard?.(boardFolder, querySource);
-    }
     input.signal?.throwIfAborted();
     const pendingDir = await directory(layout.pending, input.operationId);
     await atomicWrite(path.join(pendingDir, "payload.textpack"), next.bytes);
