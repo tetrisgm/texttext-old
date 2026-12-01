@@ -71,8 +71,8 @@ let fallbackTransport: VaultTransport | null = null;
 function nativeVaultBridge() {
   return (window as unknown as { webkit?: { messageHandlers?: { localVault?: { postMessage: (body: unknown) => void } } } }).webkit?.messageHandlers?.localVault;
 }
-export function setNativeFinderSelection(path: string | null, workspaceRoot: string | null) {
-  nativeVaultBridge()?.postMessage({ id: crypto.randomUUID(), method: "finderSelection", params: { path, workspaceRoot } });
+export function setNativeFinderSelection(path: string | null, workspaceRoot: string | null, itemId: string | null = null) {
+  nativeVaultBridge()?.postMessage({ id: crypto.randomUUID(), method: "finderSelection", params: { path, workspaceRoot, itemId } });
 }
 export function setVaultTransport(transport: VaultTransport) {
   fallbackTransport = transport;

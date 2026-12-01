@@ -28,7 +28,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let idle = result?["idle"] as? Bool == true && durability?.count == 1 && durability?["outcome"] as? String == "durable"
         return (result?["ok"] as? Bool == true && (complete || localFile || idle), durability)
     }
-    static var entryURL: URL? {
+    nonisolated static var entryURL: URL? {
         guard let resources = Bundle.main.resourceURL?.appendingPathComponent("LocalVault", isDirectory: true) else { return nil }
         return bundledEntry(in: resources)
     }
@@ -48,6 +48,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
     private var root: URL?
     private var folderWindowTitle = "TextText"
+    private var shutDown = false
+    private var finderSelectionItemId: String?
+    private var exportControl: NativeDocumentExportControl?
     private var finderSelectionPath: String?
     private var scoped = false
     private var watcher: WorkspaceFolderWatcher?
@@ -141,7 +144,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     var onSignOut: ((@escaping (Result<Void, Error>) -> Void) -> Void)?
     var onSettings: (() -> Void)?
 
-    init(entry: URL, root initialRoot: URL? = nil,
+    init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true,
          websiteDataStore: WKWebsiteDataStore? = nil,
          collaboration: LocalVaultCollaboration? = nil,
          credentials: @escaping LocalVaultConnectionController.CredentialsProvider = { nil },
@@ -158,6 +161,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         self.credentials = provider
         self.profileAccount = initialAccount
         let configuration = WKWebViewConfiguration()
+        if !restoreLocation {
+            configuration.userContentController.addUserScript(WKUserScript(source: "window.texttextFreshWindow = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         if let websiteDataStore { configuration.websiteDataStore = websiteDataStore }
         else if let account = profileAccount, let accountId = account.accountId,
                 let identifier = try? Self.accountProfileIdentifier(origin: account.origin, accountId: accountId) {
@@ -172,6 +178,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         window.setFrameAutosaveName("TextTextLocalVault")
         super.init(window: window)
         window.delegate = self
+        configureDocumentExport(window)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.configuration.userContentController.add(VaultMessageProxy(self), name: "localVault")
@@ -201,8 +208,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     deinit { watcherFallbackTimer?.invalidate(); watcher?.stop(); if scoped { root?.stopAccessingSecurityScopedResource() } }
 
-    // AppDelegate retains the editor after Command-W. Confirm local durability
-    // before hiding the window, while preserving its native session for reopen.
+    // Confirm local durability before closing this independent editor session.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if windowCloseApproved { return true }
         if windowClosePending { return false }
@@ -233,6 +239,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let uuid = String(hex[0..<8]) + "-" + String(hex[8..<12]) + "-" + String(hex[12..<16]) + "-" + String(hex[16..<20]) + "-" + String(hex[20..<32])
         return UUID(uuidString: uuid)!
     }
+    func acquireExitInputFence() -> (() -> Void)? { fenceNativeInput() }
     private func fenceNativeInput() -> (() -> Void)? {
         guard let window else { return {} }
         let id = UUID()
@@ -281,6 +288,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        shutDown = true; exportControl?.isHidden = true
         cancelCaptureLaunch()
         onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
@@ -294,8 +302,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func present() { NSApp.activate(ignoringOtherApps: true); showWindow(nil); window?.makeKeyAndOrderFront(nil) }
 
+    private func profileMatches(_ current: LocalVaultAccountCredential?) -> Bool {
+        profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
+    }
+
     var finderSelectionURL: URL? {
-        guard window?.isKeyWindow == true, !switchingWorkspace, accountFence == nil,
+        guard window?.isKeyWindow == true, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
               let root, let path = finderSelectionPath,
               let url = try? LocalVaultDocumentStore(root: root).url(for: path),
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
@@ -303,8 +315,68 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return url
     }
 
+    private func configureDocumentExport(_ window: NSWindow) {
+        let control = NativeDocumentExportControl(frame: NSRect(x: 0, y: 0, width: 28, height: 22))
+        control.isHidden = true
+        control.makePromise = { [weak self] in self?.documentExportPromise() }
+        control.onPress = { [weak self] in self?.saveDocumentExportCopy() }
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = control; accessory.layoutAttribute = .right
+        window.addTitlebarAccessoryViewController(accessory)
+        exportControl = control
+    }
+    func documentExportPromise() -> NativeDocumentFilePromise? {
+        guard !shutDown, !rendererUnavailable, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
+              let root, let path = finderSelectionPath, let itemId = finderSelectionItemId,
+              UUID(uuidString: itemId) != nil,
+              let file = try? LocalVaultDocumentStore(root: root).url(for: path) else { return nil }
+        let generation = watcherGeneration, epoch = pageBridge.epoch, account = credentials()
+        let current: @MainActor () -> Bool = { [weak self] in
+            guard let self, self.root == root, self.watcherGeneration == generation, self.pageBridge.epoch == epoch,
+                  self.finderSelectionPath == path, self.finderSelectionItemId == itemId,
+                  !self.shutDown, !self.rendererUnavailable, !self.switchingWorkspace, self.accountFence == nil else { return false }
+            let now = self.credentials()
+            guard self.profileMatches(now) else { return false }
+            return account.map { owner in now.map { owner.sameAccount(as: $0) } ?? false } ?? (now == nil)
+        }
+        return try? NativeDocumentFilePromise(fileName: file.lastPathComponent, root: root, isCurrent: current, prepare: { [weak self] in
+            guard current(), let web = self?.webView else { throw NativeDocumentExportError.changed }
+            // Export flushes the selected document without issuing an agent Stop
+            // or coalescing into the native exit/remote-stop decision barrier.
+            let value = try await web.callAsyncJavaScript(
+                "return await window.texttextFlushForNativeClose?.() ?? {ok:false}", arguments: [:], in: nil, contentWorld: .page)
+            let decision = Self.nativeFlushDecision(value)
+            guard decision.acknowledged, decision.durability?["itemId"] as? String == itemId else { throw NativeDocumentExportError.pendingSave }
+            guard current() else { throw NativeDocumentExportError.changed }
+            let hash = decision.durability?["fileHash"] as? String
+            let bytes = try await Task.detached(priority: .userInitiated) {
+                try LocalVaultDocumentStore(root: root).exportSnapshot(path: path, expectedItemId: itemId, expectedHash: hash)
+            }.value
+            guard current() else { throw NativeDocumentExportError.changed }
+            return bytes
+        })
+    }
+    private func saveDocumentExportCopy() {
+        guard let promise = documentExportPromise(), let window, window.attachedSheet == nil else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = promise.fileName
+        panel.allowedContentTypes = [UTType("org.textbundle.pack") ?? .zip]
+        panel.title = "Export document copy"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let destination = panel.url else { return }
+            Task { @MainActor in
+                do { try await promise.fulfill(to: destination) }
+                catch {
+                    guard let window = self?.window, window.attachedSheet == nil else { return }
+                    let alert = NSAlert(error: error)
+                    _ = await alert.beginSheetModal(for: window)
+                }
+            }
+        }
+    }
+
     func openFile(_ url: URL, mode: TextTextItemOpenMode? = nil, manageAccess: Bool = false, expectedItemId: String? = nil) -> Bool {
-        guard let root else { return false }
+        guard inputFences.isEmpty, !shutDown, let root else { return false }
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         guard path.hasPrefix(prefix), url.pathExtension.lowercased() == "textpack" else { return false }
@@ -340,12 +412,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func openItemLink(_ link: TextTextItemLink, manageAccess: Bool = false) {
+        guard inputFences.isEmpty, !shutDown else { return }
         pendingItemLink = (link, manageAccess)
         retryPendingItemLink()
     }
 
     private func retryPendingItemLink() {
-        guard let (link, manageAccess) = pendingItemLink, !switchingWorkspace, accountFence == nil,
+        guard inputFences.isEmpty, !shutDown, let (link, manageAccess) = pendingItemLink, !switchingWorkspace, accountFence == nil,
               let profileAccount, let current = credentials(), profileAccount.sameAccount(as: current) else { return }
         let status = connection?.status ?? [:]
         let destination = Self.itemLinkDestination(link, workspaceId: status["workspaceId"] as? String,
@@ -367,7 +440,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
         let current = credentials()
-        let same = profileAccount.flatMap { owner in current.map { owner.sameAccount(as: $0) } } ?? (current == nil)
+        let same = profileMatches(current)
         if !same {
             cancelCaptureLaunch()
             pendingItemLink = nil
@@ -377,6 +450,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             agent?.stop(); agent = nil
             legacyDraftsWindow?.close(); legacyDraftsWindow = nil
             if accountFence == nil { accountFence = fenceNativeInput() }
+            exportControl?.isHidden = true
             collaboration?.cancelAll()
             connection?.credentialsChanged()
             emit("texttext:vault-sync-status", value: ["connected": false, "available": current != nil,
@@ -384,6 +458,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             return
         }
         accountFence?(); accountFence = nil
+        exportControl?.isHidden = finderSelectionPath == nil || finderSelectionItemId == nil || shutDown
         if let connection { connection.credentialsChanged(); return }
         guard let root else { return }
         connection = LocalVaultConnectionController(root: root, verifiedCredentials: self.credentials, mirrorPolicyFactory: policyFactory)
@@ -397,7 +472,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         emit("texttext:vault-sync-status", value: connection?.status ?? [:])
         connection?.connectAutomatically()
     }
-    private func refreshSpotlight() {
+    func refreshSpotlight() {
         guard let root, let connection, let account = credentials(), let accountId = account.accountId,
               profileAccount?.sameAccount(as: account) == true,
               connection.status["accountId"] as? String == accountId,
@@ -556,12 +631,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func editHistory(_ direction: String) {
+        guard inputFences.isEmpty, !shutDown else { return }
         emit(direction == "redo" ? "texttext:document-redo" : "texttext:document-undo", value: [:])
     }
     var externalImportRoot: URL? { root?.standardizedFileURL.resolvingSymlinksInPath() }
 
     func acceptsQueuedFiling(account: LocalVaultAccountCredential, root selectedRoot: URL?) -> Bool {
-        guard !switchingWorkspace, accountFence == nil, externalImportRoot == selectedRoot,
+        guard inputFences.isEmpty, !shutDown, !switchingWorkspace, accountFence == nil, externalImportRoot == selectedRoot,
               connection?.requiresAccountReview != true, let active = credentials(),
               active.origin == account.origin, active.token == account.token else { return false }
         return active.accountId == nil || active.accountId == account.accountId
@@ -654,7 +730,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         beginNativePicker(requestID)
     }
-    func newDocument() { emit("texttext:vault-new", value: [:]) }
+    func newDocument() { guard inputFences.isEmpty, !shutDown else { return }; emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !rendererUnavailable else { return }
         loaded = true
@@ -720,6 +796,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func requestCapture(_ launch: NativeCaptureLaunch) {
+        guard inputFences.isEmpty, !shutDown, accountFence == nil, profileMatches(credentials()) else { return }
         // Repeated shortcuts summon the existing draft rather than replacing
         // accepted input. Keep the first request while the editor is loading.
         if pendingCaptureLaunch == nil { pendingCaptureLaunch = launch }
@@ -747,12 +824,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             guard let self else { return }
             defer { if self.captureLaunchGeneration == generation { self.captureLaunchTask = nil } }
             for _ in 0..<200 {
-                guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id else { return }
-                if self.loaded && !self.rendererUnavailable {
+                guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id,
+                      self.accountFence == nil, self.profileMatches(self.credentials()) else { return }
+                if self.loaded && !self.rendererUnavailable && self.inputFences.isEmpty {
                     let epoch = self.pageBridge.epoch
                     let accepted = try? await self.webView.callAsyncJavaScript(
                         "return window.texttextCapture?.(request) ?? false", arguments: ["request": launch.payload.merging(["workspaceRoot": self.root?.path as Any? ?? NSNull()]) { _, next in next }], in: nil, contentWorld: .page)
-                    guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id else { return }
+                    guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id,
+                      self.accountFence == nil, self.profileMatches(self.credentials()) else { return }
                     if accepted as? Bool == true && !self.rendererUnavailable && self.pageBridge.epoch == epoch { self.pendingCaptureLaunch = nil; return }
                 }
                 do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
@@ -767,7 +846,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     private func sendPendingOpen() {
-        guard loaded, let request = pendingOpen else { return }
+        guard inputFences.isEmpty, !shutDown, loaded, let request = pendingOpen else { return }
         pendingOpen = nil
         var value: [String: Any] = ["path": request.path, "manageAccess": request.manageAccess]
         if let mode = request.mode { value["mode"] = mode.rawValue }
@@ -814,7 +893,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         watcherGeneration = UUID()
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
-        finderSelectionPath = nil
+        finderSelectionPath = nil; finderSelectionItemId = nil; exportControl?.isHidden = true
         if root != nil {
             pendingOpen = nil
             pendingItemLink = nil
@@ -822,6 +901,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         rendererRecoveryGeneration = UUID()
         onSpotlightChange?(nil)
         cancelCaptureLaunch()
+        shutDown = false
         root = url
         // Account workspaces are provisioned once by the server. Selecting a
         // folder must not create another set of local starter identities.
@@ -1004,7 +1084,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                                     hasRecoveryEngine: connection?.collaborationEngine != nil)
         let params = body["params"] as? [String: Any] ?? [:]
         if method == "finderSelection" {
-            finderSelectionPath = params["workspaceRoot"] as? String == root?.path ? params["path"] as? String : nil
+            let currentRoot = params["workspaceRoot"] as? String == root?.path
+            finderSelectionPath = currentRoot ? params["path"] as? String : nil
+            let itemId = params["itemId"] as? String
+            finderSelectionItemId = currentRoot && itemId.flatMap(UUID.init(uuidString:)) != nil ? itemId : nil
+            exportControl?.isHidden = finderSelectionPath == nil || finderSelectionItemId == nil || accountFence != nil
             return
         }
         if method == "workspacesList" {

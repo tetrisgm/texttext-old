@@ -899,9 +899,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [selected, setSelectedState] = useState<VaultFile | null>(null);
   const selectedPath = selected?.path ?? null;
   const selectionRoot = listing?.root ?? null;
+  const finderSelectionItemId = selected ? packIdentity(selected.markdown) || null : null;
   useEffect(() => {
-    if (allowFolderPicker) setNativeFinderSelection(selectedPath, selectionRoot);
-  }, [allowFolderPicker, selectedPath, selectionRoot]);
+    if (allowFolderPicker) setNativeFinderSelection(selectedPath, selectionRoot, finderSelectionItemId);
+  }, [allowFolderPicker, selectedPath, selectionRoot, finderSelectionItemId]);
   const [liveTitle, setLiveTitle] = useState<{ path: string; title: string } | null>(null);
   const updateSelectedTitle = useCallback((path: string, title: string) => {
     setLiveTitle(current => current?.path === path && current.title === title ? current : { path, title });
@@ -1053,7 +1054,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         setLocationReadyRoot(root);
         return;
       }
-      const saved = readVaultLocation(localStorage, root);
+      const saved = allowFolderPicker && (window as Window & { texttextFreshWindow?: boolean }).texttextFreshWindow
+        ? null : readVaultLocation(localStorage, root);
       const location = resolveVaultLocation(saved, visibleListing.items.map(item => item.path), folders, visibleListing.folderIdentities);
       setDestinationFolder(location.folder);
       if (!location.path) {

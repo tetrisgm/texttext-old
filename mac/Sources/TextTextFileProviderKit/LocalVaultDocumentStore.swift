@@ -274,6 +274,28 @@ public struct LocalVaultDocumentStore: Sendable {
         return try outcome.get()
     }
 
+    /// A validated copy of the exact saved archive, including opaque entries.
+    /// Export never regenerates the package or creates source history files.
+    public func exportSnapshot(path: String, expectedItemId: String, expectedHash: String? = nil) throws -> Data {
+        try ReplacementRecoveryRegistry(root: root).assertPathReadable(path)
+        let target = try url(for: path)
+        var result: Result<Data, Error>?
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: target, options: [], error: &coordinationError) { coordinated in
+            result = Result {
+                let bytes = try StableFileSnapshot.read(coordinated)
+                let document = try parseDocument(path: path, bytes: bytes, preserveHistory: false)
+                guard MarkdownIdentityCodec.extract(from: document.contents.markdown)?.itemId == expectedItemId,
+                      expectedHash == nil || document.hash == expectedHash else { throw Failure.changed }
+                try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: expectedItemId, path: path)
+                return bytes
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw CocoaError(.fileReadUnknown) }
+        return try result.get()
+    }
+
     /// Collection sorting reads text metadata without expanding image entries.
     /// Template callers can opt into the small JSON look entries without loading assets.
     public func readMetadata(path: String, includeTemplate: Bool = false) throws -> Document {

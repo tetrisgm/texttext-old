@@ -223,3 +223,13 @@ it("carries only allowlisted native checkpoint failure classification on checkpo
   surface.dispatchEvent(new CustomEvent("texttext:vault-reply", {detail:{id:sent.at(-1)!.id,error}}));
   await rejected; expect(invoked).toBe(false);
 });
+it("sends the selected canonical identity with native file-action context", async () => {
+  vi.resetModules();
+  const postMessage = vi.fn();
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { webkit: { messageHandlers: { localVault: { postMessage } } } }));
+  const { setNativeFinderSelection } = await import("./bridge");
+  setNativeFinderSelection("Notes/One.textpack", "/Fixture", "canonical-id");
+  expect(postMessage.mock.calls[0][0]).toMatchObject({ method: "finderSelection", params: { path: "Notes/One.textpack", workspaceRoot: "/Fixture", itemId: "canonical-id" } });
+  setNativeFinderSelection(null, null);
+  expect(postMessage.mock.calls[1][0].params).toEqual({ path: null, workspaceRoot: null, itemId: null });
+});

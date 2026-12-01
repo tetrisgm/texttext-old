@@ -5,6 +5,26 @@ import XCTest
 
 @MainActor
 final class NativeCaptureLaunchTests: XCTestCase {
+    func testExitFenceRejectsLateNativeCaptureAndFileOpening() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let entry = root.appendingPathComponent("fixture.html")
+        try Data("<html></html>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: root, websiteDataStore: .nonPersistent(),
+            testDependencies: .init(observesFiles: false, connectsAutomatically: false))
+        defer { controller.shutdown() }
+        let release = try XCTUnwrap(controller.acquireExitInputFence())
+        let launch = try XCTUnwrap(NativeCaptureLaunch(mode: .mixed, text: "Late clipboard"))
+        controller.requestCapture(launch)
+        XCTAssertNil(controller.pendingCaptureLaunch)
+        XCTAssertFalse(controller.openFile(root.appendingPathComponent("Note.textpack")))
+        release()
+        controller.requestCapture(launch)
+        XCTAssertEqual(controller.pendingCaptureLaunch?.id, launch.id)
+        XCTAssertFalse(controller.window?.isVisible ?? true)
+    }
     func testClipboardBoundsNeverTruncateUnicode() throws {
         let text = String(repeating: "é", count: 500_000)
         XCTAssertEqual(try XCTUnwrap(NativeCaptureLaunch(mode: .mixed, text: text)).text, text)
