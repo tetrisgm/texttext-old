@@ -25,7 +25,7 @@ export TEXTTEXT_MODEL_EVAL_REPO="$PWD"
 export TEXTTEXT_MODEL_EVAL_SOURCE=$(git rev-parse --verify --end-of-options "${TEXTTEXT_MODEL_EVAL_REF:-08971598}^{commit}")
 mkdir "$TEXTTEXT_VAULT_ROOT" "$fixture/source"
 git archive "$TEXTTEXT_MODEL_EVAL_SOURCE" | tar -xf - -C "$fixture/source"
-cp scripts/verify-project-memory-model.ts "$fixture/source/scripts/"
+cp scripts/verify-project-memory-model.ts scripts/project-evaluation-codex.ts "$fixture/source/scripts/"
 ln -s "$PWD/node_modules" "$fixture/source/node_modules"
 cd "$fixture/source"
 npm run db:push >"$fixture/migration.log" 2>&1 || { tail -22 "$fixture/migration.log"; exit 1; }
