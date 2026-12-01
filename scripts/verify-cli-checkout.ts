@@ -212,8 +212,71 @@ async function main() {
     await assert.rejects(apply(...deniedArgs), /closed without a matching deletion/);
     assert((await listVaultTextpacks(location)).items.some(item => item.itemId === replayed.receipts[0].id));
     assert.equal((await apply()).receipts.length, 0);
+
+    const retiredFolders = ["Notes", "Bookmarks", "Blog"];
+    for (const relativePath of retiredFolders) {
+      await createVaultFolder({ ...location, relativePath, operationId: randomUUID(), actorUserId: owner.id, actorType: "human", beforeCommit: async () => {} });
+    }
+    const beforeConvenience = await listVaultTextpacks(location);
+    assert(retiredFolders.every(folder => beforeConvenience.folders.includes(folder)));
+    const newBody = "A convenience command preserves **Markdown**.";
+    const bodyFile = path.join(scratch, "convenience.md");
+    await writeFile(bodyFile, newBody);
+    const newItems = new Map<string, string>();
+    for (const folder of ["Work/Nested", ""]) {
+      const placement = folder ? "Nested" : "Root";
+      const captureTitle = `${placement} captured thought`;
+      const captureBody = `Keep this ${placement.toLowerCase()} paragraph.\n\nIts second paragraph stays.`;
+      const sourceUrl = `https://example.com/${placement.toLowerCase()}-saved-link`;
+      const cases = [
+        { args: ["capture", `${captureTitle}\n\n${captureBody}`], title: captureTitle, body: captureBody, kind: "note" },
+        { args: ["capture", sourceUrl], title: "example.com", body: `[example.com](${sourceUrl})`, kind: "bookmark", sourceUrl },
+        { args: ["new", `${placement} convenience draft`, "--from", bodyFile], title: `${placement} convenience draft`, body: newBody, kind: "note" },
+      ];
+      for (const entry of cases) {
+        const [verb] = entry.args;
+        const label = `${verb} ${entry.kind} in ${folder || "workspace root"}`;
+        const args = [...entry.args, ...(folder ? ["--folder", folder] : []), "--idempotency-key", `convenience-${placement}-${verb}-${entry.kind}`, "--json"];
+        const receipt = await execute(args);
+        assert.equal(receipt.ok, true, label);
+        assert.equal(typeof receipt.document, "string", label);
+        const item = (await listVaultTextpacks(location)).items.find(candidate => candidate.relativePath === receipt.document);
+        assert(item, `${label}: receipt path missing from the canonical inventory`);
+        assert.match(item.itemId, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+        const filename = `${entry.title}-${item.itemId.slice(0, 8)}.textpack`;
+        assert.equal(item.relativePath, folder ? `${folder}/${filename}` : filename, label);
+        if (verb === "capture") {
+          assert.deepEqual(receipt, { ok: true, document: item.relativePath, item_id: item.itemId, kind: entry.kind, saved_to: folder, title: entry.title }, label);
+        }
+        const stored = await read(item.itemId);
+        assert.equal(stored.document.presentation.template.id, `texttext.${entry.kind}`, label);
+        assert.equal(stored.document.content.title, entry.title, label);
+        assert.equal(stored.document.content.body, entry.body, label);
+        assert.equal(stored.document.content.fields.sourceUrl, entry.sourceUrl, label);
+        assert.equal(digest(stored.pack.bytes), item.revision, label);
+
+        assert.deepEqual(await execute(args), receipt, `${label}: changed retry receipt`);
+        const retried = (await listVaultTextpacks(location)).items.filter(candidate => candidate.relativePath === item.relativePath);
+        assert.deepEqual(retried, [item], `${label}: changed retry identity or canonical revision`);
+        assert(!newItems.has(item.itemId), `${label}: identity reused for a different create`);
+        newItems.set(item.itemId, item.relativePath);
+      }
+    }
+    const previousIds = new Set(beforeConvenience.items.map(item => item.itemId));
+    const added = (await listVaultTextpacks(location)).items.filter(item => !previousIds.has(item.itemId));
+    assert.deepEqual(new Map(added.map(item => [item.itemId, item.relativePath])), newItems, "A retry added an unexpected document");
+
+    // The old CLI sent Notes as an explicit destination even with no --folder.
+    const historicalArgs = ["new", "Earlier unqualified draft", "--from", bodyFile, "--idempotency-key", "historical-cli-new", "--json"];
+    const historicalReceipt = await execute([...historicalArgs, "--folder", "Notes"]);
+    assert.match(historicalReceipt.document, /^Notes\/Earlier unqualified draft-/);
+    const beforeUpgradeRetry = (await listVaultTextpacks(location)).items;
+    assert.deepEqual(await execute(historicalArgs), historicalReceipt);
+    assert.deepEqual((await listVaultTextpacks(location)).items, beforeUpgradeRetry);
+
     console.log(JSON.stringify({ documents: 3, richAsset: true, missingNoDelete: true, unchangedOperations: 0,
-      lostCreateReplies: 1, lostReplaceReplies: 1, lostProposalReplies: 1, approvedRecoverableTrash: true, deniedTrashRetained: true, isolatedAccountDenied: true }));
+      lostCreateReplies: 1, lostReplaceReplies: 1, lostProposalReplies: 1, approvedRecoverableTrash: true, deniedTrashRetained: true, isolatedAccountDenied: true,
+      convenienceCreates: added.length, stableConvenienceRetries: newItems.size, historicalConvenienceRetry: true }));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

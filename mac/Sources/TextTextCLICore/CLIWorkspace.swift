@@ -771,11 +771,14 @@ public final class RemoteDocumentStore: @unchecked Sendable {
         kind: String? = nil, idempotencyKey: String? = nil
     ) async throws -> RemoteDocument {
         let current = try await snapshot()
-        let targetFolder = try resolveFolder(folder, kind: kind ?? "note", in: current)
+        let targetFolder = try resolveFolder(folder, in: current)
         let key = idempotencyKey ?? "cli-create-\(UUID().uuidString.lowercased())"
         // Omitted kind is intentional: the canonical command selects the folder's
         // pinned default. An explicit kind remains an explicit override.
-        var arguments: [String: Any] = ["title": title, "folder_path": targetFolder.path, "idempotency_key": key]
+        var arguments: [String: Any] = ["title": title, "idempotency_key": key]
+        // The server files an omitted destination at the root and can replay
+        // matching receipts written before root filing became the default.
+        if let targetFolder { arguments["folder_path"] = targetFolder.path }
         if let body { arguments["body"] = body }
         if let kind { arguments["kind"] = kind }
         let argumentsJSON = String(decoding: try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]), as: UTF8.self)
@@ -818,9 +821,10 @@ public final class RemoteDocumentStore: @unchecked Sendable {
         }
 
         if let authoritativePath {
+            let path = try Self.commandPath(authoritativePath, fallback: "")
+            let parent = path.split(separator: "/").dropLast().joined(separator: "/")
             let document = RemoteDocument(
-                path: try Self.commandPath(authoritativePath, fallback: ""), itemId: itemId,
-                folderId: targetFolder.id, workspaceHandle: current.workspace.blog.handle,
+                path: path, itemId: itemId, folderId: parent, workspaceHandle: current.workspace.blog.handle,
                 representation: .textpack)
             cacheLock.withLock { documentByItemId[itemId] = document }
             return document
@@ -930,8 +934,7 @@ public final class RemoteDocumentStore: @unchecked Sendable {
                   folderPaths.insert(fold(value)).inserted else {
                 throw TextTextCLIError.workspaceUnavailable("the canonical folder inventory is ambiguous or invalid")
             }
-            let mode = fold(value) == "notes" ? "notes" : fold(value) == "bookmarks" ? "bookmarks" : fold(value) == "blog" ? "blog" : ""
-            folders.append(.init(id: value, name: String(components.last!), path: value, mode: mode, parentId: components.count > 1 ? components.dropLast().joined(separator: "/") : nil))
+            folders.append(.init(id: value, name: String(components.last!), path: value, mode: "", parentId: components.count > 1 ? components.dropLast().joined(separator: "/") : nil))
         }
         var identities = Set<String>(), paths = Set<String>(), documents: [RemoteDocument] = []
         for item in inventory.items where !item.isDeleted {
@@ -1015,17 +1018,9 @@ public final class RemoteDocumentStore: @unchecked Sendable {
     }
 
     private func resolveFolder(
-        _ requested: String?, kind: String, in snapshot: Snapshot
-    ) throws -> TextTextWorkspaceFolder {
-        guard let requested, !requested.isEmpty else {
-            guard
-                let inferred = inferredFolder(
-                    for: kind, in: snapshot.workspace.folders)
-            else {
-                throw TextTextCLIError.folderNotFound(kind)
-            }
-            return inferred
-        }
+        _ requested: String?, in snapshot: Snapshot
+    ) throws -> TextTextWorkspaceFolder? {
+        guard let requested, !requested.isEmpty else { return nil }
         let normalized =
             requested
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -1042,13 +1037,6 @@ public final class RemoteDocumentStore: @unchecked Sendable {
                 requested,
                 matches.map { displayPath(for: $0, folders: snapshot.workspace.folders) })
         }
-    }
-
-    private func inferredFolder(
-        for kind: String, in folders: [TextTextWorkspaceFolder]
-    ) -> TextTextWorkspaceFolder? {
-        let mode = kind == "bookmark" ? "bookmarks" : kind == "note" ? "notes" : "blog"
-        return folders.first { $0.mode.lowercased() == mode && $0.parentId == nil }
     }
 
     private func displayPath(

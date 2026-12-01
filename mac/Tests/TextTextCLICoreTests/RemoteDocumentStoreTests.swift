@@ -71,13 +71,17 @@ final class RemoteDocumentStoreTests: XCTestCase {
         catch TextTextCLIError.documentNotFound { }
     }
 
-    func testDefaultFolderRoleKeepsExistingLowercasePhysicalSpelling() async throws {
-        let api = FakeCLISyncAPI(workspace: workspace(folders: []), manifests: [:], commandPath: "notes/New.textpack")
-        await api.setCanonicalInventory(.init(workspaceId: "workspace", accountId: "account", name: "Fixture", folders: ["notes"], items: []))
+    func testCreateWithoutFolderFilesAtRootWithRetiredCategoryNamesPresent() async throws {
+        let api = FakeCLISyncAPI(workspace: workspace(folders: []), manifests: [:], commandPath: "New.textpack")
+        await api.setCanonicalInventory(.init(workspaceId: "workspace", accountId: "account", name: "Fixture", folders: ["Notes", "Bookmarks", "Blog"], items: []))
         let created = try await RemoteDocumentStore(api: api).create(title: "New")
-        let request = await api.lastCreate()
-        XCTAssertEqual(request?.folderPath, "notes")
-        XCTAssertEqual(created.path, "notes/New.textpack")
+        let sent = await api.lastCreate()
+        let request = try XCTUnwrap(sent)
+        let args = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(request.markdown.utf8)) as? [String: Any])
+        XCTAssertNil(args["folder_path"])
+        XCTAssertNil(args["kind"])
+        XCTAssertEqual(created.path, "New.textpack")
+        XCTAssertEqual(created.folderId, "")
     }
 
     func testRequestedFolderNormalizesNFCButSendsExactPhysicalSpelling() async throws {
