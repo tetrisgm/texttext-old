@@ -139,6 +139,20 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual((body["command"] as? [String: Any])?["if_match_hash"] as? String, revision)
     }
 
+    func testQueryBoardRelayPreservesSeparatePresentationFolder() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let hash = String(repeating: "a", count: 64)
+        let scope = ["folderPath": "Roadmap", "folderId": "folder_board"]
+        let params: [String: Any] = ["itemId": "source_note", "operationId": UUID().uuidString,
+                                      "itemHash": hash, "viewHash": hash, "status": "done", "queryBoard": scope]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "adoptBoardStatus", params: params)
+        XCTAssertEqual(request.url?.path, "/api/vault/\(workspaceId)/items/source_note/board-status")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["queryBoard"] as? [String: String], scope)
+    }
+
     func testNotebookConnectionsRequireFolderOnRead() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspaceId = UUID().uuidString

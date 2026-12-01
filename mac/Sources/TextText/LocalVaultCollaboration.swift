@@ -547,7 +547,17 @@ final class LocalVaultCollaboration {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["streamId": streamId])
         } else if boardAdoption {
-            guard Set(params.keys) == ["itemId", "operationId", "itemHash", "viewHash", "status"],
+            var keys: Set<String> = ["itemId", "operationId", "itemHash", "viewHash", "status"]
+            let queryBoard = params["queryBoard"] as? [String: Any]
+            if let queryBoard {
+                guard Set(queryBoard.keys) == ["folderPath", "folderId"],
+                      let path = queryBoard["folderPath"] as? String, path.utf8.count <= 1000,
+                      path.isEmpty ? queryBoard["folderId"] is NSNull : (queryBoard["folderId"] as? String).map(identifier) == true else {
+                    throw LocalVaultCollaborationError(code: "400", message: "Choose a valid query board.")
+                }
+                keys.insert("queryBoard")
+            }
+            guard Set(params.keys) == keys,
                   let operationId = params["operationId"] as? String, UUID(uuidString: operationId) != nil,
                   let itemHash = params["itemHash"] as? String, let viewHash = params["viewHash"] as? String,
                   [itemHash, viewHash].allSatisfy({ $0.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil }),
@@ -556,8 +566,9 @@ final class LocalVaultCollaboration {
             }
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["operationId": operationId,
-                "itemHash": itemHash, "viewHash": viewHash, "status": status])
+            var body: [String: Any] = ["operationId": operationId, "itemHash": itemHash, "viewHash": viewHash, "status": status]
+            if let queryBoard { body["queryBoard"] = queryBoard }
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         } else if decisionRequest {
             let writes = method == "supersedeDecision"
             let keys: Set<String> = writes ? ["itemId", "replacementId", "hash", "operationId"] : ["itemId"]

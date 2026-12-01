@@ -24,7 +24,7 @@ import { NoteEmojiPicker } from "@/components/document/NoteEmojiPicker";
 import { FieldInput } from "@/components/document/FieldInput";
 import { createVaultDocumentReferences } from "./reference-choices";
 import { VaultTaskBoard } from "./VaultTaskBoard";
-import type { BoardMove, BoardMoveOutcome } from "./board-move";
+import type { BoardMove, BoardMoveOutcome, QueryBoard } from "./board-move";
 
 const PAGE_SIZE = 24;
 type DraftImage = { id: string; file: File; url: string };
@@ -93,7 +93,7 @@ export function VaultDocumentGrid({ listing, folder, childFolders, onOpenFolder,
   onMoveBoardCard?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
   queryItemIds?: readonly string[];
-  standardBoard?: { adoptViewHash?: string };
+  standardBoard?: { adoptViewHash?: string; queryBoard?: QueryBoard };
 }) {
   const [page, setPage] = useState(0);
   const [view, setView] = useState("");

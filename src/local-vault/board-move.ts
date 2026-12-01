@@ -6,6 +6,7 @@ import { packIdentity } from "./pack";
 import type { Doc } from "yjs";
 import { isLocalHandoffCapability } from "./local-handoff-capability";
 
+export type QueryBoard = { folderPath: string; folderId: string | null };
 export type BoardMove = {
   path: string;
   itemId: string;
@@ -14,6 +15,7 @@ export type BoardMove = {
   from: string | null;
   to: string;
   adoptViewHash?: string;
+  queryBoard?: QueryBoard;
 };
 export type BoardMoveOutcome = "server" | "local";
 type NativeBoardScope = { accountId: string; assertCurrent: () => void };
@@ -54,6 +56,7 @@ export async function moveBoardCard(workspaceId: string, root: string, move: Boa
     const operationId = crypto.randomUUID();
     const saved = await request<{ status: string; itemId: string; relativePath: string }>("adoptBoardStatus", {
       itemId: move.itemId, itemHash: file.hash, viewHash: move.adoptViewHash, status: move.to, operationId,
+      ...(move.queryBoard && { queryBoard: move.queryBoard }),
     });
     nativeScope?.assertCurrent();
     if (saved.status !== "written" || saved.itemId !== move.itemId || saved.relativePath !== move.path) {

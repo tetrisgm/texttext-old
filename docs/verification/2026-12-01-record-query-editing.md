@@ -1,0 +1,7 @@
+# Record queries in the workspace
+
+A workspace owner can choose a folder design, select **New from records**, and save a query by record type, source folder, project, or status. The form uses the existing make_view command with the captured folder identity, prior view revision, and one retry key. Editing the filter and choosing a layout can replace the saved presentation by explicit confirmation. Records and their locations remain independent of the presentation.
+
+An ordinary note on a standard query board can adopt the board’s status when a person moves it. The write verifies the current note hash, board revision, board folder identity, query membership, and source access before changing the note’s workflow. A guarded move leaves the note in its source folder and preserves its text.
+
+Isolated Chromium verified folder navigation, query form inputs, retry with the identical request, an across-folder card move, and light and dark board rendering. The real 129-call PostgreSQL fixture exercised both the owner HTTP view form and tool readback. It rejected unauthorized and stale saves, rejected the wrong board identity and a note outside the source, and denied a second account that could edit the note but could not see the declared source folder. The accepted note move replayed exactly, retained the original path and prose, and was visible in a fresh query. The Swift relay tests pin the workspace and carry the guarded request. Hosted and signed installed acceptance remain open.

@@ -9,7 +9,7 @@ import { collectionBoardGroups } from "@/lib/presentation/collection-layout";
 import { statusWorkflowOptions } from "@/lib/presentation/workflow";
 import type { VaultItem } from "./bridge";
 import type { FolderPreview } from "./folder-collection";
-import type { BoardMove, BoardMoveOutcome } from "./board-move";
+import type { BoardMove, BoardMoveOutcome, QueryBoard } from "./board-move";
 
 export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove, decisionActions, standardBoard }: {
   items: readonly VaultItem[];
@@ -19,7 +19,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
   onOpen: (path: string) => void;
   onMove?: (move: BoardMove) => Promise<BoardMoveOutcome>;
   decisionActions?: DecisionActions;
-  standardBoard?: { adoptViewHash?: string };
+  standardBoard?: { adoptViewHash?: string; queryBoard?: QueryBoard };
 }) {
   const drag = useRef<string | null>(null);
   const pending = useRef(false);
@@ -82,7 +82,7 @@ export function VaultTaskBoard({ items, previews, template, busy, onOpen, onMove
     setFeedback(null);
     try {
       const outcome = await onMove({ path, itemId: row.item.itemId, template: row.reference, field: field.id, from: row.value, to: value,
-        ...(row.adopt && { adoptViewHash: row.adopt }) });
+        ...(row.adopt && { adoptViewHash: row.adopt, ...(standardBoard?.queryBoard && { queryBoard: standardBoard.queryBoard }) }) });
       const text = outcome === "local"
         ? `${row.title} moved to ${option.label} on this device. Sync is pending.`
         : `${row.title} moved to ${option.label}.`;

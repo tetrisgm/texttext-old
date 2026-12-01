@@ -509,6 +509,53 @@ async function main() {
       fields: { status: "cleared" }, idempotency_key: "authored-triage-move" });
     const refreshedTriage = await fresh<BoardList>("list_items", { folder_id: authored.folder_id, include_folder_view: true });
     assert.equal(refreshedTriage.items.find(entry => entry.id === triageCard.itemId)?.workflow_status?.value, "cleared");
+    const plainSource = await fresh<{ relativePath: string }>("create_folder", {
+      name: "Query board source", parent_path: "", idempotency_key: "query-board-source",
+    });
+    const queryBoardFolder = await fresh<{ relativePath: string }>("create_folder", {
+      name: "Query board presentation", parent_path: "", idempotency_key: "query-board-target",
+    });
+    const boardFolders = (await fresh<{ folders: { id: string; path: string }[] }>("list_folders", {})).folders;
+    const sourceFolderId = boardFolders.find(folder => folder.path === plainSource.relativePath)!.id;
+    const queryNote = await fresh<SavedRecord>("create_item", {
+      title: "An ordinary source note", body: "Keep these exact words.", kind: "note",
+      folder_path: plainSource.relativePath, idempotency_key: "query-board-source-note",
+    });
+    const queryBoard = await fresh<ViewReceipt>("make_view", {
+      folder_path: queryBoardFolder.relativePath, layout: "board", idempotency_key: "query-board-view",
+      query: { record_type: "note", source_folder_id: sourceFolderId },
+    });
+    const hostedBoardCard = new URL(`/api/vault/${workspace.id}/items/${queryNote.itemId}/board-status`, url);
+    const boardAdoption = {
+      operationId: crypto.randomUUID(), itemHash: queryNote.revision, viewHash: queryBoard.revision, status: "done",
+      queryBoard: { folderPath: queryBoardFolder.relativePath, folderId: queryBoard.folder_id },
+    };
+    const adoptQueryNote = (request: typeof boardAdoption, path = hostedBoardCard, token = appToken) => fetch(path, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+    assert.equal((await adoptQueryNote({ ...boardAdoption, queryBoard: { ...boardAdoption.queryBoard, folderId: sourceFolderId } })).status, 409);
+    const outsideCard = new URL(`/api/vault/${workspace.id}/items/${originalTriageNote.itemId}/board-status`, url);
+    assert.equal((await adoptQueryNote({ ...boardAdoption, itemHash: originalTriageNote.revision }, outsideCard)).status, 409);
+    const adoptionGrant = { root: process.env.TEXTTEXT_VAULT_ROOT!, workspaceId: workspace.id, actorUserId: owner.id };
+    const adoptionEmail = "memory-other@example.test";
+    const otherBoardEditor = (await createApiToken(other.id, "Fixture query board editor", { kind: "app", scopes: "sync" })).raw;
+    const boardShare = await inviteVaultGrant({ ...adoptionGrant,
+      scope: { type: "folder", key: queryBoardFolder.relativePath }, role: "viewer", email: adoptionEmail });
+    const itemShare = await inviteVaultGrant({ ...adoptionGrant,
+      scope: { type: "item", key: queryNote.itemId }, role: "editor", email: adoptionEmail });
+    assert.equal((await adoptQueryNote(boardAdoption, hostedBoardCard, otherBoardEditor)).status, 404);
+    assert(await changeVaultGrant({ ...adoptionGrant, scope: { type: "folder", key: queryBoardFolder.relativePath }, grantId: boardShare.id, revoke: true }));
+    assert(await changeVaultGrant({ ...adoptionGrant, scope: { type: "item", key: queryNote.itemId }, grantId: itemShare.id, revoke: true }));
+    const adoptedQueryNote = await adoptQueryNote(boardAdoption);
+    assert.equal(adoptedQueryNote.status, 200, await adoptedQueryNote.clone().text());
+    assert.deepEqual(await (await adoptQueryNote(boardAdoption)).json(), await adoptedQueryNote.json());
+    const checkedQueryNote = (await fresh<{ item: Item }>("read_item", { id: queryNote.itemId })).item;
+    assert.equal(checkedQueryNote.document.content.fields.status, "done");
+    assert.equal(checkedQueryNote.document.content.body, "Keep these exact words.");
+    assert.equal(checkedQueryNote.path, queryNote.relativePath);
+    const queryBoardRead = await fresh<BoardList>("list_items", { folder_id: queryBoard.folder_id, include_folder_view: true });
+    assert(queryBoardRead.items.some(entry => entry.id === queryNote.itemId && entry.workflow_status?.value === "done"));
     const queryFolder = (await fresh<{ relativePath: string }>("create_folder", {
       parent_path: "", name: "Current task query", idempotency_key: "current-task-query-folder",
     })).relativePath;

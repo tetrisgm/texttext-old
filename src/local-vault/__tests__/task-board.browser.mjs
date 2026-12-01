@@ -65,7 +65,13 @@ const bundle = await build({
     window.sharedDesignReads = [];
     window.sharedOpens = [];
     setVaultTransport(async (method, params) => {
-      if (noteAdoption && method === "folderViews") return { files: [adoptionDesign] };
+      if (noteAdoption && method === "folderViews") {
+        if (!noteAdoption.query) return { files: [adoptionDesign] };
+        const snapshot = JSON.parse(adoptionDesign.documentJSON);
+        snapshot.content.fields[FOLDER_RECORD_QUERY_FIELD] = encodeFolderRecordQuery({ record_type: "note", source_folder_id: "folder_source" });
+        return { files: [{ ...adoptionDesign, documentJSON: JSON.stringify(snapshot) }],
+          query: { viewHash: adoptionViewHash, itemIds: [originalNote.itemId], incomplete: false } };
+      }
       if (noteAdoption && method === "preview") {
         const document = emptyDocumentSnapshot({ id: noteAdoption.status ? ADOPTED_BOARD_NOTE_ID : "texttext.note", version: 1 });
         document.content.title = originalNote.title;
@@ -166,11 +172,11 @@ const bundle = await build({
     }
     window.openQueriedFolder = connected => { status = "todo"; queryFixture = { connected }; renderQuery(); };
     function renderAdoption() {
-      root.render(<FolderPresentation key="adoption" listing={{ root: "workspace", items: [originalNote] }}
+      root.render(<FolderPresentation key="adoption" listing={{ root: "workspace", items: [noteAdoption.query ? { ...originalNote, path: "Source/Old note.textpack" } : originalNote], folderIdentities: [{ itemId: "folder_board", relativePath: folder }] }}
         folder={folder} busy={false} onOpen={() => {}}
         onMoveBoardCard={async move => { window.moves.push(move); noteAdoption.status = move.to; renderAdoption(); return "server"; }} />);
     }
-    window.openAdoption = () => { queryFixture = null; noteAdoption = { status: null }; renderAdoption(); };
+    window.openAdoption = (query = false) => { queryFixture = null; noteAdoption = { status: null, query }; renderAdoption(); };
     render();
   `, resolveDir: process.cwd(), loader: "tsx" },
   bundle: true, write: false, outdir: "/tmp/texttext-task-board-fixture", jsx: "automatic",
@@ -291,6 +297,12 @@ try {
   await adoptedNote.waitFor();
   assert.deepEqual(await page.evaluate(() => window.moves.at(-1).adoptViewHash), "a".repeat(64));
   assert.equal(await adoptedNote.inputValue(), "done");
+  await page.evaluate(() => window.openAdoption(true));
+  await ordinaryCard.selectOption("done");
+  await adoptedNote.waitFor();
+  const queryMove = await page.evaluate(() => window.moves.at(-1));
+  assert.equal(queryMove.path, "Source/Old note.textpack");
+  assert.deepEqual(queryMove.queryBoard, { folderPath: "Project", folderId: "folder_board" });
   console.log("PASS board edits, explicit note adoption, decision resolution, query writeback, scoped access, and narrow light/dark layout.");
 } finally {
   await browser.close();
