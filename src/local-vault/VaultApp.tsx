@@ -1566,7 +1566,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       validatePortableFolderPath(folder);
       let baseRevision = observed.hash;
       if (nativeWorkspaceId) {
-        baseRevision = (await vaultRequest<{ baseRevision: string }>("pagePromotionBase", { itemId: selectedItemId, basePath: observed.path, localHash: observed.hash })).baseRevision;
+        baseRevision = (await vaultRequest<{ baseRevision: string }>("cleanHostedRevision", { itemId: selectedItemId, path: observed.path, localHash: observed.hash })).baseRevision;
       } else if (hostedPagePromotion.current) {
         const prepare = hostedPagePromotion.current;
         const ready = await prepare();

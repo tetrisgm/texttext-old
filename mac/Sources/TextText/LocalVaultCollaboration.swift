@@ -1009,17 +1009,17 @@ final class LocalVaultCollaboration {
                     }
                     completion(.success(configuration?.value)); return
                 }
-                if method == "pagePromotionBase" {
-                    guard Set(params.keys) == ["itemId", "basePath", "localHash"],
+                if method == "cleanHostedRevision" {
+                    guard Set(params.keys) == ["itemId", "path", "localHash"],
                           let itemId = params["itemId"] as? String, Self.identifier(itemId),
-                          let path = params["basePath"] as? String, !path.isEmpty, path.utf8.count <= 4096,
+                          let path = params["path"] as? String, !path.isEmpty, path.utf8.count <= 4096,
                           let hash = params["localHash"] as? String, hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
                           let engine = self.engine() else {
-                        throw LocalVaultCollaborationError(code: "400", message: "Open a synced page before adding a subpage.")
+                        throw LocalVaultCollaborationError(code: "400", message: "Choose a synced TextPack.")
                     }
                     let revision: String
                     do { revision = try await engine.hostedRevisionForCleanLocalPack(itemId: itemId, path: path, localHash: hash) }
-                    catch { throw LocalVaultCollaborationError(code: "409", message: "Wait for this page to finish syncing, then try again.") }
+                    catch { throw LocalVaultCollaborationError(code: "409", message: "Wait for this file to finish syncing, then try again.") }
                     try Task.checkCancellation()
                     guard matchesLifetime(self.credentials()), let current = self.credentials(), let account,
                           account.sameAccount(as: current) else { throw LocalVaultCollaborationError(code: "account_changed", message: "This account changed. Your saved work remains on this device.") }

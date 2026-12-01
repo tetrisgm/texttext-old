@@ -53,9 +53,14 @@ export async function moveBoardCard(workspaceId: string, root: string, move: Boa
     throw new Error("This task moved. Reload the board and try again.");
   }
   if (move.adoptViewHash) {
+    // Native TextPacks can be repacked projections of the acknowledged hosted revision.
+    const itemHash = nativeScope
+      ? (await request<{ baseRevision: string }>("cleanHostedRevision", { itemId: move.itemId, path: file.path, localHash: file.hash })).baseRevision
+      : file.hash;
+    nativeScope?.assertCurrent();
     const operationId = crypto.randomUUID();
     const saved = await request<{ status: string; itemId: string; relativePath: string }>("adoptBoardStatus", {
-      itemId: move.itemId, itemHash: file.hash, viewHash: move.adoptViewHash, status: move.to, operationId,
+      itemId: move.itemId, itemHash, viewHash: move.adoptViewHash, status: move.to, operationId,
       ...(move.queryBoard && { queryBoard: move.queryBoard }),
     });
     nativeScope?.assertCurrent();

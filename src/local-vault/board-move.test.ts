@@ -69,6 +69,34 @@ describe("task board updates the underlying collaborative document", () => {
     expect(mocks.acquire).not.toHaveBeenCalled();
   });
 
+  it("uses the hosted revision of the exact native note when adopting a board status", async () => {
+    const queryBoard = { folderPath: "Project", folderId: "project-folder" };
+    mocks.request.mockReset()
+      .mockResolvedValueOnce({ ...config, localFiles: true, localHandoff, accountId: nativeScope.accountId })
+      .mockResolvedValueOnce(file)
+      .mockImplementationOnce(async method => {
+        expect(method).toBe("cleanHostedRevision");
+        return { baseRevision: "hosted-revision" };
+      })
+      .mockResolvedValueOnce({ status: "written", itemId: move.itemId, relativePath: move.path });
+
+    expect(await moveBoardCard("workspace", "root", { ...move, from: null, adoptViewHash: "board-revision", queryBoard }, nativeScope)).toBe("server");
+    expect(mocks.request).toHaveBeenNthCalledWith(3, "cleanHostedRevision", { itemId: move.itemId, path: file.path, localHash: file.hash });
+    expect(mocks.request).toHaveBeenNthCalledWith(4, "adoptBoardStatus", {
+      itemId: move.itemId, itemHash: "hosted-revision", viewHash: "board-revision", status: "done", operationId: expect.any(String), queryBoard,
+    });
+  });
+
+  it("does not request adoption when the native note lacks a clean hosted revision", async () => {
+    mocks.request.mockReset()
+      .mockResolvedValueOnce({ ...config, localFiles: true, localHandoff, accountId: nativeScope.accountId })
+      .mockResolvedValueOnce(file)
+      .mockRejectedValueOnce(new Error("Wait for this file to finish syncing, then try again."));
+
+    await expect(moveBoardCard("workspace", "root", { ...move, from: null, adoptViewHash: "board-revision" }, nativeScope)).rejects.toThrow(/finish syncing/);
+    expect(mocks.request.mock.calls.map(([method]) => method)).toEqual(["collaborationConfig", "read", "cleanHostedRevision"]);
+  });
+
   it("leaves a pending move intact and refuses to start a second one", async () => {
     const { doc, client, release } = currentTask("done");
     try {
