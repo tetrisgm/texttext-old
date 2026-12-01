@@ -6,6 +6,7 @@ import { chromium } from "playwright";
 import { buildLocalVault } from "../../../scripts/build-local-vault.mjs";
 
 const root = process.cwd();
+const passageMode = process.argv.includes("--passage");
 const directory = await mkdtemp(path.join(tmpdir(), "texttext-finder-replacement-"));
 let browser;
 try {
@@ -41,6 +42,7 @@ let journal = null;
 let replaced = false;
 let open = false;
 window.counters = calls;
+window.agentRequests = [];
 window.retained = () => ({ acceptedBody: snapshot.content.body, externalBody: readDocument(file).content.body });
 window.replaceThroughFinder = () => {
   Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
@@ -85,6 +87,16 @@ setVaultTransport(async (method, params, signal) => {
     case 'collaborationPush':
       calls.pushes++;
       throw Error('The detached file must not be uploaded by its live editor');
+    case 'agentStatus': return { state: 'ready' };
+    case 'agentSend':
+      window.agentRequests.push(params);
+      return { state: 'working' };
+    case 'agentCancel':
+      window.cancelled = params;
+      window.dispatchEvent(new CustomEvent('texttext:vault-agent', { detail: {
+        type: 'turn-cancelled', taskId: params.taskId, message: 'Stopped. Accepted text is kept.',
+      } }));
+      return { state: 'ready' };
     default: return {};
   }
 });
@@ -102,29 +114,71 @@ createRoot(document.getElementById('root')).render(<VaultApp />);
   await page.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Replacement fixture", exact: true }).click();
   await page.getByText("The previous version includes accepted human words.", { exact: true }).waitFor();
   await page.waitForFunction(() => window.counters.checkpoints > 0);
-  await page.evaluate(() => window.replaceThroughFinder());
-  await page.locator(".vault-notice").filter({ hasText: "Waiting for the updated file to sync…" }).waitFor({ timeout: 5000 }).catch(async error => {
-    console.error(await page.evaluate(() => ({ counters: window.counters, text: document.body.innerText })));
-    throw error;
-  });
-  await page.getByRole("button", { name: "Edit local file", exact: true }).waitFor({ timeout: 5000 });
-  const retained = await page.evaluate(() => window.retained());
-  assert.equal(retained.acceptedBody, "The previous version includes accepted human words.");
-  assert.equal(retained.externalBody, retained.acceptedBody + "\n\nFinder replacement.");
-  const counts = await page.evaluate(() => window.counters);
-  assert.equal(counts.refused, 1);
-  assert.equal(counts.closes, 1);
-  assert.equal(counts.pushes, 0);
-  assert.ok(counts.readsAfterReplacement >= 5, "The watcher, three reconciliation reads and detached read all ran");
-  const beforeBack = await page.evaluate(() => window.texttextFlushForNativeClose());
-  assert.equal(beforeBack.ok, true);
-  assert.equal(beforeBack.durability.outcome, "local-file-durable");
-  assert.equal(beforeBack.durability.fileHash, "b".repeat(64));
-  await page.getByRole("button", { name: "Back to Workspace", exact: true }).click();
-  await page.getByRole("button", { name: "Back to Workspace", exact: true }).waitFor({ state: "hidden" });
-  assert.deepEqual(await page.evaluate(() => window.texttextFlushForNativeClose()), { ok: true, idle: true, durability: { outcome: "durable" } });
-  assert.deepEqual(errors, []);
-  console.log("PASS Finder replacement leaves a reviewable local file, closes the editor lease, and preserves Back and native quit without a live upload.");
+  if (passageMode) {
+    await page.getByRole("button", { name: "Edit card", exact: true }).click();
+    const body = page.getByRole("textbox", { name: "Document body" });
+    await body.waitFor();
+    await body.click();
+    const selection = "accepted human words";
+    await body.evaluate((element, selection) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const start = node.textContent.indexOf(selection);
+        if (start < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + selection.length);
+        const selected = document.getSelection();
+        selected.removeAllRanges();
+        selected.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return;
+      }
+      throw Error("No passive body selection");
+    }, selection);
+    await page.getByRole("button", { name: "Edit selection with assistant" }).click();
+    const prompt = page.getByRole("textbox", { name: "Message assistant" });
+    await prompt.fill("Replace the selected phrase with clearer wording.");
+    await page.getByRole("button", { name: "Edit passage", exact: true }).click();
+    await page.waitForFunction(() => window.agentRequests.length === 1);
+    const sent = await page.evaluate(() => window.agentRequests[0]);
+    assert.equal(sent.path, "Replacement fixture.textpack");
+    assert.equal(sent.scope, "item");
+    const offset = "The previous version includes ".length;
+    assert.deepEqual(sent.passage, { field: "body", start: offset, end: offset + selection.length,
+      text: selection, baseRevision: "a".repeat(64) });
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.waitForFunction(() => Boolean(window.cancelled));
+    assert.equal(await page.evaluate(() => window.cancelled.taskId), sent.taskId);
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("texttext:agent-task:"))), false,
+      "A frozen selection must not leave a prompt that later opens as a whole-file task.");
+    console.log("PASS native editor selection and exact revision reach the scoped assistant task; panel Stop targets that task.");
+  } else {
+    await page.evaluate(() => window.replaceThroughFinder());
+    await page.locator(".vault-notice").filter({ hasText: "Waiting for the updated file to sync…" }).waitFor({ timeout: 5000 }).catch(async error => {
+      console.error(await page.evaluate(() => ({ counters: window.counters, text: document.body.innerText })));
+      throw error;
+    });
+    await page.getByRole("button", { name: "Edit local file", exact: true }).waitFor({ timeout: 5000 });
+    const retained = await page.evaluate(() => window.retained());
+    assert.equal(retained.acceptedBody, "The previous version includes accepted human words.");
+    assert.equal(retained.externalBody, retained.acceptedBody + "\n\nFinder replacement.");
+    const counts = await page.evaluate(() => window.counters);
+    assert.equal(counts.refused, 1);
+    assert.equal(counts.closes, 1);
+    assert.equal(counts.pushes, 0);
+    assert.ok(counts.readsAfterReplacement >= 5, "The watcher, three reconciliation reads and detached read all ran");
+    const beforeBack = await page.evaluate(() => window.texttextFlushForNativeClose());
+    assert.equal(beforeBack.ok, true);
+    assert.equal(beforeBack.durability.outcome, "local-file-durable");
+    assert.equal(beforeBack.durability.fileHash, "b".repeat(64));
+    await page.getByRole("button", { name: "Back to Workspace", exact: true }).click();
+    await page.getByRole("button", { name: "Back to Workspace", exact: true }).waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.texttextFlushForNativeClose()), { ok: true, idle: true, durability: { outcome: "durable" } });
+    assert.deepEqual(errors, []);
+    console.log("PASS Finder replacement leaves a reviewable local file, closes the editor lease, and preserves Back and native quit without a live upload.");
+  }
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

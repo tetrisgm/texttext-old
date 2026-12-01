@@ -307,11 +307,120 @@ final class LocalVaultAgentControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testNativePassageFencesUTF16SelectionAndFrozenHostedRevision() async throws {
+        let revision = String(repeating: "a", count: 64)
+        let parsed = try XCTUnwrap(LocalVaultAgentPassageSelection.parse(
+            ["field": "body", "start": 1, "end": 3, "text": "😀", "baseRevision": revision]))
+        XCTAssertTrue(parsed.matches("A😀Z"))
+        let split = try XCTUnwrap(LocalVaultAgentPassageSelection.parse(
+            ["field": "body", "start": 2, "end": 3, "text": "\u{fffd}", "baseRevision": revision]))
+        XCTAssertFalse(split.matches("A😀Z"))
+        XCTAssertThrowsError(try LocalVaultAgentPassageSelection.parse(
+            ["field": "body", "start": 1, "end": 2, "text": "😀", "baseRevision": revision]))
+        let changed = LocalVaultAgentPassage(workspaceId: "workspace", accountId: "account", resolveRevision: { _, _, _ in
+            String(repeating: "b", count: 64)
+        }, send: { _ in XCTFail("Stale passage was dispatched."); return .failure(.notFound) },
+           stop: { _, _ in .failure(.notFound) })
+        let (root, controller, _) = try await fixture(connectedPassage: changed)
+        defer { controller.stop(); try? FileManager.default.removeItem(at: root) }
+        _ = try LocalVaultAgentFiles.perform("create_file", arguments: ["title": "Selection", "body": "A😀Z"],
+            root: root, access: .folder(path: ""))
+        do {
+            _ = try await changed.prepare(selection: parsed, replacement: "Replacement", root: root,
+                access: .item(path: "Selection.textpack"), retryKey: "call")
+            XCTFail("An old editor revision was accepted.")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Select it again")) }
+        let verified = LocalVaultAgentPassage(workspaceId: "workspace", accountId: "11111111-1111-4111-8111-111111111111",
+            resolveRevision: { _, _, _ in revision }, send: changed.send, stop: changed.stop)
+        let roundTrip = try await verified.prepare(selection: parsed, replacement: "Replacement", root: root,
+            access: .item(path: "Selection.textpack"), retryKey: "fixed-native-call")
+        // Node createHash over the server's JSON.stringify of the exact actor and retry key.
+        XCTAssertEqual(roundTrip.streamId, "c6546f57efeb3e24089ac16e113720b9c3e42807a4a457bdb4ce7619bd484847")
+        XCTAssertThrowsError(try controller.send(taskID: "folder", prompt: "Edit", folderPath: "", passage: parsed))
+        XCTAssertThrowsError(try controller.send(taskID: "look", prompt: "Edit", path: "Selection.textpack", customizing: true, passage: parsed))
+    }
+
+    @MainActor
+    func testNativePassageRetriesIdenticalBytesAndPanelStopsOnlyItsIssuedStream() async throws {
+        let revision = String(repeating: "a", count: 64)
+        let selection = try XCTUnwrap(LocalVaultAgentPassageSelection.parse(
+            ["field": "body", "start": 1, "end": 3, "text": "😀", "baseRevision": revision]))
+        var payloads: [String] = []
+        var interruptedRequest: CheckedContinuation<Result<TextTextAgentCommandReply, TextTextSyncError>, Never>?
+        var stops: [(String, String)] = []
+        let adapter = LocalVaultAgentPassage(workspaceId: "workspace", accountId: "account", resolveRevision: { _, _, _ in revision },
+            send: { request in
+                payloads.append(request)
+                if payloads.count == 1 { return .failure(.network("Response lost")) }
+                if payloads.count == 2 {
+                    let args = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any])
+                    let key = try XCTUnwrap(args["idempotency_key"] as? String)
+                    let stream = TextTextStableDigest.sha256Hex(try JSONEncoder().encode(["external-passage", "account", key]))
+                    let result = try JSONSerialization.data(withJSONObject: ["streamId": stream, "originalRevision": revision,
+                        "revision": revision, "state": "in_progress", "appliedChars": 1, "totalChars": 3])
+                    return .success(.init(message: String(decoding: result, as: UTF8.self)))
+                }
+                return await withCheckedContinuation { interruptedRequest = $0 }
+            }, stop: { id, stream in
+                stops.append((id, stream))
+                if stops.count == 1 { return .failure(.http(404, "No durable cursor yet")) }
+                interruptedRequest?.resume(returning: .failure(.network("Cancelled")))
+                interruptedRequest = nil
+                return .success(())
+            })
+        let (root, controller, server) = try await fixture(connectedPassage: adapter)
+        defer {
+            interruptedRequest?.resume(returning: .failure(.network("Fixture stopped")))
+            controller.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+        _ = try LocalVaultAgentFiles.perform("create_file", arguments: ["title": "Selection", "body": "A😀Z"],
+            root: root, access: .folder(path: ""))
+        let file = try LocalVaultDocumentStore(root: root).read(path: "Selection.textpack")
+        let itemId = try XCTUnwrap(MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId)
+        try await start("native-passage", threadID: "edit-thread", turnID: "edit-turn",
+            controller: controller, server: server, path: file.path, passage: selection)
+        let recipe = try XCTUnwrap(server.requests("thread/start").first)
+        let namespace = try XCTUnwrap((recipe.params["dynamicTools"] as? [[String: Any]])?.first)
+        let tools = try XCTUnwrap(namespace["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["read_file", "write_passage"])
+        func write(_ tool: String, arguments: [String: Any], id: Int) {
+            server.emitNotification("item/tool/call", params: ["threadId": "edit-thread", "turnId": "edit-turn",
+                "namespace": "texttext", "tool": tool, "callId": "call-\(id)", "arguments": arguments], id: AnyHashable(id))
+        }
+        write("write_file", arguments: ["path": file.path, "hash": file.hash, "markdown": "Escalation"], id: 921)
+        try await eventually { server.responses.first { $0.id == AnyHashable(921) }?.result["success"] as? Bool == false }
+        write("write_passage", arguments: ["replacement_text": "A😀"], id: 922)
+        try await eventually { interruptedRequest != nil }
+        XCTAssertEqual(payloads.count, 3)
+        XCTAssertEqual(Set(payloads).count, 1)
+        let args = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payloads[0].utf8)) as? [String: Any])
+        XCTAssertEqual(args["id"] as? String, itemId)
+        XCTAssertEqual(args["expected_path"] as? String, file.path)
+        XCTAssertEqual(args["expected_text"] as? String, "😀")
+        XCTAssertEqual(args["start"] as? Int, 1)
+        XCTAssertEqual(args["end"] as? Int, 3)
+        write("write_passage", arguments: ["replacement_text": "Another write"], id: 923)
+        try await eventually { server.responses.first { $0.id == AnyHashable(923) }?.result["success"] as? Bool == false }
+        XCTAssertThrowsError(try controller.cancel(taskID: "another-passage"))
+        XCTAssertTrue(stops.isEmpty)
+        try controller.cancel(taskID: "native-passage")
+        try await eventually { controller.status["state"] as? String == "ready" }
+        let key = try XCTUnwrap(args["idempotency_key"] as? String)
+        let stream = TextTextStableDigest.sha256Hex(try JSONEncoder().encode(["external-passage", "account", key]))
+        XCTAssertEqual(stops.map { $0.0 }, [itemId, itemId])
+        XCTAssertEqual(stops.map { $0.1 }, [stream, stream])
+        XCTAssertEqual(payloads.count, 3)
+        XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: file.path).hash, file.hash)
+    }
+
+    @MainActor
     private func fixture(ownsProfile: Bool = false, accountEmail: String? = "writer@example.com",
                          cancellationTimeout: TimeInterval = 15,
                          feedProposal: LocalVaultAgentController.FeedProposal? = nil,
                          workspaceProposalTool: LocalVaultAgentController.WorkspaceProposalTool? = nil,
-                         connectedWrite: LocalVaultAgentConnectedWrite? = nil) async throws
+                         connectedWrite: LocalVaultAgentConnectedWrite? = nil,
+                         connectedPassage: LocalVaultAgentPassage? = nil) async throws
         -> (URL, LocalVaultAgentController, VaultAgentTestServer) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("texttext-agent-task-\(UUID().uuidString)", isDirectory: true)
@@ -320,7 +429,7 @@ final class LocalVaultAgentControllerTests: XCTestCase {
         let controller = LocalVaultAgentController(root: root, serverFactory: { server },
             ownsProfile: ownsProfile,
             cancellationTimeout: cancellationTimeout, feedProposal: feedProposal, workspaceProposalTool: workspaceProposalTool,
-            connectedWrite: connectedWrite)
+            connectedWrite: connectedWrite, connectedPassage: connectedPassage)
         try controller.connect()
         try await eventually { controller.status["state"] as? String == "ready" }
         return (root, controller, server)
@@ -338,9 +447,9 @@ final class LocalVaultAgentControllerTests: XCTestCase {
 
     @MainActor
     private func start(_ taskID: String, threadID: String, turnID: String,
-                       controller: LocalVaultAgentController, server: VaultAgentTestServer, folderPath: String? = nil, path: String? = nil) async throws {
+                       controller: LocalVaultAgentController, server: VaultAgentTestServer, folderPath: String? = nil, path: String? = nil, passage: LocalVaultAgentPassageSelection? = nil) async throws {
         let threadIndex = server.requests("thread/start").count
-        try controller.send(taskID: taskID, prompt: "List the current files", path: path, folderPath: folderPath)
+        try controller.send(taskID: taskID, prompt: "List the current files", path: path, folderPath: folderPath, passage: passage)
         try await eventually { server.requests("thread/start").count == threadIndex + 1 }
         let thread = server.requests("thread/start")[threadIndex]
         server.emitResponse(thread, result: ["thread": ["id": threadID]])

@@ -40,7 +40,7 @@ export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-
 export type HostedPagePromotionBase = { itemId: string; path: string; revision: string };
 export type VaultEditorProps = {
   onPersistenceState?: (state: WorkspaceSaveState) => void;
-  onEditPassage?: (selection: WorkspaceItemTextSelection) => void;
+  onEditPassage?: (selection: WorkspaceItemTextSelection & { baseRevision?: string }) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
   onOpenReference?: (id: string) => void;
   referenceChoices?: readonly import("@/lib/presentation/workspace-reference-choices").WorkspaceReferenceChoice[];
@@ -605,7 +605,12 @@ export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, do
           if (selection?.field !== "body" || !selection.text.trim()) {
             setPassageNotice("Select text in the document body first."); return;
           }
-          setPassageNotice(""); onEditPassage(selection);
+          const baseRevision = config.localFiles ? client?.revision : undefined;
+          if (config.localFiles && (!baseRevision || client?.hasPendingChanges)) {
+            setPassageNotice("Finish syncing, then select the passage again."); return;
+          }
+          setPassageNotice("");
+          onEditPassage(baseRevision ? { ...selection, baseRevision } : selection);
         }}>Edit selection with assistant</button>
         {passageNotice && <span role="status">{passageNotice}</span>}
       </div>}

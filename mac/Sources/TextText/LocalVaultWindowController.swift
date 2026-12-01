@@ -836,7 +836,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 var feedProposal: LocalVaultAgentController.FeedProposal?
                 var workspaceProposalTool: LocalVaultAgentController.WorkspaceProposalTool?
                 var connectedWrite: LocalVaultAgentConnectedWrite?
-                if let owner = profileAccount, owner.accountId != nil,
+                var connectedPassage: LocalVaultAgentPassage?
+                if let owner = profileAccount, let accountId = owner.accountId,
                    let account = credentials(), owner.sameAccount(as: account),
                    let binding = try? LocalVaultSync.binding(root: root), binding.origin == account.origin {
                     let proposalGeneration = feedProposalGeneration
@@ -848,7 +849,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                               let binding = try LocalVaultSync.binding(root: root) else { return nil }
                         return .init(root: root, account: account, binding: binding)
                     })
-                    connectedWrite = LocalVaultAgentConnectedWrite(workspaceID: binding.workspaceId, resolveRevision: { [weak self] itemId, path, hash in
+                    let resolveRevision: (String, String, String) async throws -> String = { [weak self] itemId, path, hash in
                         guard let self, let engine = self.connection?.collaborationEngine,
                               let current = try adapter.current(), current.binding == binding,
                               account.sameAccount(as: current.account) else {
@@ -856,16 +857,26 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         }
                         do { return try await engine.hostedRevisionForCleanLocalPack(itemId: itemId, path: path, localHash: hash) }
                         catch { throw VaultAgentError("Wait for the file to finish syncing, then read it again before editing.") }
-                    }, send: { argumentsJSON in
+                    }
+                    let authenticatedAPI: () throws -> LiveTextTextSyncAPI = {
                         try Task.checkCancellation()
                         guard let current = try adapter.current(), current.binding == binding,
                               account.sameAccount(as: current.account) else {
                             throw VaultAgentError("The selected account or workspace changed. Start a new task.")
                         }
-                        let api = LiveTextTextSyncAPI(origin: current.account.origin, token: current.account.token)
-                        return await api.agentRunCommand(name: "update_item", argumentsJSON: argumentsJSON,
+                        return LiveTextTextSyncAPI(origin: current.account.origin, token: current.account.token)
+                    }
+                    connectedWrite = LocalVaultAgentConnectedWrite(workspaceID: binding.workspaceId, resolveRevision: resolveRevision, send: { argumentsJSON in
+                        try await authenticatedAPI().agentRunCommand(name: "update_item", argumentsJSON: argumentsJSON,
                             agentName: "Codex", agentIntent: "Edit the selected file in TextText")
                     })
+                    connectedPassage = LocalVaultAgentPassage(workspaceId: binding.workspaceId, accountId: accountId,
+                        resolveRevision: resolveRevision, send: { argumentsJSON in
+                            try await authenticatedAPI().agentRunCommand(name: "write_passage", argumentsJSON: argumentsJSON,
+                                agentName: "Codex", agentIntent: "Edit the selected passage in TextText")
+                        }, stop: { itemId, streamId in
+                            try await authenticatedAPI().stopAgentPassage(workspaceId: binding.workspaceId, itemId: itemId, streamId: streamId)
+                        })
                     workspaceProposalTool = { tool, folder, arguments, retryKey in
                         try await adapter.workspaceTool(tool, folder: folder, arguments: arguments, retryKey: retryKey)
                     }
@@ -874,7 +885,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     }
                 }
                 agent = LocalVaultAgentController(root: root, feedProposal: feedProposal,
-                    workspaceProposalTool: workspaceProposalTool, connectedWrite: connectedWrite)
+                    workspaceProposalTool: workspaceProposalTool, connectedWrite: connectedWrite, connectedPassage: connectedPassage)
                 agent?.onEvent = { [weak self] event in self?.emit("texttext:vault-agent", value: event) }
                 agent?.onFilesChanged = { [weak self] in
                     self?.emit("texttext:vault-changed", value: [:])
@@ -890,7 +901,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     prompt: Self.string(params, "prompt"), path: params["path"] as? String,
                     folderPath: params["folderPath"] as? String,
                     customizing: params["customizing"] as? Bool ?? false,
-                    imageURL: params["imageUrl"] as? String)
+                    imageURL: params["imageUrl"] as? String, passage: LocalVaultAgentPassageSelection.parse(params["passage"]))
                 case "agentProposalResult":
                     guard let valid = params["valid"] as? Bool else { throw VaultBridgeError("Provide the template validation result.") }
                     try agent?.proposalResult(taskID: Self.string(params, "taskId"),

@@ -2260,7 +2260,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
               subscriptionId={selectedItemId} canRead={canReadFeeds} canKeep={canKeepFeed} onOpenEntry={openReference} onChanged={() => { void refresh(); }} />
           : <div inert={busy}>{selectedDecision && selectedItemId && decisionActions && <div className="vault-open-decision-history">
             <DecisionHistory key={`${listing.root}:${selectedItemId}`} itemId={selectedItemId} actions={decisionActions} disabled={busy} />
-          </div>}<OpenVaultEditor onPersistenceState={reportEditorPersistence} documentReferences={documentReferences} onEditPassage={webAssistant && canEditSelected ? passage => {
+          </div>}<OpenVaultEditor onPersistenceState={reportEditorPersistence} documentReferences={documentReferences} onEditPassage={(webAssistant || allowFolderPicker && sharingWorkspaceId) && canEditSelected ? passage => {
             assistantReturnFocus.current = focusedControl();
             if (window.matchMedia("(max-width: 700px)").matches) setSidebarVisible(false);
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);

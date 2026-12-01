@@ -1,5 +1,5 @@
 import { NotebookInstructions } from "./NotebookInstructions";
-import { agentTaskTitle, agentTaskTargetArguments } from "./agent-task";
+import { agentTaskTitle, agentTaskTargetArguments, createAgentTask } from "./agent-task";
 import { AssistantWriteProposals, type AssistantWriteProposal } from "./AssistantWriteProposals";
 import { AgentPresenceClient } from "./agent-presence-client";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,9 +22,9 @@ type Status = { state: AgentState; message?: string; accountEmail?: string; diag
 type Message = { id: number; role: "user" | "assistant"; text: string };
 type AgentEvent = Partial<Status> & { proposals?: AssistantWriteProposal[]; type: string; taskId?: string; text?: string; tool?: string; path?: string };
 export type NativeAssistantRequest =
-  | { type: "agent"; requestId: number; root: string; target: string; scope?: "item" | "folder"; suggestedPrompt?: string; imageAssetId?: string; passage?: WorkspaceItemTextSelection }
+  | { type: "agent"; requestId: number; root: string; target: string; scope?: "item" | "folder"; suggestedPrompt?: string; imageAssetId?: string; passage?: WorkspaceItemTextSelection & { baseRevision?: string } }
   | { type: "customize"; requestId: number; taskId: string; root: string; path: string };
-type ActiveTurnFence = { type: "agent" | "customize"; taskId: string; root: string; target: string; scope?: "item" | "folder"; passage?: boolean };
+type ActiveTurnFence = { type: "agent" | "customize"; taskId: string; root: string; target: string; scope?: "item" | "folder"; passage?: boolean; dispatched?: boolean };
 const MAX_MESSAGES = 50, MAX_TEXT = 24_000, MAX_TOTAL = 120_000;
 function bounded(messages: Message[]): Message[] {
   const kept = messages.slice(-MAX_MESSAGES).map((message) => ({ ...message, text: message.text.slice(0, MAX_TEXT) }));
@@ -39,7 +39,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
 }) {
   const taskScope = request?.type === "agent" && request.scope === "folder" ? "folder" : "item";
   const taskTarget = taskScope === "folder" ? folder : path;
-  const passage = webAssistant && request?.type === "agent" && request.root === root && request.target === path ? request.passage : undefined;
+  const passage = request?.type === "agent" && request.root === root && request.target === path ? request.passage : undefined;
   useEffect(() => {
     if (webAssistant) void vaultRequest("agentRetarget", { path: path ?? "" }).catch(() => {});
   }, [webAssistant, root, path]);
@@ -60,6 +60,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   const [activeTurn, setActiveTurn] = useState<ActiveTurnFence | null>(null);
   const turnActive = activeTurn !== null;
   const taskRef = useRef<AgentTask | null>(null);
+  const transientPassageTask = useRef<string | null>(null);
   const lastItemTarget = useRef<Pick<AgentTask, "root" | "target" | "scope"> | null>(null);
   const activeTaskFence = useRef<ActiveTurnFence | null>(null);
   const disconnectRequested = useRef(false);
@@ -93,6 +94,12 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   }, []);
   const changeTask = useCallback((fence: AgentTaskFence, change: Partial<Pick<AgentTask, "prompt" | "phase" | "imageAssetId">>) => {
     try {
+      const current = taskRef.current;
+      if (fence.taskId === transientPassageTask.current && agentTaskMatches(current, fence)) {
+        const next = { ...current, ...change, updatedAt: Date.now() };
+        acceptTask(next);
+        return next;
+      }
       const next = updateAgentTask(localStorage, fence, change);
       if (next && agentTaskMatches(taskRef.current, fence)) acceptTask(next);
       return next;
@@ -103,7 +110,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   }, [acceptTask]);
   const agentMode = request?.type === "agent";
   useEffect(() => {
-    if (!agentMode) { if (!turnActive) queuedRetarget.current = false; return; }
+    if (!agentMode || passage && !webAssistant) { if (!turnActive) queuedRetarget.current = false; return; }
     if (turnActive) {
       // Keep Stop and incoming events fenced to the running task, then follow the latest selection.
       const fence = activeTaskFence.current;
@@ -131,7 +138,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
         setNotice(error instanceof Error ? error.message : "Open an item before adding an agent.");
       }
     });
-  }, [acceptTask, agentMode, open, taskTarget, taskScope, root, turnActive]);
+  }, [acceptTask, agentMode, open, passage, taskTarget, taskScope, root, turnActive, webAssistant]);
   useEffect(() => {
     if (!open || !request || turnActive || handledRequestId.current === request.requestId) return;
     let active = true;
@@ -152,7 +159,12 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       if (targetPath === undefined || request.root !== root || request.target !== targetPath) return;
       try {
         activeTaskFence.current = null;
-        let next = resumeAgentTask(localStorage, root, targetPath, () => crypto.randomUUID(), taskScope);
+        // Keep a selected-passage request tied to its frozen selection. An
+        // ordinary task reopened later must not inherit its prompt.
+        let next = request.passage && !webAssistant
+          ? createAgentTask(root, targetPath, crypto.randomUUID())
+          : resumeAgentTask(localStorage, root, targetPath, () => crypto.randomUUID(), taskScope);
+        transientPassageTask.current = request.passage && !webAssistant ? next.taskId : null;
         if (request.imageAssetId && next.prompt && next.imageAssetId !== request.imageAssetId) throw new Error("Your previous task for this item is kept. Finish or clear it before describing another photo.");
         if (request.imageAssetId) next = updateAgentTask(localStorage, next, { imageAssetId: request.imageAssetId, prompt: next.prompt || request.suggestedPrompt || "" }) ?? next;
         acceptTask(next); setCustomizing(null); setCustomizationTaskId(null); setPrompt(next.prompt || request.suggestedPrompt || ""); changeProposal(null);
@@ -323,7 +335,8 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       setPrompt(""); setStatus((current) => ({ ...current, state: "working" }));
       requested.current = text;
       const refinement = proposal ? `\n\nRefine this pending design for the same file. It has not been saved. Baseline hash: ${proposal.hash}\nPending templateJSON: ${proposal.templateJSON}\nPending templateAuthoringSourceJSON: ${proposal.templateAuthoringSourceJSON ?? "none"}` : "";
-      if (selectedPath && !webAssistant) void presence.current?.start(selectedPath, turnFence.taskId);
+      if (selectedPath && !webAssistant && !passage) void presence.current?.start(selectedPath, turnFence.taskId);
+      turnFence.dispatched = true;
       await vaultRequest("agentSend", { prompt: (once === undefined ? text : `For this request only: ${text}`) + refinement,
         ...(taskFence ? agentTaskTargetArguments(taskFence) : { scope: "item", path: selectedPath }), customizing: !!customizing,
         ...(passage && selectedPath === path && !customizing ? { passage } : {}),
@@ -357,8 +370,9 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
   };
   const cancel = async () => {
     const fence = activeTaskFence.current;
-    if (fence?.passage) {
-      // Stop also fences the save/read before the web request has started.
+    const beforeDispatch = Boolean(fence?.passage && !fence.dispatched);
+    if (fence?.passage && (webAssistant || beforeDispatch)) {
+      // Stop still fences the save/read before a passage reaches its bridge.
       activeTaskFence.current = null; setActiveTurn(null);
       if (agentTaskMatches(taskRef.current, fence)) {
         changeTask(fence, { phase: "draft" }); setPrompt(taskRef.current?.prompt ?? "");
@@ -366,7 +380,7 @@ export function NativeAssistant({ open, path, folder, root, targetTitle, request
       setSubmitting(false); setStatus(current => ({ ...current, state: "ready" }));
       setNotice("Stopped. Saved changes are kept."); setAction(""); replyId.current = null;
     }
-    await vaultRequest("agentCancel", { scope: fence?.scope ?? "item", ...(fence ? { taskId: fence.taskId } : { customizing: true }) });
+    if (!beforeDispatch) await vaultRequest("agentCancel", { scope: fence?.scope ?? "item", ...(fence ? { taskId: fence.taskId } : { customizing: true }) });
   };
   const close = () => {
     setTeaching(null);
