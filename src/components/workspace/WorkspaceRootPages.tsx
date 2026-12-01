@@ -12,7 +12,6 @@ import { HomeCreateMenu } from "@/components/workspace/home/HomeCreateMenu";
 import { ArtifactIcon, type ArtifactPane } from "@/components/workspace/home/ArtifactNavigation";
 import { warmChunk } from "@/components/workspace/warm-chunk";
 import homeStyles from "@/components/workspace/home/Home.module.css";
-import { BackupHeartbeat } from "@/components/workspace/BackupHeartbeat";
 
 // The workspace's root, search and tag pages plus the content router that
 // picks between them. Extracted from the PostWorkspaceShell monolith.
@@ -775,7 +774,6 @@ export function WorkspaceRootLanding({
                 <button type="button" className="workspace-start-here-dismiss" aria-label="Dismiss Start here" onClick={dismissStartHere}>Done</button>
               </section>
             ) : null}
-            <BackupHeartbeat handle={pool.blog.handle} enabled={canManageItems} />
               <div className={homeStyles.frame}>
                 <RetainedWorkspacePane active={homePane === "bookmarks"}><section aria-label="Bookmarks"><h1 className={homeStyles.pageTitle}>Bookmarks</h1><SavedArticles session={homeSession} state="bookmarked" folders={pool.folders} handle={pool.blog.handle} blogId={pool.blogId} onOpenPost={onOpenPost} /></section></RetainedWorkspacePane>
                 <RetainedWorkspacePane active={homePane === "news"}><HomeNews

@@ -1,4 +1,8 @@
-# GitHub backup
+# GitHub backup · retired
+
+The December 1, 2026 source removes the workspace backup panel, heartbeat and `/api/github/backup` endpoint. Existing GitHub commits and saved installation data were preserved. Workspace recovery uses the [paired database and vault backup](../release/oracle/README.md#paired-database-and-vault-backup). Users can export their work as TextPacks or use [CLI Markdown checkout](verification/2026-12-01-cli-checkout-apply.md). GitHub sign-in and installation management remain available.
+
+The rest of this document records the previous format and operation.
 
 A copy of the workspace the person can read without TextText, in a
 repository they own. Postgres stays the source of truth; the repository is
