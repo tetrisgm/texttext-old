@@ -29,6 +29,9 @@ export function ProjectMemoryConnectionStatus({ token, className, memoryEnabled,
     : "Workspace access unavailable";
 
   return <div className={className}>
+    <div>{expired || access === "none" ? "Needs attention"
+      : enabled === false ? "Automatic memory off"
+      : memory?.startupAt ? "Automatic recall observed" : "On request"}</div>
     {showIssued && <div>Authorization issued <ReceiptTime timestamp={token.createdAt} /></div>}
     <div>{accessLabel} · {expired
       ? <>Authorization expired <ReceiptTime timestamp={token.authorizationExpiresAt ?? token.expiresAt} />. <a href="/connect#connect-native-cli">Reconnect</a></>
