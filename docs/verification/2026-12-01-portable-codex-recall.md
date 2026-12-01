@@ -22,4 +22,12 @@ One fresh standalone Codex 0.172.0 session on macOS used GPT-6.2 Sol at low effo
 
 The session used two model tool calls, 59,647 input tokens including 46,208 cached, and 323 output tokens. The lifecycle checks above used a loopback response fixture. This one hosted model trial does not enlarge the earlier 20-session confirmation.
 
-The candidate remains unpublished. Fresh Linux lifecycle, managed cloud, and cold four-action setup remain open.
+## Fresh ARM64 Linux lifecycle
+
+The dedicated Oracle ARM64 Linux host used the [official standalone 0.172.0 release](https://github.com/openai/codex/releases/tag/rust-v0.172.0) with its verified archive SHA-256. A fresh temporary home and Codex profile installed and trusted the local marketplace candidate at `b1bdb61a`. The profile had no model login. Codex completed read-only hosted OAuth using `mcp login texttext --no-browser`, normal approval in isolated Chromium, and the authorization callback submitted to the Linux process.
+
+Independent MCP readback found the retained test decision. The trusted plugin injected that exact decision at startup, after reloading a saved thread in a new app-server, and after manual compaction. The three events each started and reaped one child app-server. The unrelated configured connector never ran. The response fixture received four loopback requests and no paid model requests were made.
+
+The first signed-out startup assertion failed before the fixture had captured the hook notice and its child-launch file was absent. The cause was undetermined. An instrumented rerun and one separately installed fresh signed-out profile passed startup, resume and compact with no private brief. The authenticated run passed all three events on its first attempt. The test app token, OAuth family and access token were revoked. Process and directory cleanup passed on the Linux host.
+
+The candidate remains unpublished. Managed Codex Cloud and cold four-action setup remain open.
