@@ -11,6 +11,7 @@ import { emptyDocumentSnapshot } from "@/lib/documents/model";
 import { buildTextpack } from "@/lib/github/textpack";
 import { requireBuiltinTemplate } from "@/lib/presentation/templates";
 import { activeVaultGrants, changeVaultGrant, inviteVaultGrant, roleForVaultItem } from "@/lib/vault/grants";
+import { recordProjectMemoryNotebookRecall, readProjectMemoryNotebookRecall } from "@/lib/vault/project-memory-connection-activity";
 import { readIndexedVaultItems } from "@/lib/vault/item-index.server";
 import { authorizeSharedProjectMemory, readSharedMemoryControls, resolveSharedProject, saveSharedMemoryControls } from "@/lib/vault/shared-project-memory.server";
 import * as store from "@/lib/store";
@@ -76,6 +77,8 @@ async function main() {
     const binding = await store.resolveVaultProjectBinding({ ...target, locator: projectId, authorize });
     assert.equal(binding.status, "ready", "A restored live project must retain its folder identity");
     assert.equal(binding.folderId, saved.folderId);
+    assert.equal(await readProjectMemoryNotebookRecall({ workspaceId, ownerId: actorUserId, folderId: saved.folderId }),
+      saved.lastRecall);
     const replacement = await store.resolveVaultProjectBinding({ ...target, locator: unavailableProjectId, authorize });
     assert.equal(replacement.status, "conflict", "A same-path copy of a stale folder marker must not inherit its project");
     const replacementRules = await store.readNotebookInstructions({ ...target, folderPath: "Replaced identity" });
@@ -151,7 +154,7 @@ async function main() {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].inputSummary, "operation " + pendingOperation);
     await assert.rejects(lstat(path.join(root, workspaceId, ".texttext", "pending", pendingOperation)), { code: "ENOENT" });
-    console.log("Restored exact rich TextPack and image, template v3 and folder design, live and archived grants, nested folder Trash and identities, project binding, instructions, private and shared preferences, rebuilt index, history, collaboration epoch, and one replay audit.");
+    console.log("Restored exact rich TextPack and image, template v3 and folder design, live and archived grants, nested folder Trash and identities, project binding, instructions, private and shared preferences, notebook recall timestamp, rebuilt index, history, collaboration epoch, and one replay audit.");
     return;
   }
 
@@ -192,6 +195,10 @@ async function main() {
   const folderId = manifest.folderIdentities.find(folder => folder.relativePath === "Shared")!.itemId;
   const binding = await store.bindVaultProject({ ...target, locator: projectId, folderId, authorize });
   assert.equal(binding.folderId, folderId);
+  const notebook = { workspaceId: workspace.id, ownerId: owner.id, folderId };
+  await recordProjectMemoryNotebookRecall(notebook);
+  const lastRecall = await readProjectMemoryNotebookRecall(notebook);
+  assert(lastRecall);
   const rules = await store.saveNotebookInstructions(target, { text: rulesText, expectedRevision: null });
   const privatePreference = await store.saveProjectMemoryPreference(target, { memoryPaused: true, expectedRevision: null });
   const connectionId = randomUUID();
@@ -244,7 +251,7 @@ async function main() {
   assert((await lstat(pending)).isDirectory());
   await writeFile(statePath, JSON.stringify({ workspaceId: workspace.id, actorUserId: owner.id, viewerId: viewer.id,
     revisions: { original: first.revision, current: restored.revision }, activeFolderGrant: activeFolderGrant.id, liveItemGrant: liveItemGrant.id,
-    archivedFolderGrant: archivedFolderGrant.id, archivedFolders, epoch, folderId, richHash, privatePreference,
+    archivedFolderGrant: archivedFolderGrant.id, archivedFolders, epoch, folderId, richHash, privatePreference, lastRecall,
     rulesRevision: rules.effective?.revision, archivedRulesRevision: archivedRules.effective?.revision, connectionId, revokedViewerId: revokedViewer.id }), { mode: 0o600 });
 
   const directory = path.join(fixture, "backups");
