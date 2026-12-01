@@ -222,6 +222,12 @@ final class LocalVaultCollaboration {
                 keys.insert("folderPath")
                 query.append(URLQueryItem(name: "folderPath", value: folderPath))
             }
+            if method == "notebookInstructionsRead", keys.contains("folderPath"),
+               let connections = params["connections"] as? NSNumber,
+               CFGetTypeID(connections) == CFBooleanGetTypeID(), connections.boolValue {
+                keys.insert("connections")
+                query.append(URLQueryItem(name: "connections", value: "1"))
+            }
             guard Set(params.keys) == keys, !memory || keys.contains("folderPath") else {
                 throw LocalVaultCollaborationError(code: "400", message: "Invalid notebook instruction request.")
             }

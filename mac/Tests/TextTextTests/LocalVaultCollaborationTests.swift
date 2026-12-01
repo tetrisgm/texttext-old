@@ -112,6 +112,23 @@ final class LocalVaultCollaborationTests: XCTestCase {
             method: "notebookInstructionsRead", params: ["workspaceId": "other"]))
     }
 
+    func testNotebookConnectionsRequireFolderOnRead() throws {
+        let origin = URL(string: "https://texttext.test")!
+        let workspaceId = UUID().uuidString
+        let params: [String: Any] = ["folderPath": "Projects/Release", "connections": true]
+        let request = try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId, token: "fixture",
+            method: "notebookInstructionsRead", params: params)
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
+            URLQueryItem(name: "workspaceId", value: workspaceId),
+            URLQueryItem(name: "folderPath", value: "Projects/Release"),
+            URLQueryItem(name: "connections", value: "1")
+        ])
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertThrowsError(try LocalVaultCollaboration.request(origin: origin, workspaceId: workspaceId,
+            token: "fixture", method: "notebookInstructionsRead", params: ["connections": true]))
+    }
+
     func testNotebookInventoryUsesOwnerWorkspaceWithoutCallerPath() throws {
         let origin = URL(string: "https://texttext.test")!
         let workspaceId = UUID().uuidString

@@ -915,7 +915,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const nativeOpenRequested = useRef(false);
   const [destinationFolder, setDestinationFolder] = useState("");
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [instructionsOpen, setInstructionsOpen] = useState<{ key: string; available: boolean } | null>(null);
+  const [instructionsOpen, setInstructionsOpen] = useState<{ key: string; available: boolean; agentPanel?: boolean } | null>(null);
   const [assistantRequest, setAssistantRequest] = useState<NativeAssistantRequest | null>(null);
   const [assistantTargetPath, setAssistantTargetPath] = useState<string | null>(null);
   const assistantRequestId = useRef(0);
@@ -1944,7 +1944,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           {selectedStory ? <button className="vault-primary-action" disabled={busy || !canPublish} title={canPublish ? "Review public access for this story" : "Connect your workspace to publish this story"} onClick={openPublish}>Publish</button>
             : canCreate && <button className="vault-primary-action" disabled={busy} onClick={primaryAction}>New note</button>}
           {notebookOpen && canCreate && <button disabled={busy} onClick={openFolderDesign}>Choose project layout</button>}
+          {instructionsAvailable && !selected && notebookPaths.includes(currentFolder) &&
+            <button disabled={busy} onClick={() => setInstructionsOpen({ key: instructionContext, available: true, agentPanel: true })}>Agents</button>}
           {notebookOpen && connectHref && (access?.isOwner || allowFolderPicker && !sharingWorkspaceId) &&
+            !notebookPaths.includes(currentFolder) &&
             <a className="vault-connect-agent" href={connectHref + "#connect-native-cli"}>Connect your agent</a>}
           {selected && <div className="vault-editor-actions workspace-action-bar-host">
             <div className="workspace-action-bar-slot is-right" />
@@ -2286,7 +2289,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       onEdit={(path) => void operate(async () => { setImportedGalleryPath(null); setSelected(await readForOpen(path, !allowFolderPicker)); setDestinationFolder(folderForItem(path)); }, true)} />}
     {instructionsOpen?.key === instructionContext && !inputDisabled && <NotebookInstructions key={instructionContext}
       folder={instructionsFolder} notebookLabel={instructionsFolder || undefined}
-      available={instructionsOpen.available} onClose={() => { setInstructionsOpen(null); moreActionsSummary.current?.focus(); }} />}
+      available={instructionsOpen.available} agentPanel={instructionsOpen.agentPanel} onClose={() => {
+        setInstructionsOpen(null);
+        if (!instructionsOpen.agentPanel) moreActionsSummary.current?.focus();
+      }} />}
     {(allowFolderPicker || webAssistant) && <NativeAssistant instructionContext={!inputDisabled ? {
       key: instructionContext, folder: instructionsFolder,
       label: instructionsFolder || undefined,

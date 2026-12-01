@@ -3,16 +3,18 @@ import { VaultError, vaultRequest } from "./bridge";
 
 type Rule = { scope: "workspace" | "notebook"; folderPath: string | null; text: string | null; revision: string };
 type MemoryPreference = { accountEnabled: boolean; paused: boolean; revision: string | null };
-type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null; memory?: MemoryPreference };
+type ConnectionSummary = { name: string; status: string; recallAt: string | null };
+type Rules = { local: Rule | null; inherited: Rule | null; effective: Rule | null; memory?: MemoryPreference; connections?: ConnectionSummary[] };
 type Scope = "notebook" | "workspace";
 type Undo = { scope: Scope; text: string | null; expectedRevision: string };
 const MAX_INSTRUCTION = 4000;
 const EXAMPLE_INSTRUCTION = "When marking a release check as passed, link to the verification receipt.";
 
-export function NotebookInstructions({ folder, notebookLabel, available, correction, onUseOnce, onClose }: {
+export function NotebookInstructions({ folder, notebookLabel, available, correction, onUseOnce, onClose, agentPanel }: {
   folder?: string;
   notebookLabel?: string;
   available: boolean;
+  agentPanel?: boolean;
   correction?: string;
   onUseOnce?: (text: string) => void;
   onClose: () => void;
@@ -53,11 +55,11 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
   useEffect(() => {
     if (!available) return;
     const controller = new AbortController();
-    void vaultRequest<Rules>("notebookInstructionsRead", target ? { folderPath: target } : {}, controller.signal)
+    void vaultRequest<Rules>("notebookInstructionsRead", target ? { folderPath: target, ...(agentPanel && { connections: true }) } : {}, controller.signal)
       .then(result => { if (!controller.signal.aborted) setRules(result); })
       .catch(reason => { if (!controller.signal.aborted) setError(readError(reason)); });
     return () => controller.abort();
-  }, [available, target, retry]);
+  }, [available, target, retry, agentPanel]);
 
   useEffect(() => {
     if (!focusEditor || !editor.current) return;
@@ -97,7 +99,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
       const revision = undoing ? undo?.expectedRevision : rules.local?.revision ?? null;
       const next = await vaultRequest<Rules>("notebookInstructionsSave", { ...params, text, expectedRevision: revision }, signal);
       if (signal?.aborted) return;
-      setRules(next);
+      setRules(current => ({ ...next, connections: current?.connections }));
       setDraft(next.local?.text ?? "");
       setPreview(false);
       setUndo(undoing || !next.local ? null : { scope, text: previousText, expectedRevision: next.local.revision });
@@ -138,7 +140,7 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
 
   return <dialog ref={dialog} className="vault-notebook-instructions" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!writing) onClose(); }}>
-    <header><h2 id={titleId}>Agent instructions</h2><button type="button" disabled={writing} onClick={onClose}>Close</button></header>
+    <header><h2 id={titleId}>{agentPanel ? "Notebook agents" : "Agent instructions"}</h2><button type="button" disabled={writing} onClick={onClose}>Close</button></header>
     {folder && <p>{notebookLabel ?? folder}</p>}
     {correction !== undefined && <div className="vault-instruction-actions">
       {onUseOnce && <button type="button" aria-pressed={choice === "once"} disabled={writing} onClick={() => setChoice("once")}>Use this time</button>}
@@ -156,6 +158,15 @@ export function NotebookInstructions({ folder, notebookLabel, available, correct
       {!rules && !error && <p role="status">Loading instructions…</p>}
       {!rules && error && <button type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>Reload instructions</button>}
       {rules && <>
+        {agentPanel && target && <section aria-label="Account agent connections">
+          <h3>Account agent connections</h3>
+          {rules.connections?.length ? <ul>{rules.connections.map((connection, index) => <li key={index}>
+            <strong>{connection.name}</strong> · {connection.status}
+            <div>Last confirmed account recall {connection.recallAt
+              ? <time dateTime={connection.recallAt}>{new Date(connection.recallAt).toLocaleString()}</time>
+              : "none yet"}</div>
+          </li>)}</ul> : <p>No account agent connections reported.</p>}
+        </section>}
         <section aria-label="Effective instructions">
           <h3>Effective instructions</h3>
           {!memory && <p>Enable project memory to use standing instructions automatically with supported agents.</p>}

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { authorizeVaultWorkspaceOrScoped } from "@/app/api/vault/scoped-auth";
+import { listApiTokens } from "@/lib/api-tokens";
+import { resolveMcpScopeAccess } from "@/lib/mcp/scope-access";
 import { readBoundedJson } from "@/lib/http/bounded-json";
 import { listVaultProjectBindings, projectNotebookPath, NotebookInstructionsError, readNotebookInstructions, readProjectMemoryPreference, saveNotebookInstructions, saveProjectMemoryPreference } from "@/lib/store";
 import { validVaultFolderPath } from "@/lib/vault/folder-identity";
@@ -52,6 +54,22 @@ async function handle(request: Request, write: boolean) {
       rules = await readNotebookInstructions(target);
     }
     const memory = isNotebook ? await readProjectMemoryPreference(target) : undefined;
+    if (!write && isNotebook && query.get("connections") === "1") {
+      const connections = (await listApiTokens(target.ownerId)).flatMap(token => {
+        const access = resolveMcpScopeAccess(token.scopes?.split(/\s+/) ?? []);
+        return access === "none" ? [] : [{
+          name: token.name,
+          status: token.authorizationExpired ? "Needs attention"
+            : token.projectMemory?.enabled === false ? "Automatic memory off"
+              : token.projectMemory?.startupAt ? "Automatic recall observed" : "On request",
+          recallAt: token.projectMemory?.recallAt ?? null,
+        }];
+      }).slice(0, 50);
+      const current = await authorizeVaultWorkspaceOrScoped(request, workspaceId);
+      if (current instanceof Response || !current.canManageShares || current.actorUserId !== target.ownerId ||
+          await projectNotebookPath(target) !== folderPath) return fail(404, "Notebook not found.");
+      return Response.json({ ...rules, memory, connections }, { headers });
+    }
     return Response.json({ ...rules, memory }, { headers });
   } catch (error) {
     if (error instanceof NotebookInstructionsError) return fail(error.status, error.message);

@@ -534,6 +534,7 @@ export function createWebVaultTransport(workspaceId: string, name = "Workspace",
       const query = new URLSearchParams({ workspaceId });
       if (typeof params.folderPath === "string") query.set("folderPath", params.folderPath);
       if (method === "notebookList") query.set("list", "1");
+      if (method === "notebookInstructionsRead" && params.connections === true) query.set("connections", "1");
       const write = method === "notebookInstructionsSave" || method === "notebookMemorySave";
       const payload = method === "notebookMemorySave" ? { memoryPaused: params.memoryPaused, expectedRevision: params.expectedRevision }
         : { text: params.text, expectedRevision: params.expectedRevision };

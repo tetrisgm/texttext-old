@@ -31,7 +31,11 @@ const fixture = `
         return {};
       }
       const path = params.folderPath ?? "";
-      if (method === "notebookInstructionsRead") return readRules(path);
+      if (method === "notebookList") return { paths: ["Projects/Release", "Projects/Design"] };
+      if (method === "notebookInstructionsRead") return {
+        ...readRules(path),
+        ...(params.connections === true && { connections: [{ name: "Codex test connection", status: "Automatic recall observed", recallAt: "2026-12-01T10:00:00Z" }] }),
+      };
       if (method === "notebookMemorySave") {
         if ((memory.get(path)?.revision ?? null) !== params.expectedRevision) throw new VaultError("Project memory changed.", "409");
         const preference = { accountEnabled: true, paused: params.memoryPaused, revision: crypto.randomUUID() };
@@ -93,6 +97,18 @@ try {
   };
   await app();
   await go("Release");
+  const agents = page.getByRole("button", { name: "Agents", exact: true });
+  await agents.click();
+  const panel = page.getByRole("dialog", { name: "Notebook agents" });
+  const connections = panel.getByRole("region", { name: "Account agent connections" });
+  await connections.getByText("Codex test connection").waitFor();
+  await connections.getByText(/Last confirmed account recall/).waitFor();
+  await panel.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();
+  await panel.getByRole("region", { name: "Notebook memory" }).getByRole("button", { name: "Save only when asked" }).waitFor();
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Agents");
+  assert.deepEqual(await page.evaluate(() => window.calls.find(call => call.params?.connections === true).params),
+    { folderPath: "Projects/Release", connections: true });
   let dialog = await openRules();
   await dialog.getByText("Source · Inherited from account default").waitFor();
   await dialog.getByRole("region", { name: "Effective instructions" }).getByText("Cite the release receipt.").waitFor();

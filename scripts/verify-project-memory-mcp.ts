@@ -264,6 +264,19 @@ async function main() {
     assert(paths.includes(newPath));
     assert(!paths.includes(chosen.relativePath));
     assert.equal((await fetch(notebookList, { headers: { Authorization: `Bearer ${otherToken}` } })).status, 404);
+    const panelUrl = new URL("/api/agent/notebook-instructions", url);
+    panelUrl.search = new URLSearchParams({ workspaceId: workspace.id, folderPath: newPath, connections: "1" }).toString();
+    const panelResponse = await fetch(panelUrl, { headers: { Authorization: `Bearer ${appToken}` } });
+    assert.equal(panelResponse.status, 200);
+    const panel = await panelResponse.json() as { connections: Array<Record<string, unknown>> };
+    assert(panel.connections.some(connection => connection.name === "Fixture board editor"));
+    assert(panel.connections.every(connection => Object.keys(connection).sort().join(",") === "name,recallAt,status"));
+    assert.equal((await fetch(panelUrl, { headers: { Authorization: `Bearer ${writerToken}` } })).status, 403);
+    assert.equal((await fetch(panelUrl, { headers: { Authorization: `Bearer ${otherToken}` } })).status, 404);
+    panelUrl.searchParams.set("folderPath", chosen.relativePath);
+    const replacementPanel = await fetch(panelUrl, { headers: { Authorization: `Bearer ${appToken}` } });
+    assert.equal(replacementPanel.status, 200);
+    assert(!("connections" in await replacementPanel.json()));
     const revisedBinding = await write<SavedRecord>("remember", {
       project_id: locator, type: "decision", topic_key: "verify-notebook-binding",
       statement: "Revise the same decision at its new location.", idempotency_key: "binding-decision-update", if_match_hash: markerRecord.revision,
