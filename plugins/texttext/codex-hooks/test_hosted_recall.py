@@ -87,9 +87,19 @@ class HostedHookTest(unittest.TestCase):
     def write_fixture(self):
         (self.root / "fixture.json").write_text(json.dumps(self.fixture))
 
-    def hook(self, *, timeout=5, **env):
+    def hook(self, *, timeout=5, default_transport=False, bundled=None, **env):
         self.write_fixture()
-        result = subprocess.run([sys.executable, str(HOOK)], env=self.env | env, cwd=self.root,
+        process_env = self.env | env
+        command = [sys.executable, str(HOOK)]
+        if default_transport or bundled is not None:
+            # Keep the Mac's installed bundle outside this disposable fixture.
+            command = [sys.executable, "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); import session_start as hook;"
+                "hook.BUNDLED_CLI = sys.argv[2]; hook.main()",
+                str(HOOK.parent), str(bundled or self.root / "missing-bundle")]
+        if default_transport:
+            process_env.pop("TEXTTEXT_CODEX_MEMORY_TRANSPORT")
+        result = subprocess.run(command, env=process_env, cwd=self.root,
             input=json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(self.root)}),
             capture_output=True, text=True, check=True, timeout=timeout)
         self.assertEqual(result.stderr, "")
@@ -111,6 +121,77 @@ class HostedHookTest(unittest.TestCase):
         self.assertIn("if that connection allows writes", context)
         self.assertEqual(self.methods(), CONFIGURED + ["mcpServer/tool/call"])
         self.assert_child_exited()
+
+    def native_helper(self, executable):
+        executable.write_text(f"#!{sys.executable}\n" + """
+import json, os, sys
+from pathlib import Path
+root = Path(os.environ["FIXTURE"])
+(root / "native-called").touch()
+if problem := os.environ.get("NATIVE_ERROR"):
+    sys.exit(problem)
+fixture = json.loads((root / "fixture.json").read_text())
+print(json.dumps(fixture["reply"]["structuredContent"]))
+""")
+        executable.chmod(0o700)
+
+    def test_default_prefers_path_and_bundled_native_helper(self):
+        native = self.root / "texttext"
+        self.native_helper(native)
+        self.assertEqual(self.hook(default_transport=True)["systemMessage"],
+                         "TextText project memory: active.")
+        self.assertTrue((self.root / "native-called").exists())
+        self.assertEqual(self.methods(), [])
+        bundled = self.root / "bundled-helper"
+        native.rename(bundled)
+        self.assertEqual(self.hook(default_transport=True, bundled=bundled)["systemMessage"],
+                         "TextText project memory: active.")
+        self.assertEqual(self.methods(), [])
+
+    def test_native_error_or_signed_out_never_attempts_hosted(self):
+        self.native_helper(self.root / "texttext")
+        for problem, status in (("generic helper error", "unavailable (account helper"),
+                                ("HTTP 401: signed out", "signed out or no account connection")):
+            with self.subTest(problem=problem):
+                result = self.hook(default_transport=True, NATIVE_ERROR=problem)
+                self.assertIn(status, result["systemMessage"])
+                self.assertNotIn("hookSpecificOutput", result)
+                self.assertEqual(self.methods(), [])
+
+    def test_default_uses_hosted_only_without_native_helper(self):
+        result = self.hook(default_transport=True)
+        self.assertIn("active (hosted recall)", result["systemMessage"])
+        self.assertEqual(self.methods(), CONFIGURED + ["mcpServer/tool/call"])
+        self.assert_child_exited()
+
+    def test_default_honors_account_off_and_pause_on_both_transports(self):
+        decision = {"statement": "Private marker must not be injected"}
+        self.fixture["reply"]["structuredContent"]["decisions"] = [decision]
+        native = self.root / "texttext"
+        for status, message in (("disabled", "disabled for this account"),
+                                ("paused", "paused for this notebook")):
+            self.fixture["reply"]["structuredContent"]["project"]["status"] = status
+            for native_present in (False, True):
+                with self.subTest(status=status, native=native_present):
+                    if native_present:
+                        self.native_helper(native)
+                    self.assertEqual(self.hook(default_transport=True),
+                                     {"systemMessage": f"TextText project memory: {message}."})
+                    expected = [] if native_present else CONFIGURED + ["mcpServer/tool/call"]
+                    self.assertEqual(self.methods(), expected)
+                    native.unlink(missing_ok=True)
+                    (self.root / "calls").unlink(missing_ok=True)
+
+    def test_explicit_overrides_do_not_switch_transports(self):
+        missing_bundle = self.root / "missing-bundle"
+        self.assertIn("account helper missing", self.hook(bundled=missing_bundle,
+            TEXTTEXT_CODEX_MEMORY_TRANSPORT="native")["systemMessage"])
+        self.assertIn("invalid TextText memory transport", self.hook(bundled=missing_bundle,
+            TEXTTEXT_CODEX_MEMORY_TRANSPORT="invalid")["systemMessage"])
+        self.assertEqual(self.methods(), [])
+        self.native_helper(self.root / "texttext")
+        self.assertIn("active (hosted recall)", self.hook()["systemMessage"])
+        self.assertFalse((self.root / "native-called").exists())
 
     def test_unsigned_oauth_and_private_pause_emit_only_status(self):
         self.fixture["status"] = "bearerToken"

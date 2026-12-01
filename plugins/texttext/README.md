@@ -1,9 +1,9 @@
 # TextText for AI agents
 
 TextText gives Claude and Codex a direct way to create and edit durable notes,
-articles, bookmarks, and project records on the Mac.
+articles, bookmarks, and project records.
 
-## Before you install
+## Mac helper setup
 
 Install the standalone TextText app at `/Applications/TextText.app` and sign in
 once. The plugin uses the `texttext` command shipped inside that app. It does not
@@ -41,9 +41,21 @@ codex plugin marketplace add tetrisgm/TextText
 codex plugin add texttext@texttext
 ```
 
-Restart Codex, then ask it to list your TextText workspace. Codex uses the
-signed-in TextText command. [Manual plugin installation][codex-plugins] also
-lets supported Codex clients use the bundled session hook.
+On a Mac with the signed-in TextText helper, restart Codex and ask it to list
+your workspace. On standalone Codex without the helper, connect TextText
+through Codex OAuth.
+
+```sh
+codex mcp add texttext --url https://texttext.app/api/mcp
+codex mcp login texttext
+```
+
+For a remote shell, add `--no-browser` to the login command and follow its
+authorization and callback instructions. The hook uses the hosted connection
+for private recall when the helper is absent. Use
+`TEXTTEXT_CODEX_MEMORY_TRANSPORT=native` or `hosted` when you intentionally
+want to choose one transport. [Manual plugin installation][codex-plugins]
+also lets supported Codex clients use the bundled session hook.
 
 ### Automatic project memory in Codex
 

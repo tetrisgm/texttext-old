@@ -11,10 +11,14 @@ the local command on PATH first, then try
 uncertain, verify it with a read-only `"$TEXTTEXT_CMD" ls`. Use
 `texttext commands` or the hosted tool list to discover supported commands.
 
-When an installed hook reports **active (hosted recall)**, its brief came from
-the Codex OAuth connection named texttext. Use that same hosted MCP connection
-for eligible writes, subject to its granted scope. An on-request status calls
-for explicit recall through the available connection. Keep shared workspace
+The trusted hook uses the TextText helper when present. Standalone Codex can
+recall private memory through the authorized hosted MCP connection named
+`texttext` when the helper is absent. Connect it at
+`https://texttext.app/api/mcp` through Codex OAuth, and keep account memory
+consent and notebook pause settings in TextText. A failed or paused native
+connection stays on the native path. If the hook reports **active (hosted
+recall)**, use that same MCP connection for eligible writes within its granted
+scope. An on-request status calls for explicit recall. Keep shared workspace
 memory on its existing supported path.
 
 ## Resolve and recall

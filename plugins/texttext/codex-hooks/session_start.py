@@ -343,23 +343,24 @@ def load(event):
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         return "unresolved (working directory unavailable).", None
     deadline = time.monotonic() + 10
-    mode = os.environ.get("TEXTTEXT_CODEX_MEMORY_TRANSPORT", "native")
+    mode = os.environ.get("TEXTTEXT_CODEX_MEMORY_TRANSPORT", "auto")
+    if mode not in ("auto", "native", "hosted"):
+        return "unavailable (invalid TextText memory transport).", None
     cli = request = None
-    if mode == "hosted":
-        codex = shutil.which("codex", path=executable_path())
+    path = executable_path()
+    if mode != "hosted":
+        cli = shutil.which("texttext", path=path)
+        if not cli and os.path.isfile(BUNDLED_CLI) and os.access(BUNDLED_CLI, os.X_OK):
+            cli = BUNDLED_CLI
+    if not cli:
+        if mode == "native":
+            return "unavailable (account helper missing).", None
+        codex = shutil.which("codex", path=path)
         if not codex:
             return "on request (standalone Codex CLI unavailable).", None
 
         def request(name, **args):
             return hosted_call(codex, deadline, name, args)
-    elif mode == "native":
-        cli = shutil.which("texttext", path=executable_path())
-        if not cli and os.access(BUNDLED_CLI, os.X_OK):
-            cli = BUNDLED_CLI
-        if not cli:
-            return "unavailable (account helper missing).", None
-    else:
-        return "unavailable (invalid TextText memory transport).", None
     run = bounded_runner(cwd, deadline)
     directory, is_git = checkout_directory(run, cwd)
     try:

@@ -1,7 +1,7 @@
 {
   "name": "texttext",
-  "version": "0.2.0+codex.20261129113600",
-  "description": "Create, find, and edit TextText documents through the signed-in Mac app.",
+  "version": "0.2.0+codex.20261201051712",
+  "description": "Recall private project memory and work with TextText documents through the Mac helper or hosted MCP.",
   "author": {
     "name": "TextText",
     "email": "support@TextText.app",
@@ -16,7 +16,7 @@
   "interface": {
     "displayName": "TextText",
     "shortDescription": "Create and maintain durable documents",
-    "longDescription": "Use the signed-in TextText Mac app to capture, find, read, and safely edit durable documents. Publishing and collaboration require hosted MCP connected separately.",
+    "longDescription": "Capture, find, and safely edit durable documents through the TextText Mac app or a separately connected TextText MCP. With project memory enabled, the trusted hook recalls private context through the Mac helper, or through hosted Codex OAuth when the helper is absent.",
     "developerName": "TextText",
     "category": "Productivity",
     "capabilities": ["Interactive", "Write"],
@@ -24,7 +24,7 @@
     "privacyPolicyURL": "https://texttext.app/privacy",
     "termsOfServiceURL": "https://texttext.app/terms",
     "defaultPrompt": [
-      "Use the local TextText command to save this work as a durable document.",
+      "Use the local TextText command or connected TextText MCP to save this work as a durable document.",
       "Update the matching TextText project changelog.",
       "Recall the decisions and open tasks for this project from TextText."
     ]
