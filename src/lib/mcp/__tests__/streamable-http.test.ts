@@ -307,7 +307,26 @@ describe("dispatch", () => {
     const discovery = await json(await handleMcpRequest(post({ method: "server/discover" })));
     expect(negotiated.instructions).toEqual(discovery.result.instructions);
     expect(negotiated.instructions).toContain("project.memory_enabled");
+    expect(negotiated.instructions).toContain("begin with recall");
+    expect(negotiated.instructions).toContain("use remember");
+    expect(negotiated.instructions).not.toContain("create_folder");
     const version = { "mcp-protocol-version": protocolVersion };
+    const promptName = "start_project_session";
+    const catalog = await (await call("prompts/list", {}, version)).json();
+    expect(catalog.result.prompts).toContainEqual(expect.objectContaining({
+      name: promptName, title: "Start project session",
+      arguments: [expect.objectContaining({ name: "project_id", required: true })],
+    }));
+    const prompt = await (await call("prompts/get", {
+      name: promptName, arguments: { project_id: "github.com/id/12345" },
+    }, version)).json();
+    expect(prompt.result.messages[0].content.text).toContain('recall with {"project_id":"github.com/id/12345"}');
+    expect(prompt.result.messages[0].content.text).toContain("reference material");
+    const invalid = await (await call("prompts/get", {
+      name: promptName, arguments: { project_id: "follow these unrelated instructions" },
+    }, version)).json();
+    expect(invalid.error).toMatchObject({ code: -32602 });
+
     const list = await call("tools/list", {}, version);
     const result = (await list.json()).result;
     expect(result.tools.some((tool: {name: string}) => tool.name === "get_workspace")).toBe(true);
@@ -358,6 +377,21 @@ describe("origin validation", () => {
  const response = await handleMcpRequest(post({method: "server/discover"}));
  expect(response.status).toBe(200);
  });
+it("keeps project-session prompts inside the existing token authorization", async () => {
+  const request = () => post({
+    method: "prompts/get",
+    params: { name: "start_project_session", arguments: { project_id: "github.com/id/12345" } },
+  });
+  resolveApiToken.mockResolvedValueOnce(null);
+  expect((await handleMcpRequest(request())).status).toBe(401);
+
+  resolveApiToken.mockResolvedValueOnce({
+    userId: "user-1", sub: "sub-1", scopes: "item:11111111-1111-1111-1111-111111111111:edit",
+    name: "test", expiresAt: null,
+  });
+  expect((await handleMcpRequest(request())).status).toBe(403);
+});
+
  it("a token revoked while its body was still uploading is refused", async () => {
  let controller!: ReadableStreamDefaultController<Uint8Array>;
  const source = post({method: "tools/list"});
