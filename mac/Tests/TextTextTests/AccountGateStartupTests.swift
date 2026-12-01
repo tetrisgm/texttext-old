@@ -19,4 +19,24 @@ final class AccountGateStartupTests: XCTestCase {
         XCTAssertFalse(window.isVisible)
         XCTAssertNotNil(controller.onSignIn)
     }
+
+    #if !TEXTTEXT_STORE
+    @MainActor
+    func testColdSetupURLDoesNotStartSignInBeforeApplicationFinishesLaunching() throws {
+        let application = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = StateStore(fileManager: StateStoreTestFileManager(root: root), groupContainer: root, cliCredentialsURL: nil)
+        let app = AppDelegate(store: store)
+        let setupURL = try XCTUnwrap(URL(string: "texttext-app://setup-codex"))
+
+        let callbackURL = try XCTUnwrap(URL(string: "texttext-app://callback?state=fixture&code=fixture"))
+        let markdownURL = root.appendingPathComponent("Note.md")
+
+        app.application(application, open: [setupURL, callbackURL])
+        app.application(application, open: [markdownURL])
+
+        XCTAssertEqual(app.pendingLaunchURLBatches, [[setupURL, callbackURL], [markdownURL]])
+    }
+    #endif
 }

@@ -37,19 +37,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil) {
         self.store = store
         self.authSession = AuthSessionController(store: store)
+        self.linkController = LinkController(store: store)
+        #if TEXTTEXT_STORE
+        self.nativeAppleSignIn = NativeAppleSignInController(store: store)
+        #endif
         self.localVaultWindow = localVaultWindow
         super.init()
+        configureSignInControllers()
     }
     private var changeListener: ChangeListener?
     private var captureAgent: CaptureAgent?
-    private var linkController: LinkController!
+    private let linkController: LinkController
     private let authSession: AuthSessionController
     #if TEXTTEXT_STORE
-    private var nativeAppleSignIn: NativeAppleSignInController!
+    private let nativeAppleSignIn: NativeAppleSignInController
     #endif
     private var updater: Updater?          // created AFTER the move check; Sparkle must
                                            // never download into a translocated/Downloads copy
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private var statusWindow: StatusWindowController?
     private var primaryWebWindow: WebAppWindowController?
     private var localVaultWindow: LocalVaultWindowController?
@@ -105,6 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private var hasRevealedInitialWindow = false
     // The one File Provider domain registered for the signed-in workspace, if any.
     private var registeredFileProviderDomain: NSFileProviderDomain?
+    // Launch Services can deliver setup links and files before the app has
+    // configured its device state and windows. Nil means startup finished.
+    private(set) var pendingLaunchURLBatches: [[URL]]? = []
     private var pendingItemLinks = PendingTextTextItemLinks()
     private let fileProviderStatusMonitor = FileProviderStatusMonitor()
     // Main-thread generations for remote workspace metadata refreshes. A slower
@@ -158,6 +166,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         )
     }
 
+    private func configureSignInControllers() {
+        // The File Provider mount is the only document sync path. Sign-in
+        // seeds and registers the domain; the extension owns file operations,
+        // and remote changes re-materialize the mount.
+
+        linkController.onChange = { [weak self] in self?.refreshUI() }
+        linkController.onActivity = { [weak self] message in self?.appendActivity(message) }
+        linkController.onLinked = { [weak self] credentials in
+            self?.handleSignedIn(credentials)
+        }
+
+        // The sheet is how a person signs in; LinkController stays for the CLI
+        // and anything headless, where a device code is the right answer.
+        authSession.onChange = { [weak self] in
+            guard let self else { return }
+            self.accountGateWindow?.setSignInState(self.authSession.state)
+            if case .failed = self.authSession.state, self.accountGateWindow == nil { self.showStatusWindow() }
+            else { self.refreshUI() }
+        }
+        authSession.onActivity = { [weak self] message in self?.appendActivity(message) }
+        authSession.onLinked = { [weak self] credentials in
+            self?.handleSignedIn(credentials)
+        }
+        #if TEXTTEXT_STORE
+        nativeAppleSignIn.onChange = { [weak self] in
+            guard let self else { return }
+            if case .failed = self.nativeAppleSignIn.state { self.showStatusWindow() }
+            else { self.refreshUI() }
+        }
+        nativeAppleSignIn.onActivity = { [weak self] message in self?.appendActivity(message) }
+        nativeAppleSignIn.onLinked = { [weak self] credentials in self?.handleSignedIn(credentials) }
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before ANYTHING: offer to relocate to /Applications. Running from
         // ~/Downloads breaks Sparkle updates and triggers Gatekeeper
@@ -206,40 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         nativeMenu.invoke = { [weak self] id in self?.webWindow?.runNativeMenuCommand(id) }
         nativeMenu.isWorkspaceKey = { [weak self] in self?.webWindow?.window?.isKeyWindow == true }
         if let window = webWindow { configureNativeWindow(window) }
-
-        linkController = LinkController(store: store)
-        // The File Provider mount is the only document sync path. Sign-in
-        // seeds and registers the domain; the extension owns file operations,
-        // and remote changes re-materialize the mount.
-
-        linkController.onChange = { [weak self] in self?.refreshUI() }
-        linkController.onActivity = { [weak self] message in self?.appendActivity(message) }
-        linkController.onLinked = { [weak self] credentials in
-            self?.handleSignedIn(credentials)
-        }
-
-        // The sheet is how a person signs in; LinkController stays for the CLI
-        // and anything headless, where a device code is the right answer.
-        authSession.onChange = { [weak self] in
-            guard let self else { return }
-            self.accountGateWindow?.setSignInState(self.authSession.state)
-            if case .failed = self.authSession.state, self.accountGateWindow == nil { self.showStatusWindow() }
-            else { self.refreshUI() }
-        }
-        authSession.onActivity = { [weak self] message in self?.appendActivity(message) }
-        authSession.onLinked = { [weak self] credentials in
-            self?.handleSignedIn(credentials)
-        }
-        #if TEXTTEXT_STORE
-        nativeAppleSignIn = NativeAppleSignInController(store: store)
-        nativeAppleSignIn.onChange = { [weak self] in
-            guard let self else { return }
-            if case .failed = self.nativeAppleSignIn.state { self.showStatusWindow() }
-            else { self.refreshUI() }
-        }
-        nativeAppleSignIn.onActivity = { [weak self] message in self?.appendActivity(message) }
-        nativeAppleSignIn.onLinked = { [weak self] credentials in self?.handleSignedIn(credentials) }
-        #endif
 
         applyLoginItemDefaultIfNeeded()
         if NSApp.isActive {
@@ -331,9 +339,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         workspaceCenter.addObserver(
             self, selector: #selector(systemDidResume(_:)),
             name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+
+        let pendingURLs = pendingLaunchURLBatches ?? []
+        pendingLaunchURLBatches = nil
+        for urls in pendingURLs { handleOpenURLs(urls) }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        if pendingLaunchURLBatches != nil {
+            pendingLaunchURLBatches?.append(urls)
+            return
+        }
+        handleOpenURLs(urls)
+    }
+
+    private func handleOpenURLs(_ urls: [URL]) {
         for url in urls where url.scheme == "texttext-app" {
 #if !TEXTTEXT_STORE
             if AuthSessionController.isCodexSetupURL(url) {
@@ -1588,7 +1608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         sharingServicePicker = picker
         if let view = webWindow?.window?.contentView {
             picker.show(relativeTo: NSRect(x: view.bounds.midX, y: view.bounds.maxY - 30, width: 1, height: 1), of: view, preferredEdge: .minY)
-        } else if let button = statusItem.button {
+        } else if let button = statusItem?.button {
             picker.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         } else {
             NSPasteboard.general.clearContents()
@@ -2731,7 +2751,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // MARK: Status item + menu
 
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItem = statusItem
         if let button = statusItem.button {
             // Keep the menu-bar identity aligned with the app icon: publishing
             // and text, not a generic compose control.
