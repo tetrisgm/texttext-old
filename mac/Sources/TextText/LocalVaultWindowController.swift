@@ -44,6 +44,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     private let pageBridge = NativePageBridge()
     private let webView: WKWebView
+    private var freshWindowScript: WKUserScript?
     let entry: URL
     private let io = DispatchQueue(label: "app.texttext.local-vault", qos: .userInitiated)
     private var root: URL?
@@ -95,8 +96,27 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         var beforeNativeWrite: (@Sendable () -> Void)?
     }
     private let testDependencies: TestDependencies?
+    private let connectionPool: WorkspaceConnectionPool?
+    private let legacyLifetime: UUID
+    private var pooledAttachment: PooledWindowAttachment?
+    private var connectionObservation: WorkspaceConnectionObservation?
+    private var attachmentRequest = UUID()
+    private var attachmentLoading = false
+    private var attachmentInvalidated = false
+    private var attachmentTask: Task<Void, Error>?
+    private var attachmentTasks: [UUID: Task<Void, Error>] = [:]
+    private var attachmentCleanupTasks: [UUID: Task<Void, Never>] = [:]
+    private var shutdownTask: Task<Void, Never>?
     private var connection: LocalVaultConnectionController?
-    private var collaboration: LocalVaultCollaboration?
+    private var isolatedCollaboration: LocalVaultCollaboration?
+    private var collaboration: LocalVaultCollaboration? {
+        get { if let pooledAttachment { return pooledAttachment.collaboration }; return isolatedCollaboration }
+        set { if let pooledAttachment { pooledAttachment.collaboration = newValue } else { isolatedCollaboration = newValue } }
+    }
+    var workspaceAttachmentID: UUID? { pooledAttachment?.lease.id }
+    private var attachmentReady: Bool {
+        !attachmentLoading && !attachmentInvalidated && (connectionPool == nil || root == nil || pooledAttachment?.lease.isCurrent == true)
+    }
 #if TEXTTEXT_STRESS_ACTOR
     // The private six-client actor can isolate only its own collaboration bridge.
     // Local TextPack and recovery-journal writes continue while this is set.
@@ -143,14 +163,24 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     var onSignIn: (() -> Void)?
     var onSignOut: ((@escaping (Result<Void, Error>) -> Void) -> Void)?
     var onSettings: (() -> Void)?
+    var onFocusExistingItem: ((URL, String) -> Bool)?
+
+    func ownsSharedItem(itemId: String, root requestedRoot: URL) -> Bool {
+        guard !shutDown, attachmentReady,
+              root?.standardizedFileURL.resolvingSymlinksInPath() == requestedRoot.standardizedFileURL.resolvingSymlinksInPath() else { return false }
+        return collaboration?.ownsSharedItem(itemId: itemId) == true
+    }
 
     init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true,
+         connectionPool: WorkspaceConnectionPool? = nil, legacyLifetime: UUID = UUID(),
          websiteDataStore: WKWebsiteDataStore? = nil,
          collaboration: LocalVaultCollaboration? = nil,
          credentials: @escaping LocalVaultConnectionController.CredentialsProvider = { nil },
          verifiedCredentials: LocalVaultConnectionController.VerifiedCredentialsProvider? = nil,
          accountReviewSession: URLSession? = nil, testDependencies: TestDependencies? = nil) {
         self.entry = entry
+        self.connectionPool = connectionPool
+        self.legacyLifetime = legacyLifetime
         self.testDependencies = testDependencies
         self.accountReviewSession = accountReviewSession
         let source = verifiedCredentials ?? { credentials().map { LocalVaultAccountCredential(origin: $0.origin, token: $0.token) } }
@@ -162,7 +192,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         self.profileAccount = initialAccount
         let configuration = WKWebViewConfiguration()
         if !restoreLocation {
-            configuration.userContentController.addUserScript(WKUserScript(source: "window.texttextFreshWindow = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            let script = WKUserScript(source: "window.texttextFreshWindow = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            freshWindowScript = script
+            configuration.userContentController.addUserScript(script)
         }
         if let websiteDataStore { configuration.websiteDataStore = websiteDataStore }
         else if let account = profileAccount, let accountId = account.accountId,
@@ -288,18 +320,39 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
+        guard shutdownTask == nil else { return }
         shutDown = true; exportControl?.isHidden = true
+        attachmentRequest = UUID()
+        for task in attachmentTasks.values { task.cancel() }
         cancelCaptureLaunch()
         onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
         legacyRecoveryGeneration = UUID()
         legacyDraftsWindow?.close(); legacyDraftsWindow = nil
         nativeSaveBarrier.cancel()
-        collaboration?.cancelAll(); collaboration = nil
+        let retiringAttachment = pooledAttachment
+        let retiringRelay = collaboration
+        retiringRelay?.cancelAll()
+        connectionObservation?.cancel(); connectionObservation = nil
+        pooledAttachment = nil; isolatedCollaboration = nil
         agent?.stop(); agent = nil
         watcher?.stop(); watcher = nil
-        connection?.stop(); connection = nil
+        watcherFallbackTimer?.invalidate(); watcherFallbackTimer = nil
+        let retiringConnection = connection; connection = nil
+        if connectionPool == nil { retiringConnection?.stop() }
+        let pendingAttachments = Array(attachmentTasks.values)
+        let scopedRoot = scoped ? root : nil; scoped = false
+        shutdownTask = Task { @MainActor [self] in
+            for task in pendingAttachments { _ = await task.result }
+            if let retiringAttachment {
+                await retiringAttachment.retireAndWait()
+                await retiringAttachment.lease.releaseAndWait()
+            } else { await retiringRelay?.retireAndWait(); await retiringConnection?.stopAndWait() }
+            for task in Array(attachmentCleanupTasks.values) { await task.value }
+            scopedRoot?.stopAccessingSecurityScopedResource()
+        }
     }
+    func shutdownAndWait() async { shutdown(); await shutdownTask?.value }
     func present() { NSApp.activate(ignoringOtherApps: true); showWindow(nil); window?.makeKeyAndOrderFront(nil) }
 
     private func profileMatches(_ current: LocalVaultAccountCredential?) -> Bool {
@@ -307,7 +360,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     var finderSelectionURL: URL? {
-        guard window?.isKeyWindow == true, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
+        guard attachmentReady, window?.isKeyWindow == true, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
               let root, let path = finderSelectionPath,
               let url = try? LocalVaultDocumentStore(root: root).url(for: path),
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
@@ -326,7 +379,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         exportControl = control
     }
     func documentExportPromise() -> NativeDocumentFilePromise? {
-        guard !shutDown, !rendererUnavailable, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
+        guard attachmentReady, !shutDown, !rendererUnavailable, !switchingWorkspace, accountFence == nil, profileMatches(credentials()),
               let root, let path = finderSelectionPath, let itemId = finderSelectionItemId,
               UUID(uuidString: itemId) != nil,
               let file = try? LocalVaultDocumentStore(root: root).url(for: path) else { return nil }
@@ -334,7 +387,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let current: @MainActor () -> Bool = { [weak self] in
             guard let self, self.root == root, self.watcherGeneration == generation, self.pageBridge.epoch == epoch,
                   self.finderSelectionPath == path, self.finderSelectionItemId == itemId,
-                  !self.shutDown, !self.rendererUnavailable, !self.switchingWorkspace, self.accountFence == nil else { return false }
+                  self.attachmentReady, !self.shutDown, !self.rendererUnavailable, !self.switchingWorkspace, self.accountFence == nil else { return false }
             let now = self.credentials()
             guard self.profileMatches(now) else { return false }
             return account.map { owner in now.map { owner.sameAccount(as: $0) } ?? false } ?? (now == nil)
@@ -376,7 +429,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func openFile(_ url: URL, mode: TextTextItemOpenMode? = nil, manageAccess: Bool = false, expectedItemId: String? = nil) -> Bool {
-        guard inputFences.isEmpty, !shutDown, let root else { return false }
+        guard attachmentReady, inputFences.isEmpty, !shutDown, let root else { return false }
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         guard path.hasPrefix(prefix), url.pathExtension.lowercased() == "textpack" else { return false }
@@ -385,7 +438,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         present(); return true
     }
     func openMirroredFile(itemId: String, workspaceId: String) -> Bool {
-        guard !switchingWorkspace, accountFence == nil,
+        guard attachmentReady, !switchingWorkspace, accountFence == nil,
               let root, let profileAccount, let current = credentials(), profileAccount.sameAccount(as: current),
               connection?.status["workspaceId"] as? String == workspaceId else { return false }
         let store = LocalVaultDocumentStore(root: root)
@@ -452,14 +505,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             if accountFence == nil { accountFence = fenceNativeInput() }
             exportControl?.isHidden = true
             collaboration?.cancelAll()
-            connection?.credentialsChanged()
+            if connectionPool == nil { connection?.credentialsChanged() }
             emit("texttext:vault-sync-status", value: ["connected": false, "available": current != nil,
                 "onlineReady": false, "message": "Return to the original account to continue this window's saved work."])
             return
         }
         accountFence?(); accountFence = nil
         exportControl?.isHidden = finderSelectionPath == nil || finderSelectionItemId == nil || shutDown
-        if let connection { connection.credentialsChanged(); return }
+        if let connection, connectionPool == nil { connection.credentialsChanged(); return }
+        if connectionPool != nil {
+            if pooledAttachment?.lease.isCurrent == true { return }
+            guard let root, !shutDown else { return }
+            _ = beginWorkspaceAttachment(root)
+            return
+        }
         guard let root else { return }
         connection = LocalVaultConnectionController(root: root, verifiedCredentials: self.credentials, mirrorPolicyFactory: policyFactory)
         connection?.onChange = { [weak self] state, changed in
@@ -508,13 +567,18 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
 
     @discardableResult
     func reviewSavedWork() -> Task<Void, Never>? {
-        guard !switchingWorkspace, let root, let window, let account = credentials() else { return nil }
+        guard !shutDown, !switchingWorkspace, let root, let window, let account = credentials() else { return nil }
+        let startingGeneration = watcherGeneration, startingAttachmentID = pooledAttachment?.lease.id
         guard let accountId = account.accountId else {
             switchingWorkspace = true
             return Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { self.switchingWorkspace = false }
+                guard !self.shutDown, self.root == root, self.watcherGeneration == startingGeneration,
+                      self.pooledAttachment?.lease.id == startingAttachmentID else { return }
                 let verified = self.onVerifyAccount?() ?? false
+                guard !self.shutDown, self.root == root, self.watcherGeneration == startingGeneration,
+                      self.pooledAttachment?.lease.id == startingAttachmentID else { return }
                 let alert = NSAlert()
                 alert.messageText = verified ? "Reopen TextText to review saved work" : "Verify this account to review saved work"
                 alert.informativeText = verified
@@ -528,8 +592,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.switchingWorkspace = false }
+            var reviewGeneration = startingGeneration, reviewAttachmentID = startingAttachmentID
             func stillCurrent() -> Bool {
-                guard self.root == root, let current = self.credentials() else { return false }
+                guard !self.shutDown, self.root == root, self.watcherGeneration == reviewGeneration,
+                      self.pooledAttachment?.lease.id == reviewAttachmentID, let current = self.credentials() else { return false }
                 return current.origin == account.origin && current.token == account.token && current.accountId == accountId
             }
             do {
@@ -554,6 +620,25 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 let saved = await withCheckedContinuation { continuation in self.flushForSignOut { continuation.resume(returning: $0) } }
                 guard saved else { self.presentSaveFailure(); return }
                 guard stillCurrent() else { throw CancellationError() }
+                if let attachment = self.pooledAttachment {
+                    var transitionError: Error?
+                    do {
+                        try await attachment.lease.performExclusiveRootTransition {
+                            guard stillCurrent() else { throw CancellationError() }
+                            _ = try LocalVaultAccountStateAdoption.adoptAfterExplicitReview(root: root, binding: binding, accountId: accountId)
+                        }
+                    } catch { transitionError = error }
+                    // Peer refusal keeps the current editor intact. Once the
+                    // exclusive owner retired, reacquire on either outcome so
+                    // failure never strands the folder on a stopped engine.
+                    if !attachment.lease.isCurrent, stillCurrent() {
+                        try await self.beginWorkspaceAttachment(root, priorSaveAcknowledged: true).value
+                        reviewGeneration = self.watcherGeneration
+                        reviewAttachmentID = self.pooledAttachment?.lease.id
+                    }
+                    if let transitionError { throw transitionError }
+                    return
+                }
                 await self.collaboration?.retireAndWait(); self.collaboration = nil
                 await self.connection?.stopAndWait(); self.connection = nil
                 defer { if stillCurrent() { self.credentialsChanged() } }
@@ -561,15 +646,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 _ = try LocalVaultAccountStateAdoption.adoptAfterExplicitReview(root: root, binding: binding, accountId: accountId)
                 self.loadEditorDocument()
             } catch {
+                guard stillCurrent() else { return }
                 let alert = NSAlert()
                 alert.messageText = "Saved work is still on this Mac"
                 alert.informativeText = "\(error.localizedDescription)\n\nReconnect and close other TextText windows using this folder before trying again. You can open the folder to view your files."
                 alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Open folder")
-                if await alert.beginSheetModal(for: window) == .alertSecondButtonReturn { NSWorkspace.shared.open(root) }
+                if await alert.beginSheetModal(for: window) == .alertSecondButtonReturn, stillCurrent() { NSWorkspace.shared.open(root) }
             }
         }
     }
     func flushForSignOut(_ completion: @escaping (Bool) -> Void) {
+        guard !attachmentLoading, !attachmentInvalidated else { completion(false); return }
+        flushCurrentDocument(completion)
+    }
+    private func flushCurrentDocument(_ completion: @escaping (Bool) -> Void) {
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
@@ -631,13 +721,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func editHistory(_ direction: String) {
-        guard inputFences.isEmpty, !shutDown else { return }
+        guard attachmentReady, inputFences.isEmpty, !shutDown else { return }
         emit(direction == "redo" ? "texttext:document-redo" : "texttext:document-undo", value: [:])
     }
     var externalImportRoot: URL? { root?.standardizedFileURL.resolvingSymlinksInPath() }
 
     func acceptsQueuedFiling(account: LocalVaultAccountCredential, root selectedRoot: URL?) -> Bool {
-        guard inputFences.isEmpty, !shutDown, !switchingWorkspace, accountFence == nil, externalImportRoot == selectedRoot,
+        guard attachmentReady, inputFences.isEmpty, !shutDown, !switchingWorkspace, accountFence == nil, externalImportRoot == selectedRoot,
               connection?.requiresAccountReview != true, let active = credentials(),
               active.origin == account.origin, active.token == account.token else { return false }
         return active.accountId == nil || active.accountId == account.accountId
@@ -730,9 +820,16 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         beginNativePicker(requestID)
     }
-    func newDocument() { guard inputFences.isEmpty, !shutDown else { return }; emit("texttext:vault-new", value: [:]) }
+    func newDocument() { guard attachmentReady, inputFences.isEmpty, !shutDown else { return }; emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !rendererUnavailable else { return }
+        if let freshWindowScript {
+            let controller = webView.configuration.userContentController
+            let retained = controller.userScripts.filter { $0 !== freshWindowScript }
+            controller.removeAllUserScripts()
+            retained.forEach(controller.addUserScript)
+            self.freshWindowScript = nil
+        }
         loaded = true
         sendPendingOpen()
         deliverCaptureLaunch()
@@ -780,6 +877,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard rendererUnavailable, !rendererRecoveryPending else { return }
         rendererRecoveryPending = true
         let generation = rendererRecoveryGeneration
+        let rootGeneration = watcherGeneration
+        let recoveryRoot = root
+        let selectedPath = finderSelectionPath, selectedItemId = finderSelectionItemId
         let retiredSession = collaboration
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -787,7 +887,31 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             // Retire pending collaboration work before relinquishing
             // the old page's session. Its persisted recovery journal is kept.
             await retiredSession?.retireAndWait()
-            guard self.rendererUnavailable, self.rendererRecoveryGeneration == generation else { return }
+            guard self.rendererUnavailable, self.rendererRecoveryGeneration == generation,
+                  self.watcherGeneration == rootGeneration, self.root == recoveryRoot, !self.shutDown else { return }
+            var retainedPath: String?
+            if let recoveryRoot, let selectedPath, let selectedItemId, UUID(uuidString: selectedItemId) != nil {
+                retainedPath = await Task.detached(priority: .userInitiated) {
+                    let store = LocalVaultDocumentStore(root: recoveryRoot)
+                    let path = (try? store.path(forItemId: selectedItemId)) ?? selectedPath
+                    guard let file = try? store.readMetadata(path: path),
+                          MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId == selectedItemId else { return nil as String? }
+                    return path
+                }.value
+            }
+            guard self.rendererUnavailable, self.rendererRecoveryGeneration == generation,
+                  self.watcherGeneration == rootGeneration, self.root == recoveryRoot,
+                  self.profileMatches(self.credentials()), !self.shutDown else { return }
+            if self.pendingOpen == nil, let retainedPath, let selectedItemId {
+                self.pendingOpen = (retainedPath, nil, false, selectedItemId)
+            }
+            // A sibling window may have changed shared last-location storage.
+            // Recover this window's verified item, or its library, explicitly.
+            if self.freshWindowScript == nil {
+                let script = WKUserScript(source: "window.texttextFreshWindow = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                self.freshWindowScript = script
+                self.webView.configuration.userContentController.addUserScript(script)
+            }
             self.collaboration = nil
             self.rendererUnavailable = false
             self.window?.contentView = self.webView
@@ -796,7 +920,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     func requestCapture(_ launch: NativeCaptureLaunch) {
-        guard inputFences.isEmpty, !shutDown, accountFence == nil, profileMatches(credentials()) else { return }
+        guard (root == nil || attachmentReady), inputFences.isEmpty, !shutDown, accountFence == nil, profileMatches(credentials()) else { return }
         // Repeated shortcuts summon the existing draft rather than replacing
         // accepted input. Keep the first request while the editor is loading.
         if pendingCaptureLaunch == nil { pendingCaptureLaunch = launch }
@@ -826,7 +950,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             for _ in 0..<200 {
                 guard !Task.isCancelled, self.captureLaunchGeneration == generation, self.pendingCaptureLaunch?.id == launch.id,
                       self.accountFence == nil, self.profileMatches(self.credentials()) else { return }
-                if self.loaded && !self.rendererUnavailable && self.inputFences.isEmpty {
+                if self.loaded && !self.rendererUnavailable && self.inputFences.isEmpty && self.attachmentReady {
                     let epoch = self.pageBridge.epoch
                     let accepted = try? await self.webView.callAsyncJavaScript(
                         "return window.texttextCapture?.(request) ?? false", arguments: ["request": launch.payload.merging(["workspaceRoot": self.root?.path as Any? ?? NSNull()]) { _, next in next }], in: nil, contentWorld: .page)
@@ -870,7 +994,167 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return name + " · TextText"
     }
 
+    func waitForWorkspaceAttachment() async throws {
+        if let attachmentTask { try await attachmentTask.value }
+        guard !shutDown, attachmentReady else { throw CancellationError() }
+    }
+
+    @discardableResult
+    private func beginWorkspaceAttachment(_ url: URL, workspaceId: String? = nil,
+                                          preparedLease: WorkspaceConnectionLease? = nil,
+                                          priorSaveAcknowledged: Bool = false,
+                                          persist: (() throws -> Void)? = nil) -> Task<Void, Error> {
+        let request = UUID()
+        attachmentRequest = request; attachmentLoading = true
+        let task = Task { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            defer {
+                self.attachmentTasks.removeValue(forKey: request)
+                if self.attachmentRequest == request { self.attachmentLoading = false }
+            }
+            do { try await self.installPooledRoot(url, workspaceId: workspaceId, preparedLease: preparedLease, request: request, priorSaveAcknowledged: priorSaveAcknowledged, persist: persist) }
+            catch {
+                if self.attachmentRequest == request, !self.shutDown {
+                    if self.root == nil { self.openError = error.localizedDescription }
+                    self.emit("texttext:vault-changed", value: [:])
+                }
+                throw error
+            }
+        }
+        attachmentTasks[request] = task; attachmentTask = task
+        return task
+    }
+
+    func installRoot(_ url: URL, workspaceId: String? = nil, preparedLease: WorkspaceConnectionLease? = nil,
+                     persist: (() throws -> Void)? = nil) async throws {
+        if connectionPool == nil { try selectRoot(url, persist: persist); return }
+        try await beginWorkspaceAttachment(url, workspaceId: workspaceId, preparedLease: preparedLease, persist: persist).value
+    }
+
+    private func installPooledRoot(_ url: URL, workspaceId: String?, preparedLease: WorkspaceConnectionLease?,
+                                   request: UUID, priorSaveAcknowledged: Bool, persist: (() throws -> Void)?) async throws {
+        guard let pool = connectionPool, !shutDown, let account = credentials(), profileMatches(account) else { throw CancellationError() }
+        let oldRoot = root, oldAttachment = pooledAttachment
+        let oldGeneration = watcherGeneration
+        func current() -> Bool {
+            !Task.isCancelled && !shutDown && attachmentRequest == request && watcherGeneration == oldGeneration
+                && root == oldRoot && profileMatches(credentials())
+                && pooledAttachment?.lease.id == oldAttachment?.lease.id
+        }
+        if let oldAttachment, oldAttachment.lease.isCurrent,
+           oldAttachment.lease.root == url.standardizedFileURL.resolvingSymlinksInPath() {
+            try persist?()
+            return
+        }
+        let candidate: WorkspaceConnectionLease
+        if let preparedLease { candidate = preparedLease }
+        else {
+            let scope = try WorkspaceAccountScope(account: account, legacyLifetime: legacyLifetime)
+            candidate = try await pool.acquire(root: url, accountScope: scope, workspaceId: workspaceId)
+        }
+        var committed = false
+        var pendingCleanup: (id: UUID, task: Task<Void, Never>)?
+        do {
+            guard current(), candidate.root == url.standardizedFileURL.resolvingSymlinksInPath() else { throw CancellationError() }
+            let nextConnection = try candidate.connection
+            if let workspaceId, let actual = nextConnection.status["workspaceId"] as? String, actual != workspaceId {
+                throw WorkspaceConnectionPoolError.workspaceChanged
+            }
+            let nextAttachment = PooledWindowAttachment(lease: candidate)
+            try candidate.setRetirementHandler { await nextAttachment.retireAndWait() }
+            let attachmentID = candidate.id, entryGeneration = candidate.entryGeneration
+            let nextObservation = try candidate.observe { [weak self] event in
+                guard let self, self.pooledAttachment?.lease.id == attachmentID,
+                      self.pooledAttachment?.lease.entryGeneration == entryGeneration, !self.shutDown else { return }
+                switch event {
+                case .retired:
+                    self.attachmentInvalidated = true
+                    self.cancelCaptureLaunch()
+                    self.emit("texttext:vault-sync-status", value: ["connected": false, "available": false,
+                        "message": "This workspace session closed. Reopen the folder to continue. Your saved files are kept."])
+                case .status(let state, let changed):
+                    guard candidate.isCurrent else { return }
+                    self.emit("texttext:vault-sync-status", value: state)
+                    if changed { self.emit("texttext:vault-changed", value: [:]) }
+                    self.refreshSpotlight(); self.retryPendingItemLink()
+                case .serverManifestChanged: break // AppDelegate signals Finder once per pool event.
+                }
+            }
+            defer { if !committed { nextObservation.cancel() } }
+            guard let releaseInput = fenceNativeInput() else { throw CancellationError() }
+            defer {
+                releaseInput()
+                if !self.shutDown, self.attachmentRequest == request {
+                    self.retryPendingItemLink(); self.sendPendingOpen(); self.deliverCaptureLaunch()
+                }
+            }
+            if oldRoot != nil && !priorSaveAcknowledged {
+                let saved = await withCheckedContinuation { continuation in flushCurrentDocument { continuation.resume(returning: $0) } }
+                guard saved else { throw VaultBridgeError("Finish saving this workspace before switching.") }
+            }
+            guard current(), candidate.isCurrent else { throw CancellationError() }
+            let binding = try PortableWorkspaceBinding.read(root: candidate.root)
+            // Nothing is retired until persistence succeeds. The window swap
+            // below has no suspension point; old relay cleanup follows it.
+            try persist?()
+            guard current(), candidate.isCurrent else { throw CancellationError() }
+            let previousRelay = isolatedCollaboration
+            connectionObservation?.cancel(); connectionObservation = nextObservation
+            isolatedCollaboration = nil
+            pooledAttachment = nextAttachment
+            connection = nextConnection
+            watcherGeneration = UUID()
+            root = candidate.root
+            attachmentInvalidated = false; attachmentLoading = false
+            openError = nil; shutDown = false
+            finderSelectionPath = nil; finderSelectionItemId = nil; exportControl?.isHidden = true
+            if oldRoot != nil { pendingOpen = nil; pendingItemLink = nil }
+            rendererRecoveryGeneration = UUID(); legacyRecoveryGeneration = UUID(); feedProposalGeneration = UUID()
+            committed = true
+            let cleanupID = UUID()
+            let cleanup = Task { @MainActor in
+                if let oldAttachment { await oldAttachment.retireAndWait(); await oldAttachment.lease.releaseAndWait() }
+                else { await previousRelay?.retireAndWait() }
+            }
+            attachmentCleanupTasks[cleanupID] = cleanup
+            pendingCleanup = (cleanupID, cleanup)
+            onSpotlightChange?(nil)
+            if oldRoot != nil { cancelCaptureLaunch() }
+            agent?.stop(); agent = nil
+            let leaf = candidate.root.lastPathComponent
+            folderWindowTitle = (leaf == binding?.workspaceId ? "Workspace" : leaf) + " · TextText"
+            window?.title = folderWindowTitle
+            emit("texttext:vault-sync-status", value: nextConnection.status)
+            refreshSpotlight()
+            testDependencies?.didCreateConnection?(nextConnection)
+            if testDependencies?.connectsAutomatically != false {
+                if preparedLease != nil { try candidate.activateIfNeeded() }
+                else { try candidate.startIfNeeded() }
+            }
+            if oldRoot != nil { loadEditorDocument() }
+            emit("texttext:vault-changed", value: [:])
+            await cleanup.value
+            attachmentCleanupTasks.removeValue(forKey: cleanupID)
+            if attachmentRequest == request, !shutDown { onSelectedFolder?() }
+        } catch {
+            if !committed { await candidate.releaseAndWait() }
+            else {
+                if let pendingCleanup {
+                    await pendingCleanup.task.value
+                    attachmentCleanupTasks.removeValue(forKey: pendingCleanup.id)
+                }
+                if attachmentRequest == request { attachmentInvalidated = true }
+            }
+            throw error
+        }
+    }
+
     func selectRoot(_ url: URL, preparedConnection: LocalVaultConnectionController? = nil, persist: (() throws -> Void)? = nil) throws {
+        if connectionPool != nil {
+            guard preparedConnection == nil else { throw VaultBridgeError("Prepare this workspace through its shared connection owner.") }
+            _ = beginWorkspaceAttachment(url, persist: persist)
+            return
+        }
         if connection != nil, root?.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL.resolvingSymlinksInPath() { return }
         let nextScoped = url.startAccessingSecurityScopedResource()
         let portableBinding: LocalVaultSyncBinding?
@@ -963,6 +1247,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
 
     private func openWorkspace(_ workspaceId: String) async throws -> [String: Any] {
+        if connectionPool != nil { return try await openPooledWorkspace(workspaceId) }
         guard !switchingWorkspace, let oldRoot = root, let existing = connection, let account = credentials() else { throw VaultBridgeError("Open a signed-in workspace first.") }
         switchingWorkspace = true
         defer { switchingWorkspace = false }
@@ -992,6 +1277,39 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         onSelectedFolder?()
         emit("texttext:vault-changed", value: [:])
         return listing
+    }
+
+    private func openPooledWorkspace(_ workspaceId: String) async throws -> [String: Any] {
+        guard !switchingWorkspace, attachmentReady, let pool = connectionPool, let oldRoot = root,
+              let existing = connection, let oldAttachment = pooledAttachment, let account = credentials() else {
+            throw VaultBridgeError("Open a signed-in workspace first.")
+        }
+        switchingWorkspace = true
+        defer { switchingWorkspace = false }
+        let generation = watcherGeneration
+        func current() -> Bool {
+            !Task.isCancelled && !shutDown && watcherGeneration == generation && root == oldRoot
+                && pooledAttachment?.lease.id == oldAttachment.lease.id && profileMatches(credentials())
+        }
+        let available = try await existing.availableWorkspaces()
+        guard current() else { throw CancellationError() }
+        guard available.contains(where: { $0.id == workspaceId }) else { throw VaultBridgeError("This workspace is unavailable.") }
+        if existing.status["workspaceId"] as? String == workspaceId { return Self.withCapabilities(try Self.list(root: oldRoot), existing.capabilities) }
+        let binding = try LocalVaultSyncBinding(origin: account.origin, workspaceId: workspaceId)
+        let selected = oldRoot.deletingLastPathComponent().appendingPathComponent(workspaceId, isDirectory: true)
+        try LocalVaultWorkspaceSelection.prepareFolder(selected, binding: binding)
+        let scope = try WorkspaceAccountScope(account: account, legacyLifetime: legacyLifetime)
+        let candidate = try await pool.acquire(root: selected, accountScope: scope, workspaceId: workspaceId)
+        do {
+            _ = try await candidate.prepareIfNeeded()
+            guard current() else { throw CancellationError() }
+            let listing = Self.withCapabilities(try Self.list(root: candidate.root), try candidate.connection.capabilities)
+            let bookmark = try selected.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+            try await installRoot(selected, workspaceId: workspaceId, preparedLease: candidate) {
+                _ = try LocalVaultConfiguration.openSelection(root: selected, bookmarkData: bookmark)
+            }
+            return listing
+        } catch { await candidate.releaseAndWait(); throw error }
     }
 
     func chooseFolder(requestID: String? = nil, directory: URL? = nil, completion: ((Result<[String: Any], Error>) -> Void)? = nil) {
@@ -1024,9 +1342,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private func acceptFolderSelection(_ selected: URL, requestID: String?,
                                        completion: ((Result<[String: Any], Error>) -> Void)?) {
         if let requestID { self.startNativeOperation(requestID) }
+        Task { @MainActor [weak self] in
+        guard let self else { return }
         do {
             let bookmark = try selected.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
-            try selectRoot(selected, persist: {
+            let persistSelection: () throws -> Void = {
                 do {
                     _ = try LocalVaultConfiguration.openSelection(root: selected, bookmarkData: bookmark)
                 } catch let error as LocalVaultConfigurationError {
@@ -1046,8 +1366,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         replacingUnreadableConfiguration: true
                     )
                 }
-            })
-            self.onSelectedFolder?()
+            }
+            if self.connectionPool != nil { try await self.installRoot(selected, persist: persistSelection) }
+            else { try self.selectRoot(selected, persist: persistSelection); self.onSelectedFolder?() }
             guard let selectedRoot = self.root else { throw CancellationError() }
             self.io.async {
                 let result = Result { try Self.list(root: selectedRoot) }
@@ -1060,6 +1381,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 }
             }
         } catch { completion?(.failure(error)) }
+        }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1070,7 +1392,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // A terminated page may already have posted messages to WebKit's
         // native queue. Reject new work before routing or initializing an
         // agent, showing a picker, or beginning account authorization.
-        guard !rendererUnavailable else {
+        guard !rendererUnavailable, !shutDown else {
             reply(id, result: .failure(VaultBridgeError("Reopen the editor before continuing.")))
             return
         }
@@ -1080,6 +1402,16 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             reply(id, result: .failure(VaultBridgeError("Unknown workspace operation.")))
             return
         }
+        guard attachmentReady else {
+            if method == "connection" {
+                reply(id, result: .success(["connected": false, "connecting": attachmentLoading,
+                    "available": credentials() != nil, "message": attachmentLoading ? "Opening workspace folder…" : "Reopen this workspace folder to continue."]))
+            } else if method != "finderSelection" {
+                reply(id, result: .failure(VaultBridgeError(attachmentLoading ? "The workspace folder is still opening." : "This workspace session has closed. Reopen the folder to continue.")))
+            }
+            return
+        }
+        let requestGeneration = watcherGeneration
         let route = operation.route(connected: connection?.status["connected"] as? Bool == true,
                                     hasRecoveryEngine: connection?.collaborationEngine != nil)
         let params = body["params"] as? [String: Any] ?? [:]
@@ -1096,7 +1428,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             Task { @MainActor [weak self] in
                 do {
                     let choices = try await connection.availableWorkspaces()
-                    guard self?.connection === connection else { throw CancellationError() }
+                    guard self?.watcherGeneration == requestGeneration, self?.connection === connection else { throw CancellationError() }
                     self?.reply(id, result: .success(["currentId": connection.status["workspaceId"] ?? NSNull(), "workspaces": choices.map(\.dictionary)]))
                 } catch { self?.reply(id, result: .failure(error)) }
             }
@@ -1146,6 +1478,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 else { reply(id, result: .failure(VaultBridgeError("Open a workspace folder first."))) }
                 return
             }
+            if method == "collaborationOpen", let itemId = params["itemId"] as? String,
+               onFocusExistingItem?(root, itemId) == true {
+                emit("texttext:vault-reply", value: ["id": id, "error": ["code": "local_open_elsewhere",
+                    "message": "This document is open in another TextText window."]])
+                return
+            }
             if collaboration == nil {
                 collaboration = LocalVaultCollaboration(verifiedCredentials: self.credentials, expectedLifetime: .captured(self.profileAccount),
                     engine: { [weak self] in self?.connection?.collaborationEngine },
@@ -1154,7 +1492,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self, weak connection = self.connection] result in
                 switch result {
                 case .success(let value):
-                    if method == "accountRead", let self, let connection, self.connection === connection,
+                    if method == "accountRead", let self, let connection, self.watcherGeneration == requestGeneration, self.connection === connection,
                        let profile = value,
                        let title = Self.verifiedWorkspaceWindowTitle(folderName: root.lastPathComponent, profile: profile, status: connection.status) {
                         self.window?.title = title
@@ -1162,7 +1500,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     if ["createFolderIntroduction", "adoptBoardStatus", "saveRecordView"].contains(method), let engine = self?.connection?.collaborationEngine {
                         Task { @MainActor [weak self] in
                             _ = try? await engine.sync(maxItems: 512)
-                            guard let self, self.root == root, self.connection?.collaborationEngine === engine else {
+                            guard let self, self.watcherGeneration == requestGeneration, self.root == root, self.connection?.collaborationEngine === engine else {
                                 self?.reply(id, result: .failure(CancellationError()))
                                 return
                             }
@@ -1204,7 +1542,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let captured = LocalVaultFeedProposal.Context(root: root, account: account, binding: binding)
                     let adapter = LocalVaultFeedProposal(captured: captured, current: { [weak self] in
                         guard let self, self.feedProposalGeneration == proposalGeneration,
-                              !self.switchingWorkspace, self.root == root,
+                              !self.switchingWorkspace, self.watcherGeneration == requestGeneration, self.root == root,
                               let account = self.credentials(),
                               let binding = try LocalVaultSync.binding(root: root) else { return nil }
                         return .init(root: root, account: account, binding: binding)
@@ -1351,7 +1689,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             let result: Result<[String: Any], Error> = Result {
                 func requireRecoveryScope() throws {
                     let valid = DispatchQueue.main.sync {
-                        guard let self, self.root == root, self.connection === recoveryConnection else { return false }
+                        guard let self, self.watcherGeneration == requestGeneration, self.root == root, self.connection === recoveryConnection else { return false }
                         let current = self.credentials()
                         return recoveryAccount.map { account in current.map { account.sameAccount(as: $0) } ?? false } ?? (current == nil)
                     }
@@ -1626,7 +1964,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             let conflictCurrent = current
             DispatchQueue.main.async {
-                guard self?.root == root else { self?.reply(id, result: .failure(CancellationError())); return }
+                guard self?.watcherGeneration == requestGeneration, self?.root == root else { self?.reply(id, result: .failure(CancellationError())); return }
                 if replacementOperation {
                     let current = self?.credentials()
                     let same = recoveryAccount.map { account in current.map { account.sameAccount(as: $0) } ?? false } ?? (current == nil)
@@ -1643,7 +1981,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                             didRelease: { [weak self] in self?.connection?.schedule() })
                     }
                     self.collaboration?.start(id: id, method: "templateSources", params: [:], root: root) { [weak self] result in
-                        guard let self, self.root == root, self.connection === recoveryConnection else {
+                        guard let self, self.watcherGeneration == requestGeneration, self.root == root, self.connection === recoveryConnection else {
                             self?.reply(id, result: .failure(CancellationError())); return
                         }
                         self.reply(id, result: result.flatMap { payload in
@@ -1816,10 +2154,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             "folders": entry.folders as Any? ?? NSNull(), "items": items, "result": result, "resolutionBlocked": entry.resolutionBlocked as Any? ?? NSNull()]
     }
     private func handleFolderSyncRecovery(id: String, method: String, params: [String: Any], root: URL) {
-        let capturedConnection = connection, account = credentials(), engine = connection?.collaborationEngine
+        let capturedConnection = connection, capturedAttachmentGeneration = watcherGeneration, account = credentials(), engine = connection?.collaborationEngine
         Task { @MainActor [weak self] in
             let check: @MainActor @Sendable () throws -> Void = { [weak self] in
-                guard let self, self.root == root, self.connection === capturedConnection, self.connection?.collaborationEngine === engine,
+                guard let self, self.watcherGeneration == capturedAttachmentGeneration, self.root == root, self.connection === capturedConnection, self.connection?.collaborationEngine === engine,
                       params["workspaceRoot"] as? String == root.path else { throw CancellationError() }
                 guard let account, account.accountId != nil, let current = self.credentials(),
                       account.sameAccount(as: current) else { throw CancellationError() }
@@ -2111,6 +2449,29 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         alert.messageText = "The download could not be saved."
         alert.informativeText = error.localizedDescription
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+}
+
+@MainActor
+private final class PooledWindowAttachment {
+    let lease: WorkspaceConnectionLease
+    private var retiredRelays: [Task<Void, Never>] = []
+    private var retirement: Task<Void, Never>?
+    var collaboration: LocalVaultCollaboration? {
+        willSet {
+            if let previous = collaboration, previous !== newValue {
+                retiredRelays.append(Task { @MainActor in await previous.retireAndWait() })
+            }
+        }
+    }
+    init(lease: WorkspaceConnectionLease) { self.lease = lease }
+    func retireAndWait() async {
+        if let retirement { await retirement.value; return }
+        collaboration = nil
+        let pending = retiredRelays
+        let task = Task { @MainActor in for task in pending { await task.value } }
+        retirement = task
+        await task.value
     }
 }
 

@@ -29,15 +29,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // Window and account transitions keep the runtime chosen for this launch.
     private let workspaceRuntime: WorkspaceRuntime
     private let revealCodexSetup: @MainActor (AppDelegate) -> Void
+    private let presentSignedOut: @MainActor (AppDelegate) -> Void
     private let canonicalFinderDomain = CanonicalFinderDomainController()
     private var canonicalSpotlight: CanonicalWorkspaceSpotlight?
+    private var workspaceConnectionPool: WorkspaceConnectionPool?
+    private var legacyConnectionLifetime = UUID()
+    private var lastConnectionAccount: LocalVaultAccountCredential?
     override convenience init() { self.init(store: StateStore()) }
     init(store: StateStore, localVaultWindow: LocalVaultWindowController? = nil,
          bundledVaultEntry: URL? = LocalVaultWindowController.entryURL,
          signInSession: AppSignInSession? = nil,
+         connectionPool: WorkspaceConnectionPool? = nil,
+         presentSignedOut: @escaping @MainActor (AppDelegate) -> Void = { $0.showMainWindow() },
          revealCodexSetup: @escaping @MainActor (AppDelegate) -> Void = { $0.showMainWindow() }) {
         self.store = store
         self.revealCodexSetup = revealCodexSetup
+        self.presentSignedOut = presentSignedOut
+        self.workspaceConnectionPool = connectionPool
         if let entry = localVaultWindow?.entry ?? bundledVaultEntry {
             workspaceRuntime = .canonical(entry: entry)
         } else {
@@ -45,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         }
         self.signInSession = signInSession ?? AppSignInSession(store: store)
         super.init()
+        lastConnectionAccount = currentConnectionAccount()
         workspaceWindows.onActiveChange = { [weak self] controller in
             guard let self else { return }
             if let controller { controller.refreshSpotlight() }
@@ -434,18 +443,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         cancelSignInForTermination()
-        guard !workspaceWindows.sessions.isEmpty else { return .terminateNow }
         if accountTransitionPending { return .terminateCancel }
         if terminationPending { return .terminateLater }
+        guard workspaceWindows.hasPendingWork || workspaceConnectionPool != nil else { return .terminateNow }
         terminationPending = true
         Task { @MainActor [weak self] in
             guard let self else { sender.reply(toApplicationShouldTerminate: false); return }
-            self.workspaceWindows.flushAll { [weak self] saved, failedWindow in
-                self?.terminationPending = false
-                sender.reply(toApplicationShouldTerminate: saved)
-                if !saved {
+            self.workspaceWindows.flushAllHolding { [weak self] saved, failedWindow, release in
+                guard let self else { release(); sender.reply(toApplicationShouldTerminate: false); return }
+                guard saved else {
+                    release()
+                    self.terminationPending = false
+                    sender.reply(toApplicationShouldTerminate: false)
                     failedWindow?.presentSaveFailure()
-                    self?.resumeDeferredFilings()
+                    self.resumeDeferredFilings()
+                    return
+                }
+                Task { @MainActor in
+                    await self.workspaceWindows.removeAllAndWait()
+                    await self.workspaceConnectionPool?.retireAllAndWait()
+                    // Keep input fenced until AppKit accepts the final reply.
+                    sender.reply(toApplicationShouldTerminate: true)
+                    release()
+                    self.terminationPending = false
                 }
             }
         }
@@ -467,6 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     private func cancelSignInForTermination() { signInSession.cancelIfActive() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard acceptsWorkspaceCommands else { return false }
         if !flag { showMainWindow() }
         return true
     }
@@ -815,6 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         accountActionFailure = nil
         accountGateWindow?.close()
         accountGateWindow = nil
+        refreshSharedConnectionCredentials()
         warmMainWindow()
         guard let localVaultWindow else { return }
         refreshLegacyAccountIdentityIfNeeded()
@@ -841,15 +863,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         guard !accountTransitionPending, !terminationPending else { completion(.failure(CancellationError())); return }
         accountTransitionPending = true
         let expected = store.loadCredentials()
-        workspaceWindows.flushAll { [weak self] saved, _ in
-            guard let self else { completion(.failure(CancellationError())); return }
-            defer { self.accountTransitionPending = false }
+        workspaceWindows.flushAllHolding { [weak self] saved, _, release in
+            guard let self else { release(); completion(.failure(CancellationError())); return }
             guard saved else {
+                release()
+                self.accountTransitionPending = false
                 self.failSignOut("TextText could not finish saving an open document. Resolve its save warning and try again.", completion: completion)
                 self.resumeDeferredFilings()
                 return
             }
-            self.finishSignOut(expected: expected, completion: completion)
+            self.finishSignOut(expected: expected, release: release, completion: completion)
         }
     }
 
@@ -859,26 +882,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         completion(.failure(NSError(domain: "TextTextAccount", code: 1, userInfo: [NSLocalizedDescriptionKey: message])))
     }
 
-    private func finishSignOut(expected: Credentials?, completion: (Result<Void, Error>) -> Void) {
+    private func finishSignOut(expected: Credentials?, release: @escaping () -> Void, completion: @escaping (Result<Void, Error>) -> Void) {
         signInSession.cancel()
         guard store.deleteCredentials(ifMatches: expected) else {
             // A concurrent account change or partial filesystem failure must
             // fence this window against the credential that actually remains.
+            refreshSharedConnectionCredentials()
             workspaceWindows.sessions.forEach { $0.credentialsChanged() }
+            release()
+            accountTransitionPending = false
             failSignOut("TextText could not remove this Mac's saved session. Your local files are kept. Resolve the session storage problem and try signing out again.", completion: completion)
             resumeDeferredFilings()
             return
         }
+        refreshSharedConnectionCredentials()
         accountActionFailure = nil
-        completion(.success(()))
         if canonicalFinderAllowed { DispatchQueue.main.async { self.canonicalFinderDomain.suspend() } }
         appendActivity("Signed out; local files kept")
         let previousWindows = workspaceWindows.sessions
-        workspaceWindows.removeAll()
-        previousWindows.forEach { $0.close() }
-        warmMainWindow()
-        showMainWindow()
-        refreshUI()
+        Task { @MainActor in
+            await self.workspaceWindows.removeAllAndWait()
+            await self.workspaceConnectionPool?.retireAllAndWait()
+            previousWindows.forEach { $0.close() }
+            release()
+            self.accountTransitionPending = false
+            self.warmMainWindow()
+            self.presentSignedOut(self)
+            self.refreshUI()
+            completion(.success(()))
+        }
     }
 
     // MARK: File Provider domain
@@ -915,6 +947,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 self.workspaceMetadataAppliedGeneration = generation
                 if current.accountId == nil, let verifiedAccountId = result.0 {
                     guard self.store.cacheVerifiedAccountId(verifiedAccountId, for: credentials) else { return }
+                    self.refreshSharedConnectionCredentials()
                     self.workspaceWindows.sessions.forEach { $0.credentialsChanged(); $0.accountIdentityVerificationStatus(verified: true) }
                     if self.localVaultWindow != nil {
                         self.retryShareInboxDrain()
@@ -1217,6 +1250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     // MARK: Workspace window
 
     private func showMainWindow() {
+        guard acceptsWorkspaceCommands else { return }
         warmMainWindow()
         hasRevealedInitialWindow = true
         if let accountGateWindow { accountGateWindow.present(); return }
@@ -1229,18 +1263,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func newWorkspaceWindowAction() {
         guard acceptsWorkspaceCommands else { return }
-        // The registry and aggregate save barrier are ready for independent
-        // sessions. Do not duplicate a root's sync engine until it has one
-        // shared native owner for all of that root's document windows.
-        showMainWindow()
+        guard store.loadCredentials() != nil, case let .canonical(entry) = workspaceRuntime else { showMainWindow(); return }
+        makeWorkspaceWindow(entry: entry, restoreLocation: false, root: localVaultWindow?.externalImportRoot).present()
     }
 
     @discardableResult
-    private func makeWorkspaceWindow(entry: URL, restoreLocation: Bool = true) -> LocalVaultWindowController {
-        let controller = LocalVaultWindowController(entry: entry, restoreLocation: restoreLocation, verifiedCredentials: { [weak self] in
-            guard let account = self?.store.loadCredentials() else { return nil }
-            return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
-        })
+    private func makeWorkspaceWindow(entry: URL, restoreLocation: Bool = true, root: URL? = nil) -> LocalVaultWindowController {
+        let pool = sharedConnections(resources: entry.deletingLastPathComponent())
+        let controller = LocalVaultWindowController(entry: entry, root: root, restoreLocation: restoreLocation,
+            connectionPool: pool, legacyLifetime: legacyConnectionLifetime,
+            verifiedCredentials: { [weak self] in self?.currentConnectionAccount() })
         controller.onVerifyAccount = { [weak self] in
             self?.refreshLegacyAccountIdentityIfNeeded()
             return self?.store.loadCredentials()?.accountId != nil
@@ -1251,12 +1283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                 self.canonicalSpotlight?.update(scope)
             }
         }
-        controller.onRemoteFilesChanged = { [weak self] in
-            DispatchQueue.main.async { self?.signalCanonicalFinderDomain() }
-        }
+        // The shared owner signals Finder once per manifest, not per window.
         controller.onSelectedFolder = { [weak self, weak controller] in
             guard let self, let controller else { return }
-            self.workspaceWindows.activate(controller)
+            if controller.window?.isMainWindow == true || self.workspaceWindows.active == nil {
+                self.workspaceWindows.activate(controller)
+            }
             self.healthReporter = nil
             self.retryShareInboxDrain()
             DispatchQueue.main.async { self.drainPendingExternalImports() }
@@ -1267,6 +1299,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             self.signOut(completion: completion)
         }
         controller.onSettings = { [weak self] in self?.showStatusWindow() }
+        controller.onFocusExistingItem = { [weak self, weak controller] root, itemId in
+            guard let self, self.acceptsWorkspaceCommands,
+                  let owner = self.workspaceWindows.sessions.first(where: {
+                      $0 !== controller && $0.ownsSharedItem(itemId: itemId, root: root)
+                  }) else { return false }
+            self.workspaceWindows.activate(owner)
+            owner.present()
+            return true
+        }
         workspaceWindows.add(controller)
         return controller
     }
@@ -1281,6 +1322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
     }
 
     func warmMainWindow() {
+        guard acceptsWorkspaceCommands else { return }
         if accountGateWindow != nil || localVaultWindow != nil || workspaceRepairWindow != nil { return }
         if case let .canonical(entry) = workspaceRuntime {
             guard store.loadCredentials() != nil else {
@@ -1291,6 +1333,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
             return
         }
         workspaceRepairWindow = WorkspaceRepairWindowController()
+    }
+
+    private func currentConnectionAccount() -> LocalVaultAccountCredential? {
+        guard let account = store.loadCredentials() else { return nil }
+        return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
+    }
+
+    private func refreshSharedConnectionCredentials() {
+        let current = currentConnectionAccount()
+        let sameLifetime = lastConnectionAccount.map { previous in
+            current.map { next in
+                previous.origin == next.origin && (previous.accountId == nil
+                    ? previous.token == next.token : previous.sameAccount(as: next))
+            } ?? false
+        } ?? (current == nil)
+        if !sameLifetime { legacyConnectionLifetime = UUID() }
+        lastConnectionAccount = current
+        workspaceConnectionPool?.credentialsChanged()
+    }
+
+    private func sharedConnections(resources: URL) -> WorkspaceConnectionPool {
+        if let workspaceConnectionPool { return workspaceConnectionPool }
+        lastConnectionAccount = currentConnectionAccount()
+        let pool = WorkspaceConnectionPool(credentials: { [weak self] in self?.currentConnectionAccount() },
+            mirrorPolicyFactory: { binding, account in
+                try NativeMirrorPolicyRuntime.makePolicy(resources: resources,
+                    scope: LocalVaultMirrorScope(accountId: account.accountId ?? "legacy", workspaceId: binding.workspaceId, lifecycle: UUID().uuidString))
+            })
+        pool.onServerManifestChange = { [weak self] _ in self?.signalCanonicalFinderDomain() }
+        workspaceConnectionPool = pool
+        return pool
     }
 
     private func drainPendingExternalImports() {

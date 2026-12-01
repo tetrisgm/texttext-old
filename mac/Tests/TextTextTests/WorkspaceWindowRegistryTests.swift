@@ -11,6 +11,8 @@ final class WorkspaceWindowRegistryTests: XCTestCase {
         var mayFence = true
         var onFlush: (() -> Void)?
         var finish: ((Bool) -> Void)?
+        var holdShutdown = false
+        var finishShutdown: (() -> Void)?
         func acquireExitInputFence() -> (() -> Void)? {
             guard mayFence else { return nil }
             fences += 1
@@ -18,6 +20,9 @@ final class WorkspaceWindowRegistryTests: XCTestCase {
         }
         func flushForSignOut(_ completion: @escaping (Bool) -> Void) { finish = completion; onFlush?() }
         func shutdown() { shutdowns += 1 }
+        func shutdownAndWait() async {
+            if holdShutdown { await withCheckedContinuation { continuation in finishShutdown = { continuation.resume() } } }
+        }
     }
 
     func testSessionsStayIndependentAndClosingActiveFallsBack() {
@@ -91,5 +96,40 @@ final class WorkspaceWindowRegistryTests: XCTestCase {
         XCTAssertEqual(accepted, false)
         XCTAssertEqual(first.fences, 0)
         XCTAssertNil(first.finish); XCTAssertNil(second.finish)
+    }
+
+    func testRemovedLastSessionRemainsPendingUntilItsCleanupFinishes() async {
+        let registry = WorkspaceWindowRegistry<Session>(), session = Session()
+        session.holdShutdown = true
+        registry.add(session); registry.remove(session)
+        XCTAssertNil(registry.active)
+        XCTAssertTrue(registry.hasPendingWork)
+        for _ in 0..<1000 { if session.finishShutdown != nil { break }; await Task.yield() }
+        XCTAssertNotNil(session.finishShutdown)
+        var drained = false
+        let drain = Task { await registry.drainRemovedAndWait(); drained = true }
+        await Task.yield()
+        XCTAssertFalse(drained)
+        session.finishShutdown?(); session.finishShutdown = nil
+        await drain.value
+        XCTAssertFalse(registry.hasPendingWork)
+        XCTAssertEqual(session.shutdowns, 1)
+    }
+
+    func testAsynchronousTransactionKeepsAllFencesUntilExplicitRelease() {
+        let registry = WorkspaceWindowRegistry<Session>(), first = Session(), second = Session()
+        registry.add(first); registry.add(second)
+        var release: (() -> Void)?
+        registry.flushAllHolding { saved, failed, token in
+            XCTAssertTrue(saved); XCTAssertNil(failed)
+            release = token
+        }
+        first.finish?(true); second.finish?(true)
+        XCTAssertEqual(first.fences, 1); XCTAssertEqual(second.fences, 1)
+        registry.flushAll { saved, _ in XCTAssertFalse(saved) }
+        XCTAssertEqual(first.fences, 1); XCTAssertEqual(second.fences, 1)
+        release?(); release?()
+        XCTAssertEqual(first.fences, 0); XCTAssertEqual(second.fences, 0)
+        XCTAssertEqual(first.shutdowns, 0); XCTAssertEqual(second.shutdowns, 0)
     }
 }

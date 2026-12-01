@@ -5,6 +5,21 @@ import TextTextFileProviderKit
 
 @MainActor
 final class CollaborationRetirementTests: XCTestCase {
+    func testQueuedOpenOwnsItsItemUntilTheAttemptFinishes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let item = UUID().uuidString.lowercased()
+        let relay = LocalVaultCollaboration()
+        let finished = expectation(description: "isolated open refusal")
+        relay.start(id: "pending", method: "collaborationOpen", params: ["itemId": item, "path": "Note.textpack", "hash": String(repeating: "a", count: 64)], root: root) { result in
+            if case .success = result { XCTFail("The fixture has no engine to open") }
+            finished.fulfill()
+        }
+        XCTAssertTrue(relay.ownsSharedItem(itemId: item))
+        XCTAssertFalse(relay.ownsSharedItem(itemId: UUID().uuidString.lowercased()))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertFalse(relay.ownsSharedItem(itemId: item))
+        await relay.retireAndWait()
+    }
     func testRetirementAwaitsPreviouslyCanceledSessionRelease() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

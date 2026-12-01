@@ -8,6 +8,14 @@ const file = (hash: string, id = itemId): VaultFile => ({
   markdown: `---\ntextTextId: "${id}"\ntextTextKind: "note"\n---\n\nTest\n`,
 });
 
+it("keeps an already-open document with its existing window without busy retries", async () => {
+  const error = new VaultError("This document is already open in another window.", "local_open_elsewhere");
+  let calls = 0;
+  const request = (async () => { calls++; throw error; }) as typeof vaultRequest;
+  await expect(openLocalSharedSession(itemId, file("current"), request)).rejects.toBe(error);
+  expect(calls).toBe(1);
+});
+
 it("joins the updated same-identity file after sync wins the read/open race", async () => {
   const calls: string[] = [];
   const request = (async <T,>(method: string, params: Record<string, unknown>): Promise<T> => {

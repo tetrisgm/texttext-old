@@ -6,7 +6,10 @@ protocol WorkspaceWindowSession: AnyObject {
     func acquireExitInputFence() -> (() -> Void)?
     func flushForSignOut(_ completion: @escaping (Bool) -> Void)
     func shutdown()
+    func shutdownAndWait() async
 }
+
+extension WorkspaceWindowSession { func shutdownAndWait() async {} }
 
 extension LocalVaultWindowController: WorkspaceWindowSession {}
 
@@ -18,6 +21,7 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
     private var activeID: ObjectIdentifier?
     private var observers: [NSObjectProtocol] = []
     private var flushing = false
+    private var retirements: [UUID: Task<Void, Never>] = [:]
     var onActiveChange: ((Session?) -> Void)?
 
     nonisolated init() {}
@@ -25,6 +29,7 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
     var active: Session? {
         sessions.first { ObjectIdentifier($0) == activeID } ?? sessions.last
     }
+    var hasPendingWork: Bool { !sessions.isEmpty || !retirements.isEmpty }
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
@@ -56,31 +61,66 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
         guard let index = sessions.firstIndex(where: { $0 === session }) else { return }
         let wasActive = active === session
         sessions.remove(at: index)
-        session.shutdown()
+        retire(session)
         if wasActive { activeID = sessions.last.map(ObjectIdentifier.init); onActiveChange?(active) }
     }
 
     func removeAll() {
         let previous = sessions
         sessions.removeAll(); activeID = nil
-        previous.forEach { $0.shutdown() }
+        previous.forEach { retire($0) }
         onActiveChange?(nil)
+    }
+
+    private func retire(_ session: Session) {
+        session.shutdown()
+        let id = UUID()
+        retirements[id] = Task { @MainActor [weak self] in
+            await session.shutdownAndWait()
+            self?.retirements.removeValue(forKey: id)
+        }
+    }
+
+    func drainRemovedAndWait() async {
+        let pending = Array(retirements.values)
+        for task in pending { await task.value }
+    }
+
+    func removeAllAndWait() async {
+        removeAll()
+        await drainRemovedAndWait()
     }
 
     /// The callback runs with all input fences held. Account deletion or the
     /// termination reply must happen in that callback, before input resumes.
     func flushAll(_ completion: @escaping (Bool, Session?) -> Void) {
-        guard !flushing else { completion(false, active); return }
-        let snapshot = sessions
-        guard !snapshot.isEmpty else { completion(true, nil); return }
-        var releases: [() -> Void] = []
-        for session in snapshot {
-            guard let release = session.acquireExitInputFence() else {
-                releases.reversed().forEach { $0() }; completion(false, session); return
-            }
-            releases.append(release)
+        flushAllHolding { saved, failed, release in
+            defer { release() }
+            completion(saved, failed)
         }
+    }
+
+    /// The caller must release this idempotent token after its asynchronous
+    /// account/termination transaction finishes, including every failure path.
+    func flushAllHolding(_ completion: @escaping (Bool, Session?, @escaping () -> Void) -> Void) {
+        guard !flushing else { completion(false, active, {}); return }
+        let snapshot = sessions
+        guard !snapshot.isEmpty else { completion(true, nil, {}); return }
+        var releases: [() -> Void] = []
+        var released = false
         flushing = true
+        let release: () -> Void = { [weak self] in
+            guard !released else { return }
+            released = true
+            self?.flushing = false
+            releases.reversed().forEach { $0() }
+        }
+        for session in snapshot {
+            guard let resume = session.acquireExitInputFence() else {
+                release(); completion(false, session, {}); return
+            }
+            releases.append(resume)
+        }
         let expected = Set(snapshot.map(ObjectIdentifier.init))
         var pending = expected
         var failed: Session?
@@ -89,11 +129,9 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
                 guard pending.remove(ObjectIdentifier(session)) != nil else { return }
                 if !saved, failed == nil { failed = session }
                 guard pending.isEmpty else { return }
-                defer { releases.reversed().forEach { $0() } }
-                guard let self else { completion(false, failed); return }
-                self.flushing = false
+                guard let self else { release(); completion(false, failed, {}); return }
                 let unchanged = Set(self.sessions.map(ObjectIdentifier.init)) == expected
-                completion(failed == nil && unchanged, failed ?? (unchanged ? nil : self.active))
+                completion(failed == nil && unchanged, failed ?? (unchanged ? nil : self.active), release)
             }
         }
     }

@@ -62,6 +62,7 @@ final class LocalVaultCollaboration {
     private let didRelease: () -> Void
     private var localSessions: [String: (itemId: String, engine: LocalVaultSync, account: LocalVaultAccountCredential?)] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
+    private var openingItems: [String: String] = [:]
     private var retiringSessions: [UUID: Task<Void, Never>] = [:]
     private var retired = false
 #if TEXTTEXT_STRESS_ACTOR
@@ -106,6 +107,9 @@ final class LocalVaultCollaboration {
     }
     deinit { for task in tasks.values { task.cancel() }; session.invalidateAndCancel() }
     func cancel(_ requestId: String) { tasks[requestId]?.cancel() }
+    func ownsSharedItem(itemId: String) -> Bool {
+        !retired && (openingItems.values.contains(itemId) || localSessions.values.contains { $0.itemId == itemId })
+    }
     func cancelAll() {
         // Keep canceled operations tracked until their own completion. A later
         // retirement must await an in-flight open's lease cleanup as well.
@@ -978,9 +982,10 @@ final class LocalVaultCollaboration {
         guard !retired else { completion(.failure(LocalVaultCollaborationError(code: "session_closed", message: "This editing session has closed."))); return }
         guard tasks[id] == nil, tasks.count < 8 else { completion(.failure(LocalVaultCollaborationError(code: "429", message: "Too many collaboration requests."))); return }
         let account = credentials()
+        if method == "collaborationOpen", let itemId = params["itemId"] as? String, Self.identifier(itemId) { openingItems[id] = itemId }
         tasks[id] = Task { [weak self] in
             guard let self else { return }
-            defer { self.tasks.removeValue(forKey: id) }
+            defer { self.tasks.removeValue(forKey: id); self.openingItems.removeValue(forKey: id) }
             do {
                 if ["collaborationOpen", "collaborationCheckpoint", "collaborationClose", "collaborationRecover"].contains(method) {
                     completion(.success(try await self.localOperation(method, params: params, root: root))); return
