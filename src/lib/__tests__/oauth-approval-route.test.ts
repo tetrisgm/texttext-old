@@ -100,7 +100,12 @@ describe("Codex private memory authorization", () => {
     expect(writable).toMatch(/<button(?=[^>]*name="decision")(?=[^>]*value="approve-private-memory")[^>]*>Authorize and enable private project memory<\/button>/);
     expect(writable).toContain('name="private_memory_account"');
     expect(writable).not.toContain("checkbox");
-    expect(await page("read")).not.toContain("approve-private-memory");
+    expect(writable).toContain('>Access: Read/write</p>');
+    expect(writable).toMatch(/<input(?=[^>]*name="scope")(?=[^>]*type="hidden")(?=[^>]*value="sync")[^>]*>/);
+    expect(writable).not.toContain(">sync<");
+    const readOnly = await page("read");
+    expect(readOnly).toContain('>Access: Read-only</p>');
+    expect(readOnly).not.toContain("approve-private-memory");
   });
 
   it("keeps ordinary authorization unchanged", async () => {

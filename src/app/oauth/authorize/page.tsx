@@ -109,8 +109,7 @@ export default async function OAuthAuthorizePage({ searchParams }: Props) {
           : "wants read/write access to your workspace. It can view, create, and change content."}
       </p>
       <p className="connect-sub">
-        Access: {readOnly ? "Read-only" : "Read/write"} ({" "}
-        <span className="connect-inline-code">{request.scope}</span>)
+        Access: {readOnly ? "Read-only" : "Read/write"}
       </p>
       <form
         action="/oauth/authorize/approve"
