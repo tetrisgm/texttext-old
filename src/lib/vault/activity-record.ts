@@ -11,6 +11,7 @@ export const readActivityRecord = (value: string | null) => {
     return z.object({
       name: z.string().min(1).max(120),
       beforeRevision: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+      sharedProjectId: z.uuid().optional(),
       afterRevision: z.string().regex(/^[a-f0-9]{64}$/),
     }).strict().parse(JSON.parse(value ?? ""));
   } catch { return null; }

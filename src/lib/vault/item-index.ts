@@ -60,7 +60,7 @@ export function projectVaultItem(bytes: Uint8Array, path: string, revision: stri
       .some(text => /[\u0000\uD800-\uDFFF]/u.test(text));
   // Prioritize scalar data used by memory and workflow even in documents with
   // large custom fields.
-  const prioritized = new Set(["texttextRecordType", "texttextDecisionCorrection", "projectId", "topicKey", "statement", "status", "supersededBy", "reason", "source", "sourceUrl"]);
+  const prioritized = new Set(["texttextRecordType", "texttextDecisionCorrection", "texttextSharedMemory", "texttextSharedAuthor", "texttextSharedConnection", "texttextSharedSubagent", "projectId", "topicKey", "statement", "status", "supersededBy", "reason", "source", "sourceUrl"]);
   const keys = Object.keys(document.content.fields).sort((a, b) => Number(prioritized.has(b)) - Number(prioritized.has(a)));
   for (const key of keys) {
     const value = document.content.fields[key];

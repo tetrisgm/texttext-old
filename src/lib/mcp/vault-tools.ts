@@ -89,6 +89,16 @@ export async function executeVaultReadTool(name: string, args: Record<string, un
   if (!userId) return error("Account not found.");
   const requestedHandle = auth?.extra?.workspaceHandle;
   const workspaceId = typeof args.workspace_id === "string" ? args.workspace_id : undefined;
+  if (workspaceId && (name === "recall" || name === "remember")) {
+    if (itemScope || folderScoped || requestedHandle || auth?.extra?.receiptOnly === true) return error("Shared project memory is unavailable for this connection.");
+    try {
+      const { executeSharedMemoryCommand } = await import("./shared-memory-command");
+      return json(await executeSharedMemoryCommand(name, args as WorkspaceToolInput<"recall"> | WorkspaceToolInput<"remember">,
+        { root, workspaceId, userId, auth, canWrite: !readOnly && scopes.includes("sync"), link: item => workspaceLink(workspaceId, { item }) }));
+    } catch (cause) {
+      return error(cause instanceof Error ? cause.message : "Shared project memory is unavailable for this connection.");
+    }
+  }
   if (workspaceId && (itemScope || folderScoped || requestedHandle || (name !== "read_item" && name !== "update_item"))) {
     return error("This connection cannot choose another workspace.");
   }

@@ -1,3 +1,4 @@
+import { sharedProjectMemoryAvailable } from "@/lib/vault/shared-memory-feature";
 import { WORKSPACE_TOOL_DEFINITIONS, type WorkspaceToolName } from "@/lib/ai/tools";
 export const VAULT_TOOL_NAMES = ["add_feed", "get_workspace", "recall", "remember", "list_folders", "create_folder", "bind_project", "list_items", "read_item", "supersede_decision", "search", "create_item", "update_item", "append_to_item", "add_item_asset", "remove_item_asset", "list_comments", "add_comment", "set_comment_resolved", "move_item", "delete_item", "list_trash", "restore_item", "list_document_templates", "set_item_template", "create_item_type", "save_item_as_look", "update_item_type", "remix_item_type", "retire_document_template", "set_folder_template", "make_view", "move_folder_tree", "trash_folder_tree", "restore_folder_tree", "promote_page"] as const;
 const fields: Partial<Record<WorkspaceToolName, readonly string[]>> = {
@@ -43,6 +44,10 @@ export function vaultToolDefinitions() {
     const allowed = fields[name];
     if (allowed && inputSchema.properties) inputSchema.properties = Object.fromEntries(Object.entries(inputSchema.properties).filter(([key]) => allowed.includes(key)));
     if (allowed && inputSchema.required) inputSchema.required = inputSchema.required.filter(key => allowed.includes(key));
+    if ((name === "recall" || name === "remember") && inputSchema.properties && !sharedProjectMemoryAvailable()) {
+      delete inputSchema.properties.workspace_id;
+      delete inputSchema.properties.subagent;
+    }
     if (name === "add_feed" && inputSchema.properties) {
       inputSchema.properties.parent_path = { ...(inputSchema.properties.parent_path as object), description: "Workspace-relative destination folder for the private subscription TextPack and its incoming articles. Use an empty string for the workspace root." };
       inputSchema.properties.name = { ...(inputSchema.properties.name as object), description: "Subscription title; defaults to the URL hostname." };

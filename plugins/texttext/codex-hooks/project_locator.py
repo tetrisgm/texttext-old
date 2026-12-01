@@ -65,15 +65,18 @@ def project_marker(directory):
         marker = json.loads(file.read(4097))
     if (not isinstance(marker, dict) or not isinstance(marker.get("project_id"), str)
             or not PROJECT_UUID.fullmatch(marker["project_id"])
-            or set(marker) - {"project_id", "project_name", "github_repository_id"}):
+            or set(marker) - {"project_id", "project_name", "github_repository_id", "workspace_id"}):
         raise ValueError("Invalid TextText project marker")
+    workspace_id = marker.get("workspace_id")
+    if workspace_id is not None and (not isinstance(workspace_id, str) or not PROJECT_UUID.fullmatch(workspace_id)):
+        raise ValueError("Invalid TextText shared workspace")
     repository_id = marker.get("github_repository_id")
     if repository_id is not None and (type(repository_id) is not int or repository_id < 1):
         raise ValueError("Invalid GitHub repository ID in project marker")
     supplied_name = marker.get("project_name", directory.name)
     if not isinstance(supplied_name, str):
         raise ValueError("Invalid TextText project name")
-    return marker["project_id"], folder_name(supplied_name), repository_id
+    return marker["project_id"], folder_name(supplied_name), repository_id, workspace_id
 
 
 def checkout_directory(run, cwd):

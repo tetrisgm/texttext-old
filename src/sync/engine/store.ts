@@ -62,6 +62,7 @@ export interface VaultLocation {
 /** The publisher snapshot is create-only, even when the previous item was trashed. */
 export class VaultFeedSnapshotSkipped extends Error {}
 export interface VaultWrite extends VaultLocation {
+  sharedMemoryProjectId?: string;
   finderParentId?: string | null;
   folderIntroductionId?: string;
   feedSnapshot?: { sourceId: string; sourcePath: string; sourceRevision: string };
@@ -124,6 +125,7 @@ interface Intent {
   lifecycleMismatch?: boolean;
   collaboration?: VaultCollaborationState;
   boardMoves?: string[];
+  sharedMemoryProjectId?: string;
   activityActor?: VaultLocation["activityActor"];
   undoActivityId?: string;
   decisionCorrection?: true;
@@ -149,7 +151,7 @@ export interface VaultMutationReceipt {
   actorUserId: string; actorType: "human" | "external_agent" | "ai";
   actionName?: Intent["commentAction"] | Intent["publicationAction"] | "vault.board.move" | "vault.project.bind";
   boardMoves?: string[];
-  activity?: { name: string; beforeRevision: string | null };
+  activity?: { name: string; beforeRevision: string | null; sharedProjectId?: string };
   undoActivityId?: string;
   decisionCorrection?: true;
   trashedItemIds?: string[];
@@ -514,7 +516,8 @@ async function apply(layout: Layout, intent: Intent, pendingDir: string): Promis
   const receipt: Receipt = { requestHash: intent.requestHash, result, ...(intent.templateSource ? { templateSource: intent.templateSource } : {}), ...(intent.audit ? {
     mutation: { workspaceId: intent.workspaceId, operationId: intent.operationId, ...intent.audit,
       ...(result.status === "written" && intent.activityActor && intent.revision !== intent.baseRevision &&
-        { activity: { name: intent.activityActor.name, beforeRevision: intent.baseRevision } }),
+        { activity: { name: intent.activityActor.name, beforeRevision: intent.baseRevision,
+          ...(intent.sharedMemoryProjectId && { sharedProjectId: intent.sharedMemoryProjectId }) } }),
       ...(result.status === "written" && intent.undoActivityId && { undoActivityId: intent.undoActivityId }),
       ...(result.status === "written" && intent.decisionCorrection && { decisionCorrection: true }),
       ...(result.status === "written" && (intent.commentAction || intent.publicationAction)
@@ -1182,6 +1185,7 @@ export async function writeVaultTextpack(input: VaultWrite): Promise<VaultWriteR
       relativePath: input.relativePath, baseRevision: committedBase, revision: hash(committedBytes), requestHash,
       ...(input.folderIntroductionId !== undefined && { folderIntroductionId: input.folderIntroductionId }),
       ...(input.finderParentId !== undefined && { finderParentId: input.finderParentId }),
+      ...(input.sharedMemoryProjectId && { sharedMemoryProjectId: input.sharedMemoryProjectId }),
       ...(input.activityActor && { activityActor: input.activityActor }),
       workspaceId: input.workspaceId, ...(templateSource ? { templateSource: { itemId: templateSource.itemId } } : {}), ...(input.audit ? { audit: input.audit } : {}) };
     if (lifecycleMismatch) intent.lifecycleMismatch = true;
@@ -3159,6 +3163,21 @@ export async function vaultProjectFolderMatches(input: VaultLocation & { relativ
   const layout = await setup(input);
   const directory = await existingFolder(layout, input.relativePath).catch(() => null);
   return directory !== null && await matchesClaimedFolderMarker({ ...layout, directory, id: input.folderId, read: maybeRead });
+}
+
+/** Safe inside a file write guard. Only the folder's introduction can publish it. */
+export async function vaultProjectFolderUnpublished(input: VaultLocation & { relativePath: string; folderId: string }) {
+  if (!validVaultFolderPath(input.relativePath)) return false;
+  const layout = await setup(input);
+  try {
+    const directory = await existingFolder(layout, input.relativePath);
+    if (!await matchesClaimedFolderMarker({ ...layout, directory, id: input.folderId, read: maybeRead })) return false;
+    const introductions = (await fs.readdir(directory)).filter(name => /^Folder page [A-Za-z0-9_-]+\.textpack$/i.test(name));
+    if (introductions.length > 1) return false;
+    if (!introductions.length) return true;
+    const { bytes } = await recoveryFile(path.join(directory, introductions[0]), 64 * 1024 * 1024);
+    return !readVaultPublicationFromPack(bytes);
+  } catch { return false; }
 }
 
 /** Resolve the closest bound notebook without acquiring the writer lock.

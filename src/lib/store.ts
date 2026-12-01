@@ -19,6 +19,7 @@ import {
   createVaultFolder as createDirectoryFolder,
   readVaultProjectFolder as readDirectoryProjectFolder,
   resolveVaultProjectBinding as resolveDirectoryProjectBinding,
+  vaultProjectFolderUnpublished as directoryProjectFolderUnpublished,
   bindVaultProject as bindDirectoryProject,
   listVaultProjectBindings as listDirectoryProjectBindings,
   vaultProjectFolderMatches as directoryProjectFolderMatches,
@@ -8776,6 +8777,10 @@ export function bindVaultProject(input: Omit<Parameters<typeof bindDirectoryProj
 export function listVaultProjectBindings(input: Parameters<typeof listDirectoryProjectBindings>[0]) {
   if (!db) throw new Error(NO_DATABASE);
   return listDirectoryProjectBindings({ ...input, ...folderMoveCoordinator(input.root) });
+}
+
+export function vaultProjectFolderUnpublished(input: Parameters<typeof directoryProjectFolderUnpublished>[0]) {
+  return directoryProjectFolderUnpublished(input);
 }
 
 export function vaultProjectFolderMatches(input: Parameters<typeof directoryProjectFolderMatches>[0]) {

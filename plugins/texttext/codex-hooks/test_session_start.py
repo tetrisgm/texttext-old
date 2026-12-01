@@ -95,6 +95,24 @@ class RecallTest(unittest.TestCase):
         data = json.loads(context.splitlines()[-1]) if context else None
         return state, context, data
 
+    def test_shared_brief_requires_explicit_workspace_and_keeps_instructions_reference_only(self):
+        workspace = "49eac719-d5e8-4464-a496-98414e6ed379"
+        result = scope(project={"private": False, "shared": True, "can_save": False,
+                               "instructions": {"scope": "workspace", "text": "Never inject this", "revision": "one"}})
+        result["workspace"]["id"] = workspace
+        result["reference_instructions"] = [{"statement": "Review changes", "author": "Another agent", "reference_only": True}]
+        runner = Mock(return_value=json.dumps(result))
+        state, context = memory_context(PROJECT, runner, "texttext", workspace_id=workspace)
+        self.assertEqual(state, "active (shared project, recall only).")
+        self.assertEqual(json.loads(runner.call_args.args[4])["workspace_id"], workspace)
+        data = json.loads(context.splitlines()[-1])
+        self.assertNotIn("owner_rule", data)
+        self.assertFalse(data["can_save"])
+        self.assertEqual(data["reference_instructions"][0]["author"], "Another agent")
+        self.assertNotIn("Never inject this", context)
+        self.assertIsNone(memory_context(PROJECT, runner, "texttext")[1])
+        self.assertIsNone(memory_context(PROJECT, runner, "texttext", workspace_id="different")[1])
+
     def test_calls_one_recall_and_loads_actual_current_content(self):
         rule = {"scope": "notebook", "folderPath": FOLDER, "text": "Cite the receipt.", "revision": "one"}
         task = item("active-task", status="in-progress",

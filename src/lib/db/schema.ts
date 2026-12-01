@@ -337,6 +337,34 @@ export const notebookMemoryPreferences = pgTable("notebook_memory_preferences", 
   check("notebook_memory_preferences_folder_key_check", sql`${t.folderKey} ~ '^[0-9a-f]{64}$'`),
 ]);
 
+// Shared project memory has independent owner, participant and connection consent.
+export const sharedProjectMemoryFolders = pgTable("shared_project_memory_folders", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  folderId: text("folder_id").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+}, t => [primaryKey({ columns: [t.workspaceId, t.folderId] })]);
+
+export const sharedProjectMemoryPreferences = pgTable("shared_project_memory_preferences", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  folderId: text("folder_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  grantFence: text("grant_fence").notNull(),
+  mode: text("mode").$type<"off" | "recall" | "recall_save">().notNull().default("off"),
+}, t => [primaryKey({ columns: [t.workspaceId, t.folderId, t.userId] }),
+  check("shared_project_memory_preferences_mode_check", sql`${t.mode} in ('off', 'recall', 'recall_save')`),
+]);
+
+export const sharedProjectMemoryConnections = pgTable("shared_project_memory_connections", {
+  workspaceId: uuid("workspace_id").notNull().references(() => blogs.id, { onDelete: "cascade" }),
+  folderId: text("folder_id").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").notNull(),
+  grantFence: text("grant_fence").notNull(),
+  mode: text("mode").$type<"off" | "recall" | "recall_save">().notNull().default("off"),
+}, t => [primaryKey({ columns: [t.workspaceId, t.folderId, t.userId, t.connectionId] }),
+  check("shared_project_memory_connections_mode_check", sql`${t.mode} in ('off', 'recall', 'recall_save')`),
+]);
+
 // Workspace-scoped cloud AI credentials. The raw key never enters this table:
 // workspace-ai-config.server.ts encrypts it with a server secret before storage
 // and is the only module that decrypts it for a provider request.
