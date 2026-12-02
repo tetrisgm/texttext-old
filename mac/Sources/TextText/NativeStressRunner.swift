@@ -425,7 +425,7 @@ final class NativeStressRunner {
     private func checkBlockingWindow() {
         guard failure == nil else { return }
         if NSApp.modalWindow != nil {
-            fail("Unexpected app-modal window during stress run.")
+            fail("Unexpected native modal without a pre-display diagnostic.")
         } else if NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
             fail("Unexpected attached sheet without a captured pre-display diagnostic.")
         }
@@ -444,7 +444,14 @@ final class NativeStressRunner {
         let modalObserver = center.addObserver(forName: BlockingErrorLog.willShowModal, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fail("Unexpected native modal with a diagnostic.") }
         }
+        // An uninstrumented runModal blocks the async request loop. Observe
+        // the nested AppKit loop so the relay sees failure while it is blocked.
+        let modalWatchdog = Timer(timeInterval: 0.025, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkBlockingWindow() }
+        }
+        RunLoop.main.add(modalWatchdog, forMode: .modalPanel)
         defer {
+            modalWatchdog.invalidate()
             center.removeObserver(sheetObserver)
             center.removeObserver(modalObserver)
             replayPeer?.shutdown()
@@ -651,7 +658,7 @@ final class NativeStressRunner {
             // Account retirement already closed the workspace attachment.
             opened = false
             return ["type": "replay-account-withdrawn", "round": round]
-        case "probe-modal-diagnostic":
+        case "probe-modal-diagnostic", "probe-unlogged-modal":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true", NSApp.modalWindow == nil else {
                 throw NativeStressActor.Failure("Modal diagnosis requires a ready Home with no active dialog.")
@@ -664,12 +671,19 @@ final class NativeStressRunner {
             }
             RunLoop.main.add(dismiss, forMode: .modalPanel)
             defer { dismiss.invalidate() }
-            BlockingErrorLog.showModal(alert, operation: "stress-modal", reason: "injected-diagnostic-probe")
-            alert.window.orderOut(nil)
-            guard failure == "Unexpected native modal with a diagnostic." else {
-                throw NativeStressActor.Failure("The stress harness did not register the modal before display.")
+            let logged = type == "probe-modal-diagnostic"
+            if logged {
+                BlockingErrorLog.showModal(alert, operation: "stress-modal", reason: "injected-diagnostic-probe")
+            } else {
+                _ = alert.runModal()
             }
-            return ["type": "modal-diagnostic-captured", "round": round]
+            alert.window.orderOut(nil)
+            let expected = logged ? "Unexpected native modal with a diagnostic."
+                : "Unexpected native modal without a pre-display diagnostic."
+            guard failure == expected else {
+                throw NativeStressActor.Failure("The stress harness missed the modal or its diagnostic status.")
+            }
+            return ["type": logged ? "modal-diagnostic-captured" : "unlogged-modal-captured", "round": round]
         case "probe-unlogged-sheet":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.activeHomeReady) == "true",
