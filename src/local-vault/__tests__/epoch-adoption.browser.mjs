@@ -5,8 +5,8 @@
 // element, focus and caret, show remote and local text, replace its awareness,
 // keep undoing through the adoption without discarding the remote edit, and
 // survive a failed native checkpoint of the adopted epoch.
-// Run: node --import tsx src/local-vault/__tests__/epoch-adoption.browser.mjs
-import assert from 'node:assert/strict';import{mkdtemp,writeFile,readFile,rm,symlink}from'node:fs/promises';import{tmpdir}from'node:os';import path from'node:path';import{chromium}from'playwright';import{createRequire}from'node:module';const Y=createRequire(import.meta.url)('yjs');/* the same copy the TypeScript store loads */import{buildLocalVault}from'../../../scripts/build-local-vault.mjs';
+// Run: node --import tsx src/local-vault/__tests__/epoch-adoption.browser.mjs [--webkit]
+import assert from 'node:assert/strict';import{mkdtemp,writeFile,readFile,rm,symlink}from'node:fs/promises';import{tmpdir}from'node:os';import path from'node:path';import{chromium,webkit}from'playwright';import{createRequire}from'node:module';const Y=createRequire(import.meta.url)('yjs');/* the same copy the TypeScript store loads */import{buildLocalVault}from'../../../scripts/build-local-vault.mjs';
 import{buildTextpack}from'../../lib/github/textpack';import{emptyDocumentSnapshot}from'../../lib/documents/model';import{documentText}from'../../lib/collab/document';
 import{readVaultCollaboration,pushVaultCollaboration,writeVaultTextpack,readVaultTextpack,VaultCollaborationEpochError,VaultCollaborationRecoveryError}from'../../sync/engine/store';
 const dir=await mkdtemp(path.join(tmpdir(),'texttext-epoch-adoption-'));const vault=await mkdtemp(path.join(tmpdir(),'texttext-epoch-adoption-store-'));let browser;
@@ -61,7 +61,7 @@ setVaultTransport(async(method,params)=>{window.calls.push(method);const result=
 const initial=${JSON.stringify(file)};
 createRoot(document.getElementById('root')!).render(<React.StrictMode><div className="vault-app"><CollaborativeVaultEditor initial={initial} root="/shared" startEditing config={{namespace:'https://relay.test',workspaceId:'${workspaceId}',itemId:'${itemId}',localFiles:true}} registerFlush={()=>{}} onChanged={()=>{}} onRemoved={()=>{}}/></div></React.StrictMode>);
 `);
-await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});browser=await chromium.launch();const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(process.env.EPOCH_DEBUG)console.log('[page]',m.text());});
+await buildLocalVault({entry:path.join(dir,'entry.tsx'),output:dir});browser=await (process.argv.includes('--webkit') ? webkit : chromium).launch();const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(process.env.EPOCH_DEBUG)console.log('[page]',m.text());});
 const dump=async()=>{console.log('STATE',JSON.stringify(await state()),'calls',JSON.stringify(await page.evaluate(()=>window.calls.slice(-30))),'checkpoints',JSON.stringify(native.checkpoints.map(c=>({...c,recovery:c.recovery&&{...c.recovery,update:'…'}}))),'pushes',JSON.stringify(native.pushes));};
 await page.exposeFunction('vaultCall',vaultCall);
 await page.route('https://adoption.test/**',r=>r.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));await page.goto('https://adoption.test');await page.addStyleTag({content:await readFile(path.join(dir,'app.css'),'utf8')});await page.addScriptTag({content:await readFile(path.join(dir,'app.js'),'utf8')});
