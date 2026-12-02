@@ -540,17 +540,22 @@ final class NativeStressRunner {
             if request["homeReplay"] as? Bool == true {
                 guard !opened else { throw NativeStressActor.Failure("Duplicate hello.") }
                 let hidden = request["holdHomeHidden"] as? Bool == true
-                if !hidden { controller.present() }
-                try await until(hidden ? "Hidden Workspace Home did not become ready." :
-                    "Workspace Home did not become ready and active on startup.") {
+                try await until("Workspace Home did not become ready without selecting the fixture.") {
                     guard self.controller.stressReplayConnectionReady else { return false }
-                    return try await self.evaluate(hidden ? Self.homeReady : Self.activeHomeReady) == "true"
+                    return try await self.evaluate(Self.homeReady) == "true"
                 }
                 _ = try requireActorAccount()
                 if hidden {
                     guard controller.window?.isVisible == false,
                           try await evaluate("document.visibilityState === 'hidden' && !document.hasFocus()") == "true" else {
                         throw NativeStressActor.Failure("Workspace Home is active before the visibility-resume check.")
+                    }
+                } else {
+                    // Activate after WebKit has installed the Home renderer.
+                    // Showing the shell during attachment can leave the page hidden.
+                    controller.present()
+                    try await until("Workspace Home did not become active on startup.") {
+                        try await self.evaluate(Self.activeHomeReady) == "true"
                     }
                 }
                 opened = true
