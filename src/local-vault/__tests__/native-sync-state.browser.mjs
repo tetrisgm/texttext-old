@@ -51,10 +51,23 @@ try {
   await account.getByText("Sync needs attention").click();
   await account.getByRole("button", { name: "Review Notes/Project.textpack", exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.reviewed), ["Notes/Project.textpack"]);
+  await page.evaluate(() => {
+    window.renderEditor("Sync needs attention");
+    window.sync({ hasConflicts: true, attentionPaths: ["Notes/Editor.textpack", ...Array.from({ length: 50 }, (_, index) => "Notes/Conflict " + index + ".textpack")] });
+  });
+  const preview = account.getByRole("list", { name: "Files needing attention" });
+  await preview.getByRole("button", { name: "Review Notes/Editor.textpack", exact: true }).waitFor();
+  assert.equal(await preview.getByRole("button").count(), 3, "The account menu previews a bounded list instead of the entire recovery queue");
+  await account.getByText("More files need review. Open Review saved work to see them.", { exact: true }).waitFor();
+  await account.getByRole("button", { name: "Review saved work", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.reviewed.at(-1)), undefined, "The complete review remains available without filtering to a preview path");
+  await preview.getByRole("button", { name: "Review Notes/Editor.textpack", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.reviewed.at(-1)), "Notes/Editor.textpack", "The active editor keeps first priority");
   await page.evaluate(() => window.sync({ authenticationRequired: true, attentionPaths: ["Notes/Project.textpack"] }));
   await account.getByRole("button", { name: "Sign in again" }).waitFor();
   assert.equal(await account.getByRole("button", { name: "Review Notes/Project.textpack" }).count(), 0);
-  console.log("PASS native mirror status, item-specific review and authentication priority");
+  assert.equal(await preview.count(), 0, "Authentication takes priority over conflict previews");
+  console.log("PASS native mirror status, bounded item-specific review, full recovery access and authentication priority");
 } finally {
   await browser?.close();
   await rm(directory, { recursive: true, force: true });

@@ -809,6 +809,7 @@
 .vault-app .vault-account-menu button:hover:not(:disabled){background:var(--selection)}
 .vault-app .vault-account-confirm,.vault-app .vault-account-message{margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
 .vault-app .vault-account-confirm p,.vault-app .vault-account-message p{margin:5px 10px 8px}
+.vault-app .vault-account-message .vault-account-review-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Static placeholders avoid presenting filenames as saved document titles. */
 .vault-app .vault-preview-placeholder { display:inline-block; width:12ch; max-width:100%; height:0.85em; background:var(--muted); opacity:0.2; border-radius:3px; }

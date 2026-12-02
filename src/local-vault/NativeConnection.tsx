@@ -49,6 +49,7 @@ export function NativeConnection({ root, editorState, editorPath, onReview, onWo
     ...(editorState === "Sync needs attention" && editorPath ? [editorPath] : []),
     ...(Array.isArray(connection?.attentionPaths) ? connection.attentionPaths.filter(path => typeof path === "string") : []),
   ])].slice(0, 50);
+  const attentionPreview = attentionPaths.slice(0, 3);
   const workspaceId = connection?.workspaceId;
   const accountId = connection?.accountId;
   const onProfileLoaded = useCallback((profile: AccountProfile) => {
@@ -66,9 +67,12 @@ export function NativeConnection({ root, editorState, editorPath, onReview, onWo
       {(notice || attentionPaths.length > 0) && mirrorState === "Sync needs attention" && <div className="vault-account-message" role="status">
         <p>{notice?.message ?? "The open document needs attention."}</p>
         {notice?.folders && <ul>{notice?.folders.map((folder, index) => <li key={index}>{folder}</li>)}</ul>}
-        {notice?.kind !== "authentication" && attentionPaths.length > 0 && <ul>{attentionPaths.map(path => <li key={path}>
-          <button type="button" onClick={() => onReview(path)}>Review {path}</button>
-        </li>)}</ul>}
+        {notice?.kind !== "authentication" && attentionPreview.length > 0 && <>
+          <ul aria-label="Files needing attention">{attentionPreview.map(path => <li key={path}>
+            <button className="vault-account-review-path" type="button" title={path} onClick={() => onReview(path)}>Review {path}</button>
+          </li>)}</ul>
+          {attentionPaths.length > attentionPreview.length && <p>More files need review. Open Review saved work to see them.</p>}
+        </>}
         {notice?.kind === "authentication" && <button type="button" disabled={busy} onClick={() => void perform("signIn")}>Sign in again</button>}
       </div>}
       {connection?.onlineReady && <button type="button" disabled={busy || !connection.webURL} onClick={() => void perform("openWeb")}>Open workspace on web</button>}
