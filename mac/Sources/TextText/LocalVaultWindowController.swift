@@ -129,6 +129,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     // The private six-client actor can isolate only its own collaboration bridge.
     // Local TextPack and recovery-journal writes continue while this is set.
     var stressReplayConnectionReady: Bool { connection?.status["accountId"] as? String != nil }
+    var stressHoldReplayPush = false
+    private(set) var stressReplayPushWaiting = false
     private var stressCollaborationOffline = false
     func setStressCollaborationOffline(_ offline: Bool) { stressCollaborationOffline = offline }
     func stressVerifiedAccount(expectedRoot: URL? = nil) throws -> LocalVaultAccountCredential {
@@ -1601,6 +1603,21 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     didRelease: { [weak self] in self?.connection?.schedule() })
             }
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self, weak connection = self.connection] result in
+#if TEXTTEXT_STRESS_ACTOR
+                if method == "collaborationPush", case .success(let value) = result, let self, self.stressHoldReplayPush {
+                    self.stressReplayPushWaiting = true
+                    Task { @MainActor [weak self] in
+                        defer { self?.stressReplayPushWaiting = false }
+                        let deadline = ProcessInfo.processInfo.systemUptime + 5
+                        while self?.stressHoldReplayPush == true, ProcessInfo.processInfo.systemUptime < deadline {
+                            try? await Task.sleep(for: .milliseconds(20))
+                        }
+                        guard let self, !self.shutDown, self.watcherGeneration == requestGeneration else { return }
+                        self.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
+                    }
+                    return
+                }
+#endif
                 switch result {
                 case .success(let value):
                     if method == "accountRead", let self, let connection, self.watcherGeneration == requestGeneration, self.connection === connection,

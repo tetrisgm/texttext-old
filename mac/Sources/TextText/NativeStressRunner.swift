@@ -133,6 +133,7 @@ enum NativeStressActor {
         let totalMinutes: Int?
         let identityReceipt: String?
         let leafMove: NativeStressLeafMove.Scenario?
+        let twoWindowReplay: Bool?
     }
 
     struct Validated {
@@ -145,6 +146,7 @@ enum NativeStressActor {
         let totalMinutes: Int
         let identityReceipt: String?
         let leafMove: NativeStressLeafMove.Scenario?
+        let twoWindowReplay: Bool?
     }
 
     struct Failure: LocalizedError {
@@ -222,7 +224,7 @@ enum NativeStressActor {
             throw Failure("Test file identity mismatch.")
         }
         return Validated(fileURL: fileURL, relativePath: relativePath, root: root, itemId: config.itemId,
-                         workspaceId: config.workspaceId, title: config.title, totalMinutes: totalMinutes, identityReceipt: config.identityReceipt, leafMove: config.leafMove)
+                         workspaceId: config.workspaceId, title: config.title, totalMinutes: totalMinutes, identityReceipt: config.identityReceipt, leafMove: config.leafMove, twoWindowReplay: config.twoWindowReplay)
     }
 
     /// Two native editors on one device journal would corrupt the acceptance
@@ -273,11 +275,25 @@ enum NativeStressActor {
             // Identical to AppDelegate.openLocalVaultAction: the production controller,
             // bundled entry, configured root (loaded by the controller itself) and the
             // real credential provider. It connects and syncs on its own.
-            let controller = LocalVaultWindowController(entry: entry, root: validated.root, restoreLocation: false, verifiedCredentials: {
+            let credentials: LocalVaultConnectionController.VerifiedCredentialsProvider = {
                 guard let account = store.loadCredentials() else { return nil }
                 return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
-            })
+            }
+            let pool = validated.twoWindowReplay == true ? WorkspaceConnectionPool(credentials: credentials,
+                mirrorPolicyFactory: { binding, account in
+                    try NativeMirrorPolicyRuntime.makePolicy(resources: entry.deletingLastPathComponent(),
+                        scope: LocalVaultMirrorScope(accountId: account.accountId ?? "legacy", workspaceId: binding.workspaceId, lifecycle: UUID().uuidString))
+                }) : nil
+            let controller = LocalVaultWindowController(entry: entry, root: validated.root, restoreLocation: false,
+                connectionPool: pool, verifiedCredentials: credentials)
             let runner = NativeStressRunner(controller: controller, validated: validated, session: session)
+            if let pool {
+                let replayRoot = validated.root
+                runner.makeReplayPeer = {
+                    LocalVaultWindowController(entry: entry, root: replayRoot, restoreLocation: false,
+                        connectionPool: pool, verifiedCredentials: credentials)
+                }
+            }
             self.runner = runner
             Task { @MainActor in
                 let code = await runner.main()
@@ -328,9 +344,12 @@ final class NativeStressRunner {
     private static let marker = try! NSRegularExpression(pattern: #"\[(mac|pc)-(app|web|cli) r(\d+) [a-z]+\d+\]"#)
     private static let editId = try! NSRegularExpression(pattern: #"^r\d{1,5}-mac-app$"#)
 
+    var makeReplayPeer: (() -> LocalVaultWindowController)?
+    private var replayPeer: LocalVaultWindowController?
+
     init(controller: LocalVaultWindowController, validated: NativeStressActor.Validated, session: URL) {
         self.controller = controller
-        self.capturedWindowAccount = try? controller.stressVerifiedAccount(expectedRoot: validated.root)
+        self.capturedWindowAccount = try? controller.stressVerifiedAccount()
         // LocalVaultWindowController installs its WKWebView as the window content view.
         self.webView = (controller.window?.contentView as? WKWebView) ?? WKWebView()
         self.config = validated
@@ -413,7 +432,7 @@ final class NativeStressRunner {
                 self?.fail(logged ? "Unexpected native sheet with a diagnostic." : "Unexpected native sheet without a pre-display diagnostic.")
             }
         }
-        defer { center.removeObserver(sheetObserver) }
+        defer { center.removeObserver(sheetObserver); replayPeer?.shutdown() }
         checkBlockingWindow()
         record(["kind": "start", "itemId": config.itemId, "workspaceId": config.workspaceId,
                 "adapter": "production LocalVaultWindowController + WKWebView native input", "mockedTransport": false,
@@ -512,13 +531,13 @@ final class NativeStressRunner {
             soakRunId = request["runId"] as? String
             if request["homeReplay"] as? Bool == true {
                 guard !opened else { throw NativeStressActor.Failure("Duplicate hello.") }
-                _ = try requireActorAccount()
                 let hidden = request["holdHomeHidden"] as? Bool == true
                 if !hidden { controller.present() }
                 try await until("Workspace Home did not become ready without selecting the fixture.") {
                     guard self.controller.stressReplayConnectionReady else { return false }
                     return try await self.evaluate(Self.homeReady) == "true"
                 }
+                _ = try requireActorAccount()
                 if hidden {
                     guard controller.window?.isVisible == false,
                           try await evaluate("document.visibilityState === 'hidden' && !document.hasFocus()") == "true" else {
@@ -541,6 +560,40 @@ final class NativeStressRunner {
                 try await self.evaluate(Self.homeReady + " && (document.visibilityState === 'visible' || document.hasFocus())") == "true"
             }
             return ["type": "home-visible", "round": round]
+        case "open-during-replay":
+            _ = try requireActorAccount()
+            guard opened, replayPeer == nil, let makeReplayPeer,
+                  controller.window?.isVisible == false else {
+                throw NativeStressActor.Failure("Two-window replay requires a fresh hidden Home fixture.")
+            }
+            let peer = makeReplayPeer()
+            replayPeer = peer
+            defer { controller.stressHoldReplayPush = false; peer.shutdown(); peer.window?.orderOut(nil) }
+            guard let peerView = peer.window?.contentView as? WKWebView else {
+                throw NativeStressActor.Failure("The second workspace window has no renderer.")
+            }
+            try await until("The second workspace window did not attach.") {
+                peer.stressReplayConnectionReady
+            }
+            peer.onFocusExistingItem = { [weak controller] root, itemId in
+                controller?.ownsSharedItem(itemId: itemId, root: root) == true
+            }
+            controller.stressHoldReplayPush = true
+            controller.present()
+            try await until("Background replay did not reach the held upload.") { self.controller.stressReplayPushWaiting }
+            guard peer.openFile(config.fileURL, mode: .edit, expectedItemId: config.itemId) else { throw NativeStressActor.Failure("The second window could not open the fixture.") }
+            peer.present()
+            let chosen = Self.json(config.title)
+            try await until("The second window did not open the note while replay held its lease.") {
+                try await peerView.evaluateJavaScript("document.querySelector('.vault-context-location h2')?.textContent?.trim() === " + chosen) as? Bool == true
+            }
+            guard controller.stressReplayPushWaiting else { throw NativeStressActor.Failure("The upload was not held through the foreground open.") }
+            try await Task.sleep(for: .milliseconds(2200))
+            controller.stressHoldReplayPush = false
+            try await until("The second window did not become editable after replay released the note.") {
+                try await peerView.evaluateJavaScript("!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable") as? Bool == true
+            }
+            return ["type": "replay-peer-ready", "round": round]
         case "observe-home":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true" else {
