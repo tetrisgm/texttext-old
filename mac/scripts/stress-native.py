@@ -92,6 +92,10 @@ def write_request(session, seq, line):
     os.replace(temporary, final)
 
 
+def actor_failed(session):
+    return os.path.isfile(os.path.join(session, "actor.failed"))
+
+
 def wait_reply(session, seq, seconds, deadline, process):
     path = os.path.join(session, f"rep-{seq:06d}.json")
     until = time.monotonic() + seconds
@@ -168,6 +172,9 @@ def main():
                 # flush. Only the disposable stress actor is targeted.
                 process.kill()
                 process.wait(timeout=10)
+                if actor_failed(mailbox):
+                    fail("Native actor failed before the requested restart.", round_)
+                    break
                 stderr_log.close()
                 launch()
                 seq = 1
@@ -226,6 +233,8 @@ def main():
             exit_code = 1
         elif process.returncode != 0:
             err.write(f"Native runner exited with {process.returncode}. Inspect {mailbox}; journals are preserved.\n")
+            exit_code = 1
+        if actor_failed(mailbox):
             exit_code = 1
     finally:
         if stderr_log is not None:

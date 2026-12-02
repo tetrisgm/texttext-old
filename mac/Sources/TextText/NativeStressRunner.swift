@@ -358,7 +358,16 @@ final class NativeStressRunner {
     }
 
     func fail(_ message: String) {
-        if failure == nil { failure = message }
+        if failure == nil {
+            failure = message
+            // A crash/restart can interrupt the normal reply and result paths.
+            // Commit a content-free marker the relay can check across generations.
+            do {
+                try Data().write(to: session.appendingPathComponent("actor.failed"), options: .atomic)
+            } catch {
+                FileHandle.standardError.write(Data("Could not persist the stress failure marker.\n".utf8))
+            }
+        }
         record(["kind": "failure", "message": message])
     }
 
