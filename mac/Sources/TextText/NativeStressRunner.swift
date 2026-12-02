@@ -189,12 +189,13 @@ enum NativeStressActor {
         let totalMinutes = config.totalMinutes ?? 20
         let fileURL = URL(fileURLWithPath: config.file)
         let stem = fileURL.deletingPathExtension().lastPathComponent
+        let canonicalStem = config.title + "-" + config.itemId.lowercased().prefix(8)
         guard config.file.hasPrefix("/"), fileURL.pathExtension.lowercased() == "textpack",
-              config.title.hasPrefix(titlePrefix), config.title.count <= 200, (stem == config.title || config.leafMove != nil),
+              config.title.hasPrefix(titlePrefix), config.title.count <= 200, (stem == config.title || stem == canonicalStem || config.leafMove != nil),
               UUID(uuidString: config.itemId) != nil,
               config.workspaceId.range(of: "^[a-zA-Z0-9_-]{1,80}$", options: .regularExpression) != nil,
               (1...120).contains(totalMinutes) else {
-            throw Failure("Invalid stress config: absolute .textpack file, UUID itemId, workspaceId, title starting '\(titlePrefix)' equal to the file name, totalMinutes 1..120.")
+            throw Failure("Invalid stress config: absolute .textpack file, UUID itemId, workspaceId, title starting '\(titlePrefix)' matching the file name, totalMinutes 1..120.")
         }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: session.path, isDirectory: &isDirectory), isDirectory.boolValue else {

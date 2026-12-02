@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 
 MAX_LINE = 256 * 1024
 TITLE_PREFIX = "Six-client acceptance "
@@ -66,8 +67,15 @@ def validate(args):
     with open(args.config, encoding="utf-8-sig") as handle:
         config = json.load(handle)
     title, file = config.get("title"), config.get("file")
-    if not isinstance(title, str) or not isinstance(file, str) or not title.startswith(TITLE_PREFIX) \
-            or os.path.splitext(os.path.basename(file))[0] != title:
+    item_id = config.get("itemId")
+    if not isinstance(title, str) or not isinstance(file, str) or not title.startswith(TITLE_PREFIX):
+        raise SystemExit("Not a dedicated acceptance file.")
+    try:
+        suffix = uuid.UUID(item_id).hex[:8] if isinstance(item_id, str) else None
+    except ValueError:
+        suffix = None
+    stem = os.path.splitext(os.path.basename(file))[0]
+    if stem != title and (suffix is None or stem != f"{title}-{suffix}"):
         raise SystemExit("Not a dedicated acceptance file.")
     running = subprocess.run(["pgrep", "-x", "TextText"], capture_output=True, text=True)
     if running.stdout.strip():
