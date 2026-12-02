@@ -2221,91 +2221,45 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             "replacements": replacements.map { ["id": $0.id, "path": $0.path, "itemId": $0.itemId, "identityMode": $0.identityMode, "kind": $0.kind, "captured": $0.captured, "resolutionBlocked": ($0.resolutionBlocked as Any?) ?? NSNull(), "sourcePath": ($0.sourcePath as Any?) ?? NSNull(), "sourcePresent": ($0.sourcePresent as Any?) ?? NSNull(), "sourceHash": ($0.sourceHash as Any?) ?? NSNull(), "currentPresent": $0.currentPresent, "currentHash": ($0.currentHash as Any?) ?? NSNull(), "preparedHash": $0.preparedHash, "displacedHash": ($0.displacedHash as Any?) ?? NSNull(), "savedAt": $0.savedAt, "resolved": $0.resolved] as [String: Any] },
             "assets": assets.entries.map { ["id": $0.id, "filename": $0.filename, "byteLength": $0.byteLength, "hash": $0.hash, "savedAt": $0.savedAt, "entryPath": ($0.entryPath as Any?) ?? NSNull(), "itemPath": ($0.itemPath as Any?) ?? NSNull(), "provenanceError": ($0.provenanceError as Any?) ?? NSNull()] as [String: Any] }, "assetsTruncated": assets.truncated]
     }
-    private static func folderSyncPayload(_ entry: LocalVaultFolderSyncRecoveryEntry) throws -> [String: Any] {
-        let command = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry.command))
-        let result: Any = try entry.result.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull()
-        let items: Any = try entry.items.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull()
-        return ["id": entry.id, "command": command, "state": entry.state, "requestHash": entry.requestHash as Any? ?? NSNull(),
-            "expectedIdentity": entry.expectedIdentity, "from": ["present": entry.from.present, "identity": entry.from.identity as Any? ?? NSNull()] as [String: Any],
-            "to": ["present": entry.to.present, "identity": entry.to.identity as Any? ?? NSNull()] as [String: Any],
-            "localInspection": entry.localInspection, "inspection": entry.inspection as Any? ?? NSNull(), "manifestRevision": entry.manifestRevision as Any? ?? NSNull(),
-            "folders": entry.folders as Any? ?? NSNull(), "items": items, "result": result, "resolutionBlocked": entry.resolutionBlocked as Any? ?? NSNull()]
-    }
     private func handleFolderSyncRecovery(id: String, method: String, params: [String: Any], root: URL) {
-        let capturedConnection = connection, capturedAttachmentGeneration = watcherGeneration, account = credentials(), engine = connection?.collaborationEngine
-        Task { @MainActor [weak self] in
-            let check: @MainActor @Sendable () throws -> Void = { [weak self] in
-                guard let self, self.watcherGeneration == capturedAttachmentGeneration, self.root == root, self.connection === capturedConnection, self.connection?.collaborationEngine === engine,
-                      params["workspaceRoot"] as? String == root.path else { throw CancellationError() }
-                guard let account, account.accountId != nil, let current = self.credentials(),
-                      account.sameAccount(as: current) else { throw CancellationError() }
-            }
-            do {
-                try check(); guard let engine else { throw VaultBridgeError("The workspace connection is unavailable. Reconnect and inspect again.") }
-                let result: [String: Any]
-                switch method {
-                case "reviewConflictArchive", "acknowledgeConflictArchive":
-                    var revision: String?
-                    if method == "acknowledgeConflictArchive" {
-                        guard params["consent"] as? Bool == true else { throw VaultBridgeError("Review the listed recovery copies and confirm this action.") }
-                        let expected = try Self.string(params, "revision")
-                        guard expected.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
-                            throw VaultBridgeError("Review the latest recovery copies before continuing.")
-                        }
-                        revision = expected
+        let capturedConnection = connection, capturedAttachmentGeneration = watcherGeneration
+        let account = credentials(), engine = connection?.collaborationEngine, capturedEpoch = pageBridge.epoch
+        do {
+            let request = try LocalVaultSyncRecoveryBridge.Request(method: method, params: params)
+            guard let engine else { throw VaultBridgeError("The workspace connection is unavailable. Reconnect and inspect again.") }
+            let queue = io
+            let bridge = LocalVaultSyncRecoveryBridge(engine: engine, fileRecovery: { path, rowBytes, retainedConflicts in
+                try await withCheckedThrowingContinuation { continuation in
+                    queue.async {
+                        do {
+                            guard let rows = try JSONSerialization.jsonObject(with: rowBytes) as? [[String: Any]] else { throw CancellationError() }
+                            let payload = try Self.recoveryPayload(root: root, params: path.map { ["path": $0] } ?? [:], folderSyncMoves: rows, retainedConflicts: retainedConflicts)
+                            continuation.resume(returning: try JSONSerialization.data(withJSONObject: payload))
+                        } catch { continuation.resume(throwing: error) }
                     }
-                    let snapshot = try await engine.reviewConflictArchive(expectedRevision: revision, path: params["path"] as? String, copyId: params["copyId"] as? String, beforeAcknowledge: { try await check() })
-                    guard let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any] else { throw CancellationError() }
-                    result = payload
-                case "savedFileMoveRead":
-                    let row = try await engine.savedFileMoveRead(id: Self.string(params, "id"))
-                    guard let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any] else { throw CancellationError() }
-                    result = payload
-                case "retrySavedFileMove", "keepSavedFileMoveNames":
-                    guard params["consent"] as? Bool == true else { throw VaultBridgeError("Inspect the saved move and confirm this action before continuing.") }
-                    let operationId = try Self.string(params, "id"), requestHash = try Self.string(params, "requestHash"), inspection = try Self.string(params, "inspection")
-                    if method == "retrySavedFileMove" {
-                        try await engine.retrySavedFileMove(id: operationId, requestHash: requestHash, inspection: inspection, consent: true, beforeAcknowledge: { try await check() })
-                    } else {
-                        try await engine.keepSavedFileMoveNames(id: operationId, requestHash: requestHash, inspection: inspection, consent: true, beforeAcknowledge: { try await check() })
-                    }
-                    result = ["resolved": true]
-                case "folderSyncMoveRead": result = try Self.folderSyncPayload(await engine.folderSyncMoveRead(id: Self.string(params, "id")))
-                case "resolveFolderSyncMove":
-                    guard params["consent"] as? Bool == true else { throw VaultBridgeError("Explicit folder recovery consent is required.") }
-                    let inspection = params["inspection"] as? String
-                    try await engine.resolveFolderSyncMove(id: Self.string(params, "id"), inspection: inspection, localInspection: Self.string(params, "localInspection"), requestHash: Self.string(params, "requestHash"), beforeAcknowledge: { try await check() })
-                    result = ["resolved": true]
-                default:
-                    let rows = try await engine.folderSyncMoveList().map { try Self.folderSyncPayload($0) }
-                    let rowBytes = try JSONSerialization.data(withJSONObject: rows)
-                    let path = params["path"] as? String
-                    let retainedConflicts: [LocalVaultDocumentStore.RecoveryEntry]
-                    if let path { retainedConflicts = try await engine.retainedConflictCopies(path: path) }
-                    else { retainedConflicts = [] }
-                    let savedMoves = try await engine.savedFileMoveList(path: path)
-                    let savedMoveBytes = try JSONEncoder().encode(savedMoves.entries)
-                    guard let self else { throw CancellationError() }
-                    let bytes: Data = try await withCheckedThrowingContinuation { continuation in
-                        self.io.async {
-                            do {
-                                guard let rows = try JSONSerialization.jsonObject(with: rowBytes) as? [[String: Any]] else { throw CancellationError() }
-                                let payload = try Self.recoveryPayload(root: root, params: path.map { ["path": $0] } ?? [:], folderSyncMoves: rows, retainedConflicts: retainedConflicts)
-                                continuation.resume(returning: try JSONSerialization.data(withJSONObject: payload))
-                            } catch { continuation.resume(throwing: error) }
-                        }
-                    }
-                    guard var payload = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                          let savedRows = try JSONSerialization.jsonObject(with: savedMoveBytes) as? [[String: Any]] else { throw CancellationError() }
-                    payload["savedFileMoves"] = savedRows
-                    payload["savedFileMovesTruncated"] = savedMoves.truncated
-                    result = payload
                 }
-                try check()
-                if method == "resolveFolderSyncMove" || method == "retrySavedFileMove" || method == "keepSavedFileMoveNames" || method == "acknowledgeConflictArchive" { self?.connection?.schedule() }
-                self?.reply(id, result: .success(result))
-            } catch { self?.reply(id, result: .failure(error)) }
-        }
+            })
+            Task { @MainActor [weak self] in
+                let check: @MainActor @Sendable () throws -> Void = { [weak self] in
+                    guard let self, !self.shutDown, !self.rendererUnavailable, self.attachmentReady,
+                          self.pageBridge.epoch == capturedEpoch, self.watcherGeneration == capturedAttachmentGeneration,
+                          self.root == root, self.connection === capturedConnection,
+                          self.connection?.collaborationEngine === engine,
+                          let account, account.accountId != nil, let current = self.credentials(),
+                          account.sameAccount(as: current) else { throw CancellationError() }
+                }
+                do {
+                    let bytes = try await bridge.perform(request, authority: .init(root: root, check: check))
+                    guard let payload = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw CancellationError() }
+                    if request.changesRecovery { capturedConnection?.schedule() }
+                    self?.reply(id, result: .success(payload))
+                } catch {
+                    // An obsolete page must never send a reply into its replacement.
+                    guard self?.pageBridge.epoch == capturedEpoch else { return }
+                    self?.reply(id, result: .failure(error))
+                }
+            }
+        } catch { reply(id, result: .failure(error)) }
     }
 
     private static func folderRenamePayload(_ entry: FolderRenameRecoveryEntry) -> [String: Any] {
