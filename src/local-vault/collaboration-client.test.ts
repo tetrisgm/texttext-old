@@ -548,6 +548,46 @@ describe("durable file collaboration client", () => {
       expect(body.toString()).toBe("[agent][human]\n");
     } finally { undo.destroy(); }
   });
+  it.each([false, true])("converges after six overlapping edits and an acknowledged upload loses its reply (reverse=%s)", async reverse => {
+    const server = new Server();
+    server.bytes = pack("left|0123456789|right");
+    server.state = seedVaultCollaboration(server.bytes, "item-1", 1);
+    const journals = Array.from({ length: 6 }, () => new Journal());
+    const editors = journals.map(journal => client(server, journal));
+    await Promise.all(editors.map(editor => editor.start()));
+    const edits = [[5, 6], [9, 6], [5, 0], [15, 0], [5, 3], [12, 3]];
+    for (const [index, [start, length]] of edits.entries()) {
+      editors[index]!.mutate(doc => {
+        const body = documentText(doc, "body");
+        if (length) body.delete(start!, length);
+        body.insert(start!, `[actor ${index}]`);
+      });
+    }
+    const order = reverse ? [...editors].reverse() : editors;
+    server.loseAck = true;
+    expect(await order[0]!.flush()).toBe(false);
+    expect(server.receipts.size).toBe(1);
+    expect(order[0]!.hasPendingChanges).toBe(true);
+    server.loseAck = false;
+    for (const editor of order.slice(1)) await editor.flush();
+    await order[0]!.retry();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(server.receipts.size).toBe(editors.length);
+    expect(server.pushes.filter(id => id === server.pushes[0])).toHaveLength(2);
+    const bodies = editors.map(editor => documentText(editor.doc, "body").toString());
+    expect(new Set(bodies).size).toBe(1);
+    expect(bodies[0]!.replace(/\[actor [0-5]\]/g, "")).toBe("left||right");
+    for (let index = 0; index < editors.length; index++) {
+      expect(bodies[0]!.split(`[actor ${index}]`)).toHaveLength(2);
+      expect(editors[index]!.hasPendingChanges).toBe(false);
+      editors[index]!.destroy();
+    }
+    for (const journal of journals) {
+      const reopened = client(server, journal);
+      await reopened.start();
+      expect(documentText(reopened.doc, "body").toString()).toBe(bodies[0]);
+    }
+  });
   it("keeps the live editor and its undo when a CLI replacement partially overlaps it", async () => {
     const server = new Server(), journal = new Journal();
     server.bytes = pack("abcdefgh"); server.state = seedVaultCollaboration(server.bytes, "item-1", 1);
