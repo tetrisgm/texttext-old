@@ -366,6 +366,7 @@ final class NativeStressRunner {
                 try Data().write(to: session.appendingPathComponent("actor.failed"), options: .atomic)
             } catch {
                 FileHandle.standardError.write(Data("Could not persist the stress failure marker.\n".utf8))
+                exit(70)
             }
         }
         record(["kind": "failure", "message": message])
@@ -393,6 +394,15 @@ final class NativeStressRunner {
 
     // MARK: Main loop
 
+    private func checkBlockingWindow() {
+        guard failure == nil else { return }
+        if NSApp.modalWindow != nil {
+            fail("Unexpected app-modal window during stress run.")
+        } else if NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            fail("Unexpected attached sheet without a captured pre-display diagnostic.")
+        }
+    }
+
     func main() async -> Int32 {
         // Observe AppKit independently of the production logger. A missing
         // diagnostic must never prevent an unexpected sheet from failing a run.
@@ -404,6 +414,7 @@ final class NativeStressRunner {
             }
         }
         defer { center.removeObserver(sheetObserver) }
+        checkBlockingWindow()
         record(["kind": "start", "itemId": config.itemId, "workspaceId": config.workspaceId,
                 "adapter": "production LocalVaultWindowController + WKWebView native input", "mockedTransport": false,
                 "nativeVersion": adapterName])
@@ -417,6 +428,7 @@ final class NativeStressRunner {
         }
         // Production flush-on-close. A failed flush keeps journals and the failure recorded.
         let ok = await flush()
+        checkBlockingWindow()
         finish()
         return failure == nil && ok ? 0 : 1
     }
@@ -430,6 +442,7 @@ final class NativeStressRunner {
             record(["kind": "request", "seq": seq, "type": type, "round": round])
             if type == "shutdown" {
                 let ok = await flush()
+                checkBlockingWindow()
                 try reply(seq, ["type": "shutdown-ack", "ok": ok && failure == nil])
                 return
             }
@@ -450,6 +463,7 @@ final class NativeStressRunner {
                     response = errorResponse
                 }
             }
+            checkBlockingWindow()
             if let failure, response["type"] as? String != "error" {
                 try reply(seq, ["type": "error", "round": round, "message": failure])
             } else {
@@ -463,6 +477,7 @@ final class NativeStressRunner {
     private func nextRequest(_ seq: Int) async throws -> [String: Any]? {
         let path = session.appendingPathComponent(String(format: "req-%06d.json", seq))
         while Date() < deadline {
+            checkBlockingWindow()
             if let attributes = try? FileManager.default.attributesOfItem(atPath: path.path) {
                 guard (attributes[.size] as? NSNumber)?.intValue ?? Int.max <= NativeStressActor.maxRequestBytes else {
                     throw NativeStressActor.Failure("Request \(seq) exceeds the message bound.")

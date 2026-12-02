@@ -22,6 +22,7 @@ import json
 import os
 import pwd
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -202,7 +203,7 @@ def main():
                 # flush. Only the disposable stress actor is targeted.
                 process.kill()
                 process.wait(timeout=10)
-                if actor_failed(mailbox):
+                if process.returncode != -signal.SIGKILL or actor_failed(mailbox):
                     fail("Native actor failed before the requested restart.", round_)
                     break
                 stderr_log.close()
