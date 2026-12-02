@@ -12,6 +12,8 @@ Build 1377 is installed. A new edit to the recovered December test note survived
 - On 1376, the disposable note moved into the nested folder, was reopened after hosted acknowledgment, then moved back and exported through the native save panel. The final hosted path and full exported document matched, with no dialog, export or checkpoint errors. The earlier 1363 failure remains archived in the [prior ledger](plans/private-mac-beta-acceptance.md).
 - The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
+- On installed 1377, the authenticated CLI appended to the recovered December note while the native editor was mounted. The editor showed the incoming edit, accepted a new local edit, and quit immediately without a refusal. The new Mac edit was present locally before restart and reached the same hosted item after restart. Full local and hosted Markdown matched, with each new marker exactly once. This was a live two-client handoff. Simultaneous edits with a live web editor remain open.
+
 ## Blockers and known gaps
 
 - **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
