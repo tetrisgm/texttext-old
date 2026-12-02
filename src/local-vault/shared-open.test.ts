@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { VaultError, type VaultFile, type vaultRequest } from "./bridge";
 import { ExistingWindowFocused, HandoffNotOpenedError, openLocalSharedSession, readVaultFileForOpen } from "./shared-open";
 
@@ -73,6 +73,24 @@ it("retries a certified busy ordinary open without touching the local pack", asy
   }) as typeof vaultRequest;
   expect((await openLocalSharedSession(itemId, file("old"), request)).native.sessionToken).toBe("session");
   expect(opens).toBe(2);
+});
+
+it("lets a foreground open outlast a background window's upload drain", async () => {
+  vi.useFakeTimers();
+  try {
+    const started = Date.now();
+    const request = (async <T,>(method: string, params: Record<string, unknown>): Promise<T> => {
+      expect(method).toBe("collaborationOpen");
+      expect(params.hash).toBe("old");
+      if (Date.now() - started < 5_000) throw new VaultError("shared editing is busy", "local_open_busy");
+      return { sessionToken: "foreground", path: file("old").path, hash: "old" } as T;
+    }) as typeof vaultRequest;
+    const opened = expect(openLocalSharedSession(itemId, file("old"), request)).resolves.toMatchObject({
+      native: { sessionToken: "foreground" },
+    });
+    await vi.advanceTimersByTimeAsync(6_000);
+    await opened;
+  } finally { vi.useRealTimers(); }
 });
 
 it("requires the actual private profile proof after a requested native handoff open", async () => {

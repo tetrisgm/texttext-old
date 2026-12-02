@@ -64,8 +64,10 @@ export async function openLocalSharedSession(
         throw new HandoffNotOpenedError(itemId, file.path, file.hash);
       }
       if (!localHandoff && error instanceof VaultError && error.code === "local_open_busy" &&
-          busyRetries < 4 && attempt < 15 && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(100 * 2 ** busyRetries++, deadline - Date.now())));
+          busyRetries < 7 && attempt < 15 && Date.now() < deadline) {
+        // The other window may be completing the five-second background
+        // upload drain. Keep waiting without reading or taking over its file.
+        await new Promise(resolve => setTimeout(resolve, Math.min(2_000, 100 * 2 ** busyRetries++, deadline - Date.now())));
         continue;
       }
       if (!(error instanceof VaultError) || error.code !== "local_changed" || attempt === 15) throw error;
