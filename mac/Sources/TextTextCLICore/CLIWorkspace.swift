@@ -704,25 +704,13 @@ public final class RemoteDocumentStore: @unchecked Sendable {
         _ markdown: String, to document: RemoteDocument,
         idempotencyKey: String? = nil
     ) async throws {
-        let current = try await cachedOrFetchContent(document)
-        guard let hash = current.hash, !hash.isEmpty else {
-            throw TextTextCLIError.workspaceUnavailable(
-                "the server did not provide a document version")
-        }
+        var hash = try guardedHash(try await cachedOrFetchContent(document), expected: nil, document: document)
         let key = idempotencyKey ?? "cli-append-\(UUID().uuidString.lowercased())"
-        let result = await api.agentAppendItem(
-            postId: document.itemId,
-            markdown: markdown,
-            ifMatchHash: hash,
-            idempotencyKey: key,
-            agentName: CLICommandActor.current?.name,
-            agentIntent: CLICommandActor.current?.message)
-        switch result {
-        case .success:
-            _ = cacheLock.withLock {
-                contentByItemId.removeValue(forKey: document.itemId)
-            }
-        case .failure(.network):
+        var retriedNetwork = false
+        var refreshedRevision = false
+        let staleRevision = "The item changed. Read it again before editing."
+        while true {
+            try validateAuthority()
             switch await api.agentAppendItem(
                 postId: document.itemId,
                 markdown: markdown,
@@ -735,11 +723,23 @@ public final class RemoteDocumentStore: @unchecked Sendable {
                 _ = cacheLock.withLock {
                     contentByItemId.removeValue(forKey: document.itemId)
                 }
+                return
+            case .failure(.network) where !retriedNetwork:
+                // A lost reply may already have a receipt. Replay exactly the
+                // same request, including its original revision and key.
+                retriedNetwork = true
+            case .failure(.rejected(let reason)) where reason == staleRevision:
+                _ = cacheLock.withLock { contentByItemId.removeValue(forKey: document.itemId) }
+                guard !refreshedRevision, !retriedNetwork else { throw TextTextCLIError.documentChanged(document.path) }
+                // The server reported a definite pre-write revision mismatch.
+                // Re-read the same item and retry this append once.
+                let latest = try guardedHash(try await fetchCommandContent(document), expected: nil, document: document)
+                guard latest != hash else { throw TextTextCLIError.documentChanged(document.path) }
+                hash = latest
+                refreshedRevision = true
             case .failure(let error):
                 throw Self.cliError(error, document: document.path)
             }
-        case .failure(let error):
-            throw Self.cliError(error, document: document.path)
         }
     }
 

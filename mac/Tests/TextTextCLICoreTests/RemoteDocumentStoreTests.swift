@@ -308,6 +308,24 @@ final class RemoteDocumentStoreTests: XCTestCase {
         XCTAssertEqual(readCount, 1, "the guarded write must reuse its read")
     }
 
+    func testAppendRefreshesARejectedRevisionAndKeepsTheSameRetryKey() async throws {
+        let notes = folder(id: "notes", name: "Notes", path: "Notes", mode: "notes")
+        let api = FakeCLISyncAPI(workspace: workspace(folders: [notes]),
+            manifests: [notes.id: [item(id: "recent", title: "Recent")]],
+            contents: ["recent": ("Before", "hash-1")])
+        let store = RemoteDocumentStore(api: api)
+        let document = try await store.resolve("Recent")
+        _ = try await store.readMarkdown(at: document)
+        await api.advanceAppendFixture(to: "Before + peer", hash: "hash-2")
+
+        try await store.appendMarkdown("Agent", to: document, idempotencyKey: "append-once")
+
+        let requests = await api.recordedAppendRequests()
+        XCTAssertEqual(requests.map(\.hash), ["hash-1", "hash-2"])
+        XCTAssertEqual(requests.map(\.key), ["append-once", "append-once"])
+        XCTAssertEqual(requests.map(\.markdown), ["Agent", "Agent"])
+    }
+
     func testConflictIsReportedAsAChangedDocument() async throws {
         let notes = folder(id: "notes", name: "Notes", path: "Notes", mode: "notes")
         let api = FakeCLISyncAPI(
@@ -634,7 +652,15 @@ private actor FakeCLISyncAPI: TextTextCLISyncAPI {
     func setCanonicalInventory(_ value: TextTextCLIInventory) { canonicalOverride = value }
     private let workspaceValue: TextTextWorkspace
     private var manifests: [String: [TextTextManifestItem]]
-    private let contents: [String: (markdown: String, hash: String)]
+    private var contents: [String: (markdown: String, hash: String)]
+    private var appendRequests: [(hash: String, key: String, markdown: String)] = []
+    private var verifiesAppendRevision = false
+
+    func advanceAppendFixture(to markdown: String, hash: String) {
+        contents["recent"] = (markdown, hash)
+        verifiesAppendRevision = true
+    }
+    func recordedAppendRequests() -> [(hash: String, key: String, markdown: String)] { appendRequests }
     private let searchResults: [TextTextAgentSearchResult]
     private let updateResult: Result<TextTextAgentCommandReply, TextTextSyncError>
     private let captureReceiptFolderPath: String?
@@ -841,7 +867,11 @@ private actor FakeCLISyncAPI: TextTextCLISyncAPI {
         postId: String, markdown: String, ifMatchHash: String,
         idempotencyKey: String, agentName: String?, agentIntent: String?
     ) async -> Result<TextTextAgentCommandReply, TextTextSyncError> {
-        .success(
+        appendRequests.append((ifMatchHash, idempotencyKey, markdown))
+        if verifiesAppendRevision, contents[postId]?.hash != ifMatchHash {
+            return .failure(.rejected("The item changed. Read it again before editing."))
+        }
+        return .success(
             TextTextAgentCommandReply(
                 item: TextTextAgentCommandItem(
                     id: postId, title: "Recent", hash: "hash-appended")))
