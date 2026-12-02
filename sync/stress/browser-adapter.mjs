@@ -234,6 +234,7 @@ async function main() {
   let context = null, page = null, body = null, heading = null;
   let boundAccountId, boundSource, lostAckFault;
   let reloads = 0, started = false, stopping = false;
+  let preparedSelection;
   let inputProgress, historyProgress, fieldProgress, observeAssets, retainedFailure, retentionAnnounced = false;
 
   const fail = (round, stage, message) => {
@@ -354,6 +355,7 @@ async function main() {
     },
     async restart(m) {
       await assertOnItem();
+      preparedSelection = undefined;
       if (m.graceful !== undefined && typeof m.graceful !== 'boolean') throw new StageError('restart', 'graceful must be boolean');
       if (generation !== 1 || !helloRequest) throw new StageError('restart', 'only one attested browser restart supported');
       restarting = true;
@@ -368,9 +370,11 @@ async function main() {
       } finally { restarting = false; }
     },
     async prepare(m) {
+      preparedSelection = undefined;
       await assertOnItem();
       if (!await page.evaluate(sharedEditorReady, config.itemId)) throw new StageError('shared-ready', 'editor left the shared document');
       if (m.select && !await page.evaluate(selectExactText, { selector: EDITOR, target: m.select })) throw new StageError('prepare', 'replacement target could not be selected');
+      if (m.select) preparedSelection = { round: m.round, text: m.select };
       out({ type: 'ready', round: m.round });
     },
     async armLostAck(m) {
@@ -463,12 +467,17 @@ async function main() {
       out({ type: 'transport', round: m.round, online: m.online });
     },
     async edit(m) {
+      const selection = preparedSelection;
+      preparedSelection = undefined;
       const v = validateEdit(m.edit);
       if (!v.ok) throw new StageError('edit', v.reason);
       await assertOnItem();
       if (m.edit.fieldEdits !== undefined && (!validateFieldSequence(m.edit.fieldEdits, role) || m.edit.fieldEdits[0].text !== m.edit.text || m.edit.fieldEdits.some(field => field.id !== m.edit.id + '-' + field.field) || m.edit.undoRedo || m.edit.inputSequence)) throw new StageError('edit', 'field sequence invalid');
       if (m.edit.op === 'replace-selection') {
-        if (!await page.evaluate(() => window.getSelection()?.toString() === 'Existing fixture text.')) throw new StageError('edit', 'replacement selection changed before input');
+        if (selection?.round !== m.round ||
+            !await page.evaluate(text => window.getSelection()?.toString() === text, selection.text)) {
+          throw new StageError('edit', 'replacement selection changed before input');
+        }
       } else if (!await page.evaluate(caretToEdge, { selector: EDITOR, start: m.edit.op === 'insert-start' })) throw new StageError('edit', 'editor not editable');
       inputProgress = m.edit.inputSequence ? { editId: m.edit.id, chunks: [], acceptedPrefix: '' } : undefined;
       if (m.edit.fieldEdits) {

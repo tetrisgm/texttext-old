@@ -282,12 +282,14 @@ function base64ToBytes(value: string): Uint8Array {
  * invalidate the mirror (see the doc-level subscription in the editor).
  */
 type YTextMirror = { value?: string; applying: boolean };
+type TextReplacement = { from: number; to: number; insert: string };
 
 function replaceYText(
   target: Y.Text,
   value: string,
   origin: unknown,
   mirror?: YTextMirror,
+  range?: TextReplacement,
 ): void {
   const current = mirror?.value ?? target.toString();
   if (current === value) {
@@ -300,7 +302,11 @@ function replaceYText(
   // straddles the edit.
   const BLOCK = 2048;
   let prefix = 0;
-  const sharedLength = Math.min(current.length, value.length);
+  // A selected replacement must delete the entire original range. Reusing
+  // common characters inside that range lets a concurrent delete remove
+  // pieces of the user's newly inserted text.
+  const exact = range && current.slice(0, range.from) + range.insert + current.slice(range.to) === value;
+  const sharedLength = exact ? range.from : Math.min(current.length, value.length);
   while (prefix < sharedLength) {
     const step = Math.min(BLOCK, sharedLength - prefix);
     if (
@@ -318,8 +324,9 @@ function replaceYText(
   }
   let currentSuffix = current.length;
   let valueSuffix = value.length;
-  while (currentSuffix > prefix && valueSuffix > prefix) {
-    const step = Math.min(BLOCK, currentSuffix - prefix, valueSuffix - prefix);
+  const suffixFloor = exact ? range.to : prefix;
+  while (currentSuffix > suffixFloor && valueSuffix > prefix) {
+    const step = Math.min(BLOCK, currentSuffix - suffixFloor, valueSuffix - prefix);
     if (
       step > 16 &&
       current.slice(currentSuffix - step, currentSuffix) ===
@@ -1571,7 +1578,7 @@ export function UnifiedDocumentEditor({
   }, [collab.postId]);
 
   const updateText = useCallback(
-    (field: EditableField, value: string) => {
+    (field: EditableField, value: string, range?: TextReplacement) => {
       if (recoveryBlockedRef.current) return;
       promoteOnEdit();
       const normalized = field === "title" ? value.replace(/[\r\n]+/g, " ") : value;
@@ -1602,6 +1609,7 @@ export function UnifiedDocumentEditor({
         normalized,
         userEditOrigin.current,
         field === "body" ? bodyMirrorRef.current : undefined,
+        range,
       );
       if (!ready || !networkEnabled) setSaveState("local");
     },
@@ -2135,7 +2143,7 @@ export function UnifiedDocumentEditor({
               placeholder="Start writing"
               value={document.content.body}
               selections={remoteSelections.body}
-              onChange={(value) => updateText("body", value)}
+              onChange={(value, range) => updateText("body", value, range)}
               onCompositionStart={() => {
                 compositionBaselineRef.current = ready
                   ? capturePreReadyTextBaseline(documentText(doc, "body")) : null;

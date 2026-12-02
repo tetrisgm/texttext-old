@@ -147,7 +147,7 @@ window.recoverHidden=async()=>{
  if(nativeMode){
   assert.equal(await page.evaluate(()=>window.hiddenDraft()),false);
   await page.evaluate(()=>window.home());await page.waitForFunction(()=>typeof window.texttextFlushForNativeClose==='function');
-  assert.deepEqual(await page.evaluate(()=>window.texttextFlushForNativeClose()),{ok:false,idle:false,durability:{outcome:'pending'}});
+  assert.deepEqual(await page.evaluate(()=>window.texttextFlushForNativeClose()),{ok:false,refusal:'document-sessions',idle:false,durability:{outcome:'pending'}});
   assert.equal(await page.evaluate(()=>window.texttextFlushForSignOut()),false);
   assert.ok((await page.locator('body').innerText()).includes('Some edits have not finished saving'));
   await page.evaluate(()=>window.failCheckpoint=false);
@@ -155,7 +155,7 @@ window.recoverHidden=async()=>{
   // explicit durable-copy recovery instead of clearing that safety fence.
   assert.equal(await page.evaluate(()=>window.recoverHidden()),true);
   assert.equal(await page.evaluate(()=>window.texttextFlushForSignOut()),true);
-  assert.deepEqual(await page.evaluate(()=>window.texttextFlushForNativeClose()),{ok:true,idle:true,durability:{outcome:'durable'}});
+  assert.deepEqual(await page.evaluate(()=>window.texttextFlushForNativeClose()),{ok:true,refusal:undefined,idle:true,durability:{outcome:'durable'}});
   assert.deepEqual(errors,[]);
  }
  console.log('PASS '+(nativeMode?'native-adapter':'web')+' production React views: one collaboration open for two editors; edits appear in both; unmount preserves the remaining editor; offline last-release/reopen retains exact text without upload.');

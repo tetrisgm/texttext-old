@@ -20,6 +20,8 @@ Build 1377 is installed. A new edit to the recovered December test note survived
 
 ## Blockers and known gaps
 
+- On installed 1377, Chrome and Mac replaced the same selected span while Chrome was offline. Reconnect produced a truncated combination in both editors, and Quit accepted it. The source fix sends the complete selected replacement to the shared document. The two-peer regression retains both exact replacements with either merge order. Signed Mac and deployed web replay pending.
+
 - **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
   - Saving the recovery copy retained the three client markers exactly once. The original pack and earlier hosted read lacked the Mac marker after recovery. The copy remains in the test folder.
   - Signed 1377 includes replacement stage diagnostics (`2c6409b3`) and a bounded retry for workspace contention (`6e3968c3`). Installed health observed the Finder provider. The remaining warnings were missing release attestation and workflow receipts. Multi-client convergence under overlap remains open.

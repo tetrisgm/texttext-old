@@ -415,7 +415,7 @@ export function MarkdownSurface({
   placeholder: string;
   label: string;
   selections: SurfaceSelection[];
-  onChange: (value: string) => void;
+  onChange: (value: string, range?: { from: number; to: number; insert: string }) => void;
   onCompositionStart?: () => void;
   onCompositionCommit?: (value: string, caret: number | null) => { value: string; caret: number | null };
   onSelection: (anchor: number, head: number) => void;
@@ -673,7 +673,7 @@ export function MarkdownSurface({
     pendingSelectionRef.current = { anchor: caret, head: caret };
     rangeRef.current = { anchor: caret, head: caret };
     allSelectedRef.current = false;
-    onChange(next);
+    onChange(next, { from, to, insert });
   };
 
   const onBeforeInput = (native: InputEvent) => {
@@ -704,9 +704,8 @@ export function MarkdownSurface({
     ) {
       const data =
         native.data ??
-        native.dataTransfer?.getData("text/plain") ??
-        "";
-      if (spansRows || data.includes("\n")) {
+        native.dataTransfer?.getData("text/plain");
+      if (data != null && (from !== to || data.includes("\n"))) {
         native.preventDefault();
         replaceRange(from, to, data);
       }
@@ -1706,14 +1705,19 @@ export function MarkdownSurface({
         copySelection(event);
       }}
       onPaste={(event) => {
-        if (!onPasteImages || disabled) return;
+        if (disabled) return;
         const files = Array.from(event.clipboardData.files).filter(file =>
           ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type.toLowerCase()));
-        if (!files.length) return;
         const at = selectionOffsets();
         if (!at) return;
-        event.preventDefault();
-        onPasteImages(files, { from: Math.min(at.anchor, at.head), to: Math.max(at.anchor, at.head) });
+        const from = Math.min(at.anchor, at.head), to = Math.max(at.anchor, at.head);
+        if (files.length && onPasteImages) {
+          event.preventDefault();
+          onPasteImages(files, { from, to });
+        } else if (from !== to && event.clipboardData.types.includes("text/plain")) {
+          event.preventDefault();
+          replaceRange(from, to, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+        }
       }}
       onDragOver={(event) => {
         if (!onPasteImages || disabled || !event.dataTransfer.types.includes("Files")) return;

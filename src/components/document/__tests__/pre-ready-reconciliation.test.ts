@@ -15,6 +15,23 @@ function compile(source:string,name:string,bindings:Record<string,unknown>){
 const replaceYText=compile(editor.slice(editor.indexOf("function replaceYText("),editor.indexOf("\nfunction selectionForField(")),"replaceYText",{replaceSharedText});
 const overlayPreReadyEdits=compile(editor.slice(editor.indexOf("export function overlayPreReadyEdits("),editor.indexOf("\nfunction bytesToBase64(")).replace("export function","function"),"overlayPreReadyEdits",{});
 const snapshot=(body:string)=>validateDocumentSnapshot({schemaVersion:1,content:{title:"Probe",body,fields:{},tags:[],assets:[]},presentation:{template:{id:"texttext.note",version:1},theme:{}}});
+
+it("keeps both selected replacements intact when a peer changes the same span", () => {
+ const original = "[three-mac-1377]";
+ const native = "[native-span-1377]", web = "[mac-web r1379 span79]";
+ const a = new Y.Doc(), b = new Y.Doc();
+ try {
+  a.getText("body").insert(0, original);
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  replaceYText(a.getText("body"), native, "native", undefined, {from:0,to:original.length,insert:native});
+  replaceYText(b.getText("body"), web, "web", undefined, {from:0,to:original.length,insert:web});
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  const merged = a.getText("body").toString();
+  expect([native + web, web + native]).toContain(merged);
+  expect(b.getText("body").toString()).toBe(merged);
+ } finally { a.destroy(); b.destroy(); }
+});
 // Give the readiness harness a real startup history, then make surgical peer
 // edits on it. Seeding the remote snapshot independently has no baseline IDs.
 function caughtUp(initial: ReturnType<typeof snapshot>, remote: ReturnType<typeof snapshot>) {
