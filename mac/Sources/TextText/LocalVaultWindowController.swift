@@ -943,8 +943,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
 
+    private final class StoppedEditorView: NSView {}
+
+    #if TEXTTEXT_STRESS_ACTOR
+    var stressShowsStoppedEditor: Bool { window?.contentView is StoppedEditorView }
+    #endif
+
     private func showStoppedEditor() {
-        let panel = NSView(frame: webView.frame)
+        BlockingErrorLog.record("show-editor-recovery", reason: "automatic-recovery-unavailable")
+        let panel = StoppedEditorView(frame: webView.frame)
         let title = NSTextField(labelWithString: "The editor stopped")
         title.font = .boldSystemFont(ofSize: 20)
         let detail = NSTextField(wrappingLabelWithString: "Files already saved remain on this Mac. Recent typing may not have reached storage. Reopen the editor to recover available drafts.")

@@ -111,6 +111,9 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         controller.webViewWebContentProcessDidTerminate(editor)
         XCTAssertTrue(controller.rendererUnavailable)
         XCTAssertFalse(window.contentView === editor)
+        #if TEXTTEXT_STRESS_ACTOR
+        XCTAssertTrue(controller.stressShowsStoppedEditor)
+        #endif
         let panel = try XCTUnwrap(window.contentView)
         let stack = try XCTUnwrap(panel.subviews.first as? NSStackView)
         let reopen = try XCTUnwrap(stack.arrangedSubviews.last as? NSButton)
@@ -122,6 +125,9 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         }
         XCTAssertFalse(controller.rendererUnavailable)
         XCTAssertTrue(window.contentView === editor)
+        #if TEXTTEXT_STRESS_ACTOR
+        XCTAssertFalse(controller.stressShowsStoppedEditor)
+        #endif
         XCTAssertFalse(window.isVisible)
         XCTAssertNil(window.attachedSheet)
         var reopenedSignIns = 0

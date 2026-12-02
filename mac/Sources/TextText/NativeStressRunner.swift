@@ -428,6 +428,8 @@ final class NativeStressRunner {
             fail("Unexpected native modal without a pre-display diagnostic.")
         } else if NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
             fail("Unexpected attached sheet without a captured pre-display diagnostic.")
+        } else if controller.stressShowsStoppedEditor || replayPeer?.stressShowsStoppedEditor == true {
+            fail("Unexpected stopped editor recovery screen.")
         }
     }
 
