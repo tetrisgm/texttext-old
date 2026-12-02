@@ -12,14 +12,14 @@ it("a captured web requester stays with its original account transport", async (
   await expect(captured("collaborationPush", {}, abort.signal)).rejects.toMatchObject({ name: "AbortError" });
   expect(a).toHaveBeenCalledTimes(1); releaseB();
 });
-it.each(["collaborationRead", "workspaceAccess"])("cancels a native %s request and ignores its late reply", async method => {
+it.each(["collaborationRead", "workspaceAccess", "collaborationPendingReplay"])("cancels a native %s request and ignores its late reply", async method => {
   vi.resetModules(); vi.useFakeTimers();
   const sent: { id: string; method: string; params: Record<string, unknown> }[] = [];
   const surface = Object.assign(new EventTarget(), { webkit: { messageHandlers: { localVault: { postMessage: (body: typeof sent[number]) => sent.push(body) } } } });
   vi.stubGlobal("window", surface);
   const { vaultRequest } = await import("./bridge");
   const abort = new AbortController();
-  const pending = vaultRequest(method, method === "workspaceAccess" ? {} : { itemId: "item-1", waitMs: 25000 }, abort.signal);
+  const pending = vaultRequest(method, method === "collaborationRead" ? { itemId: "item-1", waitMs: 25000 } : {}, abort.signal);
   const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
   abort.abort(); await rejected;
   expect(sent.map(value => value.method)).toEqual([method, "collaborationCancel"]);

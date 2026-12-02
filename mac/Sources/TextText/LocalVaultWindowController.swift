@@ -1581,6 +1581,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 else { reply(id, result: .failure(VaultBridgeError("Open a workspace folder first."))) }
                 return
             }
+            let startsBackgroundReplay = method == "collaborationPendingReplay"
+                || method == "collaborationOpen" && params["backgroundReplay"] as? Bool == true
+            if startsBackgroundReplay, !inputFences.isEmpty {
+                reply(id, result: .failure(LocalVaultCollaborationError(
+                    code: "session_closed", message: "Background sync will resume when the workspace is available.")))
+                return
+            }
             if method == "collaborationOpen", params["backgroundReplay"] as? Bool != true,
                let itemId = params["itemId"] as? String, onFocusExistingItem?(root, itemId) == true {
                 emit("texttext:vault-reply", value: ["id": id, "error": ["code": "local_open_elsewhere",
