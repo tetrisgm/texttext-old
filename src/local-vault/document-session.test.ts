@@ -9,19 +9,20 @@ const before: VaultFile = {
   markdown: `---\ntextTextId: "${itemId}"\ntitle: "Shared"\n---\n\nOriginal`,
 };
 
-describe("web editor detach", () => {
+describe.each(["web", "native"])("%s editor detach", kind => {
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   function detachedSession(online: boolean) {
     vi.stubGlobal("navigator", { onLine: online });
     vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true });
-    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId }, before,
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: kind === "native" }, before,
       async () => { throw new Error("Unexpected transport request."); });
     const client = {
       hasBaseline: true, hasPendingChanges: true,
       flushLocal: vi.fn(async () => true), flush: vi.fn(async () => true), setActive: vi.fn(),
     };
     Reflect.set(session, "shared", client);
+    if (kind === "native") Reflect.set(session, "native", { sessionToken: "native-lease" });
     session.setAttached(false);
     return { session, client };
   }

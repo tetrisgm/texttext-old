@@ -12,7 +12,7 @@ import { currentVaultWindowActive } from "./window-activity";
 import { HandoffNotOpenedError, openLocalSharedSession, type NativeSharedSession } from "./shared-open";
 import type { DocumentSnapshot } from "@/lib/documents/model";
 
-const DETACHED_WEB_UPLOAD_MS = 5_000;
+const DETACHED_UPLOAD_MS = 5_000;
 
 export type VaultSessionIdentity = { requireLocalHandoff?: boolean; assertHandoffCurrent?: () => void; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
 export type VaultSessionView = {
@@ -152,11 +152,10 @@ export class VaultDocumentSession {
   private emit() { if (!this.closed && !this.rebinding) for (const view of this.views) view.changed(this); }
   replaceFile(file: VaultFile) { this.file = file; this.emit(); }
   private visibility = () => {
-    // The last web view may leave after committing its journal but before the
-    // backend has acknowledged the final batch. Keep that upload alive while
-    // the session owner drains. Presence still follows the attached editor.
-    const drainingWebEdits = !this.identity.localFiles && this.shared?.hasPendingChanges;
-    this.shared?.setActive((this.attached || Boolean(drainingWebEdits)) && currentVaultWindowActive(), navigator.onLine ? "paused" : "offline");
+    // Keep pending uploads active while the last view closes and the owner saves.
+    // Presence still follows the attached editor.
+    const drainingEdits = this.shared?.hasPendingChanges && (!this.identity.localFiles || this.native);
+    this.shared?.setActive((this.attached || Boolean(drainingEdits)) && currentVaultWindowActive(), navigator.onLine ? "paused" : "offline");
     this.updatePresence();
   };
   private configurePresence(doc: Y.Doc) {
@@ -197,12 +196,13 @@ export class VaultDocumentSession {
     // Retry recoverable browser storage failures. Native checkpoint failures
     // keep their existing fence until explicit durable-copy recovery.
     if (await this.client.flushLocal()) {
-      if (!this.identity.localFiles && !this.attached && this.client.hasPendingChanges && currentVaultWindowActive()) {
+      if (!this.attached && (!this.identity.localFiles || this.native) && this.client.hasPendingChanges && currentVaultWindowActive()) {
+        this.visibility();
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
             this.client.flush(),
-            new Promise<void>(resolve => { timeout = setTimeout(resolve, DETACHED_WEB_UPLOAD_MS); }),
+            new Promise<void>(resolve => { timeout = setTimeout(resolve, DETACHED_UPLOAD_MS); }),
           ]);
         } catch { /* The local journal already covered the edit. */ }
         finally { clearTimeout(timeout); }
