@@ -733,14 +733,36 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             completion(false); return
         }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
+        let generation = rendererRecoveryGeneration
+        let readinessDeadline = ProcessInfo.processInfo.systemUptime + min(timeout - 1, 5)
         nativeSaveBarrier.request(timeout: timeout, preservesCapture: preserveCapture, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
                 guard let self else { _ = finish(false); return }
                 let remoteStopConfirmed = await self.agent?.fencePassageForExit() != false
                 do {
+                    // Wait for the replacement document before asking it for
+                    // a receipt. A live WebKit process alone cannot save edits.
+                    while !self.loaded && !self.rendererUnavailable && !self.shutDown &&
+                          self.rendererRecoveryGeneration == generation &&
+                          ProcessInfo.processInfo.systemUptime < readinessDeadline {
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                    guard self.loaded, !self.rendererUnavailable, !self.shutDown,
+                          self.rendererRecoveryGeneration == generation else {
+                        BlockingErrorLog.record("flush-workspace", reason: "renderer-not-ready")
+                        _ = finish(false)
+                        return
+                    }
+                    let remaining = max(0, readinessDeadline - ProcessInfo.processInfo.systemUptime)
                     let value = try await self.webView.callAsyncJavaScript(
-                        "return await window.texttextFlushForNativeClose?.(preserveCapture) ?? {ok:false,durability:{outcome:'pending'}}",
-                        arguments: ["preserveCapture": preserveCapture], in: nil, contentWorld: .page
+                        """
+                        const deadline = performance.now() + readinessMs;
+                        while (typeof window.texttextFlushForNativeClose !== 'function' && performance.now() < deadline) {
+                            await new Promise(resolve => setTimeout(resolve, 25));
+                        }
+                        return await window.texttextFlushForNativeClose?.(preserveCapture) ?? {ok:false,durability:{outcome:'pending'}};
+                        """,
+                        arguments: ["preserveCapture": preserveCapture, "readinessMs": remaining * 1000], in: nil, contentWorld: .page
                     )
                     let decision = Self.nativeFlushDecision(value)
                     let priorCaptureRefusal = self.captureFormRefusedExit

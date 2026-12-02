@@ -49,6 +49,43 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertNil(window.attachedSheet)
     }
 
+    func testQuitWaitsForTheReplacementPagesDurabilityHook() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = directory.appendingPathComponent("index.html")
+        try Data("<body>Original</body>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: directory,
+            websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false))
+        defer { controller.shutdown() }
+        let window = try XCTUnwrap(controller.window)
+        let editor = try XCTUnwrap(window.contentView as? WKWebView)
+        for _ in 0..<250 {
+            if !editor.isLoading, editor.url == entry { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(editor.url, entry)
+        try Data("""
+            <script>setTimeout(() => {
+                window.texttextFlushForNativeClose = async () => ({ok:true,idle:true,durability:{outcome:'durable'}});
+            }, 300)</script>
+            """.utf8).write(to: entry)
+        controller.webViewWebContentProcessDidTerminate(editor)
+        for _ in 0..<250 {
+            if !controller.rendererUnavailable { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(controller.rendererUnavailable)
+        let saved = await withCheckedContinuation { continuation in
+            controller.flushForQuit { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(saved)
+        XCTAssertEqual(controller.lastFlushDurability?["outcome"] as? String, "durable")
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(window.attachedSheet)
+    }
+
     func testStalledRecoveryNavigationOffersManualReopen() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
