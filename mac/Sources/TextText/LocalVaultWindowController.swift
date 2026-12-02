@@ -694,14 +694,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     func flushForSignOut(_ completion: @escaping (Bool) -> Void) {
+        flushForExit(preserveCapture: false, completion)
+    }
+    func flushForQuit(_ completion: @escaping (Bool) -> Void) {
+        flushForExit(preserveCapture: true, completion)
+    }
+    private func flushForExit(preserveCapture: Bool, _ completion: @escaping (Bool) -> Void) {
         captureFormRefusedExit = false
         guard !attachmentLoading, !attachmentInvalidated else {
             BlockingErrorLog.record("flush-workspace", reason: attachmentInvalidated ? "attachment-invalidated" : "attachment-loading")
             completion(false); return
         }
-        flushCurrentDocument(completion)
+        flushCurrentDocument(preserveCapture: preserveCapture, completion)
     }
-    private func flushCurrentDocument(_ completion: @escaping (Bool) -> Void) {
+    private func flushCurrentDocument(preserveCapture: Bool, _ completion: @escaping (Bool) -> Void) {
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
@@ -710,14 +716,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             completion(false); return
         }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
-        nativeSaveBarrier.request(timeout: timeout, operation: { [weak self] finish in
+        nativeSaveBarrier.request(timeout: timeout, preservesCapture: preserveCapture, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
                 guard let self else { _ = finish(false); return }
                 let remoteStopConfirmed = await self.agent?.fencePassageForExit() != false
                 do {
                     let value = try await self.webView.callAsyncJavaScript(
-                        "return await window.texttextFlushForNativeClose?.() ?? {ok:false,durability:{outcome:'pending'}}",
-                        arguments: [:], in: nil, contentWorld: .page
+                        "return await window.texttextFlushForNativeClose?.(preserveCapture) ?? {ok:false,durability:{outcome:'pending'}}",
+                        arguments: ["preserveCapture": preserveCapture], in: nil, contentWorld: .page
                     )
                     let decision = Self.nativeFlushDecision(value)
                     let priorCaptureRefusal = self.captureFormRefusedExit
@@ -751,7 +757,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             let decision = self.passageExitDecision
             guard decision == .confirmLocalExit else { completion(decision.mayLeave()); return }
             self.confirmUnconfirmedPassageExit { [weak self] choice in
-                if choice == .retry, let self { self.flushForSignOut(completion) }
+                if choice == .retry, let self { self.flushForExit(preserveCapture: preserveCapture, completion) }
                 else { completion(decision.mayLeave(localExitConfirmed: choice == .continueLocally)) }
             }
         })
@@ -1182,7 +1188,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 }
             }
             if oldRoot != nil && !priorSaveAcknowledged {
-                let saved = await withCheckedContinuation { continuation in flushCurrentDocument { continuation.resume(returning: $0) } }
+                let saved = await withCheckedContinuation { continuation in flushCurrentDocument(preserveCapture: false) { continuation.resume(returning: $0) } }
                 guard saved else { throw VaultBridgeError("Finish saving this workspace before switching.") }
             }
             guard current(), candidate.isCurrent else { throw CancellationError() }

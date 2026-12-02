@@ -1120,18 +1120,30 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     type NativeFlushHooks = {
       texttextFlushForSignOut?: () => Promise<boolean>;
       texttextFlushForNativeExport?: NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>;
-      texttextFlushForNativeClose?: () => Promise<{ ok: boolean; idle: boolean; refusal?: "selected-note" | "document-sessions" | "capture"; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
+      texttextFlushForNativeClose?: (preserveCapture?: boolean) => Promise<{ ok: boolean; idle: boolean; refusal?: "selected-note" | "document-sessions" | "capture"; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
     };
     const nativeWindow = window as Window & NativeFlushHooks;
-    const applicationRefusal = async () => {
-      if (!nativeCaptureHandoff.current.mayClose()) {
+    const applicationRefusal = async (preserveCapture = false) => {
+      const captureReady = async () => {
+        if (nativeCaptureHandoff.current.mayClose()) return true;
+        const context = captureContext.current;
+        if (!preserveCapture || !context || !context.owner.rawSnapshot) return false;
+        try {
+          await context.owner.flushRaw();
+          return captureContext.current === context && listingRef.current?.root === context.root &&
+            nativeConnectionRef.current?.accountId === context.accountId;
+        } catch {
+          return false;
+        }
+      };
+      if (!await captureReady()) {
         setError(nativeCloseCaptureError);
         return "capture" as const;
       }
       // Exit only needs the save. Refreshing the listing can remount the editor mid-check.
       const refusal = !await flushRef.current(true, false) ? "selected-note"
         : !await flushDocumentSessions() ? "document-sessions"
-        : !nativeCaptureHandoff.current.mayClose() ? "capture" : undefined;
+        : !await captureReady() ? "capture" : undefined;
       if (refusal) setError(refusal === "capture" ? nativeCloseCaptureError : nativeCloseSaveError);
       return refusal;
     };
@@ -1149,7 +1161,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           itemId: packIdentity(localFile.markdown), lifecycle: `local-file:${localFile.path}`, fileHash: localFile.hash }
           : { outcome: ok ? "durable" : "pending" }) };
     };
-    nativeWindow.texttextFlushForNativeClose = () => flushSelected(applicationRefusal);
+    nativeWindow.texttextFlushForNativeClose = preserveCapture => flushSelected(() => applicationRefusal(preserveCapture === true));
     nativeWindow.texttextFlushForNativeExport = () => flushSelected(async () => await flushRef.current(true) ? undefined : "selected-note");
     return () => {
       delete nativeWindow.texttextFlushForSignOut;

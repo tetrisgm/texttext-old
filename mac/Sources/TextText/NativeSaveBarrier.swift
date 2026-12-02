@@ -9,6 +9,7 @@ final class NativeSaveBarrier {
     typealias Schedule = (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
     private struct Request {
         let id: UUID
+        let preservesCapture: Bool
         var completions: [(Bool) -> Void]
         var cancelTimeout: (() -> Void)?
     }
@@ -23,12 +24,20 @@ final class NativeSaveBarrier {
         }
     }
 
-    func request(timeout: TimeInterval = 8,
+    func request(timeout: TimeInterval = 8, preservesCapture: Bool = false,
                  operation: (@escaping Finish) -> Void,
                  completion: @escaping (Bool) -> Void) {
-        if pending != nil { pending?.completions.append(completion); return }
+        if let pending {
+            guard pending.preservesCapture == preservesCapture else {
+                BlockingErrorLog.record("flush-workspace", reason: "different-exit-already-in-progress")
+                completion(false)
+                return
+            }
+            self.pending?.completions.append(completion)
+            return
+        }
         let id = UUID()
-        pending = Request(id: id, completions: [completion])
+        pending = Request(id: id, preservesCapture: preservesCapture, completions: [completion])
         pending?.cancelTimeout = schedule(timeout) { [weak self] in
             guard let self, self.pending?.id == id else { return }
             Logger(subsystem: "app.texttext.mac", category: "dialog").error("Native close refused: save receipt timed out")

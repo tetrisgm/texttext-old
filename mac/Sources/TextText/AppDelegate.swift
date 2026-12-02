@@ -449,7 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         terminationPending = true
         Task { @MainActor [weak self] in
             guard let self else { sender.reply(toApplicationShouldTerminate: false); return }
-            self.workspaceWindows.flushAllHolding { [weak self] saved, failedWindow, release in
+            self.workspaceWindows.flushAllHolding(forQuit: true) { [weak self] saved, failedWindow, release in
                 guard let self else { release(); sender.reply(toApplicationShouldTerminate: false); return }
                 guard saved else {
                     release()

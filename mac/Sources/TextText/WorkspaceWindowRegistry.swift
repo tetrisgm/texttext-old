@@ -5,11 +5,15 @@ protocol WorkspaceWindowSession: AnyObject {
     var window: NSWindow? { get }
     func acquireExitInputFence() -> (() -> Void)?
     func flushForSignOut(_ completion: @escaping (Bool) -> Void)
+    func flushForQuit(_ completion: @escaping (Bool) -> Void)
     func shutdown()
     func shutdownAndWait() async
 }
 
-extension WorkspaceWindowSession { func shutdownAndWait() async {} }
+extension WorkspaceWindowSession {
+    func shutdownAndWait() async {}
+    func flushForQuit(_ completion: @escaping (Bool) -> Void) { flushForSignOut(completion) }
+}
 
 extension LocalVaultWindowController: WorkspaceWindowSession {}
 
@@ -102,7 +106,7 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
 
     /// The caller must release this idempotent token after its asynchronous
     /// account/termination transaction finishes, including every failure path.
-    func flushAllHolding(_ completion: @escaping (Bool, Session?, @escaping () -> Void) -> Void) {
+    func flushAllHolding(forQuit: Bool = false, _ completion: @escaping (Bool, Session?, @escaping () -> Void) -> Void) {
         guard !flushing else { completion(false, active, {}); return }
         let snapshot = sessions
         guard !snapshot.isEmpty else { completion(true, nil, {}); return }
@@ -125,7 +129,8 @@ final class WorkspaceWindowRegistry<Session: WorkspaceWindowSession> {
         var pending = expected
         var failed: Session?
         for session in snapshot {
-            session.flushForSignOut { [weak self] saved in
+            let flush = forQuit ? session.flushForQuit : session.flushForSignOut
+            flush { [weak self] saved in
                 guard pending.remove(ObjectIdentifier(session)) != nil else { return }
                 if !saved, failed == nil { failed = session }
                 guard pending.isEmpty else { return }
