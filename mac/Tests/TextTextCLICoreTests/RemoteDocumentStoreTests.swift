@@ -221,6 +221,18 @@ final class RemoteDocumentStoreTests: XCTestCase {
         XCTAssertEqual(events, ["run:move_item"])
     }
 
+    func testRunCommandReportsAStaleRevisionWithoutAskingForSignIn() async throws {
+        let api = FakeCLISyncAPI(workspace: workspace(folders: []), manifests: [:], contents: [:])
+        let store = RemoteDocumentStore(api: api)
+        do {
+            _ = try await store.runCommand("append_to_item", argumentsJSON: "{}")
+            XCTFail("A stale append must fail")
+        } catch let error as TextTextCLIError {
+            XCTAssertEqual(error, .commandRejected("The item changed. Read it again before editing."))
+            XCTAssertEqual(error.localizedDescription, "The item changed. Read it again before editing.")
+        }
+    }
+
     func testSearchUsesSharedCommandAndResultIdReadsBackExactly() async throws {
         let notes = folder(id: "notes", name: "Notes", path: "Notes", mode: "notes")
         let result = TextTextAgentSearchResult(
@@ -728,6 +740,9 @@ private actor FakeCLISyncAPI: TextTextCLISyncAPI {
     ) async -> Result<TextTextAgentCommandReply, TextTextSyncError> {
         events.append("run:\(name)")
         ranCommands.append((name: name, argumentsJSON: argumentsJSON))
+        if name == "append_to_item" {
+            return .failure(.rejected("The item changed. Read it again before editing."))
+        }
         if name == "create_item" {
             let args = (try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8))) as? [String: Any] ?? [:]
             let result = await agentCreateItem(markdown: argumentsJSON, folderPath: args["folder_path"] as? String ?? "", idempotencyKey: args["idempotency_key"] as? String ?? "", agentName: agentName, agentIntent: agentIntent)

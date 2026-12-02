@@ -641,6 +641,10 @@ public final class RemoteDocumentStore: @unchecked Sendable {
         {
         case .success(let reply):
             return reply.message ?? ""
+        case .failure(.rejected(let reason)):
+            throw TextTextCLIError.commandRejected(reason)
+        case .failure(.conflict):
+            throw TextTextCLIError.documentChanged("the document")
         case .failure(let error):
             throw TextTextCLIError.workspaceUnavailable(String(describing: error))
         }

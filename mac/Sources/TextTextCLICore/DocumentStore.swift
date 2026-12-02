@@ -6,6 +6,7 @@ import TextTextFileProviderKit
 public enum TextTextCLIError: LocalizedError, CustomStringConvertible, Equatable {
     case workspaceNotFound
     case workspaceUnavailable(String)
+    case commandRejected(String)
     case folderNotFound(String)
     case documentNotFound(String)
     case ambiguous(String, [String])
@@ -26,6 +27,8 @@ public enum TextTextCLIError: LocalizedError, CustomStringConvertible, Equatable
                 The TextText workspace is unavailable: \(reason)
                 Open TextText, confirm you are signed in, then try again.
                 """
+        case .commandRejected(let reason):
+            return reason
         case .folderNotFound(let name):
             return "No folder matching \(name)."
         case .documentNotFound(let name):
