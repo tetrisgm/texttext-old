@@ -273,7 +273,7 @@ enum NativeStressActor {
             // Identical to AppDelegate.openLocalVaultAction: the production controller,
             // bundled entry, configured root (loaded by the controller itself) and the
             // real credential provider. It connects and syncs on its own.
-            let controller = LocalVaultWindowController(entry: entry, root: validated.root, verifiedCredentials: {
+            let controller = LocalVaultWindowController(entry: entry, root: validated.root, restoreLocation: false, verifiedCredentials: {
                 guard let account = store.loadCredentials() else { return nil }
                 return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
             })
@@ -422,7 +422,7 @@ final class NativeStressRunner {
             try await loop()
         } catch {
             fail(error.localizedDescription)
-            if let surface = try? await evaluate("JSON.stringify({heading:document.querySelector('.vault-context-location h2')?.textContent,notices:[...document.querySelectorAll('[role=alert],.vault-notice')].map(x=>x.textContent),editor:!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable})") {
+            if let surface = try? await evaluate("JSON.stringify({hasHeading:!!document.querySelector('.vault-context-location h2'),noticeCount:document.querySelectorAll('[role=alert],.vault-notice').length,editor:!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable})") {
                 record(["kind": "failure-surface", "state": String(surface.prefix(4096))])
             }
         }
@@ -510,8 +510,24 @@ final class NativeStressRunner {
                 throw NativeStressActor.Failure("Coordinator fixture does not match the configured test item and workspace.")
             }
             soakRunId = request["runId"] as? String
+            if request["homeReplay"] as? Bool == true {
+                guard !opened else { throw NativeStressActor.Failure("Duplicate hello.") }
+                _ = try requireActorAccount()
+                controller.present()
+                try await until("Workspace Home did not become ready without selecting the fixture.") {
+                    try await self.evaluate(Self.homeReady) == "true"
+                }
+                opened = true
+                return ["type": "home-ready", "round": round, "adapter": adapterName]
+            }
             try await open()
             return try attestation(includeIdentity: request["identitySchema"] as? Int == 1)
+        case "observe-home":
+            _ = try requireActorAccount()
+            guard opened, try await evaluate(Self.homeReady) == "true" else {
+                throw NativeStressActor.Failure("The replay window left Workspace Home.")
+            }
+            return ["type": "home-stayed-open", "round": round]
         case "prepare":
             try await requireSelected()
             if request["select"] as? String == "Existing fixture text." {
@@ -831,6 +847,11 @@ final class NativeStressRunner {
     private static func json(_ value: String) -> String {
         String(data: try! JSONSerialization.data(withJSONObject: [value]), encoding: .utf8)!.dropFirst().dropLast().description
     }
+
+    private static let homeReady = """
+        (() => document.querySelector('.vault-context-location h2')?.textContent?.trim() === 'Workspace home'
+          && !document.querySelector('[data-collaboration-item], [aria-label="Document body"]'))()
+        """
 
     /// Ported from Stress.cs Open: production ready, same root, activation through
     /// the production openFile path, real editor, shared document.
