@@ -441,7 +441,14 @@ final class NativeStressRunner {
                 self?.fail(logged ? "Unexpected native sheet with a diagnostic." : "Unexpected native sheet without a pre-display diagnostic.")
             }
         }
-        defer { center.removeObserver(sheetObserver); replayPeer?.shutdown() }
+        let modalObserver = center.addObserver(forName: BlockingErrorLog.willShowModal, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fail("Unexpected native modal with a diagnostic.") }
+        }
+        defer {
+            center.removeObserver(sheetObserver)
+            center.removeObserver(modalObserver)
+            replayPeer?.shutdown()
+        }
         checkBlockingWindow()
         record(["kind": "start", "itemId": config.itemId, "workspaceId": config.workspaceId,
                 "adapter": "production LocalVaultWindowController + WKWebView native input", "mockedTransport": false,

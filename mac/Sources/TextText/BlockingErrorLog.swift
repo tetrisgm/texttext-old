@@ -6,6 +6,7 @@ enum BlockingErrorLog {
     private static let logger = Logger(subsystem: "app.texttext.mac", category: "dialog")
 
     #if TEXTTEXT_STRESS_ACTOR
+    static let willShowModal = Notification.Name("TextTextWillShowLoggedModal")
     @MainActor private static var presentingWindow: NSWindow?
 
     @MainActor static func hasDiagnostic(forSheetOn window: NSWindow?) -> Bool {
@@ -33,6 +34,16 @@ enum BlockingErrorLog {
                 continuation.resume(returning: $0)
             }
         }
+    }
+
+    @MainActor @discardableResult
+    static func showModal(_ alert: NSAlert, operation: StaticString, reason: String,
+                          error: Error? = nil) -> NSApplication.ModalResponse {
+        record(operation, reason: reason, error: error)
+        #if TEXTTEXT_STRESS_ACTOR
+        NotificationCenter.default.post(name: willShowModal, object: nil)
+        #endif
+        return alert.runModal()
     }
 
     /// Log only caller-defined labels and recognized system codes. Error text

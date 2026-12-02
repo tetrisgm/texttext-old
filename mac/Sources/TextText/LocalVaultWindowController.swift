@@ -658,7 +658,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 alert.addButton(withTitle: "Keep saved work")
                 alert.addButton(withTitle: "Open folder")
                 alert.addButton(withTitle: "Cancel")
-                let answer = await alert.beginSheetModal(for: window)
+                let answer = await BlockingErrorLog.showSheet(alert, on: window, operation: "review-saved-work",
+                                                              reason: "account-ownership-review-required")
                 if answer == .alertSecondButtonReturn { NSWorkspace.shared.open(root); return }
                 guard answer == .alertFirstButtonReturn, stillCurrent(), let release = self.fenceNativeInput() else { return }
                 defer { release() }
@@ -1461,12 +1462,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     guard case .recoveryRequired(let configURL, let reason) = error else { throw error }
                     let alert = NSAlert()
                     alert.alertStyle = .warning
-                    BlockingErrorLog.record("open-workspace-folder", reason: "settings-recovery-required")
                     alert.messageText = "TextText needs to recover its folder settings"
                     alert.informativeText = "The saved settings at \(configURL.path) cannot be read safely (\(reason)). TextText can keep a recovery copy and save the folder you selected. Your notes stay in their folder."
                     alert.addButton(withTitle: "Keep Backup and Continue")
                     alert.addButton(withTitle: "Cancel")
-                    guard alert.runModal() == .alertFirstButtonReturn else {
+                    guard BlockingErrorLog.showModal(alert, operation: "open-workspace-folder",
+                                                     reason: "settings-recovery-required") == .alertFirstButtonReturn else {
                         throw CocoaError(.userCancelled)
                     }
                     _ = try LocalVaultConfiguration.openSelection(
@@ -2633,8 +2634,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if let window {
             BlockingErrorLog.showSheet(alert, on: window, operation: "save-workspace-download", reason: "download-failed", error: error)
         } else {
-            BlockingErrorLog.record("save-workspace-download", reason: "download-failed", error: error)
-            alert.runModal()
+            BlockingErrorLog.showModal(alert, operation: "save-workspace-download", reason: "download-failed", error: error)
         }
     }
 }

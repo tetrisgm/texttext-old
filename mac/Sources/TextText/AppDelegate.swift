@@ -1041,22 +1041,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
                     // Only hand over if the new copy actually launched;
                     // terminating blindly could leave the user with NOTHING.
                     if app != nil { NSApp.terminate(nil); return }
-                    BlockingErrorLog.record("relaunch-from-applications", reason: "workspace-launch-failed", error: err)
                     let e = NSAlert()
                     e.messageText = "Couldn't relaunch from Applications"
                     e.informativeText = (err?.localizedDescription ?? "Unknown error")
                         + "\n\nThe copy IS in Applications; open it from there when you're ready."
-                    e.runModal()
+                    BlockingErrorLog.showModal(e, operation: "relaunch-from-applications", reason: "workspace-launch-failed", error: err)
                     NSApp.terminate(nil) // this instance did no setup; don't linger half-alive
                 }
             }
             return true
         } catch {
-            BlockingErrorLog.record("move-to-applications", reason: "bundle-copy-failed", error: error)
             let e = NSAlert()
             e.messageText = "Couldn't move \(appName)"
             e.informativeText = "\(error.localizedDescription)\n\nYou can drag it to Applications yourself; it keeps working from here meanwhile."
-            e.runModal()
+            BlockingErrorLog.showModal(e, operation: "move-to-applications", reason: "bundle-copy-failed", error: error)
             return false
         }
     }
@@ -1181,10 +1179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         guard store.loadCredentials() != nil else { showMainWindow(); return }
         guard case let .canonical(entry) = workspaceRuntime else {
             let alert = NSAlert()
-            BlockingErrorLog.record("open-local-editor", reason: "bundled-workspace-unavailable")
             alert.messageText = "The local editor is missing from this build"
             alert.informativeText = "Rebuild TextText with its bundled workspace resources."
-            alert.runModal(); return
+            BlockingErrorLog.showModal(alert, operation: "open-local-editor", reason: "bundled-workspace-unavailable"); return
         }
         guard !terminationPending, !accountTransitionPending else { return }
         let controller = localVaultWindow ?? makeWorkspaceWindow(entry: entry)
