@@ -183,9 +183,8 @@ public struct DocumentStore: Sendable {
     }
 
     private func contains(_ candidate: URL) -> Bool {
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let candidatePath = candidate.standardizedFileURL
-            .resolvingSymlinksInPath().path
+        guard let rootPath = CLILocalState.physicalPath(root),
+              let candidatePath = CLILocalState.physicalPath(candidate) else { return false }
         return candidatePath == rootPath || candidatePath.hasPrefix(rootPath + "/")
     }
 

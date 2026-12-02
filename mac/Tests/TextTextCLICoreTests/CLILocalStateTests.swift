@@ -41,7 +41,8 @@ final class CLILocalStateTests: XCTestCase {
     func testFreshOfflineAppendCanBeReadByTheNextCommand() throws {
         let root = temporary.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        let environment = ["TEXTTEXT_STATE_DIR": temporary.appendingPathComponent("State").path]
+        let state = temporary.appendingPathComponent("State")
+        let environment = ["TEXTTEXT_STATE_DIR": try XCTUnwrap(CLILocalState.physicalPath(state))]
         let note = try LocalVaultDeviceState.withConfiguredBase(nil) {
             _ = try CLILocalState.configure(root: root, environment: environment)
             let store = DocumentStore(root: root)
@@ -52,7 +53,9 @@ final class CLILocalStateTests: XCTestCase {
         }
         try LocalVaultDeviceState.withConfiguredBase(nil) {
             _ = try CLILocalState.configure(root: root, environment: environment)
-            let saved = try DocumentStore(root: root).readMarkdown(at: note)
+            let store = DocumentStore(root: root)
+            XCTAssertEqual(try store.resolve("Fixture"), note)
+            let saved = try store.readMarkdown(at: note)
             XCTAssertEqual(saved.components(separatedBy: "Offline CLI marker").count, 2)
         }
     }

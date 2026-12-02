@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import TextTextFileProviderKit
 
 /// Explicit local CLI work is an ordinary offline file writer. Its private
@@ -25,6 +26,26 @@ public enum CLILocalState {
         }
         return base
     }
+    /// Resolve existing ancestors with filesystem spelling and preserve a
+    /// missing suffix. Foundation uses different aliases before and after mkdir.
+    static func physicalPath(_ url: URL) -> String? {
+        var ancestor = url.standardizedFileURL
+        var suffix: [String] = []
+        while true {
+            if let actual = realpath(ancestor.path, nil) {
+                defer { free(actual) }
+                return suffix.reversed().reduce(String(cString: actual)) {
+                    ($0 as NSString).appendingPathComponent($1)
+                }
+            }
+            guard errno == ENOENT, ancestor.path != "/" else { return nil }
+            var info = stat()
+            guard lstat(ancestor.path, &info) != 0, errno == ENOENT else { return nil }
+            suffix.append(ancestor.lastPathComponent)
+            ancestor.deleteLastPathComponent()
+        }
+    }
+
     public static func requireNoLegacyGuards(root: URL, fileManager: FileManager = .default) throws {
         try requireNoLegacyGuards(root: root, fileManager: fileManager, verifiedPrivateBase: nil)
     }
@@ -66,9 +87,10 @@ public enum CLILocalState {
     public static func configure(root: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
         applicationSupportDirectory: URL? = nil, fileManager: FileManager = .default) throws -> URL {
         let base = try baseDirectory(root: root, environment: environment, applicationSupportDirectory: applicationSupportDirectory, fileManager: fileManager)
+        guard let expectedPath = physicalPath(base) else { throw legacyState() }
         try requireNoLegacyGuards(root: root, fileManager: fileManager, verifiedPrivateBase: base)
         try fileManager.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard base.resolvingSymlinksInPath().path == base.path else { throw legacyState() }
+        guard physicalPath(base) == expectedPath else { throw legacyState() }
         LocalVaultDeviceState.configure(base: base)
         return base
     }
