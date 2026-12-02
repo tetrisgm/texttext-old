@@ -1689,6 +1689,47 @@ describe("durable file collaboration client", () => {
     expect(reopened.recoveryJournal?.retired).toBeUndefined(); expect(server.pushes).toHaveLength(1);
   });
 
+  it("retains an uncertain write across Trash and replays it once after restoration", async () => {
+    const server = new Server(), journal = new Journal();
+    let trashed = false;
+    const request: FileCollaborationRequest = (method, params, signal) => trashed
+      ? Promise.reject(Object.assign(new Error("The note is in Trash"), { status: 404 }))
+      : server.request(method, params, signal);
+    const editor = client(server, journal, request);
+    await editor.start();
+    editor.mutate(doc => documentText(doc, "body").insert(5, " [before Trash]"));
+    server.loseAck = true;
+    expect(await editor.flush()).toBe(false);
+    expect(server.receipts.size).toBe(1);
+    const operation = server.pushes[0];
+    trashed = true;
+    server.loseAck = false;
+    await editor.retry();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(editor.status).toBe("recovery");
+    expect(editor.canEdit).toBe(false);
+    expect(editor.recoveryJournal?.batch?.operationId).toBe(operation);
+    expect(documentText(editor.doc, "body").toString()).toBe("Hello [before Trash]");
+    editor.destroy();
+
+    const stillTrashed = client(server, journal, request);
+    await stillTrashed.start();
+    expect(stillTrashed.status).toBe("recovery");
+    expect(stillTrashed.canEdit).toBe(false);
+    expect(stillTrashed.recoveryJournal?.batch?.operationId).toBe(operation);
+    expect(server.pushes).toEqual([operation]);
+    stillTrashed.destroy();
+
+    trashed = false;
+    const restored = client(server, journal, request);
+    await restored.start();
+    expect(await restored.flush()).toBe(true);
+    expect(restored.hasPendingChanges).toBe(false);
+    expect(documentText(restored.doc, "body").toString()).toBe("Hello [before Trash]");
+    expect(server.receipts.size).toBe(1);
+    expect(server.pushes).toEqual([operation, operation]);
+  });
+
   it("does not resume a clean Windows retirement when live read access was revoked", async () => {
     const server = new Server(), journal = new Journal(), original = client(server, journal);
     await original.start();

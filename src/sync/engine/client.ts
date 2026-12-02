@@ -102,7 +102,9 @@ export function fileCollaborationJournalKey(identity: Pick<FileCollaborationOpti
  * Every edit in such a journal is replayable: unsent updates go as new batches,
  * an acknowledged batch replays its receipt, and a replaced epoch goes through
  * server-validated recovery. The server still decides access and history. */
+const NOTE_UNAVAILABLE_RETIREMENT = "This note is unavailable. Pending edits are kept for recovery.";
 const REVIVABLE_RETIREMENTS = [
+  NOTE_UNAVAILABLE_RETIREMENT,
   // Native checkpoint failure (Mac 0.204 builds 1237-1239, e.g. a Finder rename
   // under a pending journal) retired the browser journal with its edits intact.
   "This note needs to be reopened. Your edits are saved for recovery.",
@@ -1095,11 +1097,8 @@ export class FileCollaborationClient {
       }
       if (retained && !initialRetirement && !retained.pending.length &&
           !retained.batch && !retained.unqueuedDirty && !unprovenAdoption && [
-            "This file or its access changed. Recover your saved edits before reopening.",
+            ...REVIVABLE_RETIREMENTS,
             "This file or your access changed. Pending edits are kept for recovery.",
-            // Native checkpoint failure on a renamed file (Mac 0.204 build 1237)
-            // retired the browser journal although every edit was acknowledged.
-            "This note needs to be reopened. Your edits are saved for recovery.",
           ].includes(retained.retired ?? "")) {
         // Older clients retired even a fully acknowledged epoch. Keep that
         // record untouched until a fresh read proves current access, then adopt
@@ -1271,7 +1270,9 @@ export class FileCollaborationClient {
     if ([401, 403, 404].includes(detail?.status ?? 0) || detail?.code === "epoch_changed" || detail?.status === 409) {
       // A revived journal whose fresh read was refused keeps its original
       // retirement, so the next open can retry under restored access.
-      this.retire(!this.authoritative && this.revivedRetirement ? this.revivedRetirement : "This file or your access changed. Pending edits are kept for recovery."); return;
+      const reason = detail?.status === 404 ? NOTE_UNAVAILABLE_RETIREMENT
+        : "This file or your access changed. Pending edits are kept for recovery.";
+      this.retire(!this.authoritative && this.revivedRetirement ? this.revivedRetirement : reason); return;
     }
     if ([400, 413, 422].includes(detail?.status ?? 0)) { this.retire("The server rejected this edit. Your pending document is kept for recovery."); return; }
     // HTTP service failures remain retryable regardless of server message wording.
