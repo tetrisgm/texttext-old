@@ -14,6 +14,8 @@ Build 1376 is installed. On 1372, a fresh edit to the disposable CLI fixture sur
 
 ## Blockers and known gaps
 
+- **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
+
 - Current preserved state is **673 conflicts / zero valid archive acknowledgments**, not the older 673-ack checkpoint. No automatic re-ack, deletion or migration. Calibrated conflict manifest: 1,348 files / 4,451,463 bytes, SHA-256 `41535cbd1033bffe975e031bbacd38d974ebe4971f99b56249bd84b626d1a341`; local per-file manifest is linked in the installed receipt. Prove old conflicts do not block normal new work.
 
 ## Deferred from this beta phase and operating references
