@@ -728,8 +728,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
-        guard !rendererUnavailable, pendingCaptureLaunch?.text.isEmpty != false else {
-            BlockingErrorLog.record("flush-workspace", reason: rendererUnavailable ? "renderer-unavailable" : "capture-not-delivered")
+        guard !rendererUnavailable || rendererRecoveryPending else {
+            BlockingErrorLog.record("flush-workspace", reason: "renderer-unavailable")
+            completion(false); return
+        }
+        guard pendingCaptureLaunch?.text.isEmpty != false else {
+            BlockingErrorLog.record("flush-workspace", reason: "capture-not-delivered")
             completion(false); return
         }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
@@ -742,7 +746,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 do {
                     // Wait for the replacement document before asking it for
                     // a receipt. A live WebKit process alone cannot save edits.
-                    while !self.loaded && !self.rendererUnavailable && !self.shutDown &&
+                    while !self.loaded && (!self.rendererUnavailable || self.rendererRecoveryPending) && !self.shutDown &&
                           self.rendererRecoveryGeneration == generation &&
                           ProcessInfo.processInfo.systemUptime < readinessDeadline {
                         try await Task.sleep(for: .milliseconds(25))

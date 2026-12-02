@@ -72,11 +72,7 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
             }, 300)</script>
             """.utf8).write(to: entry)
         controller.webViewWebContentProcessDidTerminate(editor)
-        for _ in 0..<250 {
-            if !controller.rendererUnavailable { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertFalse(controller.rendererUnavailable)
+        XCTAssertTrue(controller.rendererUnavailable)
         let saved = await withCheckedContinuation { continuation in
             controller.flushForQuit { continuation.resume(returning: $0) }
         }
@@ -189,9 +185,6 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertTrue(window.contentView === editor)
         XCTAssertFalse(window.isVisible)
         XCTAssertNil(window.attachedSheet)
-        var result: Bool?
-        controller.flushForSignOut { result = $0 }
-        XCTAssertEqual(result, false)
         XCTAssertNil(controller.lastFlushDurability)
         // A delayed navigation completion must not revive the failed page.
         controller.webView(editor, didFinish: nil)
@@ -222,6 +215,10 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         controller.webViewWebContentProcessDidTerminate(editor)
         XCTAssertTrue(controller.rendererUnavailable)
         XCTAssertFalse(window.contentView === editor)
+        var result: Bool?
+        controller.flushForSignOut { result = $0 }
+        XCTAssertEqual(result, false)
+        XCTAssertNil(controller.lastFlushDurability)
         #if TEXTTEXT_STRESS_ACTOR
         XCTAssertTrue(controller.stressShowsStoppedEditor)
         #endif
