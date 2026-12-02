@@ -2071,6 +2071,46 @@ describe("durable file collaboration client", () => {
     expect(checkpoint).toHaveBeenCalled();
   });
 
+  it.each([true, false])("reconciles an advanced browser journal only if hosted already contains its CRDT state (%s)", async accepted => {
+    const server = new Server(), journal = new Journal(), first = client(server, journal);
+    await first.start();
+    const nativeRevision = server.state.revision;
+    first.mutate(doc => {
+      const body = documentText(doc, "body");
+      body.delete(0, 1);
+      body.insert(0, "P");
+    });
+    const native = journal.load(first.journalKey)!;
+    if (accepted) expect(await first.flush()).toBe(true);
+    first.destroy();
+    const browser = JSON.parse(native);
+    browser.revision = "e".repeat(64);
+    browser.journalGeneration++;
+    journal.values.set(first.journalKey, JSON.stringify(browser));
+    const checkpoint = vi.fn(async () => {});
+    const reopened = new FileCollaborationClient({ server: "https://texttext.test", workspaceId: "workspace", itemId: "item-1",
+      journal, request: server.request, localRevision: nativeRevision, retainedJournal: native, checkpoint,
+      localProjectionMatchesCheckpoint: true });
+    clients.push(reopened);
+    if (!accepted) {
+      // Advance the hosted revision with a different edit. Matching epoch and
+      // an unchanged native projection alone must not admit the local journal.
+      const peer = client(server);
+      await peer.start();
+      peer.mutate(doc => documentText(doc, "body").insert(5, " peer"));
+      expect(await peer.flush()).toBe(true);
+    }
+    await reopened.start();
+    expect(reopened.canEdit).toBe(accepted);
+    if (accepted) {
+      expect(await reopened.flush()).toBe(true);
+      expect(documentText(reopened.doc, "body").toString()).toBe("Pello");
+    } else {
+      expect(reopened.status).toBe("recovery");
+      expect(checkpoint).not.toHaveBeenCalled();
+    }
+  });
+
   it("keeps pending edits in recovery when the active native file differs from the server revision", async () => {
     const server = new Server(), journal = new Journal(), first = client(server, journal);
     await first.start();

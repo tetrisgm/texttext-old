@@ -87,6 +87,7 @@ export class VaultDocumentSession {
       supportsEpochRecovery: native ? Boolean(native.capabilities?.includes("epoch-adoption")) : true,
       retainedJournal: native?.journal, retainedJournalPath: native?.path, localRevision: native?.acknowledgedRevision,
       initialRetirement: native?.retiredReason ?? undefined,
+      localProjectionMatchesCheckpoint: Boolean(native?.projectedHash && native.projectedHash === this.file.hash),
       initialFileChange: native?.journal && native.projectedHash && native.projectedHash !== this.file.hash ? {
         journal: native.journal, document: readDocument(this.file), preserveBodyChange: native.capabilities?.includes("external-body-replacement"),
         presentation: { templateJSON: this.file.templateJSON ?? null, templateAuthoringSourceJSON: this.file.templateAuthoringSourceJSON ?? null },

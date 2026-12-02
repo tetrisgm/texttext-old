@@ -64,6 +64,8 @@ export type FileCollaborationOptions = {
   retainedJournalPath?: string;
   initialRetirement?: string;
   localRevision?: string;
+  /** The native lease opened the exact bytes of its retained checkpoint. */
+  localProjectionMatchesCheckpoint?: boolean;
   /** Same-item file changed while closed. The native journal describes the
    * exact last projection, which can be older than the browser journal. */
   initialFileChange?: { journal: string; document: DocumentSnapshot; preserveBodyChange?: boolean; presentation?: FileCollaborationPresentation };
@@ -1091,6 +1093,31 @@ export class FileCollaborationClient {
     this.starting = this.begin().finally(() => { this.starting = null; if (!this.initialized || !this.authoritative) this.schedulePoll(1000); });
     return this.starting;
   }
+  private hostedContainsRetainedProjection(remote: StateResponse, retained: FileCollaborationJournal): boolean {
+    if (!this.options.localProjectionMatchesCheckpoint || !this.options.checkpoint ||
+        typeof this.options.retainedJournal !== "string" || this.options.initialFileChange ||
+        retained.recovery || remote.seq! < retained.seq) return false;
+    const hosted = new Y.Doc();
+    try {
+      const native = parseJournal(this.options.retainedJournal);
+      if (native.epoch !== retained.epoch || native.relativePath !== retained.relativePath ||
+          native.accountId !== retained.accountId || native.retired || native.unqueuedDirty ||
+          native.recovery || native.externalReplacement) return false;
+      Y.applyUpdate(hosted, decode(remote.update));
+      if (hosted.store.pendingStructs || hosted.store.pendingDs) return false;
+      const acknowledged = Y.snapshot(hosted);
+      for (const saved of [native, retained]) {
+        Y.applyUpdate(hosted, decode(saved.update));
+        for (const update of [...saved.pending, ...(saved.batch?.updates ?? [])]) {
+          Y.applyUpdate(hosted, decode(update));
+        }
+      }
+      return !hosted.store.pendingStructs && !hosted.store.pendingDs &&
+        Y.equalSnapshots(acknowledged, Y.snapshot(hosted));
+    } catch {
+      return false;
+    } finally { hosted.destroy(); }
+  }
   private async begin(): Promise<void> {
     let cleanWebFallback: FileCollaborationJournal | null = null;
     let cleanRetiredRefresh: FileCollaborationJournal | null = null;
@@ -1232,9 +1259,9 @@ export class FileCollaborationClient {
       const remote = value as StateResponse; cursor(remote);
       presentation(remote.presentation);
       if (typeof remote.canEditContent !== "boolean" || typeof remote.canComment !== "boolean") throw new Error("Invalid collaboration permissions.");
-      if (staleLocal && retained && (remote.revision !== this.options.localRevision ||
-          remote.epoch !== retained.epoch || remote.relativePath !== retained.relativePath || !remote.canEditContent ||
-          retained.retired || retained.unqueuedDirty)) {
+      if (staleLocal && retained && (remote.epoch !== retained.epoch || remote.relativePath !== retained.relativePath || !remote.canEditContent ||
+          retained.retired || retained.unqueuedDirty ||
+          remote.revision !== this.options.localRevision && !this.hostedContainsRetainedProjection(remote, retained))) {
         this.initialRetirement = "The local file changed while shared edits were pending. Recover your saved edits before reopening.";
         this.frozen = true; this.canEdit = false;
         this.report("recovery", this.initialRetirement); return;
