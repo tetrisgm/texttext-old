@@ -32,6 +32,21 @@ it("keeps both selected replacements intact when a peer changes the same span", 
   expect(b.getText("body").toString()).toBe(merged);
  } finally { a.destroy(); b.destroy(); }
 });
+
+it("rebases a composed replacement as a complete selected span", () => {
+ const doc = new Y.Doc();
+ try {
+  const target = doc.getText("body");
+  target.insert(0, "Original");
+  const baseline = capturePreReadyTextBaseline(target);
+  replaceSharedText(target, 0, 8, "Peer", "peer");
+  const composed = "Ori置換al";
+  const operations = preReadyTextOperations(baseline.text, composed, target.toString(),
+   { baseline, target }, { start: 0, end: 8, insert: composed });
+  applyPreReadyTextOperations(target, operations, "composition");
+  expect(target.toString()).toBe("Peer" + composed);
+ } finally { doc.destroy(); }
+});
 // Give the readiness harness a real startup history, then make surgical peer
 // edits on it. Seeding the remote snapshot independently has no baseline IDs.
 function caughtUp(initial: ReturnType<typeof snapshot>, remote: ReturnType<typeof snapshot>) {

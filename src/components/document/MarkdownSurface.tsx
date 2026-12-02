@@ -417,7 +417,7 @@ export function MarkdownSurface({
   selections: SurfaceSelection[];
   onChange: (value: string, range?: { from: number; to: number; insert: string }) => void;
   onCompositionStart?: () => void;
-  onCompositionCommit?: (value: string, caret: number | null) => { value: string; caret: number | null };
+  onCompositionCommit?: (value: string, caret: number | null, range?: { from: number; to: number; insert: string }) => { value: string; caret: number | null };
   onSelection: (anchor: number, head: number) => void;
   surfaceRef?: React.RefObject<HTMLDivElement | null>;
   resolveSelection?: () => { anchor: number; head: number } | null;
@@ -444,6 +444,7 @@ export function MarkdownSurface({
   const localRef = useRef<HTMLDivElement>(null);
   const ref = surfaceRef ?? localRef;
   const composingRef = useRef(false);
+  const compositionSelection = useRef<{ value: string; from: number; to: number } | null>(null);
   const draggingRef = useRef(false);
   const rangeRef = useRef<{ anchor: number; head: number } | null>(null);
   useEffect(() => {
@@ -623,8 +624,20 @@ export function MarkdownSurface({
     // whole-document mode prefix and suffix are empty.
     const windowText = root.textContent ?? "";
     let text = prefixRef.current + windowText + suffixRef.current;
+    let replacement: { from: number; to: number; insert: string } | undefined;
+    if (composition) {
+      const selection = compositionSelection.current;
+      compositionSelection.current = null;
+      if (selection && text !== selection.value) {
+        const { value: before, from, to } = selection;
+        const suffix = before.slice(to);
+        if (text.length >= from + suffix.length && text.startsWith(before.slice(0, from)) && text.endsWith(suffix)) {
+          replacement = { from, to, insert: text.slice(from, text.length - suffix.length) };
+        }
+      }
+    }
     if (composition && onCompositionCommit) {
-      const committed = onCompositionCommit(text, at?.head ?? null);
+      const committed = onCompositionCommit(text, at?.head ?? null, replacement);
       if (committed.value !== text) {
         const caret = committed.caret;
         pendingSelectionRef.current = caret === null ? null : { anchor: caret, head: caret };
@@ -649,7 +662,7 @@ export function MarkdownSurface({
       pendingModelRef.current = { value: text, lines };
     }
     domDirtyRef.current = true;
-    onChange(text);
+    onChange(text, replacement);
     reportSelection();
     // A native edit that changed DOM structure without changing the text (an
     // engine merging rows on its own initiative) produces no re-render, so
@@ -1805,6 +1818,12 @@ export function MarkdownSurface({
         }
       }}
       onCompositionStart={() => {
+        const selection = selectionOffsets();
+        compositionSelection.current = selection && selection.anchor !== selection.head ? {
+          value: valueRef.current,
+          from: Math.min(selection.anchor, selection.head),
+          to: Math.max(selection.anchor, selection.head),
+        } : null;
         composingRef.current = true;
         onCompositionStart?.();
       }}

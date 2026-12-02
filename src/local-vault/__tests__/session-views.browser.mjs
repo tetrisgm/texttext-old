@@ -133,8 +133,8 @@ window.recoverHidden=async()=>{
  });
  await ime.send('Input.imeSetComposition',{text:'置',selectionStart:1,selectionEnd:1});
  await page.evaluate(()=>window.peerInsert('REMOTE', 'Cancel peer Peer '.length+4));
- await ime.send('Input.insertText',{text:'置換'});
- await page.waitForFunction(()=>document.querySelector('[data-view="b"] [aria-label="Document body"]').textContent.includes('置換REMOTE'));
+ await ime.send('Input.insertText',{text:'Ori置換al'});
+ await page.waitForFunction(()=>document.querySelector('[data-view="b"] [aria-label="Document body"]').textContent.includes('Ori置換alREMOTE'));
  assert.ok(!(await body('b').innerText()).includes('Original'));
  assert.equal(await body('b').getAttribute('data-continuity'),'kept');
  const expected=await body('b').innerText();assert.ok(expected.includes('first view second view'));

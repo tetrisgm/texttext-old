@@ -2149,7 +2149,7 @@ export function UnifiedDocumentEditor({
                   ? capturePreReadyTextBaseline(documentText(doc, "body")) : null;
                 undoManagerRef.current?.stopCapturing();
               }}
-              onCompositionCommit={(value, caret) => {
+              onCompositionCommit={(value, caret, range) => {
                 const baseline = compositionBaselineRef.current;
                 compositionBaselineRef.current = null;
                 if (!baseline || recoveryBlockedRef.current) return { value, caret };
@@ -2158,7 +2158,8 @@ export function UnifiedDocumentEditor({
                   // The DOM stayed at the composition's starting history while
                   // peers continued editing. Delete only those starting IDs.
                   const operations = preReadyTextOperations(baseline.text, value,
-                    target.toString(), { baseline, target });
+                    target.toString(), { baseline, target },
+                    range && { start: range.from, end: range.to, insert: range.insert });
                   const merged = operations.reduce((text, operation) =>
                     text.slice(0, operation.start) + operation.insert + text.slice(operation.end),
                   target.toString());

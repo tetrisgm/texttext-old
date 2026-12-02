@@ -124,9 +124,12 @@ function textHunks(before: string, after: string, beforeKeys?: string[], afterKe
 export function preReadyTextOperations(
   baseline: string, local: string, remote: string,
   identity?: { baseline: PreReadyTextBaseline; target: Y.Text },
+  selectedReplacement?: Hunk,
 ): Hunk[] {
   if (local === baseline || local === remote) return [];
-  const localHunks = textHunks(baseline, local);
+  const exact = selectedReplacement && baseline.slice(0, selectedReplacement.start) +
+    selectedReplacement.insert + baseline.slice(selectedReplacement.end) === local;
+  const localHunks = exact ? [selectedReplacement] : textHunks(baseline, local);
   let remoteHunks: Hunk[];
   if (identity) {
     const current = capturePreReadyTextBaseline(identity.target);
