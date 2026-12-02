@@ -705,9 +705,9 @@ export function MarkdownSurface({
       const data =
         native.data ??
         native.dataTransfer?.getData("text/plain");
-      if (data != null && (from !== to || data.includes("\n"))) {
+      if (data && (spansRows || data.includes("\n") || (from !== to && type !== "insertFromDrop"))) {
         native.preventDefault();
-        replaceRange(from, to, data);
+        replaceRange(from, to, data.replace(/\r\n?/g, "\n"));
       }
       return;
     }
@@ -1714,9 +1714,11 @@ export function MarkdownSurface({
         if (files.length && onPasteImages) {
           event.preventDefault();
           onPasteImages(files, { from, to });
-        } else if (from !== to && event.clipboardData.types.includes("text/plain")) {
+        } else if (from !== to) {
+          const text = event.clipboardData.getData("text/plain");
+          if (!text) return;
           event.preventDefault();
-          replaceRange(from, to, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+          replaceRange(from, to, text.replace(/\r\n?/g, "\n"));
         }
       }}
       onDragOver={(event) => {

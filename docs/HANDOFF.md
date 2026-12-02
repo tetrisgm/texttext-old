@@ -2,7 +2,7 @@
 
 ## Current work
 
-Build 1377 is installed. A new edit to the recovered December test note survived immediate Cmd-Q and reopening exactly once. The Mac recorded no checkpoint failure or blocking dialog. This replay exercised local durability through Quit and restart.
+Build 1378 is installed. A new edit to the recovered December test note survived immediate Cmd-Q and reopening exactly once. The Mac recorded no checkpoint failure or blocking dialog. This replay exercised local durability through Quit and restart.
 
 - `df94e147` fixes the false **Keep editing** prompt while a clean note restores. The packaged renderer replay with a stalled collaboration read fails on 1371 and passes on 1372 without writing a checkpoint. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`.
 - `960fa9bd` lets Quit preserve an acknowledged capture draft. On signed 1375, immediate Quit after entering a disposable Unicode draft produced no refusal. After restart, File → Recover unfinished captures restored the exact draft. An isolated injected recovery-write failure still refused Quit and kept the form intact.
@@ -20,7 +20,7 @@ Build 1377 is installed. A new edit to the recovered December test note survived
 
 ## Blockers and known gaps
 
-- On installed 1377, Chrome and Mac replaced the same selected span while Chrome was offline. Reconnect produced a truncated combination in both editors, and Quit accepted it. The source fix sends the complete selected replacement to the shared document. The two-peer regression retains both exact replacements with either merge order. Signed Mac and deployed web replay pending.
+- On installed 1377, Chrome and Mac replaced the same selected span while Chrome was offline. Reconnect produced a truncated combination in both editors, and Quit accepted it. The source fix sends the complete selected replacement to the shared document. The two-peer regression retains both exact replacements with either merge order. On signed 1378, the Mac preserved its full replacement against a live Chrome replacement deliberately chosen to span the entire original selection. Both edits appeared once and the full local and hosted Markdown matched after clean Quit. Deployed Chrome still uses the old editor. Fable review identified composition and browser-supplied replacement ranges as remaining cases and flagged empty paste or drop handling, which was corrected in source after the 1378 build.
 
 - **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
   - Saving the recovery copy retained the three client markers exactly once. The original pack and earlier hosted read lacked the Mac marker after recovery. The copy remains in the test folder.
