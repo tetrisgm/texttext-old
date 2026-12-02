@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import pwd
+import select
 import subprocess
 import sys
 import time
@@ -96,6 +97,29 @@ def actor_failed(session):
     return os.path.isfile(os.path.join(session, "actor.failed"))
 
 
+def read_request(buffer, deadline, process, session):
+    while True:
+        if actor_failed(session) or process.poll() is not None:
+            raise RuntimeError("Native actor failed while waiting for a request.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("Native actor total time limit reached.")
+        end = buffer.find(b"\n")
+        if end >= 0 or len(buffer) > MAX_LINE:
+            end = end + 1 if end >= 0 else len(buffer)
+            line = bytes(buffer[:end])
+            del buffer[:end]
+            return line
+        readable, _, _ = select.select([sys.stdin], [], [], min(remaining, 0.25))
+        if readable:
+            block = os.read(sys.stdin.fileno(), 8192)
+            if not block:
+                line = bytes(buffer)
+                buffer.clear()
+                return line
+            buffer.extend(block)
+
+
 def wait_reply(session, seq, seconds, deadline, process):
     path = os.path.join(session, f"rep-{seq:06d}.json")
     until = time.monotonic() + seconds
@@ -146,18 +170,24 @@ def main():
 
     launch()
     seq, shutdown_sent, hello_line = 0, False, None
+    input_buffer = bytearray()
     try:
-        while not shutdown_sent and time.monotonic() < deadline:
-            line = sys.stdin.readline()
-            if not line:
+        while not shutdown_sent:
+            try:
+                raw = read_request(input_buffer, deadline, process, mailbox)
+            except RuntimeError as error:
+                fail(str(error))
+                break
+            if not raw:
                 break  # coordinator closed stdin
-            line = line.rstrip("\r\n")
-            if not line.strip():
+            raw = raw.rstrip(b"\r\n")
+            if not raw.strip():
                 continue
-            if len(line) > MAX_LINE:
+            if len(raw) > MAX_LINE:
                 fail("Request exceeds the message bound.")
                 break
             try:
+                line = raw.decode("utf-8")
                 message = json.loads(line)
             except ValueError:
                 fail("Request is not valid JSON.")
