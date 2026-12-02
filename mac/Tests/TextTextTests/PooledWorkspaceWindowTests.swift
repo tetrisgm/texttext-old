@@ -341,7 +341,16 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             // Manual reopening must still target the original pending note.
             let replacementPageValue = try await pageA.evaluateJavaScript("window.fixtureDocumentID")
             let replacementPage = try XCTUnwrap(replacementPageValue as? String)
-            first.webViewWebContentProcessDidTerminate(pageA)
+            if ProcessInfo.processInfo.environment["TEXTTEXT_TEST_REAL_RENDERER_EXIT"] == "1" {
+                try terminateTestWebContentProcess(pageA, preserving: pageB)
+                for _ in 0..<250 {
+                    if first.window?.contentView !== pageA { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+            } else {
+                first.webViewWebContentProcessDidTerminate(pageA)
+            }
+            XCTAssertFalse(first.window?.contentView === pageA)
             let panel = try XCTUnwrap(first.window?.contentView)
             let controls = try XCTUnwrap(panel.subviews.first as? NSStackView)
             let reopen = try XCTUnwrap(controls.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen editor" })
