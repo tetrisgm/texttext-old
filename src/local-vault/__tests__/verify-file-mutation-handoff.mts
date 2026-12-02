@@ -14,11 +14,15 @@ import { seedVaultCollaboration, applyVaultCollaboration } from "@/sync/engine/c
 import { openPack } from "../pack";
 
 const flags = new Set(process.argv.slice(2));
-for (const flag of flags) assert.ok(["--hosted", "--hosted-promotion", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline", "--revoked-replacement", "--initial-lease-busy"].includes(flag));
+for (const flag of flags) assert.ok(["--hosted", "--hosted-promotion", "--write-failure", "--unknown-write", "--template", "--app-shortcuts", "--held-ready", "--switch-at-read", "--unmount-at-read", "--recovery", "--copy-failure", "--read-failure", "--unopened-recovery", "--initial-pending-baseline", "--revoked-replacement", "--initial-lease-busy", "--initial-replacement-review"].includes(flag));
 const revokedReplacement = flags.has("--revoked-replacement");
-const leaseBusyFixture = flags.has("--initial-lease-busy");
+const replacementReview = flags.has("--initial-replacement-review");
+const refusedOpenFixture = flags.has("--initial-lease-busy") || replacementReview;
+const refusal = replacementReview
+  ? { message: "Controlled file replacement needs review", code: "local_open_replacement_review" }
+  : { message: "Controlled shared editing lease busy", code: "local_open_busy" };
 const hostedPromotion = flags.has("--hosted-promotion");
-const fullApp = flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline") || revokedReplacement || leaseBusyFixture || hostedPromotion;
+const fullApp = flags.has("--app-shortcuts") || flags.has("--initial-pending-baseline") || revokedReplacement || refusedOpenFixture || hostedPromotion;
 const localFiles = !flags.has("--hosted") && !hostedPromotion, itemId = "owned-mutation", root = hostedPromotion ? "vault:owned-workspace" : "/isolated/mutation";
 const config = { namespace: "https://mutation.test", workspaceId: "owned-workspace", accountId: "owned-account", itemId, localFiles };
 const document = emptyDocumentSnapshot(flags.has("--template") ? {id:"texttext.article",version:1} : undefined); document.content.title = "Owned mutation"; document.content.body = "Original";
@@ -35,7 +39,7 @@ let readFailure=false;
 let deniedReplacements = 0;
 let heldRead=false,releaseRead!:()=>void;const readGate=new Promise<void>(r=>{releaseRead=r;});const openItems:string[]=[];
 let state = seedVaultCollaboration(current.bytes, itemId, 1), remoteBytes = current.bytes;
-let creates = 0, exists = leaseBusyFixture, failCheckpoint = false, recoveries = 0, baselineReady = false, leaseBusy = leaseBusyFixture;
+let creates = 0, exists = refusedOpenFixture, failCheckpoint = false, recoveries = 0, baselineReady = false, refuseOpen = refusedOpenFixture;
 let recovered: ReturnType<typeof pack> | null = null;
 let promotionBase: string | null = null;
 let token: string | null = null, journal: string | null = null, opens = 0, closes = 0, writes = 0, closedCallbacks = 0;
@@ -69,7 +73,7 @@ scenario: { try {
   await page.exposeFunction("fixtureRpc", async(method:string,p:any) => {
     events.push(method);
     if(method==="fixtureFailCheckpoint"){failCheckpoint=true;return {};}
-    if(method==="collaborationOpen") { openItems.push(p.itemId);opens++;if(leaseBusy)return {fixtureError:{message:"Controlled shared editing lease busy",code:"local_open_busy"}};if(flags.has("--initial-pending-baseline")&&!baselineReady)return {fixtureError:{message:"Controlled native baseline pending",code:"local_changed"}};if(flags.has("--unopened-recovery")&&opens===1)throw Error("Controlled native open refusal before any shared client");token="native-"+opens;if(p.itemId==="other-item")return {sessionToken:token,path:other.file.path,hash:other.file.hash,projectedHash:other.file.hash,acknowledgedRevision:otherState.revision,journal:null,retiredReason:null}; return {sessionToken:token,path:current.file.path,hash:current.file.hash,projectedHash:current.file.hash,acknowledgedRevision:state.revision,journal,retiredReason:null,capabilities:revokedReplacement ? ["epoch-adoption","external-body-replacement"] : ["epoch-adoption"]}; }
+    if(method==="collaborationOpen") { openItems.push(p.itemId);opens++;if(refuseOpen)return {fixtureError:refusal};if(flags.has("--initial-pending-baseline")&&!baselineReady)return {fixtureError:{message:"Controlled native baseline pending",code:"local_changed"}};if(flags.has("--unopened-recovery")&&opens===1)throw Error("Controlled native open refusal before any shared client");token="native-"+opens;if(p.itemId==="other-item")return {sessionToken:token,path:other.file.path,hash:other.file.hash,projectedHash:other.file.hash,acknowledgedRevision:otherState.revision,journal:null,retiredReason:null}; return {sessionToken:token,path:current.file.path,hash:current.file.hash,projectedHash:current.file.hash,acknowledgedRevision:state.revision,journal,retiredReason:null,capabilities:revokedReplacement ? ["epoch-adoption","external-body-replacement"] : ["epoch-adoption"]}; }
     if(method==="collaborationClose") { assert.equal(p.sessionToken,token);token=null;closes++;return {}; }
     if(method==="collaborationRead") { if(p.itemId==="other-item")return {...otherState,relativePath:other.file.path,canEditContent:true,canComment:true}; if(flags.has("--held-ready")&&opens===2&&!heldReady){heldReady=true;await readyGate;} if(p.waitMs) await wait(80);return {...state,relativePath:current.file.path,canEditContent:true,canComment:true}; }
     if(method==="collaborationPush") {
@@ -94,7 +98,7 @@ scenario: { try {
     }
     if(method==="list")return {root,folders:promotionBase?["Notes","Follow-up"]:["Notes"],items:exists?[{path:current.file.path,
       ...(hostedPromotion&&{itemId,canEditContent:true})}]:[],...(hostedPromotion&&{fullAccess:true,canCreateContent:true})};
-    if(method==="sidebarTitles"&&(leaseBusyFixture||hostedPromotion))return {titles:p.paths.filter((path:string)=>path===current.file.path).map((path:string)=>({path,title:document.content.title}))};
+    if(method==="sidebarTitles"&&(refusedOpenFixture||hostedPromotion))return {titles:p.paths.filter((path:string)=>path===current.file.path).map((path:string)=>({path,title:document.content.title}))};
     if(method==="promotePage"&&hostedPromotion) {
       assert.equal(p.itemId,itemId);assert.equal(p.basePath,current.file.path);assert.equal(p.baseRevision,state.revision);
       assert.notEqual(p.baseRevision,current.file.hash,"the opening pack still contains the pre-edit revision");
@@ -149,7 +153,7 @@ scenario: { try {
   await page.addInitScript(()=>{ (window as any).fixtureRequest=(m:string,p:unknown)=>(window as any).fixtureRpc(m,p); });
   await page.goto(pathToFileURL(path.join(output,"index.html")).href);
   const ownedRow = page.getByRole("button", {name:/^Owned(?: mutation)?(?: .*Open.*)?$/}).last();
-  if (leaseBusyFixture) await ownedRow.click();
+  if (refusedOpenFixture) await ownedRow.click();
   else if (fullApp) await page.getByRole("button",{name:"New note",exact:true}).click();
   const body=page.getByRole("textbox",{name:"Document body",exact:true});
   if (hostedPromotion) {
@@ -167,21 +171,21 @@ scenario: { try {
     assert.deepEqual(errors,[]);assert.deepEqual(transportErrors,[]);
     console.log("PASS hosted promotion used newly acknowledged editor revision",dir); break scenario;
   }
-  if (leaseBusyFixture) {
-    await page.getByRole("status").filter({hasText:"Controlled shared editing lease busy"}).waitFor();
-    assert.equal(opens, 5);
+  if (refusedOpenFixture) {
+    await page.getByRole("status").filter({hasText:refusal.message}).waitFor();
+    assert.equal(opens, replacementReview ? 1 : 8);
     assert.equal(await body.count(), 0);
     const close = await page.evaluate(async () => (window as any).texttextFlushForNativeClose());
-    assert.deepEqual(close, {ok:true,idle:true,durability:{outcome:"durable"}});
+    assert.deepEqual(close, {ok:true,refusal:undefined,idle:true,durability:{outcome:"durable"}});
     await page.getByRole("button", {name:"Back to Workspace",exact:true}).click();
     await page.getByRole("heading", {name:"Workspace home",exact:true}).waitFor();
     assert.equal(token, null); assert.equal(closes, 0); assert.equal(writes, 0);
-    leaseBusy = false;
+    refuseOpen = false;
     await ownedRow.click();
     await page.waitForFunction(() => document.querySelector("[data-collaboration-state]")?.getAttribute("data-collaboration-state") === "ready");
-    assert.equal(opens, 6);
+    assert.equal(opens, replacementReview ? 2 : 9);
     assert.deepEqual(errors, []); assert.deepEqual(transportErrors, []);
-    console.log("PASS controlled startup lease contention", dir); break scenario;
+    console.log("PASS controlled native open refusal and safe navigation", dir); break scenario;
   }
   if(flags.has("--initial-pending-baseline")) {
     await until(()=>opens>0,"initial native open attempted");

@@ -1,5 +1,5 @@
 import XCTest
-import TextTextFileProviderKit
+@testable import TextTextFileProviderKit
 @testable import TextTextApp
 
 final class LocalVaultCollaborationTests: XCTestCase {
@@ -336,6 +336,9 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(LocalVaultSyncFailure.changed, method: "collaborationOpen"), "local_changed")
         XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(LocalVaultSyncFailure.changed, method: "collaborationRead"), "503")
         XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(LocalVaultSyncFailure.busy, method: "collaborationCheckpoint"), "503")
+        let retainedReplacement = RetainedFileReplacement.Failure.unresolved(URL(fileURLWithPath: "/private-fixture"))
+        XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(retainedReplacement, method: "collaborationOpen"), "local_open_replacement_review")
+        XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(retainedReplacement, method: "collaborationCheckpoint"), "503")
     }
     @MainActor
     func testCheckpointClassificationIsScopedWithoutChangingExistingErrorCodes() {

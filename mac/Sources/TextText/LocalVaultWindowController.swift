@@ -2295,6 +2295,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     static func collaborationErrorCode(_ error: Error, method: String) -> String {
         if let typed = error as? LocalVaultCollaborationError { return typed.code }
+        if method == "collaborationOpen", LocalVaultCheckpointFailureKind.classify(error) == .replacementReview {
+            BlockingErrorLog.record("open-editor", reason: "replacement-review")
+            return "local_open_replacement_review"
+        }
         if ["collaborationOpen", "collaborationCheckpoint"].contains(method), let sync = error as? LocalVaultSyncFailure, case .changed = sync { return "local_changed" }
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return "cancelled" }
         return "503"

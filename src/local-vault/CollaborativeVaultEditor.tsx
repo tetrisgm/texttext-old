@@ -91,10 +91,10 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
   const nativeSessionRef = useRef<NativeSharedSession | null>(null);
   const sessionRef = useRef<VaultDocumentHandle | null>(null);
   const failedNativeOpenRef = useRef<VaultDocumentHandle | null>(null);
-  const busyNativeOpenRef = useRef<VaultDocumentHandle | null>(null);
+  const dismissibleNativeOpenRef = useRef<VaultDocumentHandle | null>(null);
   const idleAfterRefusedOpen = useCallback(() => {
     const handle = sessionRef.current;
-    return Boolean(handle && busyNativeOpenRef.current === handle && !handle.session.hasClient && !handle.session.native);
+    return Boolean(handle && dismissibleNativeOpenRef.current === handle && !handle.session.hasClient && !handle.session.native);
   }, []);
   const localFallbackRef = useRef(onLocalFallback); localFallbackRef.current = onLocalFallback;
   const viewEpochRef = useRef(0);
@@ -154,7 +154,7 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
     let handle: VaultDocumentHandle;
     try { handle = acquireVaultDocument(config, file.current, root); }
     catch (error) { if (reopenRef.current === reopening) { reopening?.reject(error instanceof Error ? error : new Error("Could not open the shared file.")); reopenRef.current = null; } setStatus("error"); setDetail(error instanceof Error ? error.message : "Could not open the shared file."); return; }
-    sessionRef.current = handle; failedNativeOpenRef.current = null; busyNativeOpenRef.current = null; acquiredRef.current?.(handle);
+    sessionRef.current = handle; failedNativeOpenRef.current = null; dismissibleNativeOpenRef.current = null; acquiredRef.current?.(handle);
     const unsubscribe = handle.session.subscribe({
       changed: session => {
         if (stopped) return;
@@ -194,15 +194,16 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
         // rather than leaving an imaginary unsaved editor in its owner map.
         if (await handle.closeExclusive()) {
           if (!stopped && sessionRef.current === handle) {
-            sessionRef.current = null; failedNativeOpenRef.current = null; busyNativeOpenRef.current = null;
+            sessionRef.current = null; failedNativeOpenRef.current = null; dismissibleNativeOpenRef.current = null;
             focusedElsewhereRef.current(config.itemId);
           }
           return;
         }
       }
-      if (config.localFiles && !handle.session.identity.requireLocalHandoff && error instanceof VaultError && error.code === "local_open_busy" &&
+      if (config.localFiles && !handle.session.identity.requireLocalHandoff && error instanceof VaultError &&
+          (error.code === "local_open_busy" || error.code === "local_open_replacement_review") &&
           !handle.session.hasClient && !handle.session.native) {
-        failedNativeOpenRef.current = handle; busyNativeOpenRef.current = handle;
+        failedNativeOpenRef.current = handle; dismissibleNativeOpenRef.current = handle;
       }
       if (config.localFiles && error instanceof VaultError && error.code === "local_changed" &&
           (externalReloadRef.current || !handle.session.hasClient && !handle.session.native)) {
