@@ -5,6 +5,64 @@ import XCTest
 
 @MainActor
 final class LocalVaultRendererRecoveryTests: XCTestCase {
+    func testRealWebContentProcessExitRecoversOffscreen() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_TEST_REAL_RENDERER_EXIT"] == "1" else {
+            throw XCTSkip("Set TEXTTEXT_TEST_REAL_RENDERER_EXIT=1 to terminate an isolated WebKit process.")
+        }
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = directory.appendingPathComponent("index.html")
+        try Data("<script>window.loadId=crypto.randomUUID()</script>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: directory,
+            websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false))
+        defer { controller.shutdown() }
+        let window = try XCTUnwrap(controller.window)
+        let editor = try XCTUnwrap(window.contentView as? WKWebView)
+        let processIdentifier = NSSelectorFromString("_webProcessIdentifier")
+        guard editor.responds(to: processIdentifier) else {
+            throw XCTSkip("This WebKit version does not expose the renderer process identifier test hook.")
+        }
+
+        var initialLoad: String?
+        for _ in 0..<250 {
+            if !editor.isLoading { initialLoad = (try? await editor.evaluateJavaScript("window.loadId||null")) as? String }
+            if initialLoad != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let loadedID = try XCTUnwrap(initialLoad)
+        var reloadStarted = false
+        let loading = editor.observe(\.isLoading, options: [.new]) { _, change in
+            if change.newValue == true { reloadStarted = true }
+        }
+        defer { loading.invalidate() }
+        // Read the PID directly from this isolated WebView so the test never
+        // targets a renderer by process name or touches another app.
+        typealias ReadPID = @convention(c) (AnyObject, Selector) -> pid_t
+        let readPID = unsafeBitCast(editor.method(for: processIdentifier), to: ReadPID.self)
+        let pid = readPID(editor, processIdentifier)
+        guard pid > 1, pid != getpid() else {
+            XCTFail("The isolated WebView did not report a distinct renderer PID.")
+            return
+        }
+        XCTAssertEqual(kill(pid, SIGKILL), 0)
+        var replacementLoad: String?
+        for _ in 0..<250 {
+            if reloadStarted, !editor.isLoading,
+               let load = (try? await editor.evaluateJavaScript("window.loadId||null")) as? String, load != loadedID {
+                replacementLoad = load
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(replacementLoad)
+        XCTAssertFalse(controller.rendererUnavailable)
+        XCTAssertTrue(window.contentView === editor)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(window.attachedSheet)
+    }
+
     func testTerminatedRendererCannotAcknowledgeSaveOrOpenModal() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
