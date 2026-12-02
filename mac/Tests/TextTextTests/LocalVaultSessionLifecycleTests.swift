@@ -302,7 +302,7 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         }
     }
     @MainActor
-    func testProductionWindowCloseWaitsForItsRendererCheckpoint() async throws {
+    func testProductionWindowCloseTimeoutRetainsTheWindowAndAllowsRetry() async throws {
         guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
             throw XCTSkip("Requires an isolated Mac GUI session")
         }
@@ -314,6 +314,7 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         try """
         <!doctype html><title>Isolated close fixture</title><script>
         window.texttextFlushForNativeClose=()=>new Promise(resolve=>{
+          window.flushAttempts=(window.flushAttempts||0)+1;
           window.finishFlush=()=>resolve({ok:true,durability:{workspaceId:'fixture',itemId:'item',lifecycle:'life',generation:1,outcome:'durable'}});
         });
         </script><p>Isolated native window close</p><input aria-label="Fixture input" value="before">
@@ -340,8 +341,26 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
             if Date() >= deadline { XCTFail("Production close never requested renderer durability"); return }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
+        while window.attachedSheet == nil && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let sheet = try XCTUnwrap(window.attachedSheet, "A timed-out window close must show a recovery prompt")
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(window.ignoresMouseEvents, "A refused close must restore input")
+        window.endSheet(sheet)
         _ = try await view.evaluateJavaScript("window.finishFlush()")
-        while window.isVisible && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(window.isVisible, "A late save receipt must never authorize the expired close")
+        let retainedInput = try await view.evaluateJavaScript("document.querySelector('input').value") as? String
+        XCTAssertEqual(retainedInput, "before")
+
+        let retryDeadline = Date().addingTimeInterval(4)
+        window.performClose(nil)
+        while (try? await view.evaluateJavaScript("window.flushAttempts===2")) as? Bool != true {
+            if Date() >= retryDeadline { XCTFail("Production close did not request a fresh save receipt"); return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        _ = try await view.evaluateJavaScript("window.finishFlush()")
+        while window.isVisible && Date() < retryDeadline { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertFalse(window.isVisible, "A durable renderer reply must complete the pending close")
     }
     @MainActor
