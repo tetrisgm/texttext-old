@@ -5,7 +5,7 @@
 Build 1371 is installed. Its quick installer Quit replay reproduced the **Keep editing** prompt on the restored test note. Mac unified logs at 01:13:17 show `selected-note` as the refusal stage (subsystem `app.texttext.mac`, category `dialog`).
 
 - `df94e147` lets a verified clean native note close while sync connects and logs the save receipt outcome on refusal. Claude Fable 5.2 Low reviewed the change in save ordering that was considered and rejected. Focused collaboration and Mac lifecycle tests passed.
-- The remaining check is the rapid restore/Quit replay on the corrected app, on an isolated Mac desktop.
+- Packaged renderer replay in headless WebKit with a stalled collaboration read reproduced `selected-note / pending` on 1371 and returned a durable Quit receipt on 1372. Both runs wrote zero checkpoints. A 1372-to-1372 comparison matched. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`. The remaining check is the native AppKit Quit in a signed-in, isolated Mac session.
 
 - The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
