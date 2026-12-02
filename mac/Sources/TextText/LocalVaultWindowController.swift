@@ -298,7 +298,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let uuid = String(hex[0..<8]) + "-" + String(hex[8..<12]) + "-" + String(hex[12..<16]) + "-" + String(hex[16..<20]) + "-" + String(hex[20..<32])
         return UUID(uuidString: uuid)!
     }
-    func acquireExitInputFence() -> (() -> Void)? { fenceNativeInput() }
+    func acquireExitInputFence() -> (() -> Void)? {
+        guard let release = fenceNativeInput() else { return nil }
+        return { [weak self] in
+            release()
+            // Recovery may have loaded the page while Quit held the fence.
+            // If the window survives, deliver its deferred note selection.
+            self?.sendPendingOpen()
+        }
+    }
     private func fenceNativeInput() -> (() -> Void)? {
         guard let window else { return {} }
         let id = UUID()

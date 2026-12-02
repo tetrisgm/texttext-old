@@ -283,6 +283,8 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             let archive = try store.url(for: saved.path)
             let savedBytes = try Data(contentsOf: archive)
 
+            let releaseInput = try XCTUnwrap(first.acquireExitInputFence())
+            defer { releaseInput() }
             if ProcessInfo.processInfo.environment["TEXTTEXT_TEST_REAL_RENDERER_EXIT"] == "1" {
                 var reloadStarted = false
                 let loading = pageA.observe(\.isLoading, options: [.new]) { _, change in
@@ -301,7 +303,17 @@ final class PooledWorkspaceWindowTests: XCTestCase {
                 XCTAssertTrue(first.window?.contentView === pageA)
             }
             let quotedOldPage = String(decoding: try JSONSerialization.data(withJSONObject: originalPage, options: [.fragmentsAllowed]), as: UTF8.self)
-            try await waitFor("window.fixtureDocumentID!==\(quotedOldPage)&&!!window.fixtureOpened", in: pageA)
+            try await waitFor("window.fixtureDocumentID!==\(quotedOldPage)&&typeof window.texttextFlushForNativeClose==='function'", in: pageA)
+            // Native didFinish removes this one-shot recovery script before attempting the open.
+            for _ in 0..<250 {
+                if !pageA.configuration.userContentController.userScripts.contains(where: { $0.source == "window.texttextFreshWindow = true;" }) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(pageA.configuration.userContentController.userScripts.contains { $0.source == "window.texttextFreshWindow = true;" })
+            let openedWhileFenced = try await pageA.evaluateJavaScript("!!window.fixtureOpened") as? Bool
+            XCTAssertEqual(openedWhileFenced, false)
+            releaseInput()
+            try await waitFor("!!window.fixtureOpened", in: pageA)
             let restored = try await pageA.evaluateJavaScript("window.fixtureOpened") as? [String: Any]
             XCTAssertEqual(restored?["itemId"] as? String, idA)
             XCTAssertEqual(restored?["path"] as? String, originalA.path)
