@@ -70,6 +70,7 @@ import { PersonalReadingScope } from "./personal-reading";
 import { RecoveryDialog } from "./RecoveryDialog";
 import { CollaborativeVaultEditor, type HostedPagePromotionBase, type VaultCollaborationConfig, type VaultEditorProps } from "./CollaborativeVaultEditor";
 import { flushDocumentSessions } from "./document-session";
+import { currentVaultWindowActive } from "./window-activity";
 import { fileCollaborationJournalKey, hasPendingFileCollaborationJournal } from "@/sync/engine/client";
 import { applyStoryDetails, type StoryDetails } from "./story-details";
 import { encodePack, openPack, packIdentity } from "./pack";
@@ -1027,20 +1028,20 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     let running = false;
     let requested = false;
     const current = () => !controller.signal.aborted && nativeExitChecks.current === 0 &&
-      nativeConnectionRef.current === scope && listingRef.current?.root === scope.root;
+      nativeConnectionRef.current === scope && listingRef.current?.root === scope.root && currentVaultWindowActive();
     const replay = async () => {
       requested = true;
-      if (running || !navigator.onLine) return;
+      if (running || !current()) return;
       running = true;
       try {
-        while (requested && current() && navigator.onLine) {
+        while (requested && current()) {
           requested = false;
           const candidates = await vaultRequest<{ paths: string[]; namespace: string; workspaceId: string; accountId: string }>(
             "collaborationPendingReplay", {}, controller.signal,
           );
           if (candidates.accountId !== scope.accountId || candidates.workspaceId !== scope.workspaceId) return;
           for (const path of candidates.paths) {
-            if (!current() || !navigator.onLine) break;
+            if (!current()) break;
             if (selectedRef.current?.path === path) continue;
             try {
               const file = await vaultRequest<VaultFile>("read", { path }, controller.signal);
@@ -1057,7 +1058,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       } catch { /* Another connection event can retry discovery. */ }
       finally { running = false; }
     };
-    window.addEventListener("online", replay);
+    let windowActive = currentVaultWindowActive();
+    const activityChanged = () => {
+      const active = currentVaultWindowActive();
+      if (active && !windowActive) void replay();
+      windowActive = active;
+    };
+    const activityEvents = ["online", "offline", "focus", "blur"];
+    for (const event of activityEvents) window.addEventListener(event, activityChanged);
+    document.addEventListener("visibilitychange", activityChanged);
     window.addEventListener("texttext:vault-sync-status", replayOnReconnect);
     let onlineReady: boolean | undefined;
     function replayOnReconnect(event: Event) {
@@ -1068,7 +1077,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     void replay();
     return () => {
       controller.abort();
-      window.removeEventListener("online", replay);
+      for (const event of activityEvents) window.removeEventListener(event, activityChanged);
+      document.removeEventListener("visibilitychange", activityChanged);
       window.removeEventListener("texttext:vault-sync-status", replayOnReconnect);
     };
   }, [nativeConnection, listing?.root, inputDisabled]);
