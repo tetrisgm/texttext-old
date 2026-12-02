@@ -5,7 +5,7 @@
 Current priority is the false **Keep editing** prompt on Mac Quit. Build 1370 is installed. The quit guard rechecks the editor set once when it changes during a save (`7cbbf05f`), publishes the save receipt before notifying callers, and logs timeouts and renderer failures (`538ed586`). Logs are local under subsystem `app.texttext.mac`, category `dialog`.
 
 - Claude Fable 5.2 Low reviewed the Quit path. A save pass can refuse without issuing a checkpoint. The original refusal stage remains unconfirmed.
-- Live verification: 1369 saved a fresh edit on Quit and retained the text after restart and hosted readback. 1370 quit and closed a window from the restored fixture without showing the prompt.
+- Live verification: 1369 saved a fresh edit on Quit and retained the text after restart and hosted readback. 1370 passed keyboard Quit, window close, and the installer’s Quit/relaunch with the saved fixture open. Hosted readback still contained the original text and the 1369 edit. The installer replay recorded no close refusal.
 - The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
 ## Blockers and known gaps
