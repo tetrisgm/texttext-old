@@ -812,6 +812,23 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
         let announced = await transport.renames()
         XCTAssertTrue(announced.isEmpty)
+        let visible = try LocalVaultDocumentStore(root: root).read(path: destination)
+        let initial = try await engine.beginSharedEditing(itemId: itemId, path: destination, expectedHash: visible.hash)
+        try await engine.endSharedEditing(sessionToken: initial.sessionToken, itemId: itemId)
+        let captureLease = registry.captureLease(operation: move.operation)
+        do {
+            let fd = open(captureLease.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+            guard fd >= 0 else { throw POSIXError(.EIO) }
+            defer { close(fd) }
+            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EIO) }
+            do {
+                _ = try await engine.beginSharedEditing(itemId: itemId, path: destination, expectedHash: visible.hash)
+                XCTFail("Expected a retryable busy error while the capture lease is held.")
+            } catch LocalVaultSyncFailure.busy {}
+        }
+        let reopened = try await engine.beginSharedEditing(itemId: itemId, path: destination, expectedHash: visible.hash)
+        try await engine.endSharedEditing(sessionToken: reopened.sessionToken, itemId: itemId)
+        XCTAssertEqual(reopened.document.hash, visible.hash)
     }
     private func assertCleanNamingDebtReadinessRefusals(destination: String, current: LocalVaultDocumentStore.Document) throws {
         let stateURL = LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json")

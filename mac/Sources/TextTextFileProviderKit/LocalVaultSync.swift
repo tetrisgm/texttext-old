@@ -439,6 +439,16 @@ public actor LocalVaultSync {
         return true
     }
     public func beginSharedEditing(itemId: String, path: String, expectedHash: String, pendingReplay: Bool = false) throws -> LocalVaultSharedSession {
+        do {
+            return try openSharedEditing(itemId: itemId, path: path, expectedHash: expectedHash, pendingReplay: pendingReplay)
+        } catch RetainedFileReplacement.Failure.unresolved(let lease) where sharedStore.isCaptureLease(lease) {
+            // A capture or mirror read temporarily owns the retained files.
+            // Shared editing has not published a session, so opening can retry.
+            throw LocalVaultSyncFailure.busy
+        }
+    }
+
+    private func openSharedEditing(itemId: String, path: String, expectedHash: String, pendingReplay: Bool) throws -> LocalVaultSharedSession {
         guard sharedSessions[itemId] == nil else { throw LocalVaultSyncFailure.busy }
         let workspaceLease = try workspaceOwnership()
         try requireNoFolderCaseTransition()
