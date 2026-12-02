@@ -6,7 +6,8 @@ Build 1375 is installed. On 1372, a fresh edit to the disposable CLI fixture sur
 
 - `df94e147` fixes the false **Keep editing** prompt while a clean note restores. The packaged renderer replay with a stalled collaboration read fails on 1371 and passes on 1372 without writing a checkpoint. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`.
 - `960fa9bd` lets Quit preserve an acknowledged capture draft. On signed 1375, immediate Quit after entering a disposable Unicode draft produced no refusal. After restart, File → Recover unfinished captures restored the exact draft. An isolated injected recovery-write failure still refused Quit and kept the form intact.
-- `c7f82989` pairs blocking sheets with a privacy-safe diagnostic, and `c97587be` verifies overlap and lost acknowledgments in six sync-engine clients. Physical multi-client convergence and additional signed-app fault replay remain pending.
+- `c7f82989` pairs blocking sheets with a privacy-safe diagnostic, and `c97587be` verifies overlap and lost acknowledgments in six sync-engine clients. Physical multi-machine convergence remains pending.
+- A private signed native stress actor accepted an offline edit on the disposable December fixture, survived a forced restart, reconnected, and read the exact edit once alongside the prior hosted addition. An independent hosted read and normal installed app reopening agreed. Receipt: `~/Downloads/.TextTextStress20261010/mac-app-1375-recovery-1796206991`.
 - The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
 ## Blockers and known gaps
