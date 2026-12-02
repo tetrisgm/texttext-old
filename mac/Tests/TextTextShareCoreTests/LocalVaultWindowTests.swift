@@ -124,10 +124,18 @@ final class LocalVaultWindowTests: XCTestCase {
             websiteDataStore: .nonPersistent(), verifiedCredentials: { account })
         defer { controller.shutdown(); controller.close() }
         let view = try XCTUnwrap(controller.window?.contentView as? WKWebView)
-        controller.showWindow(nil)
+        let accountToggle = "document.querySelector('.vault-account-toggle')"
+        let signedInMenu = """
+            Array.from(document.querySelectorAll('.vault-account-menu button')).some(button => button.textContent.trim() === 'Log out')
+            """
         try await until(view: view) {
-            (try? await view.evaluateJavaScript("document.querySelector('nav[aria-label=\"Folders\"]') !== null && document.querySelector('section[aria-label=\"TextText account\"] small')?.textContent === 'Signed in'") as? Bool) == true
+            (try? await view.evaluateJavaScript("!!(\(accountToggle))") as? Bool) == true
         }
+        _ = try await view.evaluateJavaScript("\(accountToggle).click()")
+        try await until(view: view) {
+            (try? await view.evaluateJavaScript(signedInMenu) as? Bool) == true
+        }
+        _ = try await view.evaluateJavaScript("\(accountToggle).click()")
         XCTAssertTrue(controller.openFile(target), "The native bridge should open a file inside its selected local root.")
         try await until(view: view) {
             (try? await view.evaluateJavaScript("document.querySelector('[aria-label=\"Note card\"]')?.innerText.includes('Original body.') === true && document.querySelector('button[aria-label=\"Edit card\"]') !== null") as? Bool) == true
@@ -139,9 +147,11 @@ final class LocalVaultWindowTests: XCTestCase {
         let editableOffline = (try? await view.evaluateJavaScript("document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable")) as? Bool
         XCTAssertEqual(editableOffline, true,
             "Verified offline permissions must mount the actual writable editor.")
-        let signedInRemains = (try? await view.evaluateJavaScript("document.querySelector('section[aria-label=\"TextText account\"] small')?.textContent === 'Signed in'") as? Bool) == true
+        _ = try await view.evaluateJavaScript("\(accountToggle).click()")
+        let signedInRemains = (try? await view.evaluateJavaScript(signedInMenu) as? Bool) == true
         XCTAssertTrue(signedInRemains,
             "A signed-in account must retain local editing while the server is offline.")
+        _ = try await view.evaluateJavaScript("\(accountToggle).click()")
         _ = try await view.evaluateJavaScript("const body=document.querySelector('[aria-label=\"Document body\"]'); body.focus(); body.textContent='Human edited the real file.'; body.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));")
         try await until(view: view) { (try? files.readMarkdown(at: target).contains("Human edited the real file.")) == true }
         // Simulate an external editor atomically replacing text.md inside the
