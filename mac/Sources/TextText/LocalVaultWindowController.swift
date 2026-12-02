@@ -66,7 +66,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var watcherGeneration = UUID()
     private var watcherFallbackTimer: Timer?
     private var openError: String?
-    private var pendingOpen: (path: String, mode: TextTextItemOpenMode?, manageAccess: Bool, itemId: String?, restoringAfterCrash: Bool)?
+    private var pendingOpen: (path: String, mode: TextTextItemOpenMode?, manageAccess: Bool, itemId: String?)?
+    private var recoveringSelectionItemId: String?
     private var pendingItemLink: (link: TextTextItemLink, manageAccess: Bool)?
     private(set) var lastFlushDurability: [String: Any]?
     private var switchingWorkspace = false
@@ -487,7 +488,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         guard path.hasPrefix(prefix), url.pathExtension.lowercased() == "textpack" else { return false }
-        pendingOpen = (String(path.dropFirst(prefix.count)), mode, manageAccess, expectedItemId, false)
+        pendingOpen = (String(path.dropFirst(prefix.count)), mode, manageAccess, expectedItemId)
         sendPendingOpen()
         present(); return true
     }
@@ -760,9 +761,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         _ = finish(false)
                         return
                     }
-                    // The replacement page can report idle while the exit fence
-                    // is still withholding its recovered document selection.
-                    guard self.pendingOpen?.restoringAfterCrash != true else {
+                    // An open dispatched to the page is not yet a selected note.
+                    // If delivery is fenced, it can only resume after this exit attempt.
+                    while self.recoveringSelectionItemId != nil && self.pendingOpen == nil &&
+                          self.rendererRecoveryGeneration == generation && !self.shutDown &&
+                          ProcessInfo.processInfo.systemUptime < readinessDeadline {
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                    guard self.recoveringSelectionItemId == nil,
+                          self.rendererRecoveryGeneration == generation, !self.rendererUnavailable, !self.shutDown else {
                         BlockingErrorLog.record("flush-workspace", reason: "recovered-note-not-open")
                         _ = finish(false)
                         return
@@ -1088,7 +1095,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                   self.watcherGeneration == rootGeneration, self.root == recoveryRoot,
                   self.profileMatches(self.credentials()), !self.shutDown else { return }
             if self.pendingOpen == nil, let retainedPath, let selectedItemId {
-                self.pendingOpen = (retainedPath, nil, false, selectedItemId, true)
+                self.recoveringSelectionItemId = selectedItemId
+                self.pendingOpen = (retainedPath, nil, false, selectedItemId)
             }
             // A sibling window may have changed shared last-location storage.
             // Recover this window's verified item, or its library, explicitly.
@@ -1335,7 +1343,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             root = candidate.root
             attachmentInvalidated = false; attachmentLoading = false
             openError = nil; shutDown = false
-            finderSelectionPath = nil; finderSelectionItemId = nil; exportControl?.isHidden = true
+            finderSelectionPath = nil; finderSelectionItemId = nil; recoveringSelectionItemId = nil; exportControl?.isHidden = true
             if oldRoot != nil { pendingOpen = nil; pendingItemLink = nil }
             rendererRecoveryGeneration = UUID(); legacyRecoveryGeneration = UUID(); feedProposalGeneration = UUID()
             committed = true
@@ -1405,7 +1413,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         watcherGeneration = UUID()
         if scoped { root?.stopAccessingSecurityScopedResource() }
         scoped = nextScoped
-        finderSelectionPath = nil; finderSelectionItemId = nil; exportControl?.isHidden = true
+        finderSelectionPath = nil; finderSelectionItemId = nil; recoveringSelectionItemId = nil; exportControl?.isHidden = true
         if root != nil {
             pendingOpen = nil
             pendingItemLink = nil
@@ -1653,6 +1661,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             finderSelectionPath = currentRoot ? params["path"] as? String : nil
             let itemId = params["itemId"] as? String
             finderSelectionItemId = currentRoot && itemId.flatMap(UUID.init(uuidString:)) != nil ? itemId : nil
+            if finderSelectionPath != nil, finderSelectionItemId == recoveringSelectionItemId {
+                recoveringSelectionItemId = nil
+            }
             exportControl?.isHidden = finderSelectionPath == nil || finderSelectionItemId == nil || accountFence != nil
             return
         }

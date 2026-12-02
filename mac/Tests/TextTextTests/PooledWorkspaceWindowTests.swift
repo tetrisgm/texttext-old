@@ -325,6 +325,24 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             XCTAssertFalse(first.rendererUnavailable)
             XCTAssertTrue(first.window?.contentView === pageA)
             XCTAssertEqual(try Data(contentsOf: archive), savedBytes)
+            // Even after dispatch, the fixture reports idle until the exact selection is acknowledged.
+            let receiptDuringOpen = Task { @MainActor in
+                await withCheckedContinuation { continuation in
+                    first.flushForQuit { continuation.resume(returning: $0) }
+                }
+            }
+            // A reported selection of the other window's note cannot satisfy the wait.
+            let wrongSelection = try JSONSerialization.data(withJSONObject: ["path": originalB.path, "itemId": idB, "workspaceRoot": root.path])
+            _ = try await pageA.evaluateJavaScript("window.fixtureSend('wrong-selection','finderSelection',\(String(decoding: wrongSelection, as: UTF8.self)));true")
+            let acknowledgedWrongSelection = await receiptDuringOpen.value
+            XCTAssertFalse(acknowledgedWrongSelection)
+            XCTAssertNil(first.lastFlushDurability)
+            let exactSelection = try JSONSerialization.data(withJSONObject: ["path": originalA.path, "itemId": idA, "workspaceRoot": root.path])
+            _ = try await pageA.evaluateJavaScript("window.fixtureSend('exact-selection','finderSelection',\(String(decoding: exactSelection, as: UTF8.self)));true")
+            let acknowledgedExactSelection = await withCheckedContinuation { continuation in
+                first.flushForQuit { continuation.resume(returning: $0) }
+            }
+            XCTAssertTrue(acknowledgedExactSelection)
             let fresh = try result(await request("collaborationOpen", params: ["itemId": idA, "path": saved.path, "hash": saved.hash], in: pageA))
             XCTAssertNotEqual(fresh["sessionToken"] as? String, tokenA)
             XCTAssertEqual(fresh["journal"] as? String, pendingJournal, "The replacement renderer must receive the exact pending journal.")
