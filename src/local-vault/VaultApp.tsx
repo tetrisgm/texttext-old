@@ -1119,30 +1119,36 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     type NativeFlushHooks = {
       texttextFlushForSignOut?: () => Promise<boolean>;
       texttextFlushForNativeExport?: NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>;
-      texttextFlushForNativeClose?: () => Promise<{ ok: boolean; idle: boolean; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
+      texttextFlushForNativeClose?: () => Promise<{ ok: boolean; idle: boolean; refusal?: "selected-note" | "document-sessions" | "capture"; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
     };
     const nativeWindow = window as Window & NativeFlushHooks;
-    const flushApplication = async () => {
-      if (!nativeCaptureHandoff.current.mayClose()) { setError("Save or cancel the capture before closing TextText."); return false; }
-      const ok = await flushRef.current(true) && await flushDocumentSessions() && nativeCaptureHandoff.current.mayClose();
-      if (!ok) setError(nativeCloseSaveError);
-      return ok;
+    const applicationRefusal = async () => {
+      if (!nativeCaptureHandoff.current.mayClose()) {
+        setError("Save or cancel the capture before closing TextText.");
+        return "capture" as const;
+      }
+      const refusal = !await flushRef.current(true) ? "selected-note"
+        : !await flushDocumentSessions() ? "document-sessions"
+        : !nativeCaptureHandoff.current.mayClose() ? "capture" : undefined;
+      if (refusal) setError(nativeCloseSaveError);
+      return refusal;
     };
-    nativeWindow.texttextFlushForSignOut = flushApplication;
-    const flushSelected = async (flush: () => Promise<boolean>): ReturnType<NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>> => {
-      const ok = await flush();
+    nativeWindow.texttextFlushForSignOut = async () => !await applicationRefusal();
+    const flushSelected = async (flush: () => Promise<"selected-note" | "document-sessions" | "capture" | undefined>): ReturnType<NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>> => {
+      const refusal = await flush();
+      const ok = refusal === undefined;
       const durability = await durabilityResultRef.current();
       const selectedFile = selectedRef.current;
       const currentFile = currentFileRef.current?.();
       const localFile = ok && localFileModeRef.current && durability === null && selectedFile && currentFile?.path === selectedFile.path ? currentFile : null;
-      return { ok, idle: ok && durability === null && (selectedFile === null ||
+      return { ok, refusal, idle: ok && durability === null && (selectedFile === null ||
           currentFile?.path === selectedFile.path && idleAfterRefusedOpenRef.current?.() === true),
         durability: !ok ? { outcome: "pending" } : durability ?? (localFile ? { outcome: "local-file-durable", workspaceId: listingRef.current?.root ?? "",
           itemId: packIdentity(localFile.markdown), lifecycle: `local-file:${localFile.path}`, fileHash: localFile.hash }
           : { outcome: ok ? "durable" : "pending" }) };
     };
-    nativeWindow.texttextFlushForNativeClose = () => flushSelected(flushApplication);
-    nativeWindow.texttextFlushForNativeExport = () => flushSelected(() => flushRef.current(true));
+    nativeWindow.texttextFlushForNativeClose = () => flushSelected(applicationRefusal);
+    nativeWindow.texttextFlushForNativeExport = () => flushSelected(async () => await flushRef.current(true) ? undefined : "selected-note");
     return () => {
       delete nativeWindow.texttextFlushForSignOut;
       delete nativeWindow.texttextFlushForNativeClose;

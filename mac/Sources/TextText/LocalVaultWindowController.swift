@@ -701,6 +701,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         arguments: [:], in: nil, contentWorld: .page
                     )
                     let decision = Self.nativeFlushDecision(value)
+                    if !decision.acknowledged {
+                        let stage = (value as? [String: Any])?["refusal"] as? String
+                        let reason = ["selected-note", "document-sessions", "capture"].first { $0 == stage } ?? "invalid-durability-receipt"
+                        Logger(subsystem: "app.texttext.mac", category: "dialog").error(
+                            "Native close refused: \(reason, privacy: .public)"
+                        )
+                    }
                     let previous = self.passageExitDecision
                     self.passageExitDecision = .afterSave(decision.acknowledged, remoteStopConfirmed: remoteStopConfirmed)
                     if finish(decision.acknowledged) { self.lastFlushDurability = decision.durability }
