@@ -8,7 +8,7 @@ import * as Y from 'yjs';import{acquireVaultDocument,flushDocumentSessions}from'
 import{setVaultTransport,VaultError}from'./src/local-vault/bridge';import{writePayload}from'./src/local-vault/model';
 import{emptyDocumentSnapshot}from'./src/lib/documents/model';import{applyDocumentSnapshot,documentText,documentSnapshotFromYDoc}from'./src/lib/collab/document';
 const document=emptyDocumentSnapshot();document.content.title='Native owner';document.content.body='Original';
-const doc=new Y.Doc();applyDocumentSnapshot(doc,document,'seed');const update=btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc)));doc.destroy();
+const doc=new Y.Doc();applyDocumentSnapshot(doc,document,'seed');let update=btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc))),seq=0;
 const initial={path:'Native.textpack',hash:'a'.repeat(64),markdown:'---\\ntextTextId: item\\n---\\nOriginal',documentJSON:JSON.stringify(document)};
 let file={...initial},journal=null,token=null;
 window.recoveries=0;window.rejectRecovery=false;window.opens=0;window.closes=0;window.commits=0;window.hold=false;window.fail=false;window.waiting=false;window.resume=null;window.openHeld=false;window.finishOpen=null;window.handles={};
@@ -33,21 +33,28 @@ setVaultTransport(async(method,params,signal)=>{
  if(method==='collaborationClose'){if(params.sessionToken!==token)throw Error('Wrong lease');token=null;window.closes++;return{};}
  if(method==='collaborationRead'){
   if(params.waitMs)await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
-  return{epoch:1,seq:0,revision:initial.hash,relativePath:initial.path,update,canEditContent:true,canComment:true};
+  return{epoch:1,seq,revision:initial.hash,relativePath:initial.path,update,canEditContent:true,canComment:true};
  }
- if(method==='collaborationPush')throw Object.assign(new Error('Offline'),{status:503});
+ if(method==='collaborationPush'){
+  if(!window.allowPush)throw Object.assign(new Error('Offline'),{status:503});
+  for(const bytes of params.updates)Y.applyUpdate(doc,Uint8Array.from(atob(bytes),c=>c.charCodeAt(0)));
+  update=btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc)));seq++;
+  return{status:'written',revision:initial.hash};
+ }
  if(method==='read')return file;
  if(method.startsWith('presence'))throw Error('No presence in isolated fixture');
  throw Error(method);
 });
 const identity={namespace:'https://native-owner.test',workspaceId:'workspace',itemId:'item',accountId:'account-a',localFiles:true};
-window.open=name=>{const h=acquireVaultDocument(identity,file,'/isolated-native-root');window.handles[name]=h;return h.ready};
+window.open=(name,backgroundReplay=false)=>{const h=acquireVaultDocument({...identity,backgroundReplay},file,'/isolated-native-root');window.handles[name]=h;return h.ready};
 window.pause=name=>window.handles[name].session.client.setActive(false,'offline');
 window.edit=(name,text)=>window.handles[name].session.client.mutate(doc=>documentText(doc,'body').insert(documentText(doc,'body').length,text));
 window.release=name=>window.handles[name].release();window.phase=name=>window.handles[name].phase;
 window.flushAll=flushDocumentSessions;
 window.text=name=>documentSnapshotFromYDoc(window.handles[name].session.client.doc).content.body;
 window.saved=()=>JSON.parse(file.documentJSON).content.body;
+window.hosted=()=>documentSnapshotFromYDoc(doc).content.body;
+window.pending=()=>Boolean(JSON.parse(journal).batch||JSON.parse(journal).pending.length);
 window.same=(a,b)=>window.handles[a].session===window.handles[b].session;
 window.recover=name=>window.handles[name].runExclusive(async()=>{
  const h=window.handles[name];window.recoveryFile={...file,...writePayload({...file,path:'Recovery.textpack',markdown:file.markdown.replace('textTextId: item','textTextId: recovered-item')},h.session.snapshot),hash:'copy-hash'};
@@ -121,6 +128,21 @@ try{
  assert.equal(await page.evaluate(()=>window.recover('e')),true);
  assert.equal(await page.evaluate(()=>window.recoveries),1);assert.equal(await page.evaluate(()=>window.closes),27);
  assert.equal(await page.evaluate(()=>window.flushAll()),true,'Confirmed durable recovery permits application shutdown');
+ await page.reload();
+ await page.addScriptTag({content:app.outputFiles[0].text});
+ await page.evaluate(async()=>{
+  await window.open('foreground');
+  window.pause('foreground');
+  window.edit('foreground',' pending after close');
+  await window.release('foreground');
+  window.allowPush=true;
+  await window.open('background',true);
+  if(!await window.release('background'))throw Error('Replay failed to close');
+ });
+ assert.equal(await page.evaluate(()=>window.saved()),'Original pending after close');
+ assert.equal(await page.evaluate(()=>window.phase('background')),'closed');
+ assert.equal(await page.evaluate(()=>window.hosted()),'Original pending after close');
+ assert.equal(await page.evaluate(()=>window.pending()),false);
  assert.deepEqual(errors,[]);
  console.log('PASS production native owner with controlled adapter: last release waits for native checkpoint; reacquire keeps lease; cancelled open closes only after completion; checkpoint rejection retains the exact document and lease for recovery.');
 }finally{await browser.close();}

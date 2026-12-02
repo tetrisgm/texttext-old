@@ -868,7 +868,8 @@ final class LocalVaultCollaboration {
             throw LocalVaultCollaborationError(code: "account_changed", message: "Return to the original account to continue this window's saved work.")
         }
         if method == "collaborationOpen" {
-            guard (Set(params.keys) == ["itemId", "path", "hash"] || Set(params.keys) == ["itemId", "path", "hash", "localHandoffVersion"]),
+            guard (Set(params.keys) == ["itemId", "path", "hash"] || Set(params.keys) == ["itemId", "path", "hash", "localHandoffVersion"] ||
+                   Set(params.keys) == ["itemId", "path", "hash", "backgroundReplay"] && params["backgroundReplay"] as? Bool == true),
                   let path = params["path"] as? String, let hash = params["hash"] as? String,
                   let engine = engine() else { throw LocalVaultCollaborationError(code: "409", message: "This folder is not ready for shared editing.") }
             let owner = credentials()
@@ -891,7 +892,7 @@ final class LocalVaultCollaboration {
                 }
             }
             let opened: LocalVaultSharedSession
-            do { opened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: hash) }
+            do { opened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: hash, pendingReplay: params["backgroundReplay"] as? Bool == true) }
             catch LocalVaultSyncFailure.changed {
                 didRelease()
                 throw LocalVaultCollaborationError(code: "local_changed", message: "The file changed before shared editing opened.", path: path)
@@ -997,6 +998,19 @@ final class LocalVaultCollaboration {
                     if method == "collaborationConfig" { completion(.success(nil)); return }
                     throw LocalVaultCollaborationError(code: "401", message: method.hasPrefix("feed")
                         ? "Connect this folder to TextText to read feeds." : "Connect this folder to TextText to collaborate.")
+                }
+                if method == "collaborationPendingReplay" {
+                    guard params.isEmpty, let accountId = context.accountId, let engine = self.engine(),
+                          engine.accountId == accountId else {
+                        throw LocalVaultCollaborationError(code: "409", message: "This folder is not ready for shared editing.")
+                    }
+                    let paths = try await engine.pendingSharedReplayPaths()
+                    try Task.checkCancellation()
+                    guard owns(account, current: credentials()), matchesLifetime(credentials()) else {
+                        throw LocalVaultCollaborationError(code: "account_changed", message: "Saved edits need their original account.")
+                    }
+                    completion(.success(["paths": paths, "namespace": context.binding.origin.absoluteString,
+                                         "workspaceId": context.binding.workspaceId, "accountId": accountId])); return
                 }
                 if method == "collaborationConfig" {
                     let keys = Set(params.keys)

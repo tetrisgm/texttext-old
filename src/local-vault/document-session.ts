@@ -14,7 +14,7 @@ import type { DocumentSnapshot } from "@/lib/documents/model";
 
 const DETACHED_UPLOAD_MS = 5_000;
 
-export type VaultSessionIdentity = { requireLocalHandoff?: boolean; assertHandoffCurrent?: () => void; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
+export type VaultSessionIdentity = { backgroundReplay?: boolean; requireLocalHandoff?: boolean; assertHandoffCurrent?: () => void; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
 export type VaultSessionView = {
   changed(session: VaultDocumentSession): void;
   replaced(next: Y.Doc, previous: Y.Doc, awareness: Awareness): Promise<void>;
@@ -154,7 +154,8 @@ export class VaultDocumentSession {
   private visibility = () => {
     // Keep pending uploads active while the last view closes and the owner saves.
     // Presence still follows the attached editor.
-    const drainingEdits = this.shared?.hasPendingChanges && (!this.identity.localFiles || this.native);
+    const drainingEdits = this.identity.backgroundReplay && this.native ||
+      this.shared?.hasPendingChanges && (!this.identity.localFiles || this.native);
     this.shared?.setActive((this.attached || Boolean(drainingEdits)) && currentVaultWindowActive(), navigator.onLine ? "paused" : "offline");
     this.updatePresence();
   };
@@ -177,7 +178,7 @@ export class VaultDocumentSession {
     try {
       if (this.identity.localFiles) {
         const opened = await openLocalSharedSession(this.identity.itemId, this.file, this.request, 20_000, this.identity.requireLocalHandoff ? { version: 1, profileVersion: 4 } : undefined,
-          1_000, this.identity.assertHandoffCurrent);
+          1_000, this.identity.assertHandoffCurrent, this.identity.backgroundReplay);
         this.native = opened.native; this.replaceFile(opened.file);
         if (this.native.hash !== this.file.hash || this.native.path !== this.file.path)
           this.replaceFile(await this.request<VaultFile>("read", { path: this.native.path }));
@@ -328,5 +329,5 @@ export const flushDocumentSessions = () => owner.flushAll();
 export type VaultDocumentHandle = SessionHandle<VaultDocumentSession>;
 export function acquireVaultDocument(identity: VaultSessionIdentity, initial: VaultFile, root = "", request?: typeof vaultRequest): VaultDocumentHandle {
   const key = JSON.stringify([identity.namespace.replace(/\/$/, ""), identity.accountId ?? null, identity.workspaceId, identity.itemId, identity.localFiles ? root : null]);
-  return owner.acquire(key, () => new VaultDocumentSession(identity, initial, request));
+  return owner.acquire(key, () => new VaultDocumentSession(identity, initial, request), identity.backgroundReplay);
 }

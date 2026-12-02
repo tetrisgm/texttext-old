@@ -37,6 +37,7 @@ export async function openLocalSharedSession(
   localHandoff?: LocalHandoffCapability,
   certifiedRetryMs = 1_000,
   assertHandoffCurrent?: () => void,
+  backgroundReplay = false,
 ): Promise<{ native: NativeSharedSession; file: VaultFile }> {
   if (localHandoff !== undefined && !isLocalHandoffCapability(localHandoff)) throw new VaultError("This recovery format is not supported.", "handoff_unverified");
   let file = initial;
@@ -47,11 +48,12 @@ export async function openLocalSharedSession(
   for (let attempt = 0; attempt < 16; attempt++) {
     if (localHandoff) assertHandoffCurrent?.();
     try {
-      const native = await request<NativeSharedSession>("collaborationOpen", { itemId, path: file.path, hash: file.hash, ...(localHandoff ? { localHandoffVersion: 1 } : {}) });
+      const native = await request<NativeSharedSession>("collaborationOpen", { itemId, path: file.path, hash: file.hash, ...(localHandoff ? { localHandoffVersion: 1 } : backgroundReplay ? { backgroundReplay: true } : {}) });
       if (localHandoff) assertHandoffCurrent?.();
       if (localHandoff && !isLocalHandoffCapability(native.localHandoff)) throw new VaultError("The shared editor could not verify its recovery format. Keep this document open.", "handoff_unverified");
       return { native, file };
     } catch (error) {
+      if (backgroundReplay) throw error;
       if (localHandoff) assertHandoffCurrent?.();
       if (localHandoff && error instanceof VaultError && error.code === "handoff_not_open" && packIdentity(file.markdown) === itemId) {
         if (certifiedRetries < 3 && attempt < 15 && Date.now() < certifiedDeadline) {

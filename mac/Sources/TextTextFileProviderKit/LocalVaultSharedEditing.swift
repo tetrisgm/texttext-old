@@ -428,6 +428,20 @@ struct LocalVaultSharedEditingStore: Sendable {
         guard intent.checkpoint.itemId == itemId, validHash(intent.beforeHash) else { throw LocalVaultSharedFailure.invalid }
         return intent.beforeHash
     }
+    func pendingReplayCheckpoints() throws -> [LocalVaultSharedCheckpoint] {
+        guard accountId != nil else { return [] }
+        let directory = LocalVaultDeviceState.directory(root: root.standardizedFileURL.resolvingSymlinksInPath())
+            .appendingPathComponent("shared-editing", isDirectory: true)
+        guard directory.resolvingSymlinksInPath().path == directory.path else { throw LocalVaultSharedFailure.invalid }
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted().compactMap { itemId in
+            guard Self.identifier(itemId), let saved = try? checkpoint(itemId: itemId, recoverIntents: false),
+                  saved.pending, saved.retiredReason == nil else { return nil }
+            do { try requireAccount(saved) } catch { return nil }
+            return saved
+        }
+    }
+
     func checkpoint(itemId: String, recoverIntents: Bool = true) throws -> LocalVaultSharedCheckpoint? {
         let directory = try itemDirectory(itemId)
         // Readiness is an observation, not another writer. An owned actor must

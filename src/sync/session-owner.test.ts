@@ -5,6 +5,22 @@ function session(): OwnedSession {
   return { connected: true, start: vi.fn(async () => {}), setAttached: vi.fn(), save: vi.fn(async () => true), close: vi.fn() };
 }
 describe("page session ownership", () => {
+  it("excludes durable background replay from Quit until an editor attaches", async () => {
+    const owner = new SessionOwner(), value = session(), opening = gate<void>();
+    value.start = () => opening.promise;
+    const replay = owner.acquire("note", () => value, true);
+    expect(await owner.flushAll()).toBe(true);
+    expect(value.save).not.toHaveBeenCalled();
+    expect(value.setAttached).not.toHaveBeenCalled();
+    const editor = owner.acquire("note", () => { throw new Error("Expected the replay owner"); });
+    opening.resolve();
+    await editor.ready;
+    expect(value.setAttached).toHaveBeenCalledWith(true);
+    expect(await owner.flushAll()).toBe(true);
+    expect(value.save).toHaveBeenCalledOnce();
+    await replay.release();
+    await editor.release();
+  });
   it("includes failed detached owners in application shutdown until storage recovers", async () => {
     const owner = new SessionOwner(), value = session(); value.save = vi.fn(async () => false);
     const a = owner.acquire("hidden", () => value); await a.ready;

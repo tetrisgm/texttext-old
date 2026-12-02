@@ -98,6 +98,13 @@ final class LocalHandoffProfileTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), projection)
             let reopened = try XCTUnwrap(LocalVaultSharedEditingStore(root: root, accountId: "account-a").checkpoint(itemId: item))
             XCTAssertTrue(reopened.pending); XCTAssertEqual(reopened.journalGeneration, 7); XCTAssertEqual(reopened.journal, checkpoint.journal)
+            XCTAssertEqual(try shared.pendingReplayCheckpoints().map(\.itemId), [item])
+            XCTAssertTrue(try LocalVaultSharedEditingStore(root: root, accountId: "account-b").pendingReplayCheckpoints().isEmpty)
+            XCTAssertTrue(try LocalVaultSharedEditingStore(root: root).pendingReplayCheckpoints().isEmpty)
+            let interrupted = directory.appendingPathComponent("intent.json")
+            try Data("interrupted".utf8).write(to: interrupted)
+            XCTAssertTrue(try shared.pendingReplayCheckpoints().isEmpty)
+            XCTAssertEqual(try Data(contentsOf: interrupted), Data("interrupted".utf8))
         } }
     }
     func testActualPreviousCLIRefusesPrivateFloorFourBeforeWriting() throws {

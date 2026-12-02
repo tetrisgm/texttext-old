@@ -1582,8 +1582,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 else { reply(id, result: .failure(VaultBridgeError("Open a workspace folder first."))) }
                 return
             }
-            if method == "collaborationOpen", let itemId = params["itemId"] as? String,
-               onFocusExistingItem?(root, itemId) == true {
+            if method == "collaborationOpen", params["backgroundReplay"] as? Bool != true,
+               let itemId = params["itemId"] as? String, onFocusExistingItem?(root, itemId) == true {
                 emit("texttext:vault-reply", value: ["id": id, "error": ["code": "local_open_elsewhere",
                     "message": "This document is open in another TextText window."]])
                 return

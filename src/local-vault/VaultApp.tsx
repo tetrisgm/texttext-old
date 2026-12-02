@@ -1017,8 +1017,61 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [importStatus, setImportStatus] = useState("");
   useEffect(() => { queueMicrotask(() => setImportStatus("")); }, [listing?.root, selected?.path, destinationFolder]);
   const [nativeConnection, setNativeConnection] = useState<{ root: string; workspaceId: string; webURL?: string; accountId?: string } | null>(null);
+  const nativeExitChecks = useRef(0);
   const nativeConnectionRef = useRef(nativeConnection);
   nativeConnectionRef.current = nativeConnection;
+  useEffect(() => {
+    if (!nativeConnection?.accountId || nativeConnection.root !== listing?.root || inputDisabled) return;
+    const scope = nativeConnection;
+    const controller = new AbortController();
+    let running = false;
+    let requested = false;
+    const current = () => !controller.signal.aborted && nativeExitChecks.current === 0 &&
+      nativeConnectionRef.current === scope && listingRef.current?.root === scope.root;
+    const replay = async () => {
+      requested = true;
+      if (running || !navigator.onLine) return;
+      running = true;
+      try {
+        while (requested && current() && navigator.onLine) {
+          requested = false;
+          const candidates = await vaultRequest<{ paths: string[]; namespace: string; workspaceId: string; accountId: string }>(
+            "collaborationPendingReplay", {}, controller.signal,
+          );
+          if (candidates.accountId !== scope.accountId || candidates.workspaceId !== scope.workspaceId) return;
+          for (const path of candidates.paths) {
+            if (!current() || !navigator.onLine) break;
+            if (selectedRef.current?.path === path) continue;
+            try {
+              const file = await vaultRequest<VaultFile>("read", { path }, controller.signal);
+              const itemId = packIdentity(file.markdown);
+              if (!itemId || !current() || selectedRef.current?.path === path) continue;
+              const { namespace, workspaceId, accountId } = candidates;
+              const handle = acquireVaultDocument({ namespace, workspaceId, accountId, itemId, localFiles: true, backgroundReplay: true }, file, scope.root);
+              // Releasing the last view drains the existing journal. If an
+              // editor attached in the meantime, it retains the same owner.
+              try { await handle.ready; } finally { await handle.release(); }
+            } catch { /* The verified native journal remains available. */ }
+          }
+        }
+      } catch { /* Another connection event can retry discovery. */ }
+      finally { running = false; }
+    };
+    window.addEventListener("online", replay);
+    window.addEventListener("texttext:vault-sync-status", replayOnReconnect);
+    let onlineReady: boolean | undefined;
+    function replayOnReconnect(event: Event) {
+      const ready = (event as CustomEvent<{ onlineReady?: boolean }>).detail?.onlineReady;
+      if (ready === true && onlineReady !== true) void replay();
+      if (typeof ready === "boolean") onlineReady = ready;
+    }
+    void replay();
+    return () => {
+      controller.abort();
+      window.removeEventListener("online", replay);
+      window.removeEventListener("texttext:vault-sync-status", replayOnReconnect);
+    };
+  }, [nativeConnection, listing?.root, inputDisabled]);
   const [nativeWorkspaceName, setNativeWorkspaceName] = useState<NativeWorkspaceName | null>(null);
   const [nativePublishAccess, setNativePublishAccess] = useState<{ workspaceId: string; itemId: string; canPublish: boolean } | null>(null);
   const [nativePublishRefresh, setNativePublishRefresh] = useState(0);
@@ -1124,6 +1177,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     };
     const nativeWindow = window as Window & NativeFlushHooks;
     const applicationRefusal = async (preserveCapture = false) => {
+      nativeExitChecks.current++;
+      try { return await flushApplication(preserveCapture); }
+      finally { nativeExitChecks.current--; }
+    };
+    const flushApplication = async (preserveCapture: boolean) => {
       const captureReady = async () => {
         if (nativeCaptureHandoff.current.mayClose()) return true;
         const context = captureContext.current;

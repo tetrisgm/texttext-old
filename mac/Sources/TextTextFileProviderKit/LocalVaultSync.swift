@@ -386,6 +386,19 @@ public actor LocalVaultSync {
         state = fresh; workspaceWriter = lease
         return lease
     }
+    public func pendingSharedReplayPaths() throws -> [String] {
+        guard let accountId else { return [] }
+        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId)
+        try requireNoFolderCaseTransition()
+        return try sharedStore.pendingReplayCheckpoints().compactMap { checkpoint in
+            guard sharedSessions[checkpoint.itemId] == nil, canCheckpointText(itemId: checkpoint.itemId, path: checkpoint.path),
+                  let file = try? LocalVaultDocumentStore(root: root).readMetadata(path: checkpoint.path),
+                  file.hash == checkpoint.projectedHash,
+                  MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId == checkpoint.itemId else { return nil }
+            return checkpoint.path
+        }
+    }
+
     public func readSharedCheckpoint(itemId: String) throws -> LocalVaultSharedCheckpoint? {
         if requiresGenerationInspection(itemId) { return try generationInspection(itemId).checkpoint }
         let lease = try workspaceOwnership(); defer { withExtendedLifetime(lease) {} }
@@ -424,11 +437,16 @@ public actor LocalVaultSync {
                   localLifecycle: state.lifecycles?[itemId], remoteLifecycle: pending.lifecycle, unique: true) else { return false }
         return true
     }
-    public func beginSharedEditing(itemId: String, path: String, expectedHash: String) throws -> LocalVaultSharedSession {
+    public func beginSharedEditing(itemId: String, path: String, expectedHash: String, pendingReplay: Bool = false) throws -> LocalVaultSharedSession {
         guard sharedSessions[itemId] == nil else { throw LocalVaultSyncFailure.busy }
         let workspaceLease = try workspaceOwnership()
         try requireNoFolderCaseTransition()
         let lease = try LocalVaultDocumentLease(root: root, itemId: itemId)
+        if pendingReplay {
+            guard let saved = try sharedStore.checkpoint(itemId: itemId, recoverIntents: false),
+                  saved.pending, saved.retiredReason == nil, saved.path == path,
+                  saved.projectedHash == expectedHash else { throw LocalVaultSyncFailure.changed }
+        }
         try sharedStore.prepareAccount(itemId: itemId, path: path, expectedHash: expectedHash)
         let replayBeforeHash = try sharedStore.pendingIntentBeforeHash(itemId: itemId)
         var checkpoint = try readSharedCheckpoint(itemId: itemId)

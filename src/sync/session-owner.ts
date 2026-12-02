@@ -18,7 +18,7 @@ export type SessionHandle<T extends OwnedSession> = {
   closeExclusive(prepare?: () => void | Promise<void>): Promise<boolean>;
   runExclusive<R>(action: () => Promise<R>): Promise<R>;
 };
-type Entry<T extends OwnedSession> = { session: T; lifecycle: string; ready: Promise<void>; refs: number; revision: number; phase: SessionPhase; closing: boolean; operationBusy: boolean; drain?: Promise<boolean> };
+type Entry<T extends OwnedSession> = { session: T; lifecycle: string; ready: Promise<void>; refs: number; backgroundOnly: boolean; revision: number; phase: SessionPhase; closing: boolean; operationBusy: boolean; drain?: Promise<boolean> };
 
 export class SessionOwner<T extends OwnedSession> {
   private entries = new Map<string, Entry<T>>();
@@ -42,7 +42,7 @@ export class SessionOwner<T extends OwnedSession> {
     // A refresh can attach another view while an earlier save is finishing.
     // Recheck once against the new set of owners before refusing shutdown.
     for (let attempt = 0; attempt < 2; attempt++) {
-      const captured = [...this.entries.entries()];
+      const captured = [...this.entries.entries()].filter(([, entry]) => !entry.backgroundOnly);
       const revisions = new Map(captured.map(([, entry]) => [entry, entry.revision]));
       try {
         for (const [, entry] of captured) {
@@ -55,18 +55,18 @@ export class SessionOwner<T extends OwnedSession> {
           if (entry.operationBusy || !await entry.session.save()) return false;
         }
       } catch { return false; }
-      if ([...this.entries.values()].every(entry => !entry.operationBusy && revisions.get(entry) === entry.revision)) {
+      if ([...this.entries.values()].every(entry => entry.backgroundOnly || !entry.operationBusy && revisions.get(entry) === entry.revision)) {
         return true;
       }
     }
     return false;
   }
-  acquire(key: string, create: () => T): SessionHandle<T> {
+  acquire(key: string, create: () => T, backgroundOnly = false): SessionHandle<T> {
     let entry = this.entries.get(key);
     if (entry?.closing) throw new Error("This document is finishing a save. Try opening it again.");
     if (!entry) {
       const session = create();
-      entry = { session, lifecycle: crypto.randomUUID(), ready: Promise.resolve(), refs: 0, revision: 0, phase: "opening", closing: false, operationBusy: false };
+      entry = { session, lifecycle: crypto.randomUUID(), ready: Promise.resolve(), refs: 0, backgroundOnly, revision: 0, phase: "opening", closing: false, operationBusy: false };
       this.entries.set(key, entry);
       const current = entry;
       current.ready = Promise.resolve().then(() => session.start()).then(() => {
@@ -76,7 +76,9 @@ export class SessionOwner<T extends OwnedSession> {
       void current.ready.catch(() => {});
     }
     const current = entry;
-    current.refs++; current.revision++; current.session.setAttached(true);
+    current.backgroundOnly &&= backgroundOnly;
+    current.refs++; current.revision++;
+    if (!backgroundOnly) current.session.setAttached(true);
     if (current.phase === "draining") current.phase = current.session.connected ? "ready" : "reconnecting";
     let released = false;
     let operation: Promise<unknown> | null = null;
