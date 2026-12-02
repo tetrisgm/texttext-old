@@ -432,13 +432,37 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "account_changed") }
         let replayPaths = try await engine.pendingSharedReplayPaths()
         XCTAssertEqual(replayPaths, [path])
-        let reopened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: saved.document.hash, pendingReplay: true)
-        XCTAssertEqual(reopened.checkpoint?.journal, journal)
-        XCTAssertEqual(reopened.checkpoint?.pending, true)
-        XCTAssertTrue(reopened.document.contents.markdown.contains(body))
+        credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-a", accountId: "account-a")
+        let opens: [String: Any] = ["itemId": itemId, "path": path, "hash": saved.document.hash]
+        let foreground = LocalVaultCollaboration(verifiedCredentials: { credential }, expectedLifetime: .captured(credential), engine: { engine })
+        let replay = try await request(relay, "collaborationOpen", opens.merging(["backgroundReplay": true]) { _, new in new }, root)
+        XCTAssertEqual(replay["journal"] as? String, journal)
+        XCTAssertTrue(relay.ownsSharedItem(itemId: itemId))
+        XCTAssertFalse(relay.ownsSharedItem(itemId: itemId, includeBackground: false))
+        do {
+            _ = try await request(foreground, "collaborationOpen", opens, root)
+            XCTFail("The foreground window must not take the replay window's lease")
+        } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "local_open_busy") }
+
+        // An account transition retires the old relay while its offline journal
+        // is pending. Returning to that account must preserve the original edit.
+        credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-b", accountId: "account-b")
+        await relay.retireAndWait()
+        XCTAssertFalse(relay.ownsSharedItem(itemId: itemId))
+        do {
+            _ = try await request(foreground, "collaborationOpen", opens, root)
+            XCTFail("The replacement account must not acquire the released replay lease")
+        } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "account_changed") }
+        credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-a", accountId: "account-a")
+        let reopened = try await request(foreground, "collaborationOpen", opens, root)
+        XCTAssertEqual(reopened["journal"] as? String, journal)
+        let checkpoint = try await engine.readSharedCheckpoint(itemId: itemId)
+        XCTAssertEqual(checkpoint?.pending, true)
+        XCTAssertNil(checkpoint?.retiredReason)
+        let persisted = try LocalVaultDocumentStore(root: root).read(path: path)
+        XCTAssertTrue(persisted.contents.markdown.contains(body))
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), savedBytes)
-        XCTAssertNil(reopened.checkpoint?.retiredReason)
-        try await engine.endSharedEditing(sessionToken: reopened.sessionToken, itemId: itemId)
+        await foreground.retireAndWait()
     }
 
     func testCacheHydrationDoesNotRelabelAnOpenLegacyWindow() {
