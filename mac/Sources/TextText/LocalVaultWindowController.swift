@@ -77,6 +77,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private(set) var rendererUnavailable = false
     private var rendererRecoveryGeneration = UUID()
     private var rendererRecoveryPending = false
+    private weak var recoveryNavigation: WKNavigation?
     private var lastAutomaticRendererRecovery: TimeInterval?
     private let nativeSaveBarrier = NativeSaveBarrier()
     private var passageExitDecision: NativePassageExitDecision = .stayOpen
@@ -905,6 +906,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func newDocument() { guard attachmentReady, inputFences.isEmpty, !shutDown else { return }; emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !rendererUnavailable else { return }
+        if navigation === recoveryNavigation { recoveryNavigation = nil }
         if let freshWindowScript {
             let controller = webView.configuration.userContentController
             let retained = controller.userScripts.filter { $0 !== freshWindowScript }
@@ -916,9 +918,27 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         sendPendingOpen()
         deliverCaptureLaunch()
     }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleRecoveryNavigationFailure(navigation, in: webView, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleRecoveryNavigationFailure(navigation, in: webView, error: error)
+    }
+
+    private func handleRecoveryNavigationFailure(_ navigation: WKNavigation?, in webView: WKWebView, error: Error) {
+        guard webView === self.webView, let navigation, navigation === recoveryNavigation, !shutDown else { return }
+        recoveryNavigation = nil
+        rendererUnavailable = true
+        nativeSaveBarrier.cancel()
+        BlockingErrorLog.record("recover-editor", reason: "recovery-navigation-failed", error: error)
+        showStoppedEditor()
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView, !shutDown else { return }
         BlockingErrorLog.record("recover-editor", reason: "web-content-process-terminated")
+        recoveryNavigation = nil
         loaded = false
         // Native-delivered clipboard bytes remain available until the raw
         // recovery journal acknowledges them, even if JavaScript dies first.
@@ -1027,7 +1047,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             self.collaboration = nil
             self.rendererUnavailable = false
             self.window?.contentView = self.webView
-            self.loadEditorDocument()
+            self.loadEditorDocument(recovering: true)
         }
     }
 
@@ -1098,10 +1118,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
 
-    private func loadEditorDocument() {
+    private func loadEditorDocument(recovering: Bool = false) {
         loaded = false
         pageBridge.prepare(webView.configuration.userContentController)
-        webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        let navigation = webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        recoveryNavigation = recovering ? navigation : nil
     }
 
     private func sendPendingOpen() {

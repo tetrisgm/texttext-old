@@ -49,6 +49,48 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertNil(window.attachedSheet)
     }
 
+    func testFailedRecoveryNavigationOffersManualReopen() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = directory.appendingPathComponent("index.html")
+        try Data("<body>Recovery fixture</body>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: directory,
+            websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false))
+        defer { controller.shutdown() }
+        let window = try XCTUnwrap(controller.window)
+        let editor = try XCTUnwrap(window.contentView as? WKWebView)
+        for _ in 0..<250 {
+            if !editor.isLoading, editor.url == entry { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(editor.url, entry)
+        try FileManager.default.removeItem(at: entry)
+        controller.webViewWebContentProcessDidTerminate(editor)
+        for _ in 0..<250 {
+            if window.contentView !== editor { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(controller.rendererUnavailable)
+        let stack = try XCTUnwrap(window.contentView?.subviews.first as? NSStackView)
+        let reopen = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen editor" })
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(window.attachedSheet)
+        try Data("<body>Restored fixture</body>".utf8).write(to: entry)
+        reopen.performClick(nil)
+        var contents: String?
+        for _ in 0..<250 {
+            if window.contentView === editor, !editor.isLoading {
+                contents = (try? await editor.evaluateJavaScript("document.body.textContent")) as? String
+                if contents == "Restored fixture" { break }
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(contents, "Restored fixture")
+        XCTAssertFalse(controller.rendererUnavailable)
+    }
+
     func testTerminatedRendererCannotAcknowledgeSaveOrOpenModal() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
