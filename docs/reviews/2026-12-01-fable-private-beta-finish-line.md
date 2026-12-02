@@ -1,6 +1,6 @@
 # Fable private-beta finish-line review
 
-Requested by the owner December 1, 2026. One read-only Claude Fable 5.2 (`claude-fable-5-2`) consultation at low effort, no tools, one turn; reported cost $0.7134676. Based on the supplied blueprint, execution ledger and current installed evidence, not an independent code or runtime inspection. This is a proposed private-beta boundary. It does not erase the active full-blueprint objective, authorize feature removals, resolve privacy choices, resume paused work or qualify a public release.
+Requested by the owner December 1, 2026. One read-only Claude Fable 5.2 (`claude-fable-5-2`) consultation at low effort, no tools, one turn; reported cost $0.7134676. Based on the supplied blueprint, execution ledger and current installed evidence, not an independent code or runtime inspection. The owner subsequently requested that execution follow this finite private-beta boundary. The wider blueprint remains deferred backlog. This review does not authorize feature removals, resolve privacy choices, resume paused work or qualify a public release. The response below is preserved as received.
 
 Based only on the text you supplied; nothing was run.
 

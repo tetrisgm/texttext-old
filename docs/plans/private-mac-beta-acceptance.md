@@ -1,6 +1,6 @@
 # Private Mac beta acceptance
 
-This fixed phase follows the [owner-requested Fable finish-line review](../reviews/2026-12-01-fable-private-beta-finish-line.md). It freezes a usable private candidate before further blueprint work. The full [blueprint execution backlog](agent-notebook-blueprint-execution.md) remains active; deferred work and material owner decisions are retained, not removed. Public Mac releases, Windows and Claude implementation tests remain paused.
+This fixed phase follows the [owner-requested Fable finish-line review](../reviews/2026-12-01-fable-private-beta-finish-line.md). It freezes a usable private candidate before further blueprint work. The full [blueprint](agent-notebook-blueprint-execution.md) is deferred product backlog, not the active execution goal. The owner confirmed that the ongoing goal should follow this finite finish line; deferred capabilities and material owner decisions are retained, not removed. Public Mac releases, Windows and Claude implementation tests remain paused.
 
 ## Candidate rule
 
@@ -10,18 +10,18 @@ A discovered defect blocks this phase only for silent loss/wrong identity, block
 
 ## Fixed pass
 
-Candidate: not frozen yet. No line is credited from older builds.
+Candidate 1: **1362**, frozen source `1a237701`, installed signature/architecture verified and installed executable/UI/plist/helper hashes equal the frozen provenance. **2/14 passed; line 2 failed; 11 not yet run.** A targeted rename correction is preparing candidate 2; its pass starts again from zero. No line is credited from older builds.
 
 | # | Binary acceptance | Candidate result |
 |---|---|---|
-| 1 | Root and nested-folder create/edit/save; independent hosted ID/body readback | Pending |
-| 2 | Rename and move retain stable ID | Pending |
+| 1 | Root and nested-folder create/edit/save; independent hosted ID/body readback | 1362 pass: actual UI and full expected paragraph text/ID/title in independent hosted readback |
+| 2 | Rename and move retain stable ID | 1362 fail: local move kept ID/body but hosted path stayed old and the open editor blocked navigation/reopen; fixture preserved |
 | 3 | Trash and restore retain item | Pending |
 | 4 | Finder edit reaches hosted item | Pending |
 | 5 | Save-panel export equals current source archive bytes | Pending |
 | 6 | Capture renderer kill and app restart restore acknowledged raw draft; explicit Cancel creates no item | Pending |
 | 7 | Ordinary editor renderer failure preserves acknowledged input and never claims unacknowledged input saved | Pending |
-| 8 | A owns X; B opening X focuses A, leaves B clean/unchanged/navigable/closable; real dirty B still blocks | Pending |
+| 8 | A owns X; B opening X focuses A, leaves B clean/unchanged/navigable/closable; real dirty B still blocks | 1362 pass: actual focus/location/navigation/Close; controlled rejected-checkpoint regression on frozen source retained exact unacknowledged text and refused navigation/Close |
 | 9 | Quit refuses unfinished work, accepts settled work; relaunch succeeds | Pending |
 | 10 | Same-account sign-out/sign-in preserves content and presents no repeated consent | Pending |
 | 11 | CLI creates/reads stable ordinary item | Pending |
@@ -36,3 +36,5 @@ With the 673 preserved conflicts present, normal new-item save/navigation/close/
 Physical drag export, global hotkeys, Spotlight create/edit/rename coverage, floating-cursor geometry and query-result bundle export stay in the product backlog. Save-panel export is the verified export path. Broader bridge typing, AccountSession consolidation, additional legacy retirement and new features are frozen during this phase unless needed for a blocking defect.
 
 Cold four-action onboarding, fresh release attestations, different-account switching, first-party MCP host and hookless-agent acceptance remain wider blueprint/public-release work. Automatic account-wide memory and shared-memory offerings remain off under existing decisions. Any single-window fallback, Spotlight disabling, hiding drag controls or bulk archiving requires the owner’s agreement.
+
+Candidate 1362 provenance, readbacks and per-line results are retained under `/Users/shokunin/Library/Application Support/TextTextVerification/private-beta/1362`. Recovery UI reached its declared scan limit; originals remain retained with the Finder fallback. Same-name presence avatars also appeared. Both are known gaps, not new refactoring work in this pass.

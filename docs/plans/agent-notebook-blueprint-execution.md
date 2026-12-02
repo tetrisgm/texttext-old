@@ -1,6 +1,6 @@
-# Agent notebook blueprint execution
+# Deferred agent notebook blueprint backlog
 
-December 1, 2026. Track the [Claude blueprint](../reviews/2026-12-01-claude-agent-notebook-blueprint.md) against current source and delivered builds. The [reboot acceptance ledger](reboot-acceptance.md) records earlier tests. Use the evidence scope of each linked receipt. The packages and numerical thresholds below come from the blueprint.
+December 1, 2026. Historical vision and deferred product backlog. The current execution goal is the [fixed private-Mac-beta pass](private-mac-beta-acceptance.md); do not reopen these wider packages during it. Track the [Claude blueprint](../reviews/2026-12-01-claude-agent-notebook-blueprint.md) against current source and delivered builds. The [reboot acceptance ledger](reboot-acceptance.md) records earlier tests. Use the evidence scope of each linked receipt. The packages and numerical thresholds below come from the blueprint.
 
 ## Build sequence and exit checks
 
@@ -68,7 +68,7 @@ The [independent crash review](../reviews/2026-12-01-claude-crash-refactoring.md
 
 Current private Mac [1361 is installed](../verification/2026-12-01-private-mac-1361.md). Capture crash/restart recovery and save-panel export passed; sibling ownership leaves a false unsaved close/navigation blocker. Follow the [fixed private-beta phase](private-mac-beta-acceptance.md) before further broad architecture work. Prior staged-build receipts remain historical references, not current installed proof.
 
-The owner explicitly renewed desktop authorization: reopen and operate needed apps without repeated routine click requests. Installed verification continues under the fixed candidate checklist. Public Mac releases, Windows and Claude implementation tests remain paused. The whole blueprint remains the wider active backlog; the private-beta phase is a finite delivery boundary, not a claim that every blueprint item is complete.
+The owner explicitly renewed desktop authorization: reopen and operate needed apps without repeated routine click requests. Installed verification continues under the fixed candidate checklist. Public Mac releases, Windows and Claude implementation tests remain paused. The whole blueprint remains deferred product backlog; completing the private-beta goal does not claim that every blueprint item is complete.
 
 ## Capability adaptation after Mac legacy removal
 
