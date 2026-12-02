@@ -5,7 +5,9 @@
 
 Signed 1403 is installed. A real WebKit termination reopened the same disposable note with the archive unchanged and the expected diagnostic. The reopened editor then displayed a replacement-review warning that blocked navigation. The note’s 23 retained operations had completed before the crash and their files matched their manifests.
 
-Signed 1407 from `32e31d00` is staged at `/private/tmp/texttext-recovery-1407.prwbpJ/TextText.app`. It includes the recovery and CLI fixes, pre-display native open diagnostics, and a bounded recovery reload. It passed isolated document and storage checks, and the same signed bundle launched and quit normally with isolated state on the Air. Main Mac install and interactive verification remain open.
+Signed build 1409 accepted normal Quit on the Air after its WebKit process was killed. The recovery diagnostic was present and the app logged no save refusal. This round was signed in at Home. Receipt: `/private/tmp/texttext-recovery-1409.49pilV/air-fixed-receipt.log`.
+
+The native fixture in `13d3b621` killed WebKit with a selected note and pending edit journal. It checked byte-identical archive and journal recovery after releasing Quit's input lock, plus continued editing in a second window. The signed actor and fresh disposable note for the corresponding real-app run are staged on the Air. The runner also requires a clean exit and exact local and hosted Markdown after reconnect. Foreground authorization is pending. The staging record is `/private/tmp/texttext-crash-actor.3grVBd/air-directory`. A main Mac install with the latest fix remains open.
 
 The signed-in Air CLI and hosted Chromium edited the same fresh disposable note concurrently. The hosted CLI read and web reload found each marker exactly once. The installed Mac mirror reached byte-identical Markdown. Receipt: `/private/tmp/texttext-air-web-round.mLEwXn/receipt.log`. This round did not inject Mac editor input. The earlier three-surface native Mac, Air CLI, and hosted Chromium receipt is in `59fae3dd`.
 
