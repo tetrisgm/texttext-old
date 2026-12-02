@@ -5,6 +5,7 @@ import CoreFoundation
 import Darwin
 import Foundation
 import WebKit
+import ZIPFoundation
 import TextTextFileProviderKit
 import TextTextWorkspaceCore
 
@@ -714,6 +715,45 @@ final class NativeStressRunner {
             try await insert(id: id, text: text, start: operation == "insert-start", replacing: operation == "replace-selection")
             if operation == "append" { lastAcceptedOwnEdit = (id, text) }
             return ["type": "applied", "round": round, "editId": id]
+        case "replace-hosted-history":
+            try await requireSelected()
+            guard transportOffline, let own = lastAcceptedOwnEdit, own.id == "r\(round)-mac-app",
+                  request["ownEditId"] as? String == own.id else {
+                throw NativeStressActor.Failure("History replacement requires an accepted offline edit on the disposable fixture.")
+            }
+            let account = try requireActorAccount()
+            let transport = try HTTPLocalVaultSyncTransport(origin: account.origin, workspaceId: config.workspaceId,
+                token: account.token, accountId: account.accountId)
+            let remote = try await transport.download(itemId: config.itemId)
+            guard remote.relativePath == config.relativePath, remote.data.count <= 8 * 1024 * 1024 else {
+                throw NativeStressActor.Failure("Hosted history replacement requires the original bounded fixture pack.")
+            }
+            let archive = try Archive(data: remote.data, accessMode: .update)
+            let documents = archive.filter { $0.path.hasSuffix("/text.md") }
+            guard documents.count == 1, let document = documents.first else {
+                throw NativeStressActor.Failure("The hosted fixture has no unique Markdown entry.")
+            }
+            var markdown = Data()
+            _ = try archive.extract(document) { markdown.append($0) }
+            guard let text = String(data: markdown, encoding: .utf8), !text.contains(own.text),
+                  MarkdownIdentityCodec.extract(from: text)?.itemId.lowercased() == config.itemId.lowercased() else {
+                throw NativeStressActor.Failure("The hosted fixture differs from the expected offline test.")
+            }
+            // Opaque pack metadata prevents the local-file upload from being
+            // projected into the existing Yjs history. The hosted text is unchanged.
+            let entry = String(document.path.dropLast("text.md".count)) + "stress-history-\(round).json"
+            guard archive[entry] == nil else { throw NativeStressActor.Failure("History replacement already ran for this round.") }
+            let marker = Data("{}".utf8)
+            try archive.addEntry(with: entry, type: .file, uncompressedSize: Int64(marker.count)) { position, size in
+                marker.subdata(in: Int(position)..<(Int(position) + size))
+            }
+            guard let bytes = archive.data else { throw NativeStressActor.Failure("Could not assemble the replacement pack.") }
+            _ = try requireActorAccount()
+            let revision = try await transport.upload(itemId: config.itemId, path: remote.relativePath, data: bytes,
+                baseRevision: remote.revision, operationId: UUID().uuidString, nativeEditor: false)
+            _ = try requireActorAccount()
+            guard revision != remote.revision else { throw NativeStressActor.Failure("The hosted replacement did not advance the revision.") }
+            return ["type": "hosted-history-replaced", "round": round]
         case "close-probe":
             try await requireSelected()
             guard windowGeneration == 1, try mailboxGeneration() == 1, !normalWindowClosed,
