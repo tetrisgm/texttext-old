@@ -29,6 +29,14 @@ all six input adapters acknowledge their local edits but before convergence. The
 pending journal, skip graceful flush, use a fresh mailbox generation, reopen
 the dedicated fixture, and report the new process generation. The first state
 after restart must prove that the editor session ID changed.
+For an isolated Mac renderer crash, the private native relay accepts
+`{"type":"renderer-crash-probe","round":1}` after `hello`, `transport` offline,
+and a successful round-1 append with edit ID `r1-mac-app`. It terminates only
+that actor's WebKit content process and requires the replacement renderer to
+reopen the same note with the entire visible body preserved exactly. Send
+`transport` online and `shutdown` afterward to verify a clean exit. This probe
+uses the Mac relay directly.
+
 Set `transientInvalid` to `{"role":"mac-cli","round":1}` or
 `{"role":"pc-cli","round":1}` to test a brief invalid TextPack write and
 atomic repair while all six editors stay open. The Mac CLI physical run passed.

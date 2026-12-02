@@ -811,6 +811,8 @@ final class NativeStressRunner {
             _ = try requireActorAccount()
             guard revision != remote.revision else { throw NativeStressActor.Failure("The hosted replacement did not advance the revision.") }
             return ["type": "hosted-history-replaced", "round": round]
+        case "renderer-crash-probe":
+            return try await recoverAfterRendererCrash(round: round)
         case "quit-save-timeout-probe":
             try await requireSelected()
             guard let own = lastAcceptedOwnEdit, own.id == "r\(round)-mac-app",
@@ -1225,6 +1227,46 @@ final class NativeStressRunner {
         guard let parsed = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { throw NativeStressActor.Failure("Editor snapshot was not readable.") }
         guard parsed["title"] as? String == config.title else { throw NativeStressActor.Failure("Editor navigated away from the dedicated test item.") }
         return parsed["body"] as? String
+    }
+
+    private func recoverAfterRendererCrash(round: Int) async throws -> [String: Any] {
+        try await requireSelected()
+        guard transportOffline, replayPeer == nil, let own = lastAcceptedOwnEdit,
+              own.id == "r\(round)-mac-app", let expectedBody = try await body(),
+              Self.occurrences(of: own.text, in: expectedBody) == 1 else {
+            throw NativeStressActor.Failure("Renderer crash requires one accepted offline edit on the private actor.")
+        }
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        guard webView.responds(to: selector) else {
+            throw NativeStressActor.Failure("Cannot identify the private actor's renderer.")
+        }
+        typealias RendererPID = @convention(c) (AnyObject, Selector) -> pid_t
+        let rendererPID = unsafeBitCast(webView.method(for: selector), to: RendererPID.self)
+        let crashedPID = rendererPID(webView, selector)
+        guard crashedPID > 1, crashedPID != getpid(), kill(crashedPID, SIGKILL) == 0 else {
+            throw NativeStressActor.Failure("Could not terminate the private actor's renderer.")
+        }
+        try await until("The private actor did not recover the note after renderer termination.", bound: 20) {
+            self.checkBlockingWindow()
+            if let failure = self.failure { throw NativeStressActor.Failure(failure) }
+            let currentPID = rendererPID(self.webView, selector)
+            guard currentPID > 1, currentPID != crashedPID, !self.controller.rendererUnavailable else { return false }
+            let selected = try? await self.evaluate("""
+                document.querySelector('.vault-context-location h2')?.textContent?.trim() === \(self.expectedTitle)
+                && !window.texttextStressSession
+                """)
+            return selected == "true"
+        }
+        try await until("The recovered note did not expose its edit action.", bound: 10) {
+            try await self.requireNoBlockingEditorNotice()
+            return try await self.evaluate(NativeStressReaderAction.ready) == "true"
+        }
+        _ = try await evaluate(NativeStressReaderAction.activate)
+        try await until("The recovered note did not expose the original edit.", bound: 10) {
+            try await self.requireNoBlockingEditorNotice()
+            return try await self.body() == expectedBody
+        }
+        return ["type": "renderer-crash-probe", "round": round, "exactBodyPreserved": true]
     }
 
     private static func occurrences(of needle: String, in text: String) -> Int {
