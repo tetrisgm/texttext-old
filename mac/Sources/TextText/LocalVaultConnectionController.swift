@@ -477,9 +477,6 @@ final class LocalVaultConnectionController {
         scheduled = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Double(delay) / 1000, execute: work)
     }
-    private func notifyCompletedSync(downloaded: Int, capabilityChanged: Bool) {
-        onChange?(status, downloaded > 0 || capabilityChanged)
-    }
     private func cancelRun() {
         running?.cancel(); running = nil; runID = nil
         earlierPageIssue = nil
@@ -527,7 +524,9 @@ final class LocalVaultConnectionController {
                 self.onlineReady = firstError == nil && report.conflicts.isEmpty
                 if !report.conflicts.isEmpty { self.recordSyncMessage("Conflicting edits were kept in this folder's recovery copies.") }
                 else { self.recordSyncMessage(firstError) }
-                self.notifyCompletedSync(downloaded: report.downloaded, capabilityChanged: capabilityChanged)
+                var completedStatus = self.status
+                if report.movedPendingReplay { completedStatus["movedPendingReplay"] = true }
+                self.onChange?(completedStatus, report.downloaded > 0 || capabilityChanged)
                 if report.uploaded > 0 { self.onServerManifestChange?() }
                 let outcomes = report.failureOutcomes + (earlier.map { [$0.outcome] } ?? [])
                 let outcome = [LocalVaultMirrorScheduleOutcome.policyUnavailable, .storage, .transient]

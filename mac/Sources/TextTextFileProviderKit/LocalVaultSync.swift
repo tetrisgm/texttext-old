@@ -52,6 +52,7 @@ public struct LocalVaultSyncReport: Sendable {
     public var catalogIssues: [LocalVaultCatalogIssue] = []
     public var uploaded = 0
     public var downloaded = 0
+    public var movedPendingReplay = false
     public var conflicts: [String] = []
     public var attentionPaths: Set<String> = []
     public var errors: [String] = []
@@ -2919,6 +2920,7 @@ public actor LocalVaultSync {
                         }
                         activePath = moved.path
                         try persist(); report.downloaded += 1
+                        if moved.pending, sharedSessions[id] == nil { report.movedPendingReplay = true }
                     } else if pathDecision.action == "announce-local", let remote = remoteByID[id], !remote.isDeleted,
                               state.outbox[id] == nil, state.conflicts[id] == nil,
                               let baseline = state.baselines[id], remote.relativePath == baseline.path,

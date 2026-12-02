@@ -1628,7 +1628,8 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(moved).path))
 
         try bytes.write(to: source, options: .atomic)
-        _ = try await engine.sync()
+        let recovered = try await engine.sync()
+        XCTAssertTrue(recovered.movedPendingReplay)
         let resumed = try await engine.readSharedCheckpoint(itemId: itemId)
         XCTAssertEqual(resumed?.path, moved)
         XCTAssertNil(resumed?.retiredReason)
@@ -1652,6 +1653,7 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         await transport.set(itemId: itemId, path: moved, data: try Data(contentsOf: root.appendingPathComponent(path)))
         let report = try await engine.sync()
         XCTAssertTrue(report.errors.isEmpty)
+        XCTAssertFalse(report.movedPendingReplay, "The live editor already owns the pending session")
         XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: moved).hash, written.document.hash)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path))
         var journal = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(target.journal.utf8)) as? [String: Any])

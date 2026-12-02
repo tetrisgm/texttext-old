@@ -1070,10 +1070,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     window.addEventListener("texttext:vault-sync-status", replayOnMirrorStatus);
     let onlineReady: boolean | undefined;
     function replayOnMirrorStatus(event: Event) {
-      const detail = (event as CustomEvent<{ onlineReady?: boolean; filesChanged?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ onlineReady?: boolean; movedPendingReplay?: boolean }>).detail;
       const ready = detail?.onlineReady;
       // A mirror move can make a retained journal eligible after startup discovery.
-      if (detail?.filesChanged === true || (ready === true && onlineReady !== true)) void replay();
+      if (detail?.movedPendingReplay === true || (ready === true && onlineReady !== true)) void replay();
       if (typeof ready === "boolean") onlineReady = ready;
     }
     void replay();
