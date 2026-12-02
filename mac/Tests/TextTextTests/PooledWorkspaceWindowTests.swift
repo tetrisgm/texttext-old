@@ -273,6 +273,15 @@ final class PooledWorkspaceWindowTests: XCTestCase {
                 }
                 XCTAssertTrue(accepted, "Native selection must be accepted before simulating renderer failure")
             }
+            let store = LocalVaultDocumentStore(root: root)
+            let body = "Exact offline edit — café 👋\nSecond line."
+            _ = try result(await request("collaborationCheckpoint", params: checkpoint(document: originalA, id: idA,
+                token: tokenA, generation: 1, body: body), in: pageA))
+            let saved = try store.read(path: originalA.path)
+            XCTAssertEqual(saved.contents.markdown.components(separatedBy: body).count, 2)
+            let archive = try store.url(for: saved.path)
+            let savedBytes = try Data(contentsOf: archive)
+
             first.webViewWebContentProcessDidTerminate(pageA)
             XCTAssertTrue(first.rendererUnavailable)
             XCTAssertTrue(first.window?.contentView === pageA)
@@ -283,7 +292,8 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             XCTAssertEqual(restored?["path"] as? String, originalA.path)
             XCTAssertFalse(first.rendererUnavailable)
             XCTAssertTrue(first.window?.contentView === pageA)
-            let fresh = try result(await request("collaborationOpen", params: ["itemId": idA, "path": originalA.path, "hash": originalA.hash], in: pageA))
+            XCTAssertEqual(try Data(contentsOf: archive), savedBytes)
+            let fresh = try result(await request("collaborationOpen", params: ["itemId": idA, "path": saved.path, "hash": saved.hash], in: pageA))
             XCTAssertNotEqual(fresh["sessionToken"] as? String, tokenA)
             let peerPath = await engine.sharedSessionPath(sessionToken: tokenB, itemId: idB)
             XCTAssertEqual(peerPath, originalB.path)
