@@ -24,13 +24,20 @@ describe("page session ownership", () => {
     expect(await owner.flushAll()).toBe(false);
     value.save = vi.fn(async () => true); await a.release();
   });
-  it("checks a newly opened document before allowing shutdown", async () => {
-    const owner = new SessionOwner(), value = session(), commit = gate<boolean>(); value.save = () => commit.promise;
+  it.each([true, false])("uses the newly opened document's save verdict (%s)", async (saved) => {
+    const owner = new SessionOwner(), value = session(), commit = gate<boolean>();
+    value.save = () => commit.promise;
     const a = owner.acquire("a", () => value); await a.ready;
     const flushing = owner.flushAll();
-    const b = owner.acquire("b", session); await b.ready;
-    commit.resolve(true); expect(await flushing).toBe(true);
-    expect(b.session.save).toHaveBeenCalledTimes(1); await a.release(); await b.release();
+    const later = session();
+    later.save = vi.fn(async () => saved);
+    const b = owner.acquire("b", () => later); await b.ready;
+    commit.resolve(true);
+    expect(await flushing).toBe(saved);
+    expect(later.save).toHaveBeenCalledTimes(1);
+    expect(later.close).not.toHaveBeenCalled();
+    later.save = vi.fn(async () => true);
+    await a.release(); await b.release();
   });
   it("rechecks an earlier owner when a view attaches while a later owner saves", async () => {
     const owner = new SessionOwner(), later = session(), commit = gate<boolean>(); later.save = () => commit.promise;
