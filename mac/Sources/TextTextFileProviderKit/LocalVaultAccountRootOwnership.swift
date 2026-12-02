@@ -33,7 +33,7 @@ public enum LocalVaultAccountRootOwnership {
         let pending = LocalVaultDeviceState.directory(root: root).appendingPathComponent(pendingAdoption)
         guard !FileManager.default.fileExists(atPath: pending.path) else { throw Failure.adoption }
     }
-    public static func open(root: URL, binding: LocalVaultSyncBinding, accountId: String) throws {
+    public static func open(root: URL, binding: LocalVaultSyncBinding, accountId: String, existingOnly: Bool = false) throws {
         _ = try LocalVaultAccountIdentity.validate(accountId)
         let canonical = root.standardizedFileURL.resolvingSymlinksInPath()
         let directory = LocalVaultDeviceState.directory(root: canonical)
@@ -43,6 +43,7 @@ public enum LocalVaultAccountRootOwnership {
             rootHash: TextTextStableDigest.sha256Hex(Data(canonical.path.utf8)))
         let marker = directory.appendingPathComponent(fileName)
         if FileManager.default.fileExists(atPath: marker.path) { try verify(marker, expected: expected); return }
+        guard !existingOnly else { throw Failure.adoption }
         let stateURL = directory.appendingPathComponent("sync/state.json")
         if FileManager.default.fileExists(atPath: stateURL.path) {
             struct StateOwner: Decodable { let version: Int?; let binding: LocalVaultSyncBinding; let accountId: String? }

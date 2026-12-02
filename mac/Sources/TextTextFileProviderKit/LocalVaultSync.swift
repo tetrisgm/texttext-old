@@ -388,7 +388,7 @@ public actor LocalVaultSync {
     }
     public func pendingSharedReplayPaths() throws -> [String] {
         guard let accountId else { return [] }
-        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId)
+        try LocalVaultAccountRootOwnership.open(root: root, binding: state.binding, accountId: accountId, existingOnly: true)
         try requireNoFolderCaseTransition()
         return try sharedStore.pendingReplayCheckpoints().compactMap { checkpoint in
             guard sharedSessions[checkpoint.itemId] == nil, canCheckpointText(itemId: checkpoint.itemId, path: checkpoint.path),

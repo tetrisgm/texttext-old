@@ -383,7 +383,7 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let itemId = "captured-account-note", path = "Note.textpack"
+        let itemId = UUID().uuidString.lowercased(), path = "Note.textpack"
         let document = try BuiltinTextPackDocument.create(title: "Note", body: "Original")
         let package = try TextTextTextBundlePackage.materialize(canonicalMarkdown: "---\ntextTextId: \"\(itemId)\"\n---\nOriginal",
             documentJSON: document.documentJSON, templateJSON: document.templateJSON, assets: [], sourceURL: nil, in: root)
@@ -391,9 +391,16 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         try FileManager.default.moveItem(at: pack, to: root.appendingPathComponent(path))
         let original = try LocalVaultDocumentStore(root: root).read(path: path)
         let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
-        let engine = try makeTestSync(root: root, binding: binding, transport: LifecycleTransport())
+        let engine = try makeTestSync(root: root, binding: binding, transport: LifecycleTransport(), accountId: "account-a")
+        do {
+            _ = try await engine.pendingSharedReplayPaths()
+            XCTFail("Replay discovery must not claim a workspace")
+        } catch LocalVaultAccountRootOwnership.Failure.adoption {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: LocalVaultDeviceState.directory(root: root)
+            .appendingPathComponent(LocalVaultAccountRootOwnership.fileName).path))
+        try LocalVaultAccountRootOwnership.open(root: root, binding: binding, accountId: "account-a")
         _ = try await engine.sync()
-        var credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-a")
+        var credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-a", accountId: "account-a")
         let relay = LocalVaultCollaboration(verifiedCredentials: { credential }, expectedLifetime: .captured(credential), engine: { engine })
         let opened = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
         let token = try XCTUnwrap(opened["sessionToken"] as? String)
@@ -401,18 +408,35 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
             _ = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
             XCTFail("A second native open cannot replace the active session")
         } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "local_open_busy") }
-        credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-b")
+        let body = "Original plus the old account's offline edit"
+        let edited = try BuiltinTextPackDocument.create(title: "Note", body: body)
+        let journal = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "version": 1, "journalGeneration": 1, "accountId": "account-a", "epoch": 1, "seq": 0,
+            "revision": original.hash, "relativePath": path, "update": "AQ==", "pending": ["AQ=="], "batch": NSNull()
+        ]), as: UTF8.self)
+        let saved = try await engine.materializeSharedEditing(sessionToken: token, itemId: itemId, expectedHash: original.hash,
+            epoch: 1, seq: 0, acknowledgedRevision: original.hash, journalGeneration: 1, journal: journal, pending: true,
+            markdown: original.contents.markdown.replacingOccurrences(of: "Original", with: body),
+            documentJSON: try XCTUnwrap(edited.documentJSON))
+        let savedBytes = try Data(contentsOf: root.appendingPathComponent(path))
+        credential = LocalVaultAccountCredential(origin: binding.origin, token: "fixture-b", accountId: "account-b")
         do {
             _ = try await request(relay, "collaborationCheckpoint", ["itemId": itemId, "sessionToken": token], root)
             XCTFail("Replacement account acquired an old local session")
         } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "account_changed") }
-        XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: path).hash, original.hash)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), savedBytes)
         _ = try await request(relay, "collaborationClose", ["itemId": itemId, "sessionToken": token, "retiredReason": "Replacement account supplied this reason"], root)
         do {
             _ = try await request(relay, "collaborationOpen", ["itemId": itemId, "path": path, "hash": original.hash], root)
-            XCTFail("Replacement account opened a new session in the old legacy realm")
+            XCTFail("Replacement account opened a new session in the original account workspace")
         } catch let error as LocalVaultCollaborationError { XCTAssertEqual(error.code, "account_changed") }
-        let reopened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: original.hash)
+        let replayPaths = try await engine.pendingSharedReplayPaths()
+        XCTAssertEqual(replayPaths, [path])
+        let reopened = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: saved.document.hash, pendingReplay: true)
+        XCTAssertEqual(reopened.checkpoint?.journal, journal)
+        XCTAssertEqual(reopened.checkpoint?.pending, true)
+        XCTAssertTrue(reopened.document.contents.markdown.contains(body))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), savedBytes)
         XCTAssertNil(reopened.checkpoint?.retiredReason)
         try await engine.endSharedEditing(sessionToken: reopened.sessionToken, itemId: itemId)
     }
