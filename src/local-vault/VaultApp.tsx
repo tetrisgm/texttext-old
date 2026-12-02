@@ -1978,9 +1978,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     }
   };
   useEffect(() => {
-    const openFile = (event: Event) => {
-      const request = (event as CustomEvent<NonNullable<typeof pendingNativeOpen>>).detail;
+    const nativeWindow = window as Window & {
+      texttextOpenFile?: (path: string) => Promise<string>;
+      texttextPendingNativeOpen?: NonNullable<typeof pendingNativeOpen>;
+    };
+    const enqueueOpen = (request: NonNullable<typeof pendingNativeOpen> | undefined) => {
       if (typeof request?.path === "string" && request.path) {
+        if (nativeWindow.texttextPendingNativeOpen === request) delete nativeWindow.texttextPendingNativeOpen;
         // A Finder request made during startup takes precedence over restoring
         // the previous location, including a restore read already in flight.
         nativeOpenRequested.current = true;
@@ -1988,9 +1992,9 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         setPendingNativeOpen(request);
       }
     };
+    const openFile = (event: Event) => enqueueOpen((event as CustomEvent<NonNullable<typeof pendingNativeOpen>>).detail);
     const unavailable = () => setError("This item is unavailable in the open workspace.");
     const newFile = () => { if (canCreate) createNote(focusedControl()); };
-    const nativeWindow = window as Window & { texttextOpenFile?: (path: string) => Promise<string> };
     nativeWindow.texttextOpenFile = async path => {
       if (busy) return "busy";
       nativeOpenRequested.current = true;
@@ -2001,12 +2005,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       return opened ? "opened" : "blocked";
     };
     window.addEventListener("texttext:vault-open", openFile);
+    enqueueOpen(nativeWindow.texttextPendingNativeOpen);
     window.addEventListener("texttext:vault-new", newFile);
     window.addEventListener("texttext:vault-item-unavailable", unavailable);
     return () => { delete nativeWindow.texttextOpenFile; window.removeEventListener("texttext:vault-open", openFile); window.removeEventListener("texttext:vault-new", newFile); window.removeEventListener("texttext:vault-item-unavailable", unavailable); };
   });
   useEffect(() => {
-    if (!pendingNativeOpen || busy) return;
+    if (!pendingNativeOpen || busy || !visibleListing?.root) return;
     const { path, mode, manageAccess, itemId: expectedItemId } = pendingNativeOpen;
     setPendingNativeOpen(null);
     void operate(async () => {
@@ -2023,7 +2028,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       .finally(() => { nativeOpenRequested.current = false; });
   // The native file request remains queued while an earlier navigation finishes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingNativeOpen, busy]);
+  }, [pendingNativeOpen, busy, visibleListing?.root]);
   const commandActions: VaultSearchAction[] = [];
   const commandFolder = destinationFolder.trim();
   const commandLocation = commandFolder || "the workspace root";

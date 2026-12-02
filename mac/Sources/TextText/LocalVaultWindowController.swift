@@ -1085,7 +1085,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         var value: [String: Any] = ["path": request.path, "manageAccess": request.manageAccess]
         if let mode = request.mode { value["mode"] = mode.rawValue }
         if let itemId = request.itemId { value["itemId"] = itemId }
-        emit("texttext:vault-open", value: value)
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let json = String(data: data, encoding: .utf8) else { return }
+        // WebKit's didFinish can precede the renderer's subscription. Keep the
+        // request in the new page until its open handler consumes it.
+        webView.evaluateJavaScript("""
+            window.texttextPendingNativeOpen = \(json);
+            window.dispatchEvent(new CustomEvent('texttext:vault-open', {detail: window.texttextPendingNativeOpen}));
+            """, completionHandler: nil)
     }
 
     var policyFactory: LocalVaultConnectionController.MirrorPolicyFactory {
