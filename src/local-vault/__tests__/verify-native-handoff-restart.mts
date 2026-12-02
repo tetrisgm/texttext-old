@@ -52,6 +52,9 @@ async function bind(page: Page) {
         case "list": result = { root, folders: ["Notes"], items: exists ? [{ path: notePath }] : [] }; break;
         case "connection": result = { connected: true, available: true, workspaceId: config.workspaceId, webURL: "https://texttext.test/vault/workspace" }; break;
         case "folderViews": result = { files: [] }; break;
+        case "finderSelection": break;
+        case "captureRecoveryRead": result = { records: [] }; break;
+        case "notebookList": result = { paths: [] }; break;
         case "accountRead": result = { accountId: config.accountId, email: "fixture@example.invalid" }; break;
         case "workspaceAccess": result = { fullAccess: true, isOwner: true, canEditContent: true, canComment: true, canManageShares: true, grants: [] }; break;
         case "preview": result = current.file; break;
