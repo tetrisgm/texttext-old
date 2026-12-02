@@ -568,7 +568,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard let root else { return }
         connection = LocalVaultConnectionController(root: root, verifiedCredentials: self.credentials, mirrorPolicyFactory: policyFactory)
         connection?.onChange = { [weak self] state, changed in
-            self?.emit("texttext:vault-sync-status", value: state)
+            self?.emit("texttext:vault-sync-status", value: state.merging(["filesChanged": changed]) { _, new in new })
             if changed { self?.emit("texttext:vault-changed", value: [:]) }
             self?.refreshSpotlight()
             self?.retryPendingItemLink()
@@ -1183,7 +1183,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         "message": "This workspace session closed. Reopen the folder to continue. Your saved files are kept."])
                 case .status(let state, let changed):
                     guard candidate.isCurrent else { return }
-                    self.emit("texttext:vault-sync-status", value: state)
+                    self.emit("texttext:vault-sync-status", value: state.merging(["filesChanged": changed]) { _, new in new })
                     if changed { self.emit("texttext:vault-changed", value: [:]) }
                     self.refreshSpotlight(); self.retryPendingItemLink()
                 case .serverManifestChanged: break // AppDelegate signals Finder once per pool event.
@@ -1346,7 +1346,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             mirrorPolicyFactory: testDependencies?.policyFactory ?? policyFactory, syncPass: testDependencies?.syncPass)
         if let connection { testDependencies?.didCreateConnection?(connection) }
         connection?.onChange = { [weak self] state, filesChanged in
-            self?.emit("texttext:vault-sync-status", value: state)
+            self?.emit("texttext:vault-sync-status", value: state.merging(["filesChanged": filesChanged]) { _, new in new })
             if filesChanged { self?.emit("texttext:vault-changed", value: [:]) }
             self?.refreshSpotlight()
             self?.retryPendingItemLink()

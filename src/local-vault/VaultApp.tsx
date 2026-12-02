@@ -1067,11 +1067,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     const activityEvents = ["online", "offline", "focus", "blur"];
     for (const event of activityEvents) window.addEventListener(event, activityChanged);
     document.addEventListener("visibilitychange", activityChanged);
-    window.addEventListener("texttext:vault-sync-status", replayOnReconnect);
+    window.addEventListener("texttext:vault-sync-status", replayOnMirrorStatus);
     let onlineReady: boolean | undefined;
-    function replayOnReconnect(event: Event) {
-      const ready = (event as CustomEvent<{ onlineReady?: boolean }>).detail?.onlineReady;
-      if (ready === true && onlineReady !== true) void replay();
+    function replayOnMirrorStatus(event: Event) {
+      const detail = (event as CustomEvent<{ onlineReady?: boolean; filesChanged?: boolean }>).detail;
+      const ready = detail?.onlineReady;
+      // A mirror move can make a retained journal eligible after startup discovery.
+      if (detail?.filesChanged === true || (ready === true && onlineReady !== true)) void replay();
       if (typeof ready === "boolean") onlineReady = ready;
     }
     void replay();
@@ -1079,7 +1081,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       controller.abort();
       for (const event of activityEvents) window.removeEventListener(event, activityChanged);
       document.removeEventListener("visibilitychange", activityChanged);
-      window.removeEventListener("texttext:vault-sync-status", replayOnReconnect);
+      window.removeEventListener("texttext:vault-sync-status", replayOnMirrorStatus);
     };
   }, [nativeConnection, listing?.root, inputDisabled]);
   const [nativeWorkspaceName, setNativeWorkspaceName] = useState<NativeWorkspaceName | null>(null);
