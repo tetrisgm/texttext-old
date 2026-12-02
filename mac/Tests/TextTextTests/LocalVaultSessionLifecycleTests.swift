@@ -73,6 +73,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
 #endif
     @MainActor
     func testWKMarkedTextPreservesConcurrentOwnerEdit() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         guard let fixture = ProcessInfo.processInfo.environment["TEXTTEXT_COMPOSITION_BUNDLE"] else { throw XCTSkip("Requires the explicit composition fixture") }
         _ = NSApplication.shared
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
@@ -117,6 +120,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
     }
     @MainActor
     func testSharedOwnerKeepsNativeLeaseUntilWKCheckpointCompletes() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         guard let fixture = ProcessInfo.processInfo.environment["TEXTTEXT_SESSION_OWNER_BUNDLE"] else { throw XCTSkip("Requires the explicit shared-owner browser fixture") }
         _ = NSApplication.shared
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
@@ -159,6 +165,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
     }
     @MainActor
     func testLegacyAccountReviewDoesNotSilentlyIgnoreUnverifiedIdentity() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         _ = NSApplication.shared
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-review-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -188,6 +197,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
     }
     @MainActor
     func testProductionAccountReviewHonorsChoiceIdentityAndFreshPermission() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         _ = NSApplication.shared
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
         for scenario in ["cancel", "changed", "revoked", "keep"] {
@@ -291,6 +303,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
     }
     @MainActor
     func testProductionWindowCloseWaitsForItsRendererCheckpoint() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -420,6 +435,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
 
     @MainActor
     func testClosingAndReopeningWindowPreservesPendingCheckpointSession() async throws {
+        guard ProcessInfo.processInfo.environment["TEXTTEXT_ISOLATED_GUI_TESTS"] == "1" else {
+            throw XCTSkip("Requires an isolated Mac GUI session")
+        }
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("session-lifecycle-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
