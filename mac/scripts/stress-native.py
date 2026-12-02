@@ -125,6 +125,8 @@ def wait_reply(session, seq, seconds, deadline, process):
     path = os.path.join(session, f"rep-{seq:06d}.json")
     until = time.monotonic() + seconds
     while time.monotonic() < until and time.monotonic() < deadline:
+        if actor_failed(session):
+            return None
         if os.path.isfile(path):
             try:
                 with open(path, encoding="utf-8") as handle:
@@ -236,7 +238,10 @@ def main():
             wait = min(120, args.reply_seconds + 60) if type_ == "hello" else args.reply_seconds
             reply = wait_reply(mailbox, seq, wait, deadline, process)
             if reply is None:
-                fail(f"No native reply within the bound for {type_ or 'request'}.", round_)
+                if actor_failed(mailbox):
+                    fail("Native actor recorded a failure; inspect its diagnostic receipt.", round_)
+                else:
+                    fail(f"No native reply within the bound for {type_ or 'request'}.", round_)
                 break
             if type_ == "shutdown":
                 try:
