@@ -244,12 +244,24 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
     };
   }, [config.namespace, config.workspaceId, config.itemId, config.accountId, config.localFiles, root, generation, onTitleChange, bind]);
   const flush = useCallback(async (navigation = false, refreshAfterSave = true) => {
+    const handle = sessionRef.current;
+    if (navigation && !refreshAfterSave && config.localFiles && handle?.phase === "opening" &&
+        !handle.session.canCloseWhileOpening && !clientRef.current?.hasBaseline) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          handle.ready.catch(() => {}),
+          new Promise<void>(resolve => { timeout = setTimeout(resolve, 600); }),
+        ]);
+      } finally { clearTimeout(timeout); }
+    }
     const shared = clientRef.current;
     if (!shared) return Boolean(navigation && idleAfterRefusedOpen() ||
       config.localFiles && waitingForExternalSync && !nativeSessionRef.current && detachedSaveRef.current.matches(file.current));
     const afterSave = refreshAfterSave ? onChanged : () => {};
     if (navigation && !config.localFiles) return flushForNavigation(shared, afterSave);
     if (navigation && config.localFiles) {
+      if (!refreshAfterSave && shared.canCloseCleanNativeOpen) return true;
       // Closing or changing files only requires the durable local TextPack and
       // journal. Remote upload remains queued; a slow connection must not keep
       // a locally saved editor open behind the native close dialog.
@@ -324,7 +336,7 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
   const detachedLocalFile = config.localFiles && waitingForExternalSync && !client;
   useEffect(() => {
     registerFlush(flush, () => file.current, publishFlush, saveStoryDetails,
-      async () => clientRef.current?.flushLocalResult() ?? null, detachedLocalFile ? "local-file" : undefined, idleAfterRefusedOpen);
+      async () => clientRef.current?.flushLocalResult(true) ?? null, detachedLocalFile ? "local-file" : undefined, idleAfterRefusedOpen);
   }, [flush, publishFlush, registerFlush, saveStoryDetails, detachedLocalFile, idleAfterRefusedOpen]);
   const reset = useCallback(async (recovered = false, waitForSync = false) => {
     const epoch = viewEpochRef.current, key = viewKey;

@@ -274,6 +274,29 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => { for (const entry of clients.splice(0)) entry.destroy(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("durable file collaboration client", () => {
+  it("allows a verified clean native note to close before the server read", async () => {
+    const server = new Server(), journal = new Journal();
+    const options = { server: "https://texttext.test", workspaceId: "workspace", itemId: "item-1",
+      journal, request: server.request, checkpoint: vi.fn(async () => {}) };
+    const clean = new FileCollaborationClient({ ...options, active: false });
+    clients.push(clean);
+    expect((await clean.flushLocalResult(true)).outcome).toBe("pending");
+    await clean.start();
+    expect(clean.hasBaseline).toBe(false);
+    expect((await clean.flushLocalResult()).outcome).toBe("pending");
+    expect((await clean.flushLocalResult(true)).outcome).toBe("durable");
+    expect(server.reads).toBe(0);
+    expect(options.checkpoint).not.toHaveBeenCalled();
+
+    const dirty = client(server, journal);
+    await dirty.start();
+    dirty.mutate(doc => documentText(doc, "body").insert(5, " unsent"));
+    dirty.destroy();
+    const reopened = new FileCollaborationClient({ ...options, active: false });
+    clients.push(reopened);
+    await reopened.start();
+    expect(reopened.canCloseCleanNativeOpen).toBe(false);
+  });
   it("reports a remote binary-only sequence without resetting the Yjs editor", async () => {
     const server = new Server(), changed = vi.fn();
     const editor = new FileCollaborationClient({ server: "https://texttext.test", workspaceId: "workspace",

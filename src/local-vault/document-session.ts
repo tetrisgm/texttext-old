@@ -182,6 +182,7 @@ export class VaultDocumentSession {
       this.status = "error"; this.detail = error instanceof Error ? error.message : "Could not open the shared file."; this.emit(); throw error;
     }
   }
+  get canCloseWhileOpening() { return this.shared?.canCloseCleanNativeOpen === true; }
   async save() {
     if (this.recoverySaved) return true;
     if (!this.shared) return true;

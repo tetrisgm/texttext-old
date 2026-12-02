@@ -6,6 +6,7 @@ export interface OwnedSession {
   save(): Promise<boolean>;
   close(): void | Promise<void>;
   readonly connected: boolean;
+  readonly canCloseWhileOpening?: boolean;
 }
 export type SessionHandle<T extends OwnedSession> = {
   readonly session: T;
@@ -46,7 +47,9 @@ export class SessionOwner<T extends OwnedSession> {
       try {
         for (const [, entry] of captured) {
           if (entry.operationBusy) return false;
-          await entry.ready.catch(() => {});
+          // Some native sessions have verified local durability before their
+          // remote read completes. Other sessions must finish opening.
+          if (!entry.session.canCloseWhileOpening) await entry.ready.catch(() => {});
           if (entry.drain) await entry.drain;
           if (entry.phase === "closed") continue;
           if (entry.operationBusy || !await entry.session.save()) return false;

@@ -531,6 +531,7 @@ export class FileCollaborationClient {
   private checkpointSavedGeneration = -1;
   private checkpointProgress = new Set<() => void>();
   private initialFileReconciled: boolean;
+  private cleanNativeOpen = false;
   private readonly supportsEpochRecovery: boolean;
   /** Original retirement of a revived journal, restored if the server refuses it. */
   private revivedRetirement: string | null = null;
@@ -565,6 +566,10 @@ export class FileCollaborationClient {
   private get hasLocalPendingChanges(): boolean { return Boolean((this.initialRetirement && !this.saved) || this.unreadableJournal || this.unqueuedDirty || this.batch || this.pending.length || (this.recovery && !this.recovery.adopted)); }
   /** A durable recovery intent exists and the replacement epoch is not yet proven adopted. */
   get isRecovering(): boolean { return this.recovering !== null; }
+  get canCloseCleanNativeOpen(): boolean {
+    return !this.initialized && this.cleanNativeOpen && !this.dead && !this.frozen && !this.storageSaveFailed &&
+      this.localEditVersion === 0n && !this.hasPendingChanges;
+  }
   get hasBaseline(): boolean { return this.initialized; }
   get epoch(): number | null { return this.current?.epoch ?? null; }
   get sequence(): number | null { return this.current?.seq ?? null; }
@@ -737,7 +742,7 @@ export class FileCollaborationClient {
       if (this.localEditVersion === inputVersion) return true;
     }
   }
-  async flushLocalResult(): Promise<FileCollaborationDurabilityResult> {
+  async flushLocalResult(allowCleanNativeOpen = false): Promise<FileCollaborationDurabilityResult> {
     const generation = this.journalGeneration, epoch = this.current?.epoch ?? null;
     const lifecycle = JSON.stringify([this.options.workspaceId, this.options.itemId, epoch, this.lifecycleId]);
     const result = (outcome: FileCollaborationDurabilityOutcome): FileCollaborationDurabilityResult => ({
@@ -746,6 +751,7 @@ export class FileCollaborationClient {
     if (this.dead) return result("stale-lifecycle");
     if (this.unreadableJournal) return result(this.storageSaveFailed ? "storage-unavailable" : "invalid-journal");
     if (this.storageSaveFailed && !this.options.checkpoint) return result("storage-unavailable");
+    if (allowCleanNativeOpen && this.canCloseCleanNativeOpen) return result("durable");
     if (!this.current || !this.initialized) return result("pending");
     const durable = await this.flushLocal();
     if (this.dead || (this.current?.epoch ?? null) !== epoch) return result("stale-lifecycle");
@@ -1053,6 +1059,12 @@ export class FileCollaborationClient {
       }
       const loaded = this.load();
       let retained = loaded instanceof Promise ? await loaded : loaded;
+      // Native open verified the local file. Once both journal sources have
+      // been checked, an untouched, clean note can close before remote read.
+      this.cleanNativeOpen = Boolean(this.options.checkpoint && !this.options.initialRetirement &&
+        !this.options.initialFileChange && (!retained || !retained.pending.length &&
+          !retained.batch && !retained.retired && !retained.unqueuedDirty &&
+          !retained.recovery && !retained.externalReplacement));
       if (retained?.externalReplacement) {
         this.restoreRetained(retained);
         this.externalIntent = retained.externalReplacement;

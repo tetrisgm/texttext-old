@@ -1144,7 +1144,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       const localFile = ok && localFileModeRef.current && durability === null && selectedFile && currentFile?.path === selectedFile.path ? currentFile : null;
       return { ok, refusal, idle: ok && durability === null && (selectedFile === null ||
           currentFile?.path === selectedFile.path && idleAfterRefusedOpenRef.current?.() === true),
-        durability: !ok ? { outcome: "pending" } : durability ?? (localFile ? { outcome: "local-file-durable", workspaceId: listingRef.current?.root ?? "",
+        durability: durability ?? (localFile ? { outcome: "local-file-durable", workspaceId: listingRef.current?.root ?? "",
           itemId: packIdentity(localFile.markdown), lifecycle: `local-file:${localFile.path}`, fileHash: localFile.hash }
           : { outcome: ok ? "durable" : "pending" }) };
     };
