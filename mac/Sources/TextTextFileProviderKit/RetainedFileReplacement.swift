@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import OSLog
 import TextTextWorkspaceCore
 
 /// Private recovery journal for a replacement. Store integration must call
@@ -8,6 +9,7 @@ import TextTextWorkspaceCore
 /// coordination. No artifact is automatically removed: an external descriptor may still
 /// be writing the displaced inode after the exchange.
 enum RetainedFileReplacement {
+    private static let logger = Logger(subsystem: "app.texttext.mac", category: "checkpoint")
     private final class ManifestCache: @unchecked Sendable {
         let lock = NSLock()
         var values: [String: (String, Recovery)] = [:]
@@ -215,7 +217,10 @@ enum RetainedFileReplacement {
     static func assertReadable(_ target: URL) throws {
         for recovery in try inspect(target) {
             let checked = recovery.record.state == .completed ? try classify(recovery, target: target) : recovery
-            if checked.record.state != .completed && checked.record.state != .cancelled { throw Failure.unresolved(checked.directory) }
+            if checked.record.state != .completed && checked.record.state != .cancelled {
+                logger.error("Replacement refused: stage=existing-record state=\(checked.record.state.rawValue, privacy: .public)")
+                throw Failure.unresolved(checked.directory)
+            }
         }
     }
 
@@ -340,7 +345,10 @@ enum RetainedFileReplacement {
         try flushDirectory(directory.deletingLastPathComponent().deletingLastPathComponent())
         try flushDirectory(target.deletingLastPathComponent())
         try observe?("prepared")
-        guard digest(try StableFileSnapshot.read(target)) == expectedHash else { throw Failure.unresolved(directory) }
+        guard digest(try StableFileSnapshot.read(target)) == expectedHash else {
+            logger.error("Replacement refused: stage=before-swap reason=target-changed")
+            throw Failure.unresolved(directory)
+        }
         try observe?("beforeSwap")
         guard renamex_np(exchangeSyscallPath, targetSyscallPath, UInt32(RENAME_SWAP | RENAME_NOFOLLOW_ANY)) == 0 else {
             throw Failure.unsupported(errno)
@@ -349,7 +357,10 @@ enum RetainedFileReplacement {
         try flushDirectory(directory)
         try observe?("swapped")
         let result = try classify(Recovery(directory: directory, record: record, storageTarget: storageTarget), target: target)
-        guard result.record.state == .completed else { throw Failure.unresolved(directory) }
+        guard result.record.state == .completed else {
+            logger.error("Replacement refused: stage=after-swap state=\(result.record.state.rawValue, privacy: .public)")
+            throw Failure.unresolved(directory)
+        }
         return result
     }
 }
