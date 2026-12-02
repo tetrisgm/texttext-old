@@ -7,3 +7,5 @@
 5. Retire the old 14-row release ledger and remove duplicate checks that add no coverage. Keep the original 1363 failure as evidence. Record unrelated defects without expanding this repair.
 
 The existing native test passed with file observation enabled. The installed-app failure remains unresolved.
+
+Build 1364 records native checkpoint refusals. The export alert can also arise when the app-wide flush fails or when the returned durability record does not name the selected item. An empty checkpoint log cannot distinguish these cases. At the next refusal, capture both the recovery download and the native log before retrying. If the checkout remains clean in the log, inspect the export flush response and selected-item identity check.
