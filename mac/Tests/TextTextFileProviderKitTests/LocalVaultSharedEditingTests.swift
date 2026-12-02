@@ -1602,6 +1602,40 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         let renames = await transport.renames()
         XCTAssertEqual(renames, [])
     }
+    func testUnreadablePendingProjectionDefersRemoteMoveUntilReadable() async throws {
+        let original = try fixture(), transport = SharedTransport()
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport)
+        _ = try await engine.sync()
+        await transport.attestGeneration()
+        _ = try await engine.sync()
+        let session = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: original.hash)
+        let change = try changes(original, body: "Pending before remote move"), target = try checkpoint(original)
+        let saved = try await engine.materializeSharedEditing(sessionToken: session.sessionToken, itemId: itemId,
+            expectedHash: original.hash, epoch: 1, seq: 0, acknowledgedRevision: original.hash,
+            journalGeneration: 1, journal: target.journal, pending: true, markdown: change.0, documentJSON: change.1)
+        try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: itemId)
+        let source = root.appendingPathComponent(path)
+        let bytes = try Data(contentsOf: source)
+        let moved = "Archive/Shared/Note.textpack"
+        await transport.set(itemId: itemId, path: moved, data: bytes)
+        try Data("Temporarily unreadable".utf8).write(to: source, options: .atomic)
+        _ = try await engine.sync()
+        let deferred = try await engine.readSharedCheckpoint(itemId: itemId)
+        XCTAssertNil(deferred?.retiredReason)
+        XCTAssertEqual(deferred?.projectedHash, saved.document.hash)
+        XCTAssertEqual(deferred?.journal, saved.checkpoint.journal)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(moved).path))
+
+        try bytes.write(to: source, options: .atomic)
+        _ = try await engine.sync()
+        let resumed = try await engine.readSharedCheckpoint(itemId: itemId)
+        XCTAssertEqual(resumed?.path, moved)
+        XCTAssertNil(resumed?.retiredReason)
+        XCTAssertEqual(resumed?.pending, true)
+        XCTAssertEqual(try LocalVaultDocumentStore(root: root).read(path: moved).contents.markdown, change.0)
+    }
+
     func testRemoteFolderMovePreservesActiveSessionAndPendingEdits() async throws {
         let original = try fixture(), transport = SharedTransport()
         let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")

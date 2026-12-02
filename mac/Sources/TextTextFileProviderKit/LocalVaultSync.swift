@@ -1319,6 +1319,11 @@ public actor LocalVaultSync {
             path = checkpoint?.path ?? live!.path; expected = checkpoint?.projectedHash ?? live!.hash
             current = try? LocalVaultDocumentStore(root: root).readMetadata(path: path)
         }
+        if current == nil, try RetainedFileMove.exactRelativeExists(root: root, path: path) {
+            // A coordinated read can fail while the file is still present.
+            // Keep protection in place until the projection can be read again.
+            return true
+        }
         if let checkpoint, checkpoint.pending, checkpoint.retiredReason == nil, let current, current.hash != checkpoint.projectedHash,
            MarkdownIdentityCodec.extract(from: current.contents.markdown)?.itemId == itemId {
             // Reopening reconciles this file against the retained projection.
