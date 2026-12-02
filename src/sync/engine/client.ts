@@ -915,6 +915,8 @@ export class FileCollaborationClient {
         next.epoch !== this.current.epoch || next.seq < this.current.seq ||
         next.relativePath !== path || next.revision !== hash ||
         remote.canEditContent !== true || typeof remote.canComment !== "boolean") return false;
+    // A newer native file may have arrived while the hosted read was pending.
+    if (!acceptFile()) return false;
     // The hosted revision identifies the exact TextPack. Import its CRDT
     // history without creating a new local mutation from already-synced text.
     Y.applyUpdate(this.doc, update, REMOTE);
@@ -923,9 +925,8 @@ export class FileCollaborationClient {
     this.canComment = remote.canComment;
     const snapshot = this.snapshot();
     this.persist();
-    const accepted = acceptFile();
     this.options.onChange?.(snapshot, this.presentation);
-    return accepted;
+    return true;
   }
 
   /** Merge a native file revision without replacing the Y.Doc or editor binding. */

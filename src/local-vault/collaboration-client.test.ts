@@ -83,6 +83,10 @@ describe("intentional native file body replacement", () => {
     expect(await editor.confirmHostedProjection("Shared.textpack", "f".repeat(64), accept)).toBe(false);
     expect(accept).not.toHaveBeenCalled();
     expect(documentText(editor.doc, "body").toString()).toBe("Native Hello");
+    const retained = journal.load(editor.journalKey);
+    expect(await editor.confirmHostedProjection("Shared.textpack", server.state.revision, () => false)).toBe(false);
+    expect(documentText(editor.doc, "body").toString()).toBe("Native Hello");
+    expect(journal.load(editor.journalKey)).toBe(retained);
     expect(await editor.confirmHostedProjection("Shared.textpack", server.state.revision, accept)).toBe(true);
     expect(accept).toHaveBeenCalledOnce();
     expect(documentText(editor.doc, "body").toString()).toBe("Native Hello CLI");
