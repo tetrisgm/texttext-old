@@ -40,9 +40,8 @@ final class LegacyDraftsWindowController: NSWindowController, WKNavigationDelega
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         guard let window else { return }
-        BlockingErrorLog.record("save-legacy-recovery", reason: "download-failed", error: error)
         let alert = NSAlert(); alert.messageText = "The recovery copy could not be saved."
         alert.informativeText = "Choose a new filename and try again. The original drafts remain in this profile."
-        alert.beginSheetModal(for: window)
+        BlockingErrorLog.showSheet(alert, on: window, operation: "save-legacy-recovery", reason: "download-failed", error: error)
     }
 }

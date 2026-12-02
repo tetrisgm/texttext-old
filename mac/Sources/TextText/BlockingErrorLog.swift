@@ -1,8 +1,39 @@
+import AppKit
 import Foundation
 import OSLog
 
 enum BlockingErrorLog {
     private static let logger = Logger(subsystem: "app.texttext.mac", category: "dialog")
+
+    #if TEXTTEXT_STRESS_ACTOR
+    @MainActor private static var presentingWindow: NSWindow?
+
+    @MainActor static func hasDiagnostic(forSheetOn window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return presentingWindow === window
+    }
+    #endif
+
+    @MainActor static func showSheet(_ alert: NSAlert, on window: NSWindow, operation: StaticString,
+                                    reason: String, error: Error? = nil,
+                                    completion: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        record(operation, reason: reason, error: error)
+        #if TEXTTEXT_STRESS_ACTOR
+        let previous = presentingWindow
+        presentingWindow = window
+        defer { presentingWindow = previous }
+        #endif
+        alert.beginSheetModal(for: window, completionHandler: completion)
+    }
+
+    @MainActor static func showSheet(_ alert: NSAlert, on window: NSWindow, operation: StaticString,
+                                    reason: String, error: Error? = nil) async -> NSApplication.ModalResponse {
+        await withCheckedContinuation { continuation in
+            showSheet(alert, on: window, operation: operation, reason: reason, error: error) {
+                continuation.resume(returning: $0)
+            }
+        }
+    }
 
     /// Log only caller-defined labels and recognized system codes. Error text
     /// and custom error domains may contain paths, URLs, or private content.

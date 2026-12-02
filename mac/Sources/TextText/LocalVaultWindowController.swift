@@ -317,23 +317,21 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
-            BlockingErrorLog.record("close-workspace", reason: "capture-not-delivered")
             alert.messageText = "Capture is still waiting"
             alert.informativeText = "The capture form has not received this text. Keep it open to try again, or cancel this pending capture. Canceling does not delete any saved document."
             alert.addButton(withTitle: "Keep capture")
             alert.addButton(withTitle: "Cancel pending capture")
-            alert.beginSheetModal(for: window) { [weak self] answer in
+            BlockingErrorLog.showSheet(alert, on: window, operation: "close-workspace", reason: "capture-not-delivered") { [weak self] answer in
                 guard let self else { return }
                 if answer == .alertSecondButtonReturn { _ = self.cancelPendingCapture(id: pending.id) }
                 else if self.pendingCaptureLaunch?.id == pending.id { self.deliverCaptureLaunch() }
             }
             return
         }
-        Logger(subsystem: "app.texttext.mac", category: "dialog").error("Showing Keep editing after native close refusal")
         alert.messageText = "Keep editing"
         alert.informativeText = "Return to the document and check its save status. If Save a recovery copy is available, use it before closing TextText."
         alert.addButton(withTitle: "Return to Document")
-        alert.beginSheetModal(for: window)
+        BlockingErrorLog.showSheet(alert, on: window, operation: "close-workspace", reason: "save-not-confirmed")
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {
@@ -452,11 +450,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 catch {
                     guard let window = self?.window, window.attachedSheet == nil else { return }
                     let kind = LocalVaultCheckpointFailureKind.classify(error).rawValue
-                    Logger(subsystem: "app.texttext.mac", category: "dialog").error(
-                        "Showing export failure alert: kind=\(kind, privacy: .public) code=\((error as NSError).code, privacy: .public)"
-                    )
                     let alert = NSAlert(error: error)
-                    _ = await alert.beginSheetModal(for: window)
+                    _ = await BlockingErrorLog.showSheet(alert, on: window, operation: "export-workspace-document",
+                                                         reason: kind, error: error)
                 }
             }
         }
@@ -614,13 +610,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 guard !self.shutDown, self.root == root, self.watcherGeneration == startingGeneration,
                       self.pooledAttachment?.lease.id == startingAttachmentID else { return }
                 let alert = NSAlert()
-                BlockingErrorLog.record("review-saved-work", reason: verified ? "restart-required" : "account-unverified")
                 alert.messageText = verified ? "Reopen TextText to review saved work" : "Verify this account to review saved work"
                 alert.informativeText = verified
                     ? "This account is verified. Close and reopen TextText, then choose Review saved work again. This window keeps its original saved drafts until you explicitly review them."
                     : "TextText is retrying account verification. Check the connection, then choose Review saved work again. Once verified, close and reopen TextText to review the original saved drafts. No saved work has been moved or adopted."
                 alert.addButton(withTitle: "OK")
-                _ = await alert.beginSheetModal(for: window)
+                _ = await BlockingErrorLog.showSheet(alert, on: window, operation: "review-saved-work",
+                                                     reason: verified ? "restart-required" : "account-unverified")
             }
         }
         switchingWorkspace = true
@@ -683,11 +679,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             } catch {
                 guard stillCurrent() else { return }
                 let alert = NSAlert()
-                BlockingErrorLog.record("review-saved-work", reason: "account-adoption-failed", error: error)
                 alert.messageText = "Saved work is still on this Mac"
                 alert.informativeText = "\(error.localizedDescription)\n\nReconnect and close other TextText windows using this folder before trying again. You can open the folder to view your files."
                 alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Open folder")
-                if await alert.beginSheetModal(for: window) == .alertSecondButtonReturn, stillCurrent() { NSWorkspace.shared.open(root) }
+                if await BlockingErrorLog.showSheet(alert, on: window, operation: "review-saved-work",
+                                                    reason: "account-adoption-failed", error: error) == .alertSecondButtonReturn,
+                   stillCurrent() { NSWorkspace.shared.open(root) }
             }
         }
     }
@@ -755,16 +752,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if passageExitConfirmation == nil {
             guard let window, window.attachedSheet == nil else { completion(.cancel); return }
             let alert = NSAlert()
-            Logger(subsystem: "app.texttext.mac", category: "dialog").error(
-                "Showing remote passage Stop confirmation failure"
-            )
             alert.messageText = "Remote Stop could not be confirmed"
             alert.informativeText = "Your local edits are saved. Accepted text is kept, and the passage could still change on the server."
             alert.addButton(withTitle: "Retry Stop")
             alert.addButton(withTitle: "Continue Locally")
             alert.addButton(withTitle: "Cancel")
             let task = Task<UnconfirmedPassageChoice, Never> {
-                switch await alert.beginSheetModal(for: window) {
+                switch await BlockingErrorLog.showSheet(alert, on: window, operation: "stop-remote-passage", reason: "stop-unconfirmed") {
                 case .alertFirstButtonReturn: return .retry
                 case .alertSecondButtonReturn: return .continueLocally
                 default: return .cancel
@@ -2554,10 +2548,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let alert = NSAlert()
-        BlockingErrorLog.record("save-workspace-download", reason: "download-failed", error: error)
         alert.messageText = "The download could not be saved."
         alert.informativeText = error.localizedDescription
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        if let window {
+            BlockingErrorLog.showSheet(alert, on: window, operation: "save-workspace-download", reason: "download-failed", error: error)
+        } else {
+            BlockingErrorLog.record("save-workspace-download", reason: "download-failed", error: error)
+            alert.runModal()
+        }
     }
 }
 

@@ -388,9 +388,10 @@ final class NativeStressRunner {
         // Observe AppKit independently of the production logger. A missing
         // diagnostic must never prevent an unexpected sheet from failing a run.
         let center = NotificationCenter.default
-        let sheetObserver = center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { [weak self] _ in
+        let sheetObserver = center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { [weak self] notification in
             MainActor.assumeIsolated {
-                self?.fail("Unexpected native sheet during stress run.")
+                let logged = BlockingErrorLog.hasDiagnostic(forSheetOn: notification.object as? NSWindow)
+                self?.fail(logged ? "Unexpected native sheet with a diagnostic." : "Unexpected native sheet without a pre-display diagnostic.")
             }
         }
         defer { center.removeObserver(sheetObserver) }
