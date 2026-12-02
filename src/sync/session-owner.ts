@@ -38,22 +38,25 @@ export class SessionOwner<T extends OwnedSession> {
 
   /** Application shutdown includes retained owners whose views already left. */
   async flushAll(): Promise<boolean> {
-    const captured = [...this.entries.entries()];
-    const revisions = new Map(captured.map(([, entry]) => [entry, entry.revision]));
-    try {
-      for (const [, entry] of captured) {
-        if (entry.operationBusy) return false;
-        await entry.ready.catch(() => {});
-        if (entry.drain) await entry.drain;
-        if (entry.phase === "closed") continue;
-        if (!await entry.session.save()) return false;
+    // A refresh can attach another view while an earlier save is finishing.
+    // Recheck once against the new set of owners before refusing shutdown.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const captured = [...this.entries.entries()];
+      const revisions = new Map(captured.map(([, entry]) => [entry, entry.revision]));
+      try {
+        for (const [, entry] of captured) {
+          if (entry.operationBusy) return false;
+          await entry.ready.catch(() => {});
+          if (entry.drain) await entry.drain;
+          if (entry.phase === "closed") continue;
+          if (entry.operationBusy || !await entry.session.save()) return false;
+        }
+      } catch { return false; }
+      if ([...this.entries.values()].every(entry => !entry.operationBusy && revisions.get(entry) === entry.revision)) {
+        return true;
       }
-    } catch { return false; }
-    for (const [key, entry] of this.entries) {
-      if (entry.operationBusy || revisions.get(entry) !== entry.revision ||
-          !captured.some(([priorKey, prior]) => priorKey === key && prior === entry)) return false;
     }
-    return true;
+    return false;
   }
   acquire(key: string, create: () => T): SessionHandle<T> {
     let entry = this.entries.get(key);
