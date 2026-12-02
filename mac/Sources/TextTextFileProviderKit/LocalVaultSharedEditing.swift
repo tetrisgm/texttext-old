@@ -485,7 +485,7 @@ struct LocalVaultSharedEditingStore: Sendable {
         try RetainedFileReplacement.flushDirectory(directory)
     }
 
-    private func isCaptureLease(_ url: URL) -> Bool {
+    func isCaptureLease(_ url: URL) -> Bool {
         url.deletingLastPathComponent() == LocalVaultDeviceState.directory(root: root).appendingPathComponent("replacement-capture-leases", isDirectory: true)
     }
 

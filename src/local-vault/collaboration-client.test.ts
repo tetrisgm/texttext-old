@@ -384,6 +384,24 @@ describe("durable file collaboration client", () => {
       expect(await editor.flush()).toBe(true);
     } finally { undo.destroy(); }
   });
+  it("retries typed native checkpoint contention and saves the edit", async () => {
+    const server = new Server(), journal = new Journal();
+    let attempts = 0;
+    const checkpoint = async ({ document }: FileCollaborationCheckpoint) => {
+      if (document.content.body === "Hello human" && ++attempts <= 2) {
+        throw Object.assign(new Error("Busy"), { code: "503", checkpointFailureKind: "sync-busy" });
+      }
+    };
+    const editor = new FileCollaborationClient({ server: "https://texttext.test", workspaceId: "workspace",
+      itemId: "item-1", journal, request: server.request, checkpoint });
+    clients.push(editor); await editor.start(); expect(await editor.flushLocal()).toBe(true);
+    editor.mutate(doc => { const body = documentText(doc, "body"); body.insert(body.length, " human"); });
+    const saved = editor.flushLocal();
+    await vi.advanceTimersByTimeAsync(75);
+    expect(await saved).toBe(true);
+    expect(attempts).toBe(3);
+    expect(editor.recoveryCheckpointFailure).toBeNull();
+  });
   it("does not overwrite an overlapping external replacement during checkpoint reconciliation", async () => {
     const server = new Server(), journal = new Journal();
     const base = emptyDocumentSnapshot({ id: "texttext.note", version: 1 });

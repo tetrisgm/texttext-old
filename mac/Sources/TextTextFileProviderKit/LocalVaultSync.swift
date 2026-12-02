@@ -515,6 +515,8 @@ public actor LocalVaultSync {
             sharedSessions[itemId]?.hash = result.document.hash
             if result.checkpoint.retiredReason != nil { sharedSessions[itemId]?.retired = true }
             return result
+        } catch RetainedFileReplacement.Failure.unresolved(let lease) where sharedStore.isCaptureLease(lease) {
+            throw LocalVaultSyncFailure.busy
         } catch LocalVaultSyncFailure.changed {
             // Keep the lease for a serialized read/merge/CAS retry. An interrupted
             // durable intent may already have retired its own checkpoint; that

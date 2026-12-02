@@ -8,7 +8,7 @@ import { getBuiltinTemplate } from "@/lib/presentation/templates";
 import { validateTemplateDefinition } from "@/lib/presentation/schema";
 import { authoringSourceSchema } from "@/lib/presentation/authoring-source";
 import { MAX_UPDATE_CHARS } from "@/lib/collab/limits";
-import { checkpointFailureDiagnostic, type CheckpointFailureDiagnostic } from "./checkpoint-diagnostic";
+import { checkpointFailureDiagnostic, readCheckpointFailureKind, type CheckpointFailureDiagnostic } from "./checkpoint-diagnostic";
 
 const REMOTE = Symbol("file-collaboration-remote");
 const LIMIT = 4 * 1024 * 1024;
@@ -640,15 +640,27 @@ export class FileCollaborationClient {
   }
   private async drainCheckpoints(): Promise<void> {
     let reconciliationAttempts = 0;
+    let busyAttempts = 0;
     while (this.checkpointQueued && !this.checkpointError) {
       const value = this.checkpointQueued; this.checkpointQueued = null;
       try {
         await this.options.checkpoint!(value);
         this.checkpointSavedGeneration = value.journal.journalGeneration!;
         reconciliationAttempts = 0;
+        busyAttempts = 0;
         this.signalCheckpointProgress();
       }
       catch (error) {
+        if (readCheckpointFailureKind(error) === "sync-busy" && busyAttempts < 4 && !this.dead && !this.frozen) {
+          const delay = 25 * 2 ** busyAttempts;
+          busyAttempts++;
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (this.dead || this.frozen) return;
+          // Keep the most recent queued journal if typing continued while the
+          // native workspace was busy. Neither checkpoint has been acknowledged.
+          this.checkpointQueued ??= value;
+          continue;
+        }
         if ((error as { code?: string } | null)?.code === "local_changed" && this.options.reconcileCheckpoint && !this.dead && !this.frozen) {
           // An external writer's atomic replacement can be reported before its
           // new bytes are visible to the next read. Retry the read/merge a few
