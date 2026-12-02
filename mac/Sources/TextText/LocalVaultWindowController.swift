@@ -735,9 +735,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         let outcome = decision.durability?["outcome"] as? String
                         let receipt = ["durable", "local-file-durable", "pending", "storage-unavailable", "invalid-journal", "stale-lifecycle"]
                             .first { $0 == outcome } ?? "missing-or-invalid"
-                        Logger(subsystem: "app.texttext.mac", category: "dialog").error(
-                            "Native close refused: \(reason, privacy: .public), receipt: \(receipt, privacy: .public)"
-                        )
+                        BlockingErrorLog.record("flush-workspace", reason: "\(reason)/\(receipt)")
                     }
                     let previous = self.passageExitDecision
                     self.passageExitDecision = .afterSave(decision.acknowledged, remoteStopConfirmed: remoteStopConfirmed)

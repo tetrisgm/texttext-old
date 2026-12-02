@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// Bounds native requests and coalesces them around one renderer save receipt.
 /// A request that timed out cannot later authorize a different close or sign-out.
@@ -40,7 +39,7 @@ final class NativeSaveBarrier {
         pending = Request(id: id, preservesCapture: preservesCapture, completions: [completion])
         pending?.cancelTimeout = schedule(timeout) { [weak self] in
             guard let self, self.pending?.id == id else { return }
-            Logger(subsystem: "app.texttext.mac", category: "dialog").error("Native close refused: save receipt timed out")
+            BlockingErrorLog.record("flush-workspace", reason: "save-receipt-timeout")
             _ = self.finish(id: id, saved: false)
         }
         operation { [weak self] saved in self?.finish(id: id, saved: saved) ?? false }
