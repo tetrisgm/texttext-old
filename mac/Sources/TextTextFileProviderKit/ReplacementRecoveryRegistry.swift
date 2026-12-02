@@ -155,7 +155,10 @@ struct ReplacementRecoveryRegistry {
     /// Offline CLI files use the workspace volume for the atomic swap and
     /// keep their authoritative index in private, process-configured state.
     func validateOfflineWorkspaceStaging() throws {
-        let staging = root.appendingPathComponent(".texttext/retained-replacements", isDirectory: true)
+        guard let physicalRoot else { throw Failure.invalidRegistry }
+        // The retained operation uses realpath spelling. Foundation can
+        // preserve an alias such as /var for the same workspace directory.
+        let staging = URL(fileURLWithPath: physicalRoot + "/.texttext/retained-replacements", isDirectory: true)
         _ = try completedHistoryInspection(principalHash: ownerHash())
         var files = Set<String>(), folders = Set<String>()
         for entry in try entries() {

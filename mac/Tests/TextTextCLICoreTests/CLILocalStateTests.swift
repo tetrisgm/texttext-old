@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import TextTextCLICore
+@testable import TextTextFileProviderKit
 
 final class CLILocalStateTests: XCTestCase {
     private var temporary: URL!
@@ -37,6 +38,25 @@ final class CLILocalStateTests: XCTestCase {
         try Data("{}".utf8).write(to: workspace.appendingPathComponent(".texttext/workspace-binding.json"))
         XCTAssertNoThrow(try CLILocalState.requireNoLegacyGuards(root: workspace))
     }
+    func testFreshOfflineAppendCanBeReadByTheNextCommand() throws {
+        let root = temporary.appendingPathComponent("Workspace")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let environment = ["TEXTTEXT_STATE_DIR": temporary.appendingPathComponent("State").path]
+        let note = try LocalVaultDeviceState.withConfiguredBase(nil) {
+            _ = try CLILocalState.configure(root: root, environment: environment)
+            let store = DocumentStore(root: root)
+            let note = try store.create(title: "Fixture", body: "Before")
+            let markdown = try store.readMarkdown(at: note)
+            try store.writeMarkdown(markdown + "\nOffline CLI marker", to: note)
+            return note
+        }
+        try LocalVaultDeviceState.withConfiguredBase(nil) {
+            _ = try CLILocalState.configure(root: root, environment: environment)
+            let saved = try DocumentStore(root: root).readMarkdown(at: note)
+            XCTAssertEqual(saved.components(separatedBy: "Offline CLI marker").count, 2)
+        }
+    }
+
     func testSymlinkedLegacyMetadataAndPrivateBaseRefuse() throws {
         let workspace = temporary.appendingPathComponent("Workspace"), outside = temporary.appendingPathComponent("Outside")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
