@@ -31,7 +31,7 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         controller.webViewWebContentProcessDidTerminate(editor)
         XCTAssertEqual(pendingSave, false)
         XCTAssertTrue(controller.rendererUnavailable)
-        XCTAssertFalse(window.contentView === editor)
+        XCTAssertTrue(window.contentView === editor)
         XCTAssertFalse(window.isVisible)
         XCTAssertNil(window.attachedSheet)
         var result: Bool?
@@ -44,6 +44,29 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         controller.presentSaveFailure()
         XCTAssertFalse(window.isVisible)
         XCTAssertNil(window.attachedSheet)
+        for _ in 0..<100 {
+            if !controller.rendererUnavailable { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(controller.rendererUnavailable)
+        XCTAssertTrue(window.contentView === editor)
+        var automaticallyReloaded = false
+        for _ in 0..<250 {
+            if let current = (try? await editor.evaluateJavaScript("window.fixtureLoadId||null")) as? String,
+               current != initialLoad {
+                automaticallyReloaded = true
+                initialLoad = current
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        XCTAssertTrue(automaticallyReloaded)
+
+        // A second termination in quick succession must offer explicit recovery.
+        controller.webViewWebContentProcessDidTerminate(editor)
+        XCTAssertTrue(controller.rendererUnavailable)
+        XCTAssertFalse(window.contentView === editor)
         let panel = try XCTUnwrap(window.contentView)
         let stack = try XCTUnwrap(panel.subviews.first as? NSStackView)
         let reopen = try XCTUnwrap(stack.arrangedSubviews.last as? NSButton)
@@ -99,6 +122,7 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         signIns = 0
         // The offscreen page is intentionally left alive while invoking the
         // real delegate: this exercises messages queued behind termination.
+        controller.webViewWebContentProcessDidTerminate(editor)
         controller.webViewWebContentProcessDidTerminate(editor)
         _ = try await editor.evaluateJavaScript("webkit.messageHandlers.localVault.postMessage({id:'late-auth',method:'signIn',params:{}});true")
         var response: [String: Any]?

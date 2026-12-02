@@ -81,6 +81,7 @@ final class NativeCaptureLaunchTests: XCTestCase {
         XCTAssertFalse(controller.cancelPendingCapture(id: pending.id))
         XCTAssertEqual(controller.pendingCaptureLaunch?.id, next.id)
         controller.webViewWebContentProcessDidTerminate(editor)
+        controller.webViewWebContentProcessDidTerminate(editor)
         let stack = try XCTUnwrap(controller.window?.contentView?.subviews.first as? NSStackView)
         let cancel = try XCTUnwrap(stack.arrangedSubviews.last as? NSButton)
         XCTAssertEqual(cancel.title, "Cancel pending capture")

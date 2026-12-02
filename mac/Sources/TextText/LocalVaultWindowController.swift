@@ -77,6 +77,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private(set) var rendererUnavailable = false
     private var rendererRecoveryGeneration = UUID()
     private var rendererRecoveryPending = false
+    private var lastAutomaticRendererRecovery: TimeInterval?
     private let nativeSaveBarrier = NativeSaveBarrier()
     private var passageExitDecision: NativePassageExitDecision = .stayOpen
     private enum UnconfirmedPassageChoice { case retry, continueLocally, cancel }
@@ -931,6 +932,18 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // crashed editor cannot provide evidence that recent typing was saved.
         nativeSaveBarrier.cancel()
         agent?.stop()
+        // Bound automatic reloads when the replacement renderer also crashes.
+        let now = ProcessInfo.processInfo.systemUptime
+        if !rendererRecoveryPending,
+           lastAutomaticRendererRecovery.map({ now - $0 >= 60 }) ?? true {
+            lastAutomaticRendererRecovery = now
+            reopenStoppedEditor()
+        } else {
+            showStoppedEditor()
+        }
+    }
+
+    private func showStoppedEditor() {
         let panel = NSView(frame: webView.frame)
         let title = NSTextField(labelWithString: "The editor stopped")
         title.font = .boldSystemFont(ofSize: 20)
@@ -970,7 +983,12 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let retiredSession = collaboration
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.rendererRecoveryPending = false }
+            defer {
+                self.rendererRecoveryPending = false
+                if self.rendererUnavailable && self.rendererRecoveryGeneration == generation && !self.shutDown {
+                    self.showStoppedEditor()
+                }
+            }
             // Retire pending collaboration work before relinquishing
             // the old page's session. Its persisted recovery journal is kept.
             await retiredSession?.retireAndWait()

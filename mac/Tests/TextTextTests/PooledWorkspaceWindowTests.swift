@@ -275,9 +275,7 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             }
             first.webViewWebContentProcessDidTerminate(pageA)
             XCTAssertTrue(first.rendererUnavailable)
-            let recovery = try XCTUnwrap(first.window?.contentView?.subviews.first as? NSStackView)
-            let reopen = try XCTUnwrap(recovery.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen editor" })
-            reopen.performClick(nil)
+            XCTAssertTrue(first.window?.contentView === pageA)
             let quotedOldPage = String(decoding: try JSONSerialization.data(withJSONObject: originalPage, options: [.fragmentsAllowed]), as: UTF8.self)
             try await waitFor("window.fixtureDocumentID!==\(quotedOldPage)&&!!window.fixtureOpened", in: pageA)
             let restored = try await pageA.evaluateJavaScript("window.fixtureOpened") as? [String: Any]
