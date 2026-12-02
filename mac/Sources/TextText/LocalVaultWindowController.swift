@@ -1727,6 +1727,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     self?.emit("texttext:vault-reply", value: ["id": id, "result": value as Any? ?? NSNull()])
                 case .failure(let error):
                     let code = Self.collaborationErrorCode(error, method: method)
+                    if let kind = Self.editorOpenFailureKind(error, method: method, code: code) {
+                        BlockingErrorLog.record("open-editor", reason: kind.rawValue, error: error)
+                    }
                     var detail: [String: Any] = ["code": code, "message": error.localizedDescription]
                     if let kind = Self.checkpointFailureKind(error, method: method) {
                         detail["checkpointFailureKind"] = kind
@@ -2293,10 +2296,23 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
         return LocalVaultCheckpointFailureKind.classify(error).rawValue
     }
+    static func editorOpenFailureKind(_ error: Error, method: String, code: String) -> LocalVaultCheckpointFailureKind? {
+        guard method == "collaborationOpen" else { return nil }
+        switch code {
+        case "cancelled", "local_open_busy", "local_open_elsewhere", "local_changed", "handoff_not_open":
+            return nil
+        case "account_changed":
+            return .sharedAccount
+        case "400":
+            return .sharedInvalid
+        default:
+            return .classify(error)
+        }
+    }
+
     static func collaborationErrorCode(_ error: Error, method: String) -> String {
         if let typed = error as? LocalVaultCollaborationError { return typed.code }
         if method == "collaborationOpen", LocalVaultCheckpointFailureKind.classify(error) == .replacementReview {
-            BlockingErrorLog.record("open-editor", reason: "replacement-review")
             return "local_open_replacement_review"
         }
         if ["collaborationOpen", "collaborationCheckpoint"].contains(method), let sync = error as? LocalVaultSyncFailure, case .changed = sync { return "local_changed" }

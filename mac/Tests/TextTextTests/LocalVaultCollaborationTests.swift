@@ -341,6 +341,17 @@ final class LocalVaultCollaborationTests: XCTestCase {
         XCTAssertEqual(LocalVaultWindowController.collaborationErrorCode(retainedReplacement, method: "collaborationCheckpoint"), "503")
     }
     @MainActor
+    func testEditorOpenDiagnosticsExcludeRetriesAndUseOnlyKnownLabels() {
+        let privateError = LocalVaultCollaborationError(code: "unexpected-private-code", message: "/private-fixture", path: "/private-fixture")
+        XCTAssertEqual(LocalVaultWindowController.editorOpenFailureKind(privateError, method: "collaborationOpen", code: privateError.code), .unknown)
+        XCTAssertNil(LocalVaultWindowController.editorOpenFailureKind(privateError, method: "collaborationCheckpoint", code: privateError.code))
+        for code in ["cancelled", "local_open_busy", "local_open_elsewhere", "local_changed", "handoff_not_open"] {
+            XCTAssertNil(LocalVaultWindowController.editorOpenFailureKind(privateError, method: "collaborationOpen", code: code))
+        }
+        let retained = RetainedFileReplacement.Failure.unresolved(URL(fileURLWithPath: "/private-fixture"))
+        XCTAssertEqual(LocalVaultWindowController.editorOpenFailureKind(retained, method: "collaborationOpen", code: "local_open_replacement_review"), .replacementReview)
+    }
+    @MainActor
     func testCheckpointClassificationIsScopedWithoutChangingExistingErrorCodes() {
         XCTAssertEqual(LocalVaultWindowController.checkpointFailureKind(LocalVaultSyncFailure.busy, method: "collaborationCheckpoint"), "sync-busy")
         let changed = LocalVaultCollaborationError(code: "local_changed", message: "Private fixture text", path: "/private/fixture")
