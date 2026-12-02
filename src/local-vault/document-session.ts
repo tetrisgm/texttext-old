@@ -99,7 +99,11 @@ export class VaultDocumentSession {
         if (this.closed || !this.native) return false;
         if (this.file !== before) return true;
         if (fresh.hash === before.hash) return false;
-        return this.reconcileObservedFile(before, fresh);
+        const reconciled = await this.reconcileObservedFile(before, fresh);
+        // The watcher can accept a revision while the hosted read is pending.
+        // Retry against the latest native hash through the normal checkpoint CAS.
+        return !this.closed && Boolean(this.native) &&
+          (reconciled || this.file.hash !== before.hash || this.file.path !== before.path);
       } : undefined,
       checkpoint: native ? async ({ journal, document }) => {
         const active = this.native;

@@ -191,6 +191,28 @@ describe("external file observation during shared editing", () => {
     expect(confirmHostedProjection).toHaveBeenCalledOnce();
     expect(session.file).toBe(newer);
   });
+  it("retries the checkpoint when another observation advances the file during reconciliation", async () => {
+    const fresh = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Peer edit") };
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before,
+      vi.fn().mockResolvedValue(fresh));
+    Reflect.set(session, "native", { sessionToken: "fixture", capabilities: ["external-body-replacement"] });
+    Reflect.get(session, "createClient").call(session);
+    const client = session.client;
+    try {
+      Reflect.set(client, "pending", ["pending-update"]);
+      vi.spyOn(client, "confirmHostedProjection").mockImplementation(async (_path, _hash, accept) => {
+        session.replaceFile(fresh);
+        return accept();
+      });
+      const reconcile = Reflect.get(client, "options").reconcileCheckpoint;
+      expect(await reconcile()).toBe(true);
+      expect(session.file).toBe(fresh);
+    } finally {
+      Reflect.get(session, "presence").destroy();
+      session.awareness?.destroy();
+      client.destroy();
+    }
+  });
   it("assigns a fresh identity to a later intentional save of identical bytes", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
     const other = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Intentional edit") };
