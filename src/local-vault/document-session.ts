@@ -62,6 +62,13 @@ export class VaultDocumentSession {
     const external = readDocument(fresh);
     if (this.native?.capabilities?.includes("external-body-replacement") && baseline.content.body !== external.content.body) {
       if (this.observedReplacement) return this.observedReplacement.hash === fresh.hash && this.observedReplacement.pending;
+      if (this.shared.hasPendingChanges) {
+        return this.shared.confirmHostedProjection(fresh.path, fresh.hash, () => {
+          if (this.closed || !this.native || this.file !== before) return false;
+          this.replaceFile(fresh);
+          return true;
+        });
+      }
       if (JSON.stringify({ ...baseline, content: { ...baseline.content, body: external.content.body } }) !== JSON.stringify(external)) return false;
       const operationId = crypto.randomUUID();
       const pending = this.shared.replaceObservedBody(operationId, external.content.body, fresh.path, fresh.hash, () => this.replaceFile(fresh));

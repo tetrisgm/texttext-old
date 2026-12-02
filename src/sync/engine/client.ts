@@ -893,6 +893,39 @@ export class FileCollaborationClient {
       this.schedulePoll(0);
     }
   }
+  /** Match a native file to an authoritative hosted revision before retrying a checkpoint. */
+  async confirmHostedProjection(path: string, hash: string, acceptFile: () => boolean): Promise<boolean> {
+    if (!this.current || !this.active || !this.authoritative || !this.canEdit ||
+        this.dead || this.frozen || this.recovering || this.replacingExternalBody ||
+        this.hasUnreadableJournal || this.storageSaveFailed || this.saved?.retired) return false;
+    let remote: StateResponse, next: Cursor, update: Uint8Array;
+    try {
+      remote = await this.request("read", {}) as StateResponse;
+      next = cursor(remote);
+      presentation(remote.presentation);
+      update = decode(remote.update);
+    } catch {
+      return false;
+    }
+    if (!this.current || !this.active || !this.authoritative || !this.canEdit ||
+        this.dead || this.frozen || this.recovering || this.replacingExternalBody ||
+        this.hasUnreadableJournal || this.storageSaveFailed || this.saved?.retired ||
+        next.epoch !== this.current.epoch || next.seq < this.current.seq ||
+        next.relativePath !== path || next.revision !== hash ||
+        remote.canEditContent !== true || typeof remote.canComment !== "boolean") return false;
+    // The hosted revision identifies the exact TextPack. Import its CRDT
+    // history without creating a new local mutation from already-synced text.
+    Y.applyUpdate(this.doc, update, REMOTE);
+    this.adoptPresentation(remote.presentation);
+    this.current = next;
+    this.canComment = remote.canComment;
+    const snapshot = this.snapshot();
+    this.persist();
+    const accepted = acceptFile();
+    this.options.onChange?.(snapshot, this.presentation);
+    return accepted;
+  }
+
   /** Merge a native file revision without replacing the Y.Doc or editor binding. */
   reconcileExternalDocument(base: DocumentSnapshot, external: DocumentSnapshot): boolean {
     if (!this.initialized || !this.canEdit || this.frozen || this.dead) return false;

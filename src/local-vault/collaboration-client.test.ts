@@ -60,6 +60,40 @@ class Server {
 }
 const clients: FileCollaborationClient[] = [];
 describe("intentional native file body replacement", () => {
+  it("confirms only the exact hosted file and preserves the pending local update", async () => {
+    const server = new Server(), journal = new Journal();
+    let unavailable = false;
+    const editor = client(server, journal, (method, params, signal) =>
+      unavailable && method === "read" ? Promise.reject(new Error("Offline")) : server.request(method, params, signal));
+    await editor.start();
+    editor.mutate(doc => documentText(doc, "body").insert(0, "Native "));
+    const peer = new Y.Doc();
+    try {
+      Y.applyUpdate(peer, Buffer.from(server.state.update, "base64"));
+      const vector = Y.encodeStateVector(peer), body = documentText(peer, "body");
+      body.insert(body.length, " CLI");
+      const next = applyVaultCollaboration(server.state, server.bytes,
+        [Buffer.from(Y.encodeStateAsUpdate(peer, vector)).toString("base64")]);
+      server.state = next.state; server.bytes = next.bytes;
+    } finally { peer.destroy(); }
+    const accept = vi.fn(() => true);
+    unavailable = true;
+    expect(await editor.confirmHostedProjection("Shared.textpack", server.state.revision, accept)).toBe(false);
+    unavailable = false;
+    expect(await editor.confirmHostedProjection("Shared.textpack", "f".repeat(64), accept)).toBe(false);
+    expect(accept).not.toHaveBeenCalled();
+    expect(documentText(editor.doc, "body").toString()).toBe("Native Hello");
+    expect(await editor.confirmHostedProjection("Shared.textpack", server.state.revision, accept)).toBe(true);
+    expect(accept).toHaveBeenCalledOnce();
+    expect(documentText(editor.doc, "body").toString()).toBe("Native Hello CLI");
+    expect(editor.hasPendingChanges).toBe(true);
+    expect(JSON.parse(journal.load(editor.journalKey)!).revision).toBe(server.state.revision);
+    expect(server.pushes).toEqual([]);
+    expect(await editor.flush()).toBe(true);
+    expect(server.pushes).toHaveLength(1);
+    expect(documentText(editor.doc, "body").toString()).toBe("Native Hello CLI");
+  });
+
   it("retries one lost acknowledgement, then retains later local editing", async () => {
     const server = new Server(), editor = client(server);
     await editor.start();

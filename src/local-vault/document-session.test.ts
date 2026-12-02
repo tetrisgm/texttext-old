@@ -162,6 +162,20 @@ describe("external file observation during shared editing", () => {
       client.destroy();
     }
   });
+  it("does not accept a confirmed projection over a newer file observation", async () => {
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
+    const fresh = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Peer edit") };
+    const newer = { ...fresh, hash: "newer" };
+    const confirmHostedProjection = vi.fn(async (_path: string, _hash: string, accept: () => boolean) => {
+      session.replaceFile(newer);
+      return accept();
+    });
+    Reflect.set(session, "native", { capabilities: ["external-body-replacement"] });
+    Reflect.set(session, "shared", { hasPendingChanges: true, confirmHostedProjection });
+    expect(await Reflect.get(session, "reconcileObservedFile").call(session, before, fresh)).toBe(false);
+    expect(confirmHostedProjection).toHaveBeenCalledOnce();
+    expect(session.file).toBe(newer);
+  });
   it("assigns a fresh identity to a later intentional save of identical bytes", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
     const other = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Intentional edit") };
