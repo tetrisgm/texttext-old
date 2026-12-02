@@ -332,6 +332,18 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         XCTAssertTrue(window.makeFirstResponder(view))
         _ = try await view.evaluateJavaScript("document.querySelector('input').focus()")
+        #if TEXTTEXT_STRESS_ACTOR
+        let diagnosed = expectation(description: "Save failure logged before its recovery sheet")
+        let sheetObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willBeginSheetNotification, object: window, queue: .main
+        ) { notification in
+            MainActor.assumeIsolated {
+                XCTAssertTrue(BlockingErrorLog.hasDiagnostic(forSheetOn: notification.object as? NSWindow))
+                diagnosed.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(sheetObserver) }
+        #endif
         let previousResponder = window.firstResponder
         window.performClose(nil)
         guard window.isVisible else { XCTFail("Production close released the window before its durable renderer reply"); return }
@@ -345,6 +357,9 @@ final class LocalVaultSessionLifecycleTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         let sheet = try XCTUnwrap(window.attachedSheet, "A timed-out window close must show a recovery prompt")
+        #if TEXTTEXT_STRESS_ACTOR
+        await fulfillment(of: [diagnosed], timeout: 1)
+        #endif
         XCTAssertTrue(window.isVisible)
         XCTAssertFalse(window.ignoresMouseEvents, "A refused close must restore input")
         window.endSheet(sheet)
