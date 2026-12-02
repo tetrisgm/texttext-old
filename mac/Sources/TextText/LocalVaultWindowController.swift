@@ -916,7 +916,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         deliverCaptureLaunch()
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard webView === self.webView else { return }
+        guard webView === self.webView, !shutDown else { return }
+        BlockingErrorLog.record("recover-editor", reason: "web-content-process-terminated")
         loaded = false
         // Native-delivered clipboard bytes remain available until the raw
         // recovery journal acknowledges them, even if JavaScript dies first.
