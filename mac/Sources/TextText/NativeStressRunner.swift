@@ -602,6 +602,17 @@ final class NativeStressRunner {
                 try await peerView.evaluateJavaScript("!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable") as? Bool == true
             }
             return ["type": "replay-peer-ready", "round": round]
+        case "hold-replay-acknowledgment":
+            _ = try requireActorAccount()
+            guard opened, controller.window?.isVisible == false else {
+                throw NativeStressActor.Failure("Lost-acknowledgment check requires a fresh hidden Home fixture.")
+            }
+            controller.stressHoldReplayPush = true
+            controller.present()
+            try await until("Background replay did not reach the held acknowledgment.") {
+                self.controller.stressReplayPushWaiting
+            }
+            return ["type": "replay-acknowledgment-held", "round": round]
         case "sign-out-during-replay":
             _ = try requireActorAccount()
             guard opened, controller.window?.isVisible == false, let withdrawReplayAccount else {

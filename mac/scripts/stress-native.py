@@ -216,7 +216,8 @@ def main():
                     break
                 try:
                     fresh_attestation = json.loads(attestation)
-                    if fresh_attestation.get("type") != "attest":
+                    expected_type = "home-ready" if json.loads(hello_line).get("homeReplay") is True else "attest"
+                    if fresh_attestation.get("type") != expected_type:
                         raise ValueError("not an attestation")
                 except ValueError:
                     fail("Native actor did not attest after the crash.", round_)

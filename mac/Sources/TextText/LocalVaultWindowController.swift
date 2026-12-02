@@ -736,10 +736,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     self.captureFormRefusedExit = !decision.acknowledged && (value as? [String: Any])?["refusal"] as? String == "capture"
                     if !decision.acknowledged {
                         let stage = (value as? [String: Any])?["refusal"] as? String
-                        let reason = ["selected-note", "document-sessions", "capture"].first { $0 == stage } ?? "invalid-durability-receipt"
+                        let reason = ["selected-note", "document-sessions", "capture"].first { $0 == (stage ?? "") } ?? "invalid-durability-receipt"
                         let outcome = decision.durability?["outcome"] as? String
                         let receipt = ["durable", "local-file-durable", "pending", "storage-unavailable", "invalid-journal", "stale-lifecycle"]
-                            .first { $0 == outcome } ?? "missing-or-invalid"
+                            .first { $0 == (outcome ?? "") } ?? "missing-or-invalid"
                         BlockingErrorLog.record("flush-workspace", reason: "\(reason)/\(receipt)")
                     }
                     let previous = self.passageExitDecision
