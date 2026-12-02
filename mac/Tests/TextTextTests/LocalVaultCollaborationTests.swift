@@ -330,6 +330,8 @@ final class LocalVaultCollaborationTests: XCTestCase {
     @MainActor
     func testCheckpointClassificationIsScopedWithoutChangingExistingErrorCodes() {
         XCTAssertEqual(LocalVaultWindowController.checkpointFailureKind(LocalVaultSyncFailure.busy, method: "collaborationCheckpoint"), "sync-busy")
+        let changed = LocalVaultCollaborationError(code: "local_changed", message: "Private fixture text", path: "/private/fixture")
+        XCTAssertEqual(LocalVaultWindowController.checkpointFailureKind(changed, method: "collaborationCheckpoint"), "sync-changed")
         for method in ["collaborationOpen", "collaborationRead", "read", "collaborationClose"] {
             XCTAssertNil(LocalVaultWindowController.checkpointFailureKind(LocalVaultSyncFailure.busy, method: method))
         }

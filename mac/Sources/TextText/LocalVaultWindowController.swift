@@ -2171,7 +2171,17 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     static func checkpointFailureKind(_ error: Error, method: String) -> String? {
-        method == "collaborationCheckpoint" ? LocalVaultCheckpointFailureKind.classify(error).rawValue : nil
+        guard method == "collaborationCheckpoint" else { return nil }
+        if let error = error as? LocalVaultCollaborationError {
+            switch error.code {
+            case "local_changed": return LocalVaultCheckpointFailureKind.syncChanged.rawValue
+            case "session_closed": return LocalVaultCheckpointFailureKind.sharedSession.rawValue
+            case "account_changed": return LocalVaultCheckpointFailureKind.sharedAccount.rawValue
+            case "400": return LocalVaultCheckpointFailureKind.sharedInvalid.rawValue
+            default: break
+            }
+        }
+        return LocalVaultCheckpointFailureKind.classify(error).rawValue
     }
     static func collaborationErrorCode(_ error: Error, method: String) -> String {
         if let typed = error as? LocalVaultCollaborationError { return typed.code }

@@ -162,6 +162,18 @@ describe("external file observation during shared editing", () => {
       client.destroy();
     }
   });
+  it("uses a three-way merge when a changed body races a pending native edit", async () => {
+    const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
+    const fresh = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Peer edit") };
+    const replaceObservedBody = vi.fn();
+    const reconcileExternalDocument = vi.fn(() => true);
+    Reflect.set(session, "native", { capabilities: ["external-body-replacement"] });
+    Reflect.set(session, "shared", { hasPendingChanges: true, replaceObservedBody, reconcileExternalDocument });
+    expect(await Reflect.get(session, "reconcileObservedFile").call(session, before, fresh)).toBe(true);
+    expect(replaceObservedBody).not.toHaveBeenCalled();
+    expect(reconcileExternalDocument).toHaveBeenCalledWith(readDocument(before), readDocument(fresh));
+    expect(session.file).toBe(fresh);
+  });
   it("assigns a fresh identity to a later intentional save of identical bytes", async () => {
     const session = new VaultDocumentSession({ namespace: "https://texttext.test", workspaceId: "workspace", itemId, localFiles: true }, before);
     const other = { ...before, hash: "after", markdown: before.markdown.replace("Original", "Intentional edit") };
