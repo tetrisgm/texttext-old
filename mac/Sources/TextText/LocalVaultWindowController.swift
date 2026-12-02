@@ -1604,7 +1604,24 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     engine: { [weak self] in self?.connection?.collaborationEngine },
                     didRelease: { [weak self] in self?.connection?.schedule() })
             }
+            let isReplayRequest = startsBackgroundReplay ||
+                (method == "collaborationPush" && (params["itemId"] as? String).map {
+                    collaboration?.hasBackgroundSession(for: $0) == true
+                } == true)
+            let replayLog = Logger(subsystem: "app.texttext.mac", category: "pending-replay")
+            if isReplayRequest { replayLog.info("Started \(method, privacy: .public)") }
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self, weak connection = self.connection] result in
+                if isReplayRequest {
+                    switch result {
+                    case .success(let value):
+                        let count = (value?["paths"] as? [String])?.count ?? -1
+                        replayLog.info("Completed \(method, privacy: .public) candidates=\(count, privacy: .public)")
+                    case .failure(let error):
+                        let status = (error as? LocalVaultCollaborationError)?.status ?? -1
+                        let cancelled = error is CancellationError
+                        replayLog.error("Failed \(method, privacy: .public) status=\(status, privacy: .public) cancelled=\(cancelled, privacy: .public)")
+                    }
+                }
 #if TEXTTEXT_STRESS_ACTOR
                 if method == "collaborationOpen", params["backgroundReplay"] as? Bool == true,
                    case .success = result, let self, self.stressHoldReplayOpen {

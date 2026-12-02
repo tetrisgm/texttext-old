@@ -981,6 +981,10 @@ final class LocalVaultCollaboration {
                 message: "The file changed outside shared editing.", path: current)
         }
     }
+    func hasBackgroundSession(for itemId: String) -> Bool {
+        localSessions.values.contains { $0.itemId == itemId && $0.background }
+    }
+
     func start(id: String, method: String, params: [String: Any], root: URL, completion: @escaping (Result<[String: Any]?, Error>) -> Void) {
         guard !retired else { completion(.failure(LocalVaultCollaborationError(code: "session_closed", message: "This editing session has closed."))); return }
         guard tasks[id] == nil, tasks.count < 8 else { completion(.failure(LocalVaultCollaborationError(code: "429", message: "Too many collaboration requests."))); return }
