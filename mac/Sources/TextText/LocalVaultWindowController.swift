@@ -77,7 +77,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private(set) var rendererUnavailable = false
     private var rendererRecoveryGeneration = UUID()
     private var rendererRecoveryPending = false
-    private weak var recoveryNavigation: WKNavigation?
+    private var recoveryNavigation: WKNavigation?
+    private var recoveryLoadTimeout: Task<Void, Never>?
     private var lastAutomaticRendererRecovery: TimeInterval?
     private let nativeSaveBarrier = NativeSaveBarrier()
     private var passageExitDecision: NativePassageExitDecision = .stayOpen
@@ -104,6 +105,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         var connectsAutomatically = true
         var didCreateConnection: ((LocalVaultConnectionController) -> Void)?
         var beforeNativeWrite: (@Sendable () -> Void)?
+        var recoveryLoadDeadline: Duration = .seconds(15)
     }
     private let testDependencies: TestDependencies?
     private let connectionPool: WorkspaceConnectionPool?
@@ -360,6 +362,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         cancelCaptureLaunch()
         onSpotlightChange?(nil)
         rendererRecoveryGeneration = UUID()
+        clearRecoveryNavigation()
         legacyRecoveryGeneration = UUID()
         legacyDraftsWindow?.close(); legacyDraftsWindow = nil
         nativeSaveBarrier.cancel()
@@ -906,7 +909,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func newDocument() { guard attachmentReady, inputFences.isEmpty, !shutDown else { return }; emit("texttext:vault-new", value: [:]) }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !rendererUnavailable else { return }
-        if navigation === recoveryNavigation { recoveryNavigation = nil }
+        if let recoveryNavigation {
+            guard navigation === recoveryNavigation else { return }
+            clearRecoveryNavigation()
+        }
         if let freshWindowScript {
             let controller = webView.configuration.userContentController
             let retained = controller.userScripts.filter { $0 !== freshWindowScript }
@@ -928,17 +934,28 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
 
     private func handleRecoveryNavigationFailure(_ navigation: WKNavigation?, in webView: WKWebView, error: Error) {
         guard webView === self.webView, let navigation, navigation === recoveryNavigation, !shutDown else { return }
+        failRecoveryLoad(reason: "recovery-navigation-failed", error: error)
+    }
+
+    private func clearRecoveryNavigation() {
         recoveryNavigation = nil
+        recoveryLoadTimeout?.cancel()
+        recoveryLoadTimeout = nil
+    }
+
+    private func failRecoveryLoad(reason: String, error: Error? = nil) {
+        clearRecoveryNavigation()
         rendererUnavailable = true
         nativeSaveBarrier.cancel()
-        BlockingErrorLog.record("recover-editor", reason: "recovery-navigation-failed", error: error)
+        webView.stopLoading()
+        BlockingErrorLog.record("recover-editor", reason: reason, error: error)
         showStoppedEditor()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView, !shutDown else { return }
         BlockingErrorLog.record("recover-editor", reason: "web-content-process-terminated")
-        recoveryNavigation = nil
+        clearRecoveryNavigation()
         loaded = false
         // Native-delivered clipboard bytes remain available until the raw
         // recovery journal acknowledges them, even if JavaScript dies first.
@@ -1121,8 +1138,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private func loadEditorDocument(recovering: Bool = false) {
         loaded = false
         pageBridge.prepare(webView.configuration.userContentController)
+        clearRecoveryNavigation()
         let navigation = webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
-        recoveryNavigation = recovering ? navigation : nil
+        guard recovering else { return }
+        guard let navigation else {
+            failRecoveryLoad(reason: "recovery-navigation-not-started")
+            return
+        }
+        recoveryNavigation = navigation
+        let deadline = testDependencies?.recoveryLoadDeadline ?? .seconds(15)
+        recoveryLoadTimeout = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: deadline) } catch { return }
+            guard let self, self.recoveryNavigation === navigation, !self.shutDown else { return }
+            self.failRecoveryLoad(reason: "recovery-navigation-timeout")
+        }
     }
 
     private func sendPendingOpen() {

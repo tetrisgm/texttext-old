@@ -49,6 +49,38 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertNil(window.attachedSheet)
     }
 
+    func testStalledRecoveryNavigationOffersManualReopen() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let entry = directory.appendingPathComponent("index.html")
+        try Data("<body>Ready</body>".utf8).write(to: entry)
+        let controller = LocalVaultWindowController(entry: entry, root: directory,
+            websiteDataStore: .nonPersistent(), testDependencies: .init(observesFiles: false, connectsAutomatically: false,
+                recoveryLoadDeadline: .milliseconds(100)))
+        defer { controller.shutdown() }
+        let window = try XCTUnwrap(controller.window)
+        let editor = try XCTUnwrap(window.contentView as? WKWebView)
+        for _ in 0..<250 {
+            if !editor.isLoading, editor.url == entry { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(editor.url, entry)
+        // Block the replacement page's load without touching any other process.
+        try Data("<script>const end=Date.now()+1500;while(Date.now()<end){}</script>".utf8).write(to: entry)
+        controller.webViewWebContentProcessDidTerminate(editor)
+        for _ in 0..<100 {
+            if window.contentView !== editor { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(controller.rendererUnavailable)
+        let stack = try XCTUnwrap(window.contentView?.subviews.first as? NSStackView)
+        XCTAssertTrue(stack.arrangedSubviews.contains { ($0 as? NSButton)?.title == "Reopen editor" })
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(window.attachedSheet)
+    }
+
     func testFailedRecoveryNavigationOffersManualReopen() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
