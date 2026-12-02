@@ -809,6 +809,56 @@ final class NativeStressRunner {
             _ = try requireActorAccount()
             guard revision != remote.revision else { throw NativeStressActor.Failure("The hosted replacement did not advance the revision.") }
             return ["type": "hosted-history-replaced", "round": round]
+        case "quit-save-timeout-probe":
+            try await requireSelected()
+            guard let own = lastAcceptedOwnEdit, own.id == "r\(round)-mac-app",
+                  let visible = try await body(), visible.components(separatedBy: own.text).count == 2 else {
+                throw NativeStressActor.Failure("The quit timeout probe requires a fresh accepted edit.")
+            }
+            // Hold only the response, after the actual renderer flush has run.
+            // The elapsed timeout must not authorize exit or consume the retry.
+            guard try await evaluate("""
+                (() => {
+                  const flush = window.texttextFlushForNativeClose;
+                  if (typeof flush !== 'function') return false;
+                  window.texttextFlushForNativeClose = async (...args) => {
+                    window.texttextFlushForNativeClose = flush;
+                    const receipt = await flush(...args);
+                    await new Promise(resolve => {
+                      const release = () => {
+                        clearTimeout(fallback);
+                        delete window.texttextStressReleaseQuitReceipt;
+                        resolve();
+                      };
+                      const fallback = setTimeout(release, 30000);
+                      window.texttextStressReleaseQuitReceipt = release;
+                    });
+                    window.texttextStressQuitReceiptReturned = receipt?.ok === true;
+                    return receipt;
+                  };
+                  return true;
+                })()
+                """) == "true" else {
+                throw NativeStressActor.Failure("The renderer save hook is unavailable.")
+            }
+            let accepted = await withCheckedContinuation { continuation in
+                controller.flushForQuit { continuation.resume(returning: $0) }
+            }
+            guard !accepted, try await evaluate("typeof window.texttextStressReleaseQuitReceipt === 'function'") == "true" else {
+                throw NativeStressActor.Failure("Quit did not time out while holding a real save receipt.")
+            }
+            _ = try await evaluate("window.texttextStressReleaseQuitReceipt()")
+            try await until("The original renderer save did not return success after release.", bound: 5) {
+                try await self.evaluate("window.texttextStressQuitReceiptReturned === true") == "true"
+            }
+            let retried = await withCheckedContinuation { continuation in
+                controller.flushForQuit { continuation.resume(returning: $0) }
+            }
+            let saved = try LocalVaultDocumentStore(root: config.root).read(path: config.relativePath)
+            guard retried, saved.contents.markdown.components(separatedBy: own.text).count == 2 else {
+                throw NativeStressActor.Failure("Independent Quit retry did not preserve the accepted edit exactly once.")
+            }
+            return ["type": "quit-save-timeout-probe", "round": round, "timedOut": true, "retrySaved": true]
         case "close-probe":
             try await requireSelected()
             guard windowGeneration == 1, try mailboxGeneration() == 1, !normalWindowClosed,
