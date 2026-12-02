@@ -16,6 +16,8 @@ Build 1377 is installed. A new edit to the recovered December test note survived
 
 - On installed 1377, the Mac editor and an independent signed-in Chrome editor both stayed open on the recovered test item while the CLI appended. Mac and web edits then landed on the same item. Both editors showed all three markers. Mac Quit and browser shutdown were clean, and an independent hosted read matched the full local Markdown with each marker exactly once. These staggered edits exercise live multi-client synchronization. A collision where all writers have unacknowledged edits simultaneously remains open.
 
+- On installed 1377, Chrome buffered an offline edit while the Mac edited and quit and the CLI advanced the hosted note. The independent read before reconnect had the CLI marker and neither pending marker. Chrome reconnected without a reload, and the reopened Mac and Chrome editor then showed all three. The full local and hosted Markdown matched with each marker exactly once. This covers delayed concurrent delivery. Same-span replacement during a native checkpoint remains open.
+
 ## Blockers and known gaps
 
 - **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
