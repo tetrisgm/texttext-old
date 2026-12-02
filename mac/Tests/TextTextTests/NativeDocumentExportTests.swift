@@ -89,7 +89,7 @@ final class NativeDocumentExportTests: XCTestCase {
             "itemId": id, "lifecycle": "fixture", "fileHash": TextTextStableDigest.sha256Hex(bytes)]]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: receipt), as: UTF8.self)
         let entry = f.base.appendingPathComponent("index.html")
-        try Data(("<script>window.failSave=false;window.flushes=0;window.texttextFlushForNativeClose=async()=>{flushes++;return failSave?{ok:false}:" + json + ";};window.ready=true;</script>").utf8).write(to: entry)
+        try Data(("<script>window.failSave=false;window.flushes=0;window.texttextFlushForNativeClose=async()=>{throw new Error('Export must not flush the application');};window.texttextFlushForNativeExport=async()=>{flushes++;return failSave?{ok:false}:" + json + ";};window.ready=true;</script>").utf8).write(to: entry)
         let owner = LocalVaultAccountCredential(origin: URL(string: "https://texttext.test")!, token: "fixture-owner", accountId: "owner")
         var account: LocalVaultAccountCredential? = owner
         let controller = LocalVaultWindowController(entry: entry, root: f.source, websiteDataStore: .nonPersistent(), verifiedCredentials: { account },

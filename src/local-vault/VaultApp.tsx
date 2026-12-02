@@ -1116,10 +1116,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const localFileModeRef = useRef(false);
   const idleAfterRefusedOpenRef = useRef<(() => boolean) | undefined>(undefined);
   useEffect(() => {
-    const nativeWindow = window as Window & {
+    type NativeFlushHooks = {
       texttextFlushForSignOut?: () => Promise<boolean>;
+      texttextFlushForNativeExport?: NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>;
       texttextFlushForNativeClose?: () => Promise<{ ok: boolean; idle: boolean; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
     };
+    const nativeWindow = window as Window & NativeFlushHooks;
     const flushApplication = async () => {
       if (!nativeCaptureHandoff.current.mayClose()) { setError("Save or cancel the capture before closing TextText."); return false; }
       const ok = await flushRef.current(true) && await flushDocumentSessions() && nativeCaptureHandoff.current.mayClose();
@@ -1127,8 +1129,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       return ok;
     };
     nativeWindow.texttextFlushForSignOut = flushApplication;
-    nativeWindow.texttextFlushForNativeClose = async () => {
-      const ok = await flushApplication();
+    const flushSelected = async (flush: () => Promise<boolean>): ReturnType<NonNullable<NativeFlushHooks["texttextFlushForNativeClose"]>> => {
+      const ok = await flush();
       const durability = await durabilityResultRef.current();
       const selectedFile = selectedRef.current;
       const currentFile = currentFileRef.current?.();
@@ -1139,7 +1141,13 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
           itemId: packIdentity(localFile.markdown), lifecycle: `local-file:${localFile.path}`, fileHash: localFile.hash }
           : { outcome: ok ? "durable" : "pending" }) };
     };
-    return () => { delete nativeWindow.texttextFlushForSignOut; delete nativeWindow.texttextFlushForNativeClose; };
+    nativeWindow.texttextFlushForNativeClose = () => flushSelected(flushApplication);
+    nativeWindow.texttextFlushForNativeExport = () => flushSelected(() => flushRef.current(true));
+    return () => {
+      delete nativeWindow.texttextFlushForSignOut;
+      delete nativeWindow.texttextFlushForNativeClose;
+      delete nativeWindow.texttextFlushForNativeExport;
+    };
   }, []);
   const publishFlushRef = useRef<() => Promise<string | false>>(async () => false);
   const saveStoryDetailsRef = useRef<(details: StoryDetails) => Promise<string | false>>(async () => false);

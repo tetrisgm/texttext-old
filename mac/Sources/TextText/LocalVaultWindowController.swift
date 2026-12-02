@@ -406,7 +406,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             // Export flushes the selected document without issuing an agent Stop
             // or coalescing into the native exit/remote-stop decision barrier.
             let value = try await web.callAsyncJavaScript(
-                "return await window.texttextFlushForNativeClose?.() ?? {ok:false}", arguments: [:], in: nil, contentWorld: .page)
+                "return await window.texttextFlushForNativeExport?.() ?? {ok:false}", arguments: [:], in: nil, contentWorld: .page)
             let decision = Self.nativeFlushDecision(value)
             guard decision.acknowledged else {
                 let flushSucceeded = (value as? [String: Any])?["ok"] as? Bool == true
