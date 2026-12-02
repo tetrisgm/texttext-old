@@ -18,6 +18,20 @@ final class NativeStressReaderActionTests: XCTestCase {
         throw CocoaError(.coderInvalidValue)
     }
     @MainActor
+    func testStressRendererDeadlineIgnoresLateReply() async throws {
+        var lateReply: (@MainActor (Any?, Error?) -> Void)?
+        do {
+            _ = try await NativeStressRunner.boundedRendererReply(timeout: .milliseconds(10)) { lateReply = $0 }
+            XCTFail("A missing WebKit reply must fail the run.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Stress renderer did not respond before its deadline.")
+        }
+        let stale = try XCTUnwrap(lateReply)
+        stale("late", nil)
+        let current = try await NativeStressRunner.boundedRendererReply { $0("current", nil) }
+        XCTAssertEqual(current, "current")
+    }
+    @MainActor
     func testBlockingNoticeIsDistinguishedFromOrdinaryOfflineStatus() async throws {
         let view = try await view("<section id='editor' data-collaboration-state='offline'><div class='vault-notice' role='status'>Status</div></section>")
         let offline = try await view.evaluateJavaScript(NativeStressRunner.blockingEditorNotice)

@@ -1093,10 +1093,29 @@ final class NativeStressRunner {
     /// action; it never writes document content.
     private func evaluate(_ script: String) async throws -> String {
         let wrapped = "JSON.stringify((()=>{ return (\(script)); })() ?? null)"
-        return try await withCheckedThrowingContinuation { continuation in
-            webView.evaluateJavaScript(wrapped) { value, error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume(returning: value as? String ?? "null") }
+        return try await Self.boundedRendererReply { reply in
+            webView.evaluateJavaScript(wrapped, completionHandler: reply)
+        }
+    }
+
+    static func boundedRendererReply(
+        timeout: Duration = .seconds(5),
+        evaluate: (@escaping @MainActor (Any?, Error?) -> Void) -> Void
+    ) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            var pending: CheckedContinuation<String, Error>? = continuation
+            let watchdog = Task { @MainActor in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard let request = pending else { return }
+                pending = nil
+                request.resume(throwing: NativeStressActor.Failure("Stress renderer did not respond before its deadline."))
+            }
+            evaluate { value, error in
+                guard let request = pending else { return }
+                pending = nil
+                watchdog.cancel()
+                if let error { request.resume(throwing: error) }
+                else { request.resume(returning: value as? String ?? "null") }
             }
         }
     }
