@@ -651,6 +651,25 @@ final class NativeStressRunner {
             // Account retirement already closed the workspace attachment.
             opened = false
             return ["type": "replay-account-withdrawn", "round": round]
+        case "probe-modal-diagnostic":
+            _ = try requireActorAccount()
+            guard opened, try await evaluate(Self.homeReady) == "true", NSApp.modalWindow == nil else {
+                throw NativeStressActor.Failure("Modal diagnosis requires a ready Home with no active dialog.")
+            }
+            let alert = NSAlert()
+            alert.messageText = "Disposable diagnostic test"
+            alert.addButton(withTitle: "OK")
+            let dismiss = Timer(timeInterval: 0.25, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.stopModal() }
+            }
+            RunLoop.main.add(dismiss, forMode: .modalPanel)
+            defer { dismiss.invalidate() }
+            BlockingErrorLog.showModal(alert, operation: "stress-modal", reason: "injected-diagnostic-probe")
+            alert.window.orderOut(nil)
+            guard failure == "Unexpected native modal with a diagnostic." else {
+                throw NativeStressActor.Failure("The stress harness did not register the modal before display.")
+            }
+            return ["type": "modal-diagnostic-captured", "round": round]
         case "observe-home":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true" else {
