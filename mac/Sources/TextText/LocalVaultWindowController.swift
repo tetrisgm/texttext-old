@@ -408,7 +408,19 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             let value = try await web.callAsyncJavaScript(
                 "return await window.texttextFlushForNativeClose?.() ?? {ok:false}", arguments: [:], in: nil, contentWorld: .page)
             let decision = Self.nativeFlushDecision(value)
-            guard decision.acknowledged, decision.durability?["itemId"] as? String == itemId else { throw NativeDocumentExportError.pendingSave }
+            guard decision.acknowledged else {
+                let flushSucceeded = (value as? [String: Any])?["ok"] as? Bool == true
+                Logger(subsystem: "app.texttext.mac", category: "export").error(
+                    "Export refused: durability was not acknowledged, flushSucceeded=\(flushSucceeded, privacy: .public)"
+                )
+                throw NativeDocumentExportError.pendingSave
+            }
+            guard decision.durability?["itemId"] as? String == itemId else {
+                Logger(subsystem: "app.texttext.mac", category: "export").error(
+                    "Export refused: durability did not identify the selected item"
+                )
+                throw NativeDocumentExportError.pendingSave
+            }
             guard current() else { throw NativeDocumentExportError.changed }
             let hash = decision.durability?["fileHash"] as? String
             let bytes = try await Task.detached(priority: .userInitiated) {
