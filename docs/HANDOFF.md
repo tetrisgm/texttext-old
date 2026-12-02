@@ -2,7 +2,7 @@
 
 ## Current work
 
-Build 1383 is installed. On the original disposable December note, a native edit followed immediately by navigation to Workspace home reached the hosted item exactly once without reopening the note. The navigation showed no blocking dialog and the full local and hosted Markdown matched. The signed build includes the final upload attempt on navigation (`f23109be`). Offline close followed by restart with a different note selected still needs verification.
+Build 1384 is installed with the reconnect drain fix (`6e93755f`). On signed build 1383, the original disposable December note, a native edit followed immediately by navigation to Workspace home reached the hosted item exactly once without reopening the note. The navigation showed no blocking dialog and the full local and hosted Markdown matched. The signed build includes the final upload attempt on navigation (`f23109be`). Offline close followed by restart with a different note selected still needs an implementation and verification. Claude Fable 5.2 Low reviewed the [startup replay design](plans/mac-reliability.md#closed-note-replay).
 
 - `df94e147` fixes the false **Keep editing** prompt while a clean note restores. The packaged renderer replay with a stalled collaboration read fails on 1371 and passes on 1372 without writing a checkpoint. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`.
 - `960fa9bd` lets Quit preserve an acknowledged capture draft. On signed 1375, immediate Quit after entering a disposable Unicode draft produced no refusal. After restart, File → Recover unfinished captures restored the exact draft. An isolated injected recovery-write failure still refused Quit and kept the form intact.

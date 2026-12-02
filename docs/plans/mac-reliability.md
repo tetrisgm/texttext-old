@@ -9,3 +9,13 @@
 The existing native test passed with file observation enabled. The installed-app failure remains unresolved.
 
 Build 1364 records native checkpoint refusals. The export alert can also arise when the app-wide flush fails or when the returned durability record does not name the selected item. An empty checkpoint log cannot distinguish these cases. At the next refusal, capture both the recovery download and the native log before retrying. If the checkout remains clean in the log, inspect the export flush response and selected-item identity check.
+
+## Closed-note replay
+
+The mirror protects a pending collaboration checkpoint from ordinary file uploads. The collaboration session that can send the checkpoint currently opens when the note is selected. Startup and reconnect need to discover and resume the pending session even when the workspace opens at Home.
+
+- Enumerate completed, pending checkpoints for the verified account and workspace. Report incomplete transactions and reuse native recovery before replay. Revalidate the item's identity and projected file when acquiring its lease.
+- Resume one item at a time through the existing collaboration owner. Let the editor attach to an existing owner if the note opens during replay. Native exclusive leases still arbitrate across windows and processes. Background acquisition must avoid the UI focus path.
+- Use the journal's persisted batch ID and authoritative confirmation. Claude Fable 5.2 Low recommended a read-only replay worker. The existing engine must checkpoint an acknowledged state and its converged projection, so reuse that transaction under the lease.
+- Stop scheduling on Quit or account change. Fence each request and checkpoint by account lifetime and use existing epoch reconciliation before clearing pending state. Log operation and outcome codes without raw item IDs, paths or text.
+- Verify offline close followed by restart at Home, an editor opening during replay, lost acknowledgment followed by restart, account switch, and an epoch change. Compare the full hosted and local document and require each accepted edit exactly once.
