@@ -289,9 +289,9 @@ enum NativeStressActor {
             // Cmd-Q or a system quit during a run: flush through production first.
             guard let runner else { return .terminateNow }
             Task { @MainActor in
-                _ = await runner.flush()
+                let saved = await runner.flush()
                 runner.finish()
-                exit(runner.failure == nil ? 0 : 1)
+                exit(saved && runner.failure == nil ? 0 : 1)
             }
             return .terminateCancel
         }
@@ -385,6 +385,15 @@ final class NativeStressRunner {
     // MARK: Main loop
 
     func main() async -> Int32 {
+        // Observe AppKit independently of the production logger. A missing
+        // diagnostic must never prevent an unexpected sheet from failing a run.
+        let center = NotificationCenter.default
+        let sheetObserver = center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.fail("Unexpected native sheet during stress run.")
+            }
+        }
+        defer { center.removeObserver(sheetObserver) }
         record(["kind": "start", "itemId": config.itemId, "workspaceId": config.workspaceId,
                 "adapter": "production LocalVaultWindowController + WKWebView native input", "mockedTransport": false,
                 "nativeVersion": adapterName])
@@ -431,7 +440,11 @@ final class NativeStressRunner {
                     response = errorResponse
                 }
             }
-            try reply(seq, response)
+            if let failure, response["type"] as? String != "error" {
+                try reply(seq, ["type": "error", "round": round, "message": failure])
+            } else {
+                try reply(seq, response)
+            }
             seq += 1
         }
         if Date() >= deadline { fail("Stress adapter total time limit reached.") }
