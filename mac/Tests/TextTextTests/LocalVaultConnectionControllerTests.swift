@@ -14,6 +14,43 @@ final class LocalVaultConnectionControllerTests: XCTestCase {
             mirrorPolicyFactory: { binding, account in makeTestMirrorPolicy(workspaceId: binding.workspaceId, accountId: account.accountId) }, syncPass: syncPass)
     }
     @MainActor
+    func testCompletedMirrorPassSignalsOnlyPendingNoteMoves() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CredentialRefreshProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        CredentialRefreshProtocol.setExpectedToken("Bearer fixture-before")
+        let account = LocalVaultAccountCredential(origin: URL(string: "https://texttext.test")!,
+            token: "fixture-before", accountId: "account-a")
+        var pass = 0
+        let connection = testConnection(root: root, session: session, verifiedCredentials: { account }, syncPass: { _ in
+            pass += 1
+            var report = LocalVaultSyncReport()
+            report.downloaded = 1
+            report.movedPendingReplay = pass == 2
+            return report
+        })
+        defer { connection.stop() }
+        _ = try await connection.connect(startSync: false)
+        for expected in [false, true, false] {
+            let completed = expectation(description: "The mirror pass delivered its file change")
+            connection.onChange = { status, filesChanged in
+                guard filesChanged else { return }
+                XCTAssertEqual(status["movedPendingReplay"] as? Bool ?? false, expected)
+                XCTAssertEqual(status["accountId"] as? String, account.accountId)
+                completed.fulfill()
+            }
+            connection.schedule()
+            await fulfillment(of: [completed], timeout: 3)
+            XCTAssertNil(connection.status["movedPendingReplay"], "The wake-up must not persist in later connection snapshots")
+        }
+        XCTAssertEqual(pass, 3)
+    }
+
+    @MainActor
     func testCatalogIssuesRemainVisibleWithoutClaimingHealthyAndClearOnAccountChange() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
