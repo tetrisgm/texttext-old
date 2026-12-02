@@ -2,11 +2,11 @@
 
 ## Current work
 
-Follow the [Mac reliability plan](plans/mac-reliability.md). The immediate work is to capture the intermittent save refusal on a private diagnostic build, fix the failing operation, and verify editing, moves, export, restart, sync and revocation before shipping.
+Current priority is the false **Keep editing** prompt on Mac Quit. Build 1370 is installed. The quit guard rechecks the editor set once when it changes during a save (`7cbbf05f`), publishes the save receipt before notifying callers, and logs timeouts and renderer failures (`538ed586`). Logs are local under subsystem `app.texttext.mac`, category `dialog`.
 
-- Installed 1363, source `11bf3213`, failed the second move followed by export. Restart cleared the block and a subsequent export matched the archive. See the [Astra review](reviews/2026-12-01-astra-document-lifecycle-review.md).
-- `bec486a8` exercised the existing two-move test with file observation enabled. It passed without reproducing the failure. `bbbe3dc7` adds local checkpoint error logging and compiled successfully. Build 1364 packages that diagnostic.
-- The [previous acceptance ledger](plans/private-mac-beta-acceptance.md) is historical evidence. Verification now follows the reliability plan.
+- Claude Fable 5.2 Low reviewed the Quit path. A save pass can refuse without issuing a checkpoint. The original refusal stage remains unconfirmed.
+- Live verification: 1369 saved a fresh edit on Quit and retained the text after restart and hosted readback. 1370 quit and closed a window from the restored fixture without showing the prompt.
+- The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
 ## Blockers and known gaps
 
