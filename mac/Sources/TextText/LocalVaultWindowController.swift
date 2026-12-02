@@ -252,7 +252,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if windowCloseApproved { return true }
         if windowClosePending { return false }
-        guard let releaseInput = fenceNativeInput() else { presentSaveFailure(); return false }
+        guard let releaseInput = fenceNativeInput() else {
+            BlockingErrorLog.record("close-window", reason: "input-fence-refused")
+            presentSaveFailure()
+            return false
+        }
         windowClosePending = true
         Task { @MainActor [weak self, weak sender] in
             guard let self, let sender else { releaseInput(); return }
@@ -298,7 +302,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     func flushForTermination(_ completion: @escaping (Bool) -> Void) {
-        guard let releaseInput = fenceNativeInput() else { completion(false); return }
+        guard let releaseInput = fenceNativeInput() else {
+            BlockingErrorLog.record("quit-workspace", reason: "input-fence-refused")
+            completion(false); return
+        }
         flushForSignOut { saved in
             if !saved { releaseInput() }
             completion(saved)
@@ -310,6 +317,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
+            BlockingErrorLog.record("close-workspace", reason: "capture-not-delivered")
             alert.messageText = "Capture is still waiting"
             alert.informativeText = "The capture form has not received this text. Keep it open to try again, or cancel this pending capture. Canceling does not delete any saved document."
             alert.addButton(withTitle: "Keep capture")
@@ -606,6 +614,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 guard !self.shutDown, self.root == root, self.watcherGeneration == startingGeneration,
                       self.pooledAttachment?.lease.id == startingAttachmentID else { return }
                 let alert = NSAlert()
+                BlockingErrorLog.record("review-saved-work", reason: verified ? "restart-required" : "account-unverified")
                 alert.messageText = verified ? "Reopen TextText to review saved work" : "Verify this account to review saved work"
                 alert.informativeText = verified
                     ? "This account is verified. Close and reopen TextText, then choose Review saved work again. This window keeps its original saved drafts until you explicitly review them."
@@ -674,6 +683,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             } catch {
                 guard stillCurrent() else { return }
                 let alert = NSAlert()
+                BlockingErrorLog.record("review-saved-work", reason: "account-adoption-failed", error: error)
                 alert.messageText = "Saved work is still on this Mac"
                 alert.informativeText = "\(error.localizedDescription)\n\nReconnect and close other TextText windows using this folder before trying again. You can open the folder to view your files."
                 alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Open folder")
@@ -682,14 +692,20 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     func flushForSignOut(_ completion: @escaping (Bool) -> Void) {
-        guard !attachmentLoading, !attachmentInvalidated else { completion(false); return }
+        guard !attachmentLoading, !attachmentInvalidated else {
+            BlockingErrorLog.record("flush-workspace", reason: attachmentInvalidated ? "attachment-invalidated" : "attachment-loading")
+            completion(false); return
+        }
         flushCurrentDocument(completion)
     }
     private func flushCurrentDocument(_ completion: @escaping (Bool) -> Void) {
         // A loading page still needs an explicit idle/durable receipt. Missing
         // renderer readiness cannot acknowledge accepted edits as saved.
         lastFlushDurability = nil
-        guard !rendererUnavailable, pendingCaptureLaunch?.text.isEmpty != false else { completion(false); return }
+        guard !rendererUnavailable, pendingCaptureLaunch?.text.isEmpty != false else {
+            BlockingErrorLog.record("flush-workspace", reason: rendererUnavailable ? "renderer-unavailable" : "capture-not-delivered")
+            completion(false); return
+        }
         let timeout: TimeInterval = agent?.hasUnconfirmedPassage == true ? 22 : 8
         nativeSaveBarrier.request(timeout: timeout, operation: { [weak self] finish in
             Task { @MainActor [weak self] in
@@ -720,11 +736,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         self.passageExitDecision = previous
                     }
                 } catch {
-                    if finish(false) {
-                        Logger(subsystem: "app.texttext.mac", category: "dialog").error(
-                            "Native close refused: renderer evaluation failed"
-                        )
-                    }
+                    BlockingErrorLog.record("flush-workspace", reason: "renderer-evaluation-failed", error: error)
+                    _ = finish(false)
                 }
             }
         }, completion: { [weak self] saved in
@@ -1430,6 +1443,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     guard case .recoveryRequired(let configURL, let reason) = error else { throw error }
                     let alert = NSAlert()
                     alert.alertStyle = .warning
+                    BlockingErrorLog.record("open-workspace-folder", reason: "settings-recovery-required")
                     alert.messageText = "TextText needs to recover its folder settings"
                     alert.informativeText = "The saved settings at \(configURL.path) cannot be read safely (\(reason)). TextText can keep a recovery copy and save the folder you selected. Your notes stay in their folder."
                     alert.addButton(withTitle: "Keep Backup and Continue")
@@ -2540,6 +2554,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let alert = NSAlert()
+        BlockingErrorLog.record("save-workspace-download", reason: "download-failed", error: error)
         alert.messageText = "The download could not be saved."
         alert.informativeText = error.localizedDescription
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
