@@ -337,6 +337,21 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             let acknowledgedWrongSelection = await receiptDuringOpen.value
             XCTAssertFalse(acknowledgedWrongSelection)
             XCTAssertNil(first.lastFlushDurability)
+            // The unconfirmed replacement reports a different selection, then crashes.
+            // Manual reopening must still target the original pending note.
+            let replacementPageValue = try await pageA.evaluateJavaScript("window.fixtureDocumentID")
+            let replacementPage = try XCTUnwrap(replacementPageValue as? String)
+            first.webViewWebContentProcessDidTerminate(pageA)
+            let panel = try XCTUnwrap(first.window?.contentView)
+            let controls = try XCTUnwrap(panel.subviews.first as? NSStackView)
+            let reopen = try XCTUnwrap(controls.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen editor" })
+            reopen.performClick(nil)
+            let quotedReplacement = String(decoding: try JSONSerialization.data(withJSONObject: replacementPage, options: [.fragmentsAllowed]), as: UTF8.self)
+            try await waitFor("window.fixtureDocumentID!==\(quotedReplacement)&&!!window.fixtureOpened", in: pageA)
+            let restoredAgain = try await pageA.evaluateJavaScript("window.fixtureOpened") as? [String: Any]
+            XCTAssertEqual(restoredAgain?["itemId"] as? String, idA)
+            XCTAssertEqual(restoredAgain?["path"] as? String, originalA.path)
+            XCTAssertEqual(try Data(contentsOf: archive), savedBytes)
             let exactSelection = try JSONSerialization.data(withJSONObject: ["path": originalA.path, "itemId": idA, "workspaceRoot": root.path])
             _ = try await pageA.evaluateJavaScript("window.fixtureSend('exact-selection','finderSelection',\(String(decoding: exactSelection, as: UTF8.self)));true")
             let acknowledgedExactSelection = await withCheckedContinuation { continuation in
