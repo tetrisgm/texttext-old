@@ -91,6 +91,7 @@ import { REQUEST_ADD_ITEM_AGENT_EVENT } from "./agent-task";
 import "./style.css";
 import { ExistingWindowFocused, readVaultFileForOpen } from "./shared-open";
 
+const nativeCloseCaptureError = "Save or cancel the capture before closing TextText.";
 const nativeCloseSaveError = "Some edits have not finished saving. Use the save or recovery controls in the open document, then try again.";
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const readForOpen = readVaultFileForOpen;
@@ -1124,14 +1125,14 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     const nativeWindow = window as Window & NativeFlushHooks;
     const applicationRefusal = async () => {
       if (!nativeCaptureHandoff.current.mayClose()) {
-        setError("Save or cancel the capture before closing TextText.");
+        setError(nativeCloseCaptureError);
         return "capture" as const;
       }
       // Exit only needs the save. Refreshing the listing can remount the editor mid-check.
       const refusal = !await flushRef.current(true, false) ? "selected-note"
         : !await flushDocumentSessions() ? "document-sessions"
         : !nativeCaptureHandoff.current.mayClose() ? "capture" : undefined;
-      if (refusal) setError(nativeCloseSaveError);
+      if (refusal) setError(refusal === "capture" ? nativeCloseCaptureError : nativeCloseSaveError);
       return refusal;
     };
     nativeWindow.texttextFlushForSignOut = async () => !await applicationRefusal();
@@ -1538,6 +1539,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const closeCapture = () => {
     captureContext.current?.unsubscribe(); captureContext.current = null;
     captureOpenRef.current = false;
+    setError(current => current === nativeCloseCaptureError ? "" : current);
     nativeCaptureHandoff.current.release(); setCaptureInitialText(""); setCaptureInitialTitle(""); setCaptureRecoveryStatus("");
     setCaptureMode(null); setPendingCreationLook(null);
   };

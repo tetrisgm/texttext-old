@@ -311,9 +311,14 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             completion(saved)
         }
     }
+    private var captureFormRefusedExit = false
+
     func presentSaveFailure() {
         guard !rendererUnavailable else { return }
         present()
+        // The open capture already explains why Quit was declined. A document
+        // save sheet would cover the controls needed to resolve the draft.
+        if captureFormRefusedExit { return }
         guard let window, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
@@ -689,6 +694,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         }
     }
     func flushForSignOut(_ completion: @escaping (Bool) -> Void) {
+        captureFormRefusedExit = false
         guard !attachmentLoading, !attachmentInvalidated else {
             BlockingErrorLog.record("flush-workspace", reason: attachmentInvalidated ? "attachment-invalidated" : "attachment-loading")
             completion(false); return
@@ -714,6 +720,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                         arguments: [:], in: nil, contentWorld: .page
                     )
                     let decision = Self.nativeFlushDecision(value)
+                    let priorCaptureRefusal = self.captureFormRefusedExit
+                    self.captureFormRefusedExit = !decision.acknowledged && (value as? [String: Any])?["refusal"] as? String == "capture"
                     if !decision.acknowledged {
                         let stage = (value as? [String: Any])?["refusal"] as? String
                         let reason = ["selected-note", "document-sessions", "capture"].first { $0 == stage } ?? "invalid-durability-receipt"
@@ -731,6 +739,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     if !finish(decision.acknowledged) {
                         self.lastFlushDurability = previousDurability
                         self.passageExitDecision = previous
+                        self.captureFormRefusedExit = priorCaptureRefusal
                     }
                 } catch {
                     BlockingErrorLog.record("flush-workspace", reason: "renderer-evaluation-failed", error: error)
