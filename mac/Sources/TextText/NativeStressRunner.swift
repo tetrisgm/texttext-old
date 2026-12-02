@@ -1116,6 +1116,17 @@ final class NativeStressRunner {
         String(data: try! JSONSerialization.data(withJSONObject: [value]), encoding: .utf8)!.dropFirst().dropLast().description
     }
 
+    // Match explicit editor states without logging any visible warning text.
+    static let blockingEditorNotice = """
+        !!document.querySelector('[data-collaboration-state="error"] .vault-notice, [data-collaboration-state="recovery"] .vault-notice')
+        """
+
+    private func requireNoBlockingEditorNotice() async throws {
+        guard try await evaluate(Self.blockingEditorNotice) != "true" else {
+            throw NativeStressActor.Failure("Unexpected blocking notice in the editor.")
+        }
+    }
+
     private static let failureSurface = """
         JSON.stringify({
           hasHeading: !!document.querySelector('.vault-context-location h2'),
@@ -1157,7 +1168,8 @@ final class NativeStressRunner {
             try await self.evaluate("document.querySelector('.vault-context-location h2')?.textContent?.trim() === \(self.expectedTitle)") == "true"
         }
         try await until("Test reader did not expose its edit action.") {
-            try await self.evaluate(NativeStressReaderAction.ready) == "true"
+            try await self.requireNoBlockingEditorNotice()
+            return try await self.evaluate(NativeStressReaderAction.ready) == "true"
         }
         _ = try await evaluate(NativeStressReaderAction.activate)
         try await Task.sleep(for: .seconds(1))
@@ -1165,7 +1177,8 @@ final class NativeStressRunner {
             _ = try await evaluate(NativeStressReaderAction.activate)
         }
         try await until("Test item did not enter the real document editor.") {
-            try await self.evaluate("!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable") == "true"
+            try await self.requireNoBlockingEditorNotice()
+            return try await self.evaluate("!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable") == "true"
         }
         try await until("Test editor did not join the shared document; a local-only editor cannot pass six-client readiness.") {
             try await self.evaluate("(()=>{const shared=document.querySelector('[data-collaboration-state=\"ready\"]');return (shared?.dataset.collaborationItem||'').toLowerCase() === \(self.expectedItem) && !!shared.querySelector('[aria-label=\"Document body\"]')?.isContentEditable})()") == "true"
@@ -1351,6 +1364,7 @@ final class NativeStressRunner {
         let end = Date().addingTimeInterval(NativeStressActor.observeBound)
         var last = "", ids: [String] = [], stable = 0
         while true {
+            try await requireNoBlockingEditorNotice()
             if let current = try await body() {
                 guard current.utf16.count <= NativeStressActor.maxText else { throw NativeStressActor.Failure("Visible editor text exceeds the protocol bound.") }
                 ids = Self.editIds(in: current)

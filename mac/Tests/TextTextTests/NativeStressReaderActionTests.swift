@@ -18,6 +18,17 @@ final class NativeStressReaderActionTests: XCTestCase {
         throw CocoaError(.coderInvalidValue)
     }
     @MainActor
+    func testBlockingNoticeIsDistinguishedFromOrdinaryOfflineStatus() async throws {
+        let view = try await view("<section id='editor' data-collaboration-state='offline'><div class='vault-notice' role='status'>Status</div></section>")
+        let offline = try await view.evaluateJavaScript(NativeStressRunner.blockingEditorNotice)
+        XCTAssertEqual(offline as? Bool, false)
+        for state in ["recovery", "error"] {
+            _ = try await view.evaluateJavaScript("document.querySelector('#editor').dataset.collaborationState='\(state)'")
+            let blocked = try await view.evaluateJavaScript(NativeStressRunner.blockingEditorNotice)
+            XCTAssertEqual(blocked as? Bool, true)
+        }
+    }
+    @MainActor
     func testActualStoryReaderActionEntersEditorWithoutChangingBody() async throws {
         // VaultStoryDisplay renders text, with no aria-label.
         let view = try await view("<section class='vault-story-display'><div class='vault-story-display-actions'><button type='button' onclick='edit()'>Edit story</button></div></section>")
