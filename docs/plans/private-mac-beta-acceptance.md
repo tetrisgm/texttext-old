@@ -10,22 +10,22 @@ A discovered defect blocks this phase only for silent loss/wrong identity, block
 
 ## Fixed pass
 
-Candidate 1: **1362**, frozen source `1a237701`, installed signature/architecture verified and installed executable/UI/plist/helper hashes equal the frozen provenance. **2/14 passed; line 2 failed; 11 not yet run.** A targeted rename correction is preparing candidate 2; its pass starts again from zero. No line is credited from older builds.
+Candidate 1: **1362**, frozen source `1a237701`, installed signature/architecture verified and installed executable/UI/plist/helper hashes equal the frozen provenance. **2/14 passed; line 2 failed; 11 not yet run.** Candidate 2: **1363**, source `11bf3213`, signed and installed hashes verified. **3/14 passed (1, 11, 12), lines 2 and 5 failed, 9 not run.** Its first rename reached the hosted path with unchanged ID/body; the second move followed by native export retired the editor and failed saving. The alert was dismissed and the test app stopped after preserving all fixture data. The proposed stale-path patch was discarded after its regression also passed shipped code. The actual checkpoint failure remains under independent adversarial review. No line is credited from older builds.
 
 | # | Binary acceptance | Candidate result |
 |---|---|---|
-| 1 | Root and nested-folder create/edit/save; independent hosted ID/body readback | 1362 pass: actual UI and full expected paragraph text/ID/title in independent hosted readback |
-| 2 | Rename and move retain stable ID | 1362 fail: local move kept ID/body but hosted path stayed old and the open editor blocked navigation/reopen; fixture preserved |
+| 1 | Root and nested-folder create/edit/save; independent hosted ID/body readback | 1363 pass: actual UI and exact full snapshot text/ID/title in independent hosted readback |
+| 2 | Rename and move retain stable ID | 1363 fail: first rename passed, second move then export retired the editor; exact fixture preserved |
 | 3 | Trash and restore retain item | Pending |
 | 4 | Finder edit reaches hosted item | Pending |
-| 5 | Save-panel export equals current source archive bytes | Pending |
+| 5 | Save-panel export equals current source archive bytes | 1363 fail: native export flush refused saving and editor entered recovery |
 | 6 | Capture renderer kill and app restart restore acknowledged raw draft; explicit Cancel creates no item | Pending |
 | 7 | Ordinary editor renderer failure preserves acknowledged input and never claims unacknowledged input saved | Pending |
-| 8 | A owns X; B opening X focuses A, leaves B clean/unchanged/navigable/closable; real dirty B still blocks | 1362 pass: actual focus/location/navigation/Close; controlled rejected-checkpoint regression on frozen source retained exact unacknowledged text and refused navigation/Close |
+| 8 | A owns X; B opening X focuses A, leaves B clean/unchanged/navigable/closable; real dirty B still blocks | Pending on 1363; 1362 evidence retained as reference only |
 | 9 | Quit refuses unfinished work, accepts settled work; relaunch succeeds | Pending |
 | 10 | Same-account sign-out/sign-in preserves content and presents no repeated consent | Pending |
-| 11 | CLI creates/reads stable ordinary item | Pending |
-| 12 | Hosted MCP creates/reads stable ordinary item | Pending |
+| 11 | CLI creates/reads stable ordinary item | 1363 pass: existing authenticated helper; exact ID/body readback |
+| 12 | Hosted MCP creates/reads stable ordinary item | 1363 pass: three protocol calls plus independent CLI ID/body readback |
 | 13 | Existing second account gains explicit access, then revocation denies it | Pending |
 | 14 | Trashed/revoked item is absent from Spotlight results | Pending |
 

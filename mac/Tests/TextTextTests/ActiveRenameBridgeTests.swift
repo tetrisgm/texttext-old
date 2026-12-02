@@ -22,7 +22,7 @@ final class ActiveRenameBridgeTests: XCTestCase {
         let temporary = fm.temporaryDirectory.appendingPathComponent("active-rename-wk-" + UUID().uuidString).resolvingSymlinksInPath()
         let root = temporary.appendingPathComponent("Workspace"), serverRoot = temporary.appendingPathComponent("server")
         let page = temporary.appendingPathComponent("page"), ready = temporary.appendingPathComponent("ready.json")
-        let source = "Nested/Original.textpack", destination = "Renamed.textpack"
+        let source = "Nested/Original.textpack", destination = "Nested/Renamed.textpack"
         let itemId = "b1234567-1234-4234-8234-123456789abc", accountId = "active-rename-fixture"
         for directory in [root, page, serverRoot.appendingPathComponent("contract-workspace/Nested")] {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -153,6 +153,30 @@ final class ActiveRenameBridgeTests: XCTestCase {
             XCTAssertTrue(remote.contents.markdown.contains("Exact saved rename body"))
             _ = try await rpc("collaborationClose", ["itemId": itemId, "sessionToken": newToken])
             XCTAssertFalse(controller.ownsSharedItem(itemId: itemId, root: root))
+            // The next move follows an acknowledged rename and a fresh owner,
+            // matching move-to-parent followed immediately by export/navigation.
+            let beforeMove = try store.read(path: destination)
+            let secondOpened = try await rpc("collaborationOpen", ["itemId": itemId, "path": destination, "hash": beforeMove.hash])
+            let secondToken = try XCTUnwrap(secondOpened["sessionToken"] as? String)
+            _ = try await rpc("collaborationClose", ["itemId": itemId, "sessionToken": secondToken])
+            let parentPath = "Renamed.textpack"
+            _ = try await rpc("rename", ["path": destination, "hash": beforeMove.hash, "newPath": parentPath])
+            let moved = try store.read(path: parentPath)
+            let movedOpened = try await rpc("collaborationOpen", ["itemId": itemId, "path": parentPath, "hash": moved.hash])
+            let movedToken = try XCTUnwrap(movedOpened["sessionToken"] as? String)
+            for _ in 0..<250 {
+                published = try await transport.manifest().first { $0.itemId == itemId && !$0.isDeleted }
+                if published?.relativePath == parentPath { break }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTAssertEqual(published?.relativePath, parentPath, "A second move must preserve naming authority: \(syncDiagnostics.suffix(5)); \(connection.status)")
+            let movedReadback = try await transport.download(itemId: itemId)
+            XCTAssertEqual(movedReadback.relativePath, parentPath)
+            try movedReadback.data.write(to: remoteCopy)
+            let secondRemote = try LocalVaultDocumentStore(root: temporary).read(path: remoteCopy.lastPathComponent)
+            XCTAssertEqual(MarkdownIdentityCodec.extract(from: secondRemote.contents.markdown)?.itemId, itemId)
+            XCTAssertTrue(secondRemote.contents.markdown.contains("Exact saved rename body"))
+            _ = try await rpc("collaborationClose", ["itemId": itemId, "sessionToken": movedToken])
             let closed = await withCheckedContinuation { continuation in controller.flushForSignOut { continuation.resume(returning: $0) } }
             XCTAssertTrue(closed, "A clean renamed item must not leave the window blocked by a phantom owner")
             XCTAssertFalse(controller.window?.isVisible ?? true)
