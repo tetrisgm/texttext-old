@@ -60,9 +60,9 @@ final class LocalVaultCollaboration {
     private let session: URLSession
     private let engine: () -> LocalVaultSync?
     private let didRelease: () -> Void
-    private var localSessions: [String: (itemId: String, engine: LocalVaultSync, account: LocalVaultAccountCredential?)] = [:]
+    private var localSessions: [String: (itemId: String, engine: LocalVaultSync, account: LocalVaultAccountCredential?, background: Bool)] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
-    private var openingItems: [String: String] = [:]
+    private var openingItems: [String: (itemId: String, background: Bool)] = [:]
     private var retiringSessions: [UUID: Task<Void, Never>] = [:]
     private var retired = false
 #if TEXTTEXT_STRESS_ACTOR
@@ -107,8 +107,10 @@ final class LocalVaultCollaboration {
     }
     deinit { for task in tasks.values { task.cancel() }; session.invalidateAndCancel() }
     func cancel(_ requestId: String) { tasks[requestId]?.cancel() }
-    func ownsSharedItem(itemId: String) -> Bool {
-        !retired && (openingItems.values.contains(itemId) || localSessions.values.contains { $0.itemId == itemId })
+    func ownsSharedItem(itemId: String, includeBackground: Bool = true) -> Bool {
+        guard !retired else { return false }
+        return openingItems.values.contains { $0.itemId == itemId && (includeBackground || !$0.background) }
+            || localSessions.values.contains { $0.itemId == itemId && (includeBackground || !$0.background) }
     }
     func cancelAll() {
         // Keep canceled operations tracked until their own completion. A later
@@ -910,7 +912,7 @@ final class LocalVaultCollaboration {
                 try? await engine.endSharedEditing(sessionToken: opened.sessionToken, itemId: itemId)
                 throw LocalVaultCollaborationError(code: "account_changed", message: "This account changed. Your saved work remains on this device.")
             }
-            localSessions[opened.sessionToken] = (itemId, engine, owner)
+            localSessions[opened.sessionToken] = (itemId, engine, owner, params["backgroundReplay"] as? Bool == true)
             // The shared client consumes this exact name; only stores that verify
             // and archive authorized epoch adoption may announce it.
             var result: [String: Any] = ["sessionToken": opened.sessionToken, "path": opened.document.path, "hash": opened.document.hash,
@@ -983,7 +985,9 @@ final class LocalVaultCollaboration {
         guard !retired else { completion(.failure(LocalVaultCollaborationError(code: "session_closed", message: "This editing session has closed."))); return }
         guard tasks[id] == nil, tasks.count < 8 else { completion(.failure(LocalVaultCollaborationError(code: "429", message: "Too many collaboration requests."))); return }
         let account = credentials()
-        if method == "collaborationOpen", let itemId = params["itemId"] as? String, Self.identifier(itemId) { openingItems[id] = itemId }
+        if method == "collaborationOpen", let itemId = params["itemId"] as? String, Self.identifier(itemId) {
+            openingItems[id] = (itemId, params["backgroundReplay"] as? Bool == true)
+        }
         tasks[id] = Task { [weak self] in
             guard let self else { return }
             defer { self.tasks.removeValue(forKey: id); self.openingItems.removeValue(forKey: id) }

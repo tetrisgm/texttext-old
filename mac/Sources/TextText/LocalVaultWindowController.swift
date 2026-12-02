@@ -176,7 +176,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     func ownsSharedItem(itemId: String, root requestedRoot: URL) -> Bool {
         guard !shutDown, attachmentReady,
               root?.standardizedFileURL.resolvingSymlinksInPath() == requestedRoot.standardizedFileURL.resolvingSymlinksInPath() else { return false }
-        return collaboration?.ownsSharedItem(itemId: itemId) == true
+        // A replay may own the lease while the window is still on Home.
+        return collaboration?.ownsSharedItem(itemId: itemId, includeBackground: finderSelectionItemId == itemId) == true
     }
 
     init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true,

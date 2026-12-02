@@ -20,6 +20,19 @@ final class CollaborationRetirementTests: XCTestCase {
         XCTAssertFalse(relay.ownsSharedItem(itemId: item))
         await relay.retireAndWait()
     }
+    func testQueuedBackgroundOpenOwnsTheLeaseWithoutClaimingWindowFocus() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let relay = LocalVaultCollaboration()
+        let finished = expectation(description: "isolated background open refusal")
+        relay.start(id: "background", method: "collaborationOpen", params: [
+            "itemId": "pending-item", "path": "Note.textpack", "hash": String(repeating: "a", count: 64), "backgroundReplay": true
+        ], root: root) { _ in finished.fulfill() }
+        XCTAssertTrue(relay.ownsSharedItem(itemId: "pending-item"))
+        XCTAssertFalse(relay.ownsSharedItem(itemId: "pending-item", includeBackground: false))
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertFalse(relay.ownsSharedItem(itemId: "pending-item"))
+        await relay.retireAndWait()
+    }
     func testRetirementAwaitsPreviouslyCanceledSessionRelease() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
