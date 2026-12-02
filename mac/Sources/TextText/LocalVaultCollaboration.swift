@@ -1084,6 +1084,13 @@ final class LocalVaultCollaboration {
                         request.setValue("native-editor", forHTTPHeaderField: "X-TextText-Edit-Origin")
                     }
                 }
+                // Native checkpoint attribution can suspend while a different
+                // account replaces this workspace connection.
+                try Task.checkCancellation()
+                let beforeSend = self.credentials()
+                guard self.owns(account, current: beforeSend), self.matchesLifetime(beforeSend) else {
+                    throw LocalVaultCollaborationError(code: "account_changed", message: "This account changed. Your saved work remains on this device.")
+                }
                 let maxBytes = method == "binaryRead" ? 16 * 1024 * 1024 : (method == "folderMoveReview" || method == "workspaceAccess") ? 2_100_000 : (method == "accountRead" || method == "folderQuery") ? 64 * 1024 : method.hasPrefix("publication") ? 64 * 1024 : method.hasPrefix("share") ? 256 * 1024 : method.hasPrefix("comments") || method.hasPrefix("feed") ? 2_100_000 : 16 * 1024 * 1024
                 var (data, status) = try await Self.responseData(session: self.session, request: request, maxBytes: maxBytes)
                 try Task.checkCancellation()

@@ -304,20 +304,24 @@ final class LocalVaultCollaborationTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: state).write(to: sync.appendingPathComponent("state.json"))
         let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [RenewedCollaborationProtocol.self]
         for verified in [true, false] {
-            RenewedCollaborationProtocol.reset()
-            var reads = 0
-            let relay = LocalVaultCollaboration(verifiedCredentials: {
-                reads += 1
-                return LocalVaultAccountCredential(origin: self.origin, token: reads == 1 ? "fixture-old" : "fixture-new",
-                    accountId: verified ? (reads == 1 ? "account-a" : "account-b") : nil)
-            }, session: URLSession(configuration: config))
-            let rejected = expectation(description: "replacement cannot retry old request")
-            relay.start(id: "account-change", method: "collaborationRead", params: ["itemId": "item"], root: root) { result in
-                if case .failure = result {} else { XCTFail("Another account answered the old request") }
-                rejected.fulfill()
+            for (lastOldRead, sent) in [(2, false), (3, true)] {
+                RenewedCollaborationProtocol.reset()
+                var reads = 0
+                let relay = LocalVaultCollaboration(verifiedCredentials: {
+                    reads += 1
+                    let old = reads <= lastOldRead
+                    return LocalVaultAccountCredential(origin: self.origin, token: old ? "fixture-old" : "fixture-new",
+                        accountId: verified ? (old ? "account-a" : "account-b") : nil)
+                }, session: URLSession(configuration: config))
+                let rejected = expectation(description: "replacement cannot send or retry old request")
+                relay.start(id: "account-change", method: "collaborationRead", params: ["itemId": "item"], root: root) { result in
+                    if case .failure = result {} else { XCTFail("Another account answered the old request") }
+                    rejected.fulfill()
+                }
+                await fulfillment(of: [rejected], timeout: 3)
+                XCTAssertEqual(RenewedCollaborationProtocol.authorizations(), sent ? ["Bearer fixture-old"] : [],
+                    "No request may use the replacement credential or start after the switch")
             }
-            await fulfillment(of: [rejected], timeout: 3)
-            XCTAssertEqual(RenewedCollaborationProtocol.authorizations(), ["Bearer fixture-old"], "No request may use the replacement credential")
         }
     }
     @MainActor

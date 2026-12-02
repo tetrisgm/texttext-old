@@ -37,6 +37,7 @@ setVaultTransport(async(method,params,signal)=>{
  }
  if(method==='collaborationPush'){
   if(!window.allowPush)throw Object.assign(new Error('Offline'),{status:503});
+  if(window.holdPush)await new Promise(resolve=>window.resumePush=resolve);
   for(const bytes of params.updates)Y.applyUpdate(doc,Uint8Array.from(atob(bytes),c=>c.charCodeAt(0)));
   update=btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc)));seq++;
   return{status:'written',revision:initial.hash};
@@ -143,6 +144,34 @@ try{
  assert.equal(await page.evaluate(()=>window.phase('background')),'closed');
  assert.equal(await page.evaluate(()=>window.hosted()),'Original pending after close');
  assert.equal(await page.evaluate(()=>window.pending()),false);
+ await page.reload();
+ await page.addScriptTag({content:app.outputFiles[0].text});
+ await page.evaluate(async()=>{
+  await window.open('before-restart');
+  window.pause('before-restart');
+  window.edit('before-restart',' offline edit');
+  await window.release('before-restart');
+  window.allowPush=true;
+  window.holdPush=true;
+  await window.open('replay',true);
+  window.backgroundDrain=window.release('replay');
+ });
+ await page.waitForFunction(()=>typeof window.resumePush==='function');
+ await page.evaluate(async()=>{
+  await window.open('editor');
+  if(!window.same('replay','editor'))throw Error('Editor took a second native lease');
+  window.edit('editor',' edit during replay');
+  window.holdPush=false;
+  window.resumePush();
+  await window.backgroundDrain;
+  if(window.closes!==1)throw Error('Replay closed the active editor lease');
+  if(!await window.release('editor'))throw Error('Editor could not close');
+ });
+ assert.equal(await page.evaluate(()=>window.opens),2);
+ assert.equal(await page.evaluate(()=>window.closes),2);
+ assert.equal(await page.evaluate(()=>window.hosted()),'Original offline edit edit during replay');
+ assert.equal(await page.evaluate(()=>window.saved()),'Original offline edit edit during replay');
+ assert.equal(await page.evaluate(()=>window.pending()),false);
  assert.deepEqual(errors,[]);
- console.log('PASS production native owner with controlled adapter: last release waits for native checkpoint; reacquire keeps lease; cancelled open closes only after completion; checkpoint rejection retains the exact document and lease for recovery.');
+ console.log('PASS production native owner with controlled adapter: last release waits for native checkpoint; reacquire keeps lease; cancelled open closes only after completion; checkpoint rejection retains the exact document and lease for recovery; startup replay and editor overlap converge through one lease.');
 }finally{await browser.close();}
