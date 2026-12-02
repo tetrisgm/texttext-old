@@ -6,7 +6,7 @@
 4. Run the corrected Mac app through edit, move, export, relaunch and hosted readback. Verify revocation separately with the existing test account. Run the required project checks and repeat only checks affected by subsequent changes.
 5. Retire the old 14-row release ledger and remove duplicate checks that add no coverage. Keep the original 1363 failure as evidence. Record unrelated defects without expanding this repair.
 
-The existing native test passed with file observation enabled. The installed-app failure remains unresolved.
+Installed 1396 passed the nested rename, Home, reopen, move and export sequence with an exact exported TextPack and a clean Quit (`065585ff`). Installed 1399 also recovered a pending edit when the first replay scan happened before the hosted move could be applied locally (`9eab4fc2`). The original retired edit was recovered as a separate hosted note with its exact body (`f10959fd`).
 
 Build 1364 records native checkpoint refusals. The export alert can also arise when the app-wide flush fails or when the returned durability record does not name the selected item. An empty checkpoint log cannot distinguish these cases. At the next refusal, capture both the recovery download and the native log before retrying. If the checkout remains clean in the log, inspect the export flush response and selected-item identity check.
 
@@ -19,3 +19,5 @@ The mirror protects a pending collaboration checkpoint from ordinary file upload
 - Use the journal's persisted batch ID and authoritative confirmation. Claude Fable 5.2 Low recommended a read-only replay worker. The existing engine must checkpoint an acknowledged state and its converged projection, so reuse that transaction under the lease.
 - Stop scheduling on Quit or account change. Fence each request and checkpoint by account lifetime and use existing epoch reconciliation before clearing pending state. Log operation and outcome codes without raw item IDs, paths or text.
 - Verify offline close followed by restart at Home, an editor opening during replay, lost acknowledgment followed by restart, account switch, and an epoch change. Compare the full hosted and local document and require each accepted edit exactly once.
+
+The stress relay rejects a success receipt when the actor remains alive past the shutdown bound. A controlled-clock run verified the nonzero exit. The coordinator’s existing negative controls also rejected missing and duplicate edits, missing actors and drift on reopen. Signed AppKit probes verify diagnosed modals and sheets without diagnostics (`4c8eab44`, `adfa8fc8`). Authenticated physical Windows editing and a live switch to a second hosted account remain open.
