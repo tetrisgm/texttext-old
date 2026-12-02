@@ -541,9 +541,10 @@ final class NativeStressRunner {
                 guard !opened else { throw NativeStressActor.Failure("Duplicate hello.") }
                 let hidden = request["holdHomeHidden"] as? Bool == true
                 if !hidden { controller.present() }
-                try await until("Workspace Home did not become ready without selecting the fixture.") {
+                try await until(hidden ? "Hidden Workspace Home did not become ready." :
+                    "Workspace Home did not become ready and active on startup.") {
                     guard self.controller.stressReplayConnectionReady else { return false }
-                    return try await self.evaluate(Self.homeReady) == "true"
+                    return try await self.evaluate(hidden ? Self.homeReady : Self.activeHomeReady) == "true"
                 }
                 _ = try requireActorAccount()
                 if hidden {
@@ -565,7 +566,7 @@ final class NativeStressRunner {
             }
             controller.present()
             try await until("Workspace Home did not become active.") {
-                try await self.evaluate(Self.homeReady + " && (document.visibilityState === 'visible' || document.hasFocus())") == "true"
+                try await self.evaluate(Self.activeHomeReady) == "true"
             }
             return ["type": "home-visible", "round": round]
         case "open-during-replay":
@@ -976,6 +977,10 @@ final class NativeStressRunner {
         (() => document.querySelector('.vault-context-location h2')?.textContent?.trim() === 'Workspace home'
           && !document.querySelector('[data-collaboration-item], [aria-label="Document body"]'))()
         """
+
+    private static var activeHomeReady: String {
+        homeReady + " && navigator.onLine && (document.visibilityState === 'visible' || document.hasFocus())"
+    }
 
     /// Ported from Stress.cs Open: production ready, same root, activation through
     /// the production openFile path, real editor, shared document.
