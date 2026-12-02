@@ -20,11 +20,6 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         defer { controller.shutdown() }
         let window = try XCTUnwrap(controller.window)
         let editor = try XCTUnwrap(window.contentView as? WKWebView)
-        let processIdentifier = NSSelectorFromString("_webProcessIdentifier")
-        guard editor.responds(to: processIdentifier) else {
-            throw XCTSkip("This WebKit version does not expose the renderer process identifier test hook.")
-        }
-
         var initialLoad: String?
         for _ in 0..<250 {
             if !editor.isLoading { initialLoad = (try? await editor.evaluateJavaScript("window.loadId||null")) as? String }
@@ -37,16 +32,7 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
             if change.newValue == true { reloadStarted = true }
         }
         defer { loading.invalidate() }
-        // Read the PID directly from this isolated WebView so the test never
-        // targets a renderer by process name or touches another app.
-        typealias ReadPID = @convention(c) (AnyObject, Selector) -> pid_t
-        let readPID = unsafeBitCast(editor.method(for: processIdentifier), to: ReadPID.self)
-        let pid = readPID(editor, processIdentifier)
-        guard pid > 1, pid != getpid() else {
-            XCTFail("The isolated WebView did not report a distinct renderer PID.")
-            return
-        }
-        XCTAssertEqual(kill(pid, SIGKILL), 0)
+        try terminateTestWebContentProcess(editor)
         var replacementLoad: String?
         for _ in 0..<250 {
             if reloadStarted, !editor.isLoading,
@@ -195,4 +181,22 @@ final class LocalVaultRendererRecoveryTests: XCTestCase {
         XCTAssertFalse(controller.window?.isVisible ?? true)
     }
 
+}
+
+
+// These views use test-owned nonpersistent data stores. Read their PIDs
+// directly so this never targets a renderer by name or touches another app.
+@MainActor
+func terminateTestWebContentProcess(_ editor: WKWebView, preserving peer: WKWebView? = nil) throws {
+    let selector = NSSelectorFromString("_webProcessIdentifier")
+    guard editor.responds(to: selector) else {
+        throw XCTSkip("This WebKit version does not expose the renderer process identifier test hook.")
+    }
+    typealias ReadPID = @convention(c) (AnyObject, Selector) -> pid_t
+    let readPID = unsafeBitCast(editor.method(for: selector), to: ReadPID.self)
+    let pid = readPID(editor, selector)
+    let peerPID = peer.map { readPID($0, selector) }
+    let target = try XCTUnwrap(pid > 1 && pid != getpid() && pid != peerPID ? pid : nil,
+        "The test WebView must own a distinct renderer.")
+    XCTAssertEqual(kill(target, SIGKILL), 0)
 }

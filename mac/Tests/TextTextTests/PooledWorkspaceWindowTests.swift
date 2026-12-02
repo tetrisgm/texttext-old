@@ -282,9 +282,23 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             let archive = try store.url(for: saved.path)
             let savedBytes = try Data(contentsOf: archive)
 
-            first.webViewWebContentProcessDidTerminate(pageA)
-            XCTAssertTrue(first.rendererUnavailable)
-            XCTAssertTrue(first.window?.contentView === pageA)
+            if ProcessInfo.processInfo.environment["TEXTTEXT_TEST_REAL_RENDERER_EXIT"] == "1" {
+                var reloadStarted = false
+                let loading = pageA.observe(\.isLoading, options: [.new]) { _, change in
+                    if change.newValue == true { reloadStarted = true }
+                }
+                defer { loading.invalidate() }
+                try terminateTestWebContentProcess(pageA, preserving: pageB)
+                for _ in 0..<250 {
+                    if reloadStarted { break }
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                }
+                _ = try XCTUnwrap(reloadStarted ? pageA : nil, "Recovery did not start a reload.")
+            } else {
+                first.webViewWebContentProcessDidTerminate(pageA)
+                XCTAssertTrue(first.rendererUnavailable)
+                XCTAssertTrue(first.window?.contentView === pageA)
+            }
             let quotedOldPage = String(decoding: try JSONSerialization.data(withJSONObject: originalPage, options: [.fragmentsAllowed]), as: UTF8.self)
             try await waitFor("window.fixtureDocumentID!==\(quotedOldPage)&&!!window.fixtureOpened", in: pageA)
             let restored = try await pageA.evaluateJavaScript("window.fixtureOpened") as? [String: Any]
