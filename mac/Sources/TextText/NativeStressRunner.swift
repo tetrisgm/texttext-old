@@ -670,6 +670,21 @@ final class NativeStressRunner {
                 throw NativeStressActor.Failure("The stress harness did not register the modal before display.")
             }
             return ["type": "modal-diagnostic-captured", "round": round]
+        case "probe-unlogged-sheet":
+            _ = try requireActorAccount()
+            guard opened, try await evaluate(Self.activeHomeReady) == "true",
+                  let window = controller.window, window.attachedSheet == nil else {
+                throw NativeStressActor.Failure("Sheet diagnosis requires active Home with no attached sheet.")
+            }
+            let alert = NSAlert()
+            alert.messageText = "Disposable unlogged sheet test"
+            alert.addButton(withTitle: "OK")
+            alert.beginSheetModal(for: window, completionHandler: nil)
+            defer { window.endSheet(alert.window); alert.window.orderOut(nil) }
+            guard failure == "Unexpected native sheet without a pre-display diagnostic." else {
+                throw NativeStressActor.Failure("The stress harness did not catch the unlogged sheet before display.")
+            }
+            return ["type": "unlogged-sheet-captured", "round": round]
         case "observe-home":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true" else {
