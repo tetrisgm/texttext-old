@@ -321,6 +321,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
+        Logger(subsystem: "app.texttext.mac", category: "dialog").error("Showing Keep editing after native close refusal")
         alert.messageText = "Keep editing"
         alert.informativeText = "Return to the document and check its save status. If Save a recovery copy is available, use it before closing TextText."
         alert.addButton(withTitle: "Return to Document")
@@ -442,6 +443,10 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 do { try await promise.fulfill(to: destination) }
                 catch {
                     guard let window = self?.window, window.attachedSheet == nil else { return }
+                    let kind = LocalVaultCheckpointFailureKind.classify(error).rawValue
+                    Logger(subsystem: "app.texttext.mac", category: "dialog").error(
+                        "Showing export failure alert: kind=\(kind, privacy: .public) code=\((error as NSError).code, privacy: .public)"
+                    )
                     let alert = NSAlert(error: error)
                     _ = await alert.beginSheetModal(for: window)
                 }
@@ -717,6 +722,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if passageExitConfirmation == nil {
             guard let window, window.attachedSheet == nil else { completion(.cancel); return }
             let alert = NSAlert()
+            Logger(subsystem: "app.texttext.mac", category: "dialog").error(
+                "Showing remote passage Stop confirmation failure"
+            )
             alert.messageText = "Remote Stop could not be confirmed"
             alert.informativeText = "Your local edits are saved. Accepted text is kept, and the passage could still change on the server."
             alert.addButton(withTitle: "Retry Stop")
