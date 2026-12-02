@@ -275,8 +275,9 @@ enum NativeStressActor {
             // Identical to AppDelegate.openLocalVaultAction: the production controller,
             // bundled entry, configured root (loaded by the controller itself) and the
             // real credential provider. It connects and syncs on its own.
+            var accountAvailable = true
             let credentials: LocalVaultConnectionController.VerifiedCredentialsProvider = {
-                guard let account = store.loadCredentials() else { return nil }
+                guard accountAvailable, let account = store.loadCredentials() else { return nil }
                 return LocalVaultAccountCredential(origin: resolveServerOrigin(credentials: account), token: account.token, accountId: account.accountId)
             }
             let pool = validated.twoWindowReplay == true ? WorkspaceConnectionPool(credentials: credentials,
@@ -293,6 +294,12 @@ enum NativeStressActor {
                     LocalVaultWindowController(entry: entry, root: replayRoot, restoreLocation: false,
                         connectionPool: pool, verifiedCredentials: credentials)
                 }
+            }
+            runner.withdrawReplayAccount = { [weak controller] in
+                accountAvailable = false
+                pool?.credentialsChanged()
+                controller?.credentialsChanged()
+                await pool?.retireAllAndWait()
             }
             self.runner = runner
             Task { @MainActor in
@@ -344,6 +351,7 @@ final class NativeStressRunner {
     private static let marker = try! NSRegularExpression(pattern: #"\[(mac|pc)-(app|web|cli) r(\d+) [a-z]+\d+\]"#)
     private static let editId = try! NSRegularExpression(pattern: #"^r\d{1,5}-mac-app$"#)
 
+    var withdrawReplayAccount: (() async -> Void)?
     var makeReplayPeer: (() -> LocalVaultWindowController)?
     private var replayPeer: LocalVaultWindowController?
 
@@ -594,6 +602,30 @@ final class NativeStressRunner {
                 try await peerView.evaluateJavaScript("!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable") as? Bool == true
             }
             return ["type": "replay-peer-ready", "round": round]
+        case "sign-out-during-replay":
+            _ = try requireActorAccount()
+            guard opened, controller.window?.isVisible == false, let withdrawReplayAccount else {
+                throw NativeStressActor.Failure("Account-switch check requires a fresh hidden Home fixture.")
+            }
+            let before = try LocalVaultDocumentStore(root: config.root).readMetadata(path: config.relativePath)
+            controller.stressHoldReplayOpen = true
+            controller.present()
+            try await until("The pending replay did not open a native lease.") {
+                self.controller.stressReplayOpenWaiting && self.controller.ownsSharedItem(
+                    itemId: self.config.itemId, root: self.config.root, includingHiddenReplay: true)
+            }
+            await withdrawReplayAccount()
+            guard (try? controller.stressVerifiedAccount(expectedRoot: config.root)) == nil,
+                  !controller.ownsSharedItem(itemId: config.itemId, root: config.root, includingHiddenReplay: true) else {
+                throw NativeStressActor.Failure("The old replay lease survived the account change.")
+            }
+            let after = try LocalVaultDocumentStore(root: config.root).readMetadata(path: config.relativePath)
+            guard before.hash == after.hash else {
+                throw NativeStressActor.Failure("The pending file was changed by the account transition.")
+            }
+            // Account retirement already closed the workspace attachment.
+            opened = false
+            return ["type": "replay-account-withdrawn", "round": round]
         case "observe-home":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true" else {

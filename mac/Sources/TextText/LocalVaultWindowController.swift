@@ -130,6 +130,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     // Local TextPack and recovery-journal writes continue while this is set.
     var stressReplayConnectionReady: Bool { connection?.status["accountId"] as? String != nil }
     var stressHoldReplayPush = false
+    var stressHoldReplayOpen = false
+    private(set) var stressReplayOpenWaiting = false
     private(set) var stressReplayPushWaiting = false
     private var stressCollaborationOffline = false
     func setStressCollaborationOffline(_ offline: Bool) { stressCollaborationOffline = offline }
@@ -176,11 +178,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     var onSettings: (() -> Void)?
     var onFocusExistingItem: ((URL, String) -> Bool)?
 
-    func ownsSharedItem(itemId: String, root requestedRoot: URL) -> Bool {
+    func ownsSharedItem(itemId: String, root requestedRoot: URL, includingHiddenReplay: Bool = false) -> Bool {
         guard !shutDown, attachmentReady,
               root?.standardizedFileURL.resolvingSymlinksInPath() == requestedRoot.standardizedFileURL.resolvingSymlinksInPath() else { return false }
         // A replay may own the lease while the window is still on Home.
-        return collaboration?.ownsSharedItem(itemId: itemId, includeBackground: finderSelectionItemId == itemId) == true
+        return collaboration?.ownsSharedItem(itemId: itemId, includeBackground: includingHiddenReplay || finderSelectionItemId == itemId) == true
     }
 
     init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true,
@@ -1604,6 +1606,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             collaboration?.start(id: id, method: method, params: params, root: root) { [weak self, weak connection = self.connection] result in
 #if TEXTTEXT_STRESS_ACTOR
+                if method == "collaborationOpen", params["backgroundReplay"] as? Bool == true,
+                   case .success = result, let self, self.stressHoldReplayOpen {
+                    // The actor withdraws the account while native owns the lease
+                    // and before the renderer can start an upload.
+                    self.stressReplayOpenWaiting = true
+                    return
+                }
                 if method == "collaborationPush", case .success(let value) = result, let self, self.stressHoldReplayPush {
                     self.stressReplayPushWaiting = true
                     Task { @MainActor [weak self] in
