@@ -312,6 +312,11 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             XCTAssertFalse(pageA.configuration.userContentController.userScripts.contains { $0.source == "window.texttextFreshWindow = true;" })
             let openedWhileFenced = try await pageA.evaluateJavaScript("!!window.fixtureOpened") as? Bool
             XCTAssertEqual(openedWhileFenced, false)
+            let prematurelySaved = await withCheckedContinuation { continuation in
+                first.flushForQuit { continuation.resume(returning: $0) }
+            }
+            XCTAssertFalse(prematurelySaved, "An idle replacement page cannot acknowledge the deferred note.")
+            XCTAssertNil(first.lastFlushDurability)
             releaseInput()
             try await waitFor("!!window.fixtureOpened", in: pageA)
             let restored = try await pageA.evaluateJavaScript("window.fixtureOpened") as? [String: Any]

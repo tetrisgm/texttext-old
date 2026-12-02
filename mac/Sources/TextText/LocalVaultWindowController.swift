@@ -66,7 +66,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
     private var watcherGeneration = UUID()
     private var watcherFallbackTimer: Timer?
     private var openError: String?
-    private var pendingOpen: (path: String, mode: TextTextItemOpenMode?, manageAccess: Bool, itemId: String?)?
+    private var pendingOpen: (path: String, mode: TextTextItemOpenMode?, manageAccess: Bool, itemId: String?, restoringAfterCrash: Bool)?
     private var pendingItemLink: (link: TextTextItemLink, manageAccess: Bool)?
     private(set) var lastFlushDurability: [String: Any]?
     private var switchingWorkspace = false
@@ -299,15 +299,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return UUID(uuidString: uuid)!
     }
     func acquireExitInputFence() -> (() -> Void)? {
-        guard let release = fenceNativeInput() else { return nil }
-        return { [weak self] in
-            release()
-            // Recovery may have loaded the page while Quit held the fence.
-            // If the window survives, deliver its deferred note selection.
-            self?.sendPendingOpen()
-        }
+        fenceNativeInput { [weak self] in self?.sendPendingOpen() }
     }
-    private func fenceNativeInput() -> (() -> Void)? {
+    private func fenceNativeInput(onRelease: (() -> Void)? = nil) -> (() -> Void)? {
         guard let window else { return {} }
         let id = UUID()
         if inputFences.isEmpty {
@@ -322,6 +316,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             window.ignoresMouseEvents = self.previousMousePolicy
             if let responder = self.previousResponder { _ = window.makeFirstResponder(responder) }
             self.previousResponder = nil
+            onRelease?()
         }
     }
     func flushForTermination(_ completion: @escaping (Bool) -> Void) {
@@ -492,7 +487,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         let prefix = root.standardizedFileURL.resolvingSymlinksInPath().path + "/"
         guard path.hasPrefix(prefix), url.pathExtension.lowercased() == "textpack" else { return false }
-        pendingOpen = (String(path.dropFirst(prefix.count)), mode, manageAccess, expectedItemId)
+        pendingOpen = (String(path.dropFirst(prefix.count)), mode, manageAccess, expectedItemId, false)
         sendPendingOpen()
         present(); return true
     }
@@ -762,6 +757,13 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     guard self.loaded, !self.rendererUnavailable, !self.shutDown,
                           self.rendererRecoveryGeneration == generation else {
                         BlockingErrorLog.record("flush-workspace", reason: "renderer-not-ready")
+                        _ = finish(false)
+                        return
+                    }
+                    // The replacement page can report idle while the exit fence
+                    // is still withholding its recovered document selection.
+                    guard self.pendingOpen?.restoringAfterCrash != true else {
+                        BlockingErrorLog.record("flush-workspace", reason: "recovered-note-not-open")
                         _ = finish(false)
                         return
                     }
@@ -1086,7 +1088,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                   self.watcherGeneration == rootGeneration, self.root == recoveryRoot,
                   self.profileMatches(self.credentials()), !self.shutDown else { return }
             if self.pendingOpen == nil, let retainedPath, let selectedItemId {
-                self.pendingOpen = (retainedPath, nil, false, selectedItemId)
+                self.pendingOpen = (retainedPath, nil, false, selectedItemId, true)
             }
             // A sibling window may have changed shared last-location storage.
             // Recover this window's verified item, or its library, explicitly.
