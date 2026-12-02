@@ -254,8 +254,8 @@ struct LocalVaultSharedEditingStore: Sendable {
     }
 #endif
 
-    private func itemDirectory(_ itemId: String, create: Bool = false) throws -> URL {
-        try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: itemId)
+    private func itemDirectory(_ itemId: String, create: Bool = false, inspectOnly: Bool = false) throws -> URL {
+        if !inspectOnly { try ReplacementRecoveryRegistry(root: root).assertReadable(itemId: itemId) }
         try LocalVaultAccountRootOwnership.requireNoAdoption(root: root)
         guard itemId.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\\z", options: .regularExpression) == itemId.startIndex..<itemId.endIndex else { throw LocalVaultSharedFailure.invalid }
         let canonical = root.standardizedFileURL.resolvingSymlinksInPath()
@@ -435,7 +435,7 @@ struct LocalVaultSharedEditingStore: Sendable {
         guard directory.resolvingSymlinksInPath().path == directory.path else { throw LocalVaultSharedFailure.invalid }
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted().compactMap { itemId in
-            guard Self.identifier(itemId), let saved = try? checkpoint(itemId: itemId, recoverIntents: false),
+            guard Self.identifier(itemId), let saved = try? checkpoint(itemId: itemId, recoverIntents: false, inspectOnly: true),
                   saved.pending, saved.retiredReason == nil else { return nil }
             do { try requireAccount(saved) } catch { return nil }
             return saved
@@ -443,10 +443,18 @@ struct LocalVaultSharedEditingStore: Sendable {
     }
 
     func checkpoint(itemId: String, recoverIntents: Bool = true) throws -> LocalVaultSharedCheckpoint? {
-        let directory = try itemDirectory(itemId)
+        try checkpoint(itemId: itemId, recoverIntents: recoverIntents, inspectOnly: false)
+    }
+    private func checkpoint(itemId: String, recoverIntents: Bool, inspectOnly: Bool) throws -> LocalVaultSharedCheckpoint? {
+        let directory = try itemDirectory(itemId, inspectOnly: inspectOnly)
         // Readiness is an observation, not another writer. An owned actor must
         // recover interrupted transactions before this can advertise readiness.
-        if !recoverIntents, ["move-intent.json", "intent.json", "binary-intent.json"].contains(where: { FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) }) { return nil }
+        if !recoverIntents {
+            guard !["move-intent.json", "intent.json", "binary-intent.json"].contains(where: {
+                FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+            }) else { return nil }
+            return try storedCheckpoint(itemId: itemId, in: directory)
+        }
         if let data = try read(directory.appendingPathComponent("move-intent.json"), limit: 5 * 1024 * 1024) {
             let intent = try decodeMoveIntent(data)
             guard intent.checkpoint.itemId == itemId else { throw LocalVaultSharedFailure.invalid }
@@ -462,6 +470,10 @@ struct LocalVaultSharedEditingStore: Sendable {
             guard intent.itemId == itemId else { throw LocalVaultSharedFailure.invalid }
             _ = try finishBinary(intent, directory: directory)
         }
+        return try storedCheckpoint(itemId: itemId, in: directory)
+    }
+
+    private func storedCheckpoint(itemId: String, in directory: URL) throws -> LocalVaultSharedCheckpoint? {
         guard let data = try read(directory.appendingPathComponent("checkpoint.json"), limit: 5 * 1024 * 1024) else { return nil }
         let value = try JSONDecoder().decode(LocalVaultSharedCheckpoint.self, from: data)
         guard value.itemId == itemId else { throw LocalVaultSharedFailure.invalid }

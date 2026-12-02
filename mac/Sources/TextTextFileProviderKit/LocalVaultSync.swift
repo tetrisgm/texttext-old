@@ -392,7 +392,7 @@ public actor LocalVaultSync {
         try requireNoFolderCaseTransition()
         return try sharedStore.pendingReplayCheckpoints().compactMap { checkpoint in
             guard sharedSessions[checkpoint.itemId] == nil, canCheckpointText(itemId: checkpoint.itemId, path: checkpoint.path),
-                  let file = try? LocalVaultDocumentStore(root: root).readMetadata(path: checkpoint.path),
+                  let file = try? LocalVaultDocumentStore(root: root).generationMetadata(path: checkpoint.path),
                   file.hash == checkpoint.projectedHash,
                   MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId == checkpoint.itemId else { return nil }
             return checkpoint.path
