@@ -2,7 +2,7 @@
 
 ## Current work
 
-Build 1376 is installed. On 1372, a fresh edit to the disposable CLI fixture survived normal Cmd-Q, restart, and an independent hosted read. The native dialog log recorded no refusal during that replay.
+Build 1377 is installed. A new edit to the recovered December test note survived immediate Cmd-Q and reopening exactly once. The Mac recorded no checkpoint failure or blocking dialog. This replay exercised local durability through Quit and restart.
 
 - `df94e147` fixes the false **Keep editing** prompt while a clean note restores. The packaged renderer replay with a stalled collaboration read fails on 1371 and passes on 1372 without writing a checkpoint. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`.
 - `960fa9bd` lets Quit preserve an acknowledged capture draft. On signed 1375, immediate Quit after entering a disposable Unicode draft produced no refusal. After restart, File → Recover unfinished captures restored the exact draft. An isolated injected recovery-write failure still refused Quit and kept the form intact.
@@ -15,8 +15,8 @@ Build 1376 is installed. On 1372, a fresh edit to the disposable CLI fixture sur
 ## Blockers and known gaps
 
 - **Priority: cross-client checkpoint refusal on 1376.** The authenticated MacBook Air CLI and hosted web editor wrote the disposable December fixture, then the installed Mac editor replaced a span. Quit showed **Keep editing**. At 03:10:14 the native checkpoint logged `replacement-review`, epoch 2, sequence 2, generation 28. Quit then logged `selected-note / storage-unavailable`. The dialog was dismissed and the pending edit was left open for recovery. Reproduce in isolation, fix the replacement reconciliation without weakening its checks, then verify exact convergence and clean Quit across all three surfaces.
-  - The local pack later contained the three client markers exactly once. The earlier hosted read lacked the Mac marker. Commit `2c6409b3` adds the replacement stage to the Mac log so the next signed replay can identify the exact refusal.
-  - Signed local candidate 1377 contains the replacement diagnostics and the bounded checkpoint-contention retry from `6e3968c3`. The headless health reports on installed 1376 and staged 1377 had no failed checks. Both lacked release evidence, and staged 1377 also could not observe the Finder provider. The candidate remains staged, and its exact multi-client and Quit behavior is unverified.
+  - Saving the recovery copy retained the three client markers exactly once. The original pack and earlier hosted read lacked the Mac marker after recovery. The copy remains in the test folder.
+  - Signed 1377 includes replacement stage diagnostics (`2c6409b3`) and a bounded retry for workspace contention (`6e3968c3`). Installed health observed the Finder provider. The remaining warnings were missing release attestation and workflow receipts. Multi-client convergence under overlap remains open.
   - An isolated fault-injection prototype confirmed the pre-swap race can return a retryable change while leaving the external file intact. Claude Fable 5.2 Low found gaps in restart recovery and compatibility with older clients. The prototype was withdrawn. A fix must leave the original intent recoverable and distinguish a proven pre-swap refusal from a write that may already have reached disk.
 
 - Current preserved state is **673 conflicts / zero valid archive acknowledgments**, not the older 673-ack checkpoint. No automatic re-ack, deletion or migration. Calibrated conflict manifest: 1,348 files / 4,451,463 bytes, SHA-256 `41535cbd1033bffe975e031bbacd38d974ebe4971f99b56249bd84b626d1a341`; local per-file manifest is linked in the installed receipt. Prove old conflicts do not block normal new work.
