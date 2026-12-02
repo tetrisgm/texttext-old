@@ -39,6 +39,7 @@ import { readOpenWorkspaceItemDraft, type WorkspaceItemTextSelection } from "@/l
 export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-capability").LocalHandoffCapability; namespace: string; workspaceId: string; itemId: string; accountId?: string; localFiles?: boolean };
 export type HostedPagePromotionBase = { itemId: string; path: string; revision: string };
 export type VaultEditorProps = {
+  onFocusedElsewhere?: (itemId: string) => void;
   onPersistenceState?: (state: WorkspaceSaveState) => void;
   onEditPassage?: (selection: WorkspaceItemTextSelection & { baseRevision?: string }) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
@@ -63,9 +64,10 @@ function avatarTextColor(color: string): string {
 }
 
 /** The relay owns shared writes; this component never snapshot-autosaves them. */
-export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
+export function CollaborativeVaultEditor({ onFocusedElsewhere, onPersistenceState, onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
   const file = useRef(initial);
   const acquiredRef = useRef(onSessionAcquired); acquiredRef.current = onSessionAcquired;
+  const focusedElsewhereRef = useRef(onFocusedElsewhere); focusedElsewhereRef.current = onFocusedElsewhere;
   const surfaceRef = useRef<HTMLElement | null>(null);
   const [opened, setOpened] = useState(initial);
   const [snapshot, setSnapshot] = useState(() => readDocument(initial));
@@ -184,6 +186,19 @@ export function CollaborativeVaultEditor({ onPersistenceState, onEditPassage, do
     }).catch(async error => {
       if (stopped) return;
       if (reopenRef.current === reopening) { reopening?.reject(error instanceof Error ? error : new Error("Could not reopen the file.")); reopenRef.current = null; }
+      if (config.localFiles && !handle.session.identity.requireLocalHandoff && error instanceof VaultError &&
+          error.code === "local_open_elsewhere" && !handle.session.hasClient && !handle.session.native && focusedElsewhereRef.current) {
+        // Native already focused the existing owner. No client, local edit or
+        // native lease was acquired here, so retire this failed-open entry
+        // rather than leaving an imaginary unsaved editor in its owner map.
+        if (await handle.closeExclusive()) {
+          if (!stopped && sessionRef.current === handle) {
+            sessionRef.current = null; failedNativeOpenRef.current = null; busyNativeOpenRef.current = null;
+            focusedElsewhereRef.current(config.itemId);
+          }
+          return;
+        }
+      }
       if (config.localFiles && !handle.session.identity.requireLocalHandoff && error instanceof VaultError && error.code === "local_open_busy" &&
           !handle.session.hasClient && !handle.session.native) {
         failedNativeOpenRef.current = handle; busyNativeOpenRef.current = handle;

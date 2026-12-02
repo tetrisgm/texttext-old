@@ -4,6 +4,19 @@ import { packIdentity } from "./pack";
 
 export type NativeSharedSession = { localHandoff?: LocalHandoffCapability; sessionToken: string; path: string; hash: string; projectedHash?: string | null; acknowledgedRevision: string; journal: string | null; retiredReason: string | null; capabilities?: string[] };
 
+/** A completed navigation to another native owner, not a failed file save. */
+export class ExistingWindowFocused extends Error {
+  constructor(readonly itemId: string) { super("The document's existing window was focused."); }
+}
+export async function readVaultFileForOpen(path: string, web: boolean, request: typeof vaultRequest = vaultRequest): Promise<VaultFile> {
+  const result = await request<VaultFile | { focusedExisting: true; itemId: string }>("read", {
+    path, ...(web ? { prefetchCollaboration: true } : { openIntent: true }),
+  });
+  if ("focusedExisting" in result && result.focusedExisting === true && typeof result.itemId === "string")
+    throw new ExistingWindowFocused(result.itemId);
+  return result as VaultFile;
+}
+
 /** Created only from a certified native rejection of a requested handoff.
  * A timeout, generic busy error or missing reply never establishes this proof. */
 export class HandoffNotOpenedError extends VaultError {

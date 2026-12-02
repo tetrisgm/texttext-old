@@ -1720,6 +1720,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         if replacementOperation && params["workspaceRoot"] as? String != root.path {
             reply(id, result: .failure(CancellationError())); return
         }
+        let readOpenEpoch = pageBridge.epoch
         let recoveryConnection = connection
         let recoveryAccount = credentials()
         let captureContext: NativeCaptureRecoveryBridge.Context?
@@ -1820,7 +1821,19 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     let page = try DocumentStore(root: root).searchPage(Self.string(params, "query"), textpacksOnly: true, parentFolder: folder)
                     return ["items": page.items.map { ["path": $0.id, "title": $0.title, "snippet": $0.snippet] },
                         "truncated": page.truncated, "skippedCount": page.skippedCount]
-                case "read": return try Self.payload(store.read(path: Self.string(params, "path")))
+                case "read":
+                    let file = try store.read(path: Self.string(params, "path"))
+                    if params["openIntent"] as? Bool == true,
+                       let itemId = MarkdownIdentityCodec.extract(from: file.contents.markdown)?.itemId {
+                        let focused = DispatchQueue.main.sync { [weak self] in
+                            guard let self, !self.shutDown, !self.rendererUnavailable, self.attachmentReady,
+                                  self.watcherGeneration == requestGeneration, self.pageBridge.epoch == readOpenEpoch,
+                                  self.root == root, self.profileMatches(self.credentials()) else { return false }
+                            return self.onFocusExistingItem?(root, itemId) == true
+                        }
+                        if focused { return ["focusedExisting": true, "itemId": itemId] }
+                    }
+                    return Self.payload(file)
                 case "resolveItemId":
                     guard let path = try store.path(forItemId: Self.string(params, "itemId")) else {
                         throw VaultBridgeError("This linked card is no longer in the workspace.")

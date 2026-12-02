@@ -89,12 +89,11 @@ import { prepareEditorImagePaste } from "./editor-image-paste";
 import { readVaultLocation, resolveVaultLocation, writeVaultLocation } from "./vault-location";
 import { REQUEST_ADD_ITEM_AGENT_EVENT } from "./agent-task";
 import "./style.css";
+import { ExistingWindowFocused, readVaultFileForOpen } from "./shared-open";
 
 const nativeCloseSaveError = "Some edits have not finished saving. Use the save or recovery controls in the open document, then try again.";
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const readForOpen = (path: string, web: boolean) => vaultRequest<VaultFile>("read", {
-  path, ...(web ? { prefetchCollaboration: true } : {}),
-});
+const readForOpen = readVaultFileForOpen;
 function focusedControl(): HTMLElement | null {
   const active = document.activeElement;
   return active instanceof HTMLElement && active !== document.body ? active : null;
@@ -911,8 +910,12 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     setLiveTitle(current => current?.path === path && current.title === title ? current : { path, title });
   }, []);
   const selectedRef = useRef<VaultFile | null>(null);
+  const navigationFolderRef = useRef("");
+  const previousSelectionRef = useRef<{ file: VaultFile | null; folder: string }>({ file: null, folder: "" });
   const navigationGeneration = useRef(0);
   const setSelected = useCallback((file: VaultFile | null) => {
+    if (file && packIdentity(file.markdown) !== (selectedRef.current ? packIdentity(selectedRef.current.markdown) : null))
+      previousSelectionRef.current = { file: selectedRef.current, folder: navigationFolderRef.current };
     navigationGeneration.current++;
     selectedRef.current = file;
     setLiveTitle(null);
@@ -937,6 +940,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [pendingNativeOpen, setPendingNativeOpen] = useState<{ path: string; mode?: "read" | "edit"; manageAccess?: boolean; itemId?: string } | null>(null);
   const nativeOpenRequested = useRef(false);
   const [destinationFolder, setDestinationFolder] = useState("");
+  navigationFolderRef.current = destinationFolder;
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [instructionsOpen, setInstructionsOpen] = useState<{ key: string; available: boolean; agentPanel?: boolean } | null>(null);
   const [assistantRequest, setAssistantRequest] = useState<NativeAssistantRequest | null>(null);
@@ -1084,6 +1088,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       }).catch(reason => {
         if (restoredLocationRoot.current === root && navigationGeneration.current === restoringGeneration) {
           setSelected(null);
+          if (reason instanceof ExistingWindowFocused) return;
           setError(reason instanceof Error ? `Could not reopen ${location.path}: ${reason.message}` : `Could not reopen ${location.path}.`);
         }
       }).finally(() => {
@@ -1316,7 +1321,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     if (busy) return;
     setBusy(true); setError("");
     try { if (await flushRef.current(navigation)) { await action(); setFileAction(null); } }
-    catch (error) { setError(error instanceof Error ? error.message : "The file operation failed."); }
+    catch (error) { if (!(error instanceof ExistingWindowFocused)) setError(error instanceof Error ? error.message : "The file operation failed."); }
     finally { setBusy(false); }
   };
   const createNote = (origin: HTMLElement | null, firstText = "") => operate(async () => {
@@ -2488,6 +2493,15 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
             setAssistantOpen(true);
           } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} registerHostedPagePromotion={registerHostedPagePromotion} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
+              onFocusedElsewhere={itemId => {
+                if (!selectedRef.current || packIdentity(selectedRef.current.markdown) !== itemId) return;
+                const previous = previousSelectionRef.current;
+                flushRef.current = async () => previous.file === null;
+                durabilityResultRef.current = async () => null;
+                currentFileRef.current = previous.file ? () => previous.file! : null;
+                idleAfterRefusedOpenRef.current = undefined;
+                setSelected(previous.file); setDestinationFolder(previous.folder); setNoteEditPath(null); setError("");
+              }}
               startEditing={noteEditPath === selected.path}
               focusNewNote={!busy && (newNoteFocus?.file === selected && newNoteFocus.focusPending || noteEditPath === selected.path)}
               focusNewNoteTitle={Boolean(newNoteFocus?.file === selected && newNoteFocus.focusTitle)}

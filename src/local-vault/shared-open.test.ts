@@ -1,11 +1,21 @@
 import { expect, it } from "vitest";
 import { VaultError, type VaultFile, type vaultRequest } from "./bridge";
-import { HandoffNotOpenedError, openLocalSharedSession } from "./shared-open";
+import { ExistingWindowFocused, HandoffNotOpenedError, openLocalSharedSession, readVaultFileForOpen } from "./shared-open";
 
 const itemId = "5076e549-e50a-4996-9fac-29dabf007929";
 const file = (hash: string, id = itemId): VaultFile => ({
   path: "Notes/Test.textpack", hash,
   markdown: `---\ntextTextId: "${id}"\ntextTextKind: "note"\n---\n\nTest\n`,
+});
+
+it("treats a native read routed to its existing owner as completed navigation, without opening a session", async () => {
+  const calls: string[] = [];
+  const request = (async <T,>(method: string, params: Record<string, unknown>) => {
+    calls.push(method); expect(params).toEqual({ path: "Notes/Test.textpack", openIntent: true });
+    return { focusedExisting: true, itemId } as T;
+  }) as typeof vaultRequest;
+  await expect(readVaultFileForOpen("Notes/Test.textpack", false, request)).rejects.toBeInstanceOf(ExistingWindowFocused);
+  expect(calls).toEqual(["read"]);
 });
 
 it("keeps an already-open document with its existing window without busy retries", async () => {
