@@ -285,13 +285,13 @@ enum NativeStressActor {
                     try NativeMirrorPolicyRuntime.makePolicy(resources: entry.deletingLastPathComponent(),
                         scope: LocalVaultMirrorScope(accountId: account.accountId ?? "legacy", workspaceId: binding.workspaceId, lifecycle: UUID().uuidString))
                 }) : nil
-            let controller = LocalVaultWindowController(entry: entry, root: validated.root, restoreLocation: false,
+            let controller = LocalVaultWindowController(entry: entry, root: validated.root, restoreLocation: false, persistLocation: false,
                 connectionPool: pool, verifiedCredentials: credentials)
             let runner = NativeStressRunner(controller: controller, validated: validated, session: session)
             if let pool {
                 let replayRoot = validated.root
                 runner.makeReplayPeer = {
-                    LocalVaultWindowController(entry: entry, root: replayRoot, restoreLocation: false,
+                    LocalVaultWindowController(entry: entry, root: replayRoot, restoreLocation: false, persistLocation: false,
                         connectionPool: pool, verifiedCredentials: credentials)
                 }
             }

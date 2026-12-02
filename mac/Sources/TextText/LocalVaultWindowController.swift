@@ -185,7 +185,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         return collaboration?.ownsSharedItem(itemId: itemId, includeBackground: includingHiddenReplay || finderSelectionItemId == itemId) == true
     }
 
-    init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true,
+    init(entry: URL, root initialRoot: URL? = nil, restoreLocation: Bool = true, persistLocation: Bool = true,
          connectionPool: WorkspaceConnectionPool? = nil, legacyLifetime: UUID = UUID(),
          websiteDataStore: WKWebsiteDataStore? = nil,
          collaboration: LocalVaultCollaboration? = nil,
@@ -209,6 +209,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             let script = WKUserScript(source: "window.texttextFreshWindow = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true)
             freshWindowScript = script
             configuration.userContentController.addUserScript(script)
+        }
+        if !persistLocation {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "window.texttextSkipLocationHistory = true;",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         if let websiteDataStore { configuration.websiteDataStore = websiteDataStore }
         else if let account = profileAccount, let accountId = account.accountId,

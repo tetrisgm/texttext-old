@@ -1167,6 +1167,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   }, [access, allowFolderPicker, folders, setSelected, visibleListing, webWorkspaceId]);
   useEffect(() => {
     if (!listing?.root || locationReadyRoot !== listing.root) return;
+    if (allowFolderPicker && (window as Window & { texttextSkipLocationHistory?: boolean }).texttextSkipLocationHistory) return;
     try {
       const folder = destinationFolder.trim();
       const folderId = listing.folderIdentities?.find(entry => entry.relativePath === folder)?.itemId;
@@ -1174,7 +1175,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         ? { folder: folderForItem(selected.path), path: selected.path }
         : { folder, folderId });
     } catch { /* Browsing still works when local storage is disabled. */ }
-  }, [destinationFolder, listing?.root, listing?.folderIdentities, locationReadyRoot, selected]);
+  }, [allowFolderPicker, destinationFolder, listing?.root, listing?.folderIdentities, locationReadyRoot, selected]);
   const flushRef = useRef<(navigation?: boolean, refreshAfterSave?: boolean) => Promise<boolean>>(async () => true);
   const durabilityResultRef = useRef<() => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>>(async () => null);
   const localFileModeRef = useRef(false);
