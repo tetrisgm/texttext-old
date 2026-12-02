@@ -2086,11 +2086,11 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     }
                     return
                 }
-                if method == "write", case .success = decorated, self?.connection === recoveryConnection {
+                if ["write", "rename"].contains(method), case .success = decorated, self?.connection === recoveryConnection {
                     let current = self?.credentials()
                     let same = recoveryAccount.map { owner in current.map { owner.sameAccount(as: $0) } ?? false } ?? (current == nil)
                     // Closing a shared owner can wake an idle pass before this
-                    // CAS commits. A successful write needs its own fenced wake.
+                    // CAS commits. A successful write or rename needs its own fenced wake.
                     if same { self?.connection?.schedule() }
                 }
                 if method == "resolveFolderRename" || method == "resolveReplacement" || method == "cancelUncapturedDeletion" || method == "resolveMove", case .success = decorated { self?.connection?.schedule() }

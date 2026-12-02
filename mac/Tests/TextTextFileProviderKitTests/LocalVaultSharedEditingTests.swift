@@ -1431,6 +1431,40 @@ final class LocalVaultSharedEditingTests: XCTestCase {
         XCTAssertTrue(inspected.keepNamesAllowed)
         try await engine.endSharedEditing(sessionToken: session.sessionToken, itemId: itemId)
     }
+    func testCleanNativeRenameReopensBeforeFilenameAnnouncementWithoutAdvancingRemoteBaseline() async throws {
+        try prepareOwnedRenameFixture()
+        let original = try fixture(), transport = SharedTransport(), store = LocalVaultDocumentStore(root: root)
+        let binding = try LocalVaultSyncBinding(origin: URL(string: "https://texttext.test")!, workspaceId: "workspace")
+        let engine = try makeTestSync(root: root, binding: binding, transport: transport, accountId: "account-a")
+        _ = try await engine.sync()
+        await transport.attestGeneration()
+        _ = try await engine.sync()
+        let active = try await engine.beginSharedEditing(itemId: itemId, path: path, expectedHash: original.hash)
+        let target = try checkpoint(original, pending: false)
+        let saved = try await engine.materializeSharedEditing(sessionToken: active.sessionToken, itemId: itemId,
+            expectedHash: original.hash, epoch: 1, seq: 0, acknowledgedRevision: original.hash,
+            journalGeneration: 1, journal: target.journal, pending: false,
+            markdown: original.contents.markdown, documentJSON: try XCTUnwrap(original.contents.documentJSON))
+        try await engine.endSharedEditing(sessionToken: active.sessionToken, itemId: itemId)
+        let destination = "Moved/Clean renamed.textpack"
+        let renamed = try store.rename(path: path, expectedHash: saved.document.hash, newPath: destination)
+        // No mirror pass or remote polling is allowed before the local reopen.
+        let reopened = try await engine.beginSharedEditing(itemId: itemId, path: destination, expectedHash: renamed.hash)
+        XCTAssertEqual(reopened.document.path, destination)
+        XCTAssertEqual(reopened.checkpoint?.path, destination)
+        XCTAssertEqual(reopened.checkpoint?.pending, false)
+        XCTAssertEqual(reopened.checkpoint?.acknowledgedRevision, original.hash)
+        let remote = await transport.remotePath(itemId)
+        XCTAssertEqual(remote, path, "Following local bytes must not pretend the server accepted the filename")
+        let state = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: LocalVaultDeviceState.directory(root: root).appendingPathComponent("sync/state.json"))) as? [String: Any])
+        let baselines = try XCTUnwrap(state["baselines"] as? [String: [String: Any]])
+        XCTAssertEqual(baselines[itemId]?["path"] as? String, path)
+        let announced = try await engine.sync()
+        XCTAssertTrue(announced.errors.isEmpty, "\(announced.errors)")
+        let movedRemote = await transport.remotePath(itemId)
+        XCTAssertEqual(movedRemote, destination, "An active reopened owner must not pin a clean filename debt")
+        try await engine.endSharedEditing(sessionToken: reopened.sessionToken, itemId: itemId)
+    }
     func testRenameWhileClosedReopensRetainedJournalAtNewPath() async throws {
         try prepareOwnedRenameFixture()
         // The app was closed with a pending journal; Finder renamed the file

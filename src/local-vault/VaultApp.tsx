@@ -991,6 +991,11 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const [fileAction, setFileAction] = useState<"rename" | "move" | "delete" | "promote" | null>(null);
   const [promotion, setPromotion] = useState<{ root: string; path: string; name: string; operationId: string; addChild: boolean; submitted?: true } | null>(null);
   const submittedPromotion = useRef<{ itemId: string; operationId: string; folder: string; basePath: string; baseRevision: string } | null>(null);
+  const fileRenameOwner = useRef<{ path: string; rename: (newPath: string) => Promise<VaultFile> } | null>(null);
+  const registerFileRename = useCallback<NonNullable<VaultEditorProps["registerFileRename"]>>((path, rename) => {
+    const owner = { path, rename }; fileRenameOwner.current = owner;
+    return () => { if (fileRenameOwner.current === owner) fileRenameOwner.current = null; };
+  }, []);
   const hostedPagePromotion = useRef<(() => Promise<HostedPagePromotionBase | null>) | null>(null);
   const registerHostedPagePromotion = useCallback<NonNullable<VaultEditorProps["registerHostedPagePromotion"]>>(prepare => {
     hostedPagePromotion.current = prepare;
@@ -1766,7 +1771,10 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
   const renameOrMove = async (newPath: string) => {
     const observed = currentFileRef.current?.();
     if (!observed || observed.path !== selected?.path) throw new Error("Wait for this file to finish opening.");
-    const renamed = await vaultRequest<VaultFile>("rename", { path: observed.path, hash: observed.hash, newPath });
+    const owner = fileRenameOwner.current;
+    const renamed = owner?.path === observed.path
+      ? await owner.rename(newPath)
+      : await vaultRequest<VaultFile>("rename", { path: observed.path, hash: observed.hash, newPath });
     setSelected(renamed);
     setDestinationFolder(folderForItem(renamed.path));
     refresh();
@@ -2492,7 +2500,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
             setAssistantTargetPath(selected.path); setFolderAssistantTarget(null);
             setAssistantRequest({ type: "agent", requestId: ++assistantRequestId.current, root: listing.root, target: selected.path, passage });
             setAssistantOpen(true);
-          } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} registerHostedPagePromotion={registerHostedPagePromotion} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
+          } : undefined} onOpenReference={openReference} referenceChoices={vaultReferenceChoices(visibleListing?.items ?? [], selectedItemId ?? undefined)} readOnly={!canEditSelected} initial={selected} root={listing.root} registerFlush={registerFlush} registerFileRename={registerFileRename} registerHostedPagePromotion={registerHostedPagePromotion} onChanged={refresh} onTitleChange={updateSelectedTitle} onRemoved={() => closeRemoved(selected.path)}
               onFocusedElsewhere={itemId => {
                 if (!selectedRef.current || packIdentity(selectedRef.current.markdown) !== itemId) return;
                 const previous = previousSelectionRef.current;

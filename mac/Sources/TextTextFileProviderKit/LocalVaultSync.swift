@@ -436,13 +436,14 @@ public actor LocalVaultSync {
         let replayedOwnWrite = replayBeforeHash == expectedHash && checkpoint?.projectedHash == document.hash && checkpoint?.path == path && checkpoint?.retiredReason == nil
         guard document.hash == expectedHash || replayedOwnWrite,
               MarkdownIdentityCodec.extract(from: document.contents.markdown)?.itemId == itemId else { throw LocalVaultSyncFailure.changed }
-        if let saved = checkpoint, saved.retiredReason == nil, saved.pending, saved.path != path,
+        if let saved = checkpoint, saved.retiredReason == nil,
+           (saved.pending || saved.projectedHash == document.hash), saved.path != path,
            try !RetainedFileMove.exactRelativeExists(root: root, path: saved.path),
            try uniqueSameIdentityPath(itemId: itemId, excluding: saved.path) == path {
-            // The file was renamed while the app was closed. The retained
-            // journal follows the unique same-identity file; a different hash
-            // there is reconciled by the reopening editor against the
-            // projection, exactly like an external edit at the old path.
+            // Reopen may race the separate filename announcement after a
+            // clean native rename. An exact clean projection can follow its
+            // unique file too; keep the old sync baseline path as naming debt.
+            // Pending journals also retain their existing external-edit merge.
             _ = try sharedStore.rebase(itemId: itemId, newPath: path, adoptingExternalChange: saved.projectedHash != document.hash)
             if state.identities == nil { state.identities = [:] }
             state.identities?.removeValue(forKey: saved.path)

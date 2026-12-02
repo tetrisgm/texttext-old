@@ -40,6 +40,7 @@ export type VaultCollaborationConfig = { localHandoff?: import("./local-handoff-
 export type HostedPagePromotionBase = { itemId: string; path: string; revision: string };
 export type VaultEditorProps = {
   onFocusedElsewhere?: (itemId: string) => void;
+  registerFileRename?: (path: string, rename: (newPath: string) => Promise<VaultFile>) => () => void;
   onPersistenceState?: (state: WorkspaceSaveState) => void;
   onEditPassage?: (selection: WorkspaceItemTextSelection & { baseRevision?: string }) => void;
   documentReferences?: import("@/lib/presentation/workspace-reference-choices").DocumentReferenceSource;
@@ -64,7 +65,7 @@ function avatarTextColor(color: string): string {
 }
 
 /** The relay owns shared writes; this component never snapshot-autosaves them. */
-export function CollaborativeVaultEditor({ onFocusedElsewhere, onPersistenceState, onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
+export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewhere, onPersistenceState, onEditPassage, documentReferences, onOpenReference, referenceChoices, readOnly: permissionReadOnly = false, initial, root, config, registerFlush, registerHostedPagePromotion, onChanged, onRemoved, onTitleChange, onLocalFallback, startEditing, focusNewNote, focusNewNoteTitle, focusNewNoteOrigin, focusNewNoteSelection, onNewNoteFocusHandled, onSessionAcquired, inactiveHandoff = false }: VaultEditorProps & { config: VaultCollaborationConfig; onLocalFallback?: (fresh?: VaultFile) => void; onSessionAcquired?: (handle: VaultDocumentHandle) => void; inactiveHandoff?: boolean }) {
   const file = useRef(initial);
   const acquiredRef = useRef(onSessionAcquired); acquiredRef.current = onSessionAcquired;
   const focusedElsewhereRef = useRef(onFocusedElsewhere); focusedElsewhereRef.current = onFocusedElsewhere;
@@ -438,6 +439,25 @@ export function CollaborativeVaultEditor({ onFocusedElsewhere, onPersistenceStat
       if (handle.phase !== "closed") handle.session.pausePresence(false);
     }
   }, [detachClosedOwner, generation, reset, viewKey]);
+  useEffect(() => {
+    if (!config.localFiles || !registerFileRename) return;
+    return registerFileRename(file.current.path, async newPath => withFileMutation(async (handle, assertCurrent) => {
+      if (!await flush()) throw new Error("Save pending edits before renaming this file.");
+      const source = await vaultRequest<VaultFile>("read", { path: file.current.path });
+      assertCurrent();
+      await closeFileMutationOwner(handle, source, readDocument(source), assertCurrent);
+      assertCurrent();
+      detachClosedOwner(handle);
+      const renamed = await vaultRequest<VaultFile>("rename", { path: source.path, hash: source.hash, newPath });
+      assertCurrent();
+      if (packIdentity(renamed.markdown) !== config.itemId) throw new Error("The renamed file changed identity. Its saved copy is kept.");
+      file.current = renamed;
+      const next = readDocument(renamed); latestSnapshot.current = next;
+      setOpened(renamed); setSnapshot(next);
+      onChanged();
+      return renamed;
+    }));
+  }, [config.localFiles, config.itemId, initial.path, registerFileRename, withFileMutation, flush, detachClosedOwner, onChanged]);
   const pasteImages = useCallback(async (request: EditorImagePasteRequest): Promise<EditorImagePasteResult> => {
     const mutationView = viewKeyRef.current;
     try { return await withFileMutation(async (handle, assertCurrent) => {
