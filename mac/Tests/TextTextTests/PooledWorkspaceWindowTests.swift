@@ -275,8 +275,9 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             }
             let store = LocalVaultDocumentStore(root: root)
             let body = "Exact offline edit — café 👋\nSecond line."
-            _ = try result(await request("collaborationCheckpoint", params: checkpoint(document: originalA, id: idA,
-                token: tokenA, generation: 1, body: body), in: pageA))
+            let pending = try checkpoint(document: originalA, id: idA, token: tokenA, generation: 1, body: body)
+            let pendingJournal = try XCTUnwrap(pending["journal"] as? String)
+            _ = try result(await request("collaborationCheckpoint", params: pending, in: pageA))
             let saved = try store.read(path: originalA.path)
             XCTAssertEqual(saved.contents.markdown.components(separatedBy: body).count, 2)
             let archive = try store.url(for: saved.path)
@@ -309,6 +310,7 @@ final class PooledWorkspaceWindowTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: archive), savedBytes)
             let fresh = try result(await request("collaborationOpen", params: ["itemId": idA, "path": saved.path, "hash": saved.hash], in: pageA))
             XCTAssertNotEqual(fresh["sessionToken"] as? String, tokenA)
+            XCTAssertEqual(fresh["journal"] as? String, pendingJournal, "The replacement renderer must receive the exact pending journal.")
             let peerPath = await engine.sharedSessionPath(sessionToken: tokenB, itemId: idB)
             XCTAssertEqual(peerPath, originalB.path)
             _ = try result(await request("collaborationCheckpoint", params: checkpoint(document: originalB, id: idB,
