@@ -422,7 +422,7 @@ final class NativeStressRunner {
             try await loop()
         } catch {
             fail(error.localizedDescription)
-            if let surface = try? await evaluate("JSON.stringify({hasHeading:!!document.querySelector('.vault-context-location h2'),noticeCount:document.querySelectorAll('[role=alert],.vault-notice').length,editor:!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable})") {
+            if let surface = try? await evaluate(Self.failureSurface) {
                 record(["kind": "failure-surface", "state": String(surface.prefix(4096))])
             }
         }
@@ -453,7 +453,7 @@ final class NativeStressRunner {
                 do { response = try await handle(type: type, round: round, request: request) }
                 catch {
                     fail(error.localizedDescription)
-                    if let surface = try? await evaluate("JSON.stringify({heading:document.querySelector('.vault-context-location h2')?.textContent,buttons:[...document.querySelectorAll('button')].map(x=>x.getAttribute('aria-label')||x.textContent?.trim()).filter(Boolean).slice(0,30),notices:[...document.querySelectorAll('[role=alert],.vault-notice')].map(x=>x.textContent?.trim()).filter(Boolean).slice(0,8),visibleTextStart:document.body.innerText.slice(0,1000),editor:!!document.querySelector('[aria-label=\"Document body\"]')?.isContentEditable,collab:document.querySelector('[data-collaboration-state]')?.getAttribute('data-collaboration-state')})") {
+                    if let surface = try? await evaluate(Self.failureSurface) {
                         record(["kind": "failure-surface", "state": String(surface.prefix(4096))])
                     }
                     var errorResponse: [String: Any] = ["type": "error", "round": round, "message": error.localizedDescription]
@@ -847,6 +847,15 @@ final class NativeStressRunner {
     private static func json(_ value: String) -> String {
         String(data: try! JSONSerialization.data(withJSONObject: [value]), encoding: .utf8)!.dropFirst().dropLast().description
     }
+
+    private static let failureSurface = """
+        JSON.stringify({
+          hasHeading: !!document.querySelector('.vault-context-location h2'),
+          buttonCount: document.querySelectorAll('button').length,
+          noticeCount: document.querySelectorAll('[role=alert],.vault-notice').length,
+          editor: !!document.querySelector('[aria-label="Document body"]')?.isContentEditable
+        })
+        """
 
     private static let homeReady = """
         (() => document.querySelector('.vault-context-location h2')?.textContent?.trim() === 'Workspace home'
