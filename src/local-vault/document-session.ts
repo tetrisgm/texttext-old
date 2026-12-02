@@ -198,19 +198,48 @@ export class VaultDocumentSession {
     if (await this.client.flushLocal()) {
       if (!this.attached && (!this.identity.localFiles || this.native) && this.client.hasPendingChanges && currentVaultWindowActive()) {
         this.visibility();
+        const controller = new AbortController();
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
-            this.client.flush(),
+            this.uploadOnDetach(controller.signal),
             new Promise<void>(resolve => { timeout = setTimeout(resolve, DETACHED_UPLOAD_MS); }),
           ]);
         } catch { /* The local journal already covered the edit. */ }
-        finally { clearTimeout(timeout); }
+        finally {
+          clearTimeout(timeout);
+          controller.abort();
+        }
       }
       return true;
     }
     return Boolean(this.identity.localFiles && ["stale-file", "stale-session"].includes(this.client.status) &&
       !this.client.hasPendingChanges && !this.client.hasUnreadableJournal);
+  }
+  private async uploadOnDetach(signal: AbortSignal) {
+    if (!await this.client.flush() && this.status === "reconnecting") {
+      // Reactivation starts an authoritative read. A flush attempted before
+      // that read settles cannot upload and should not release the session.
+      const connected = await new Promise<boolean>(resolve => {
+        const finish = (ready: boolean) => {
+          this.views.delete(view);
+          signal.removeEventListener("abort", abort);
+          resolve(ready);
+        };
+        const abort = () => finish(false);
+        const view: VaultSessionView = {
+          changed: () => {
+            if (this.status !== "reconnecting") finish(this.connected);
+          },
+          replaced: async () => {},
+        };
+        if (signal.aborted) { resolve(false); return; }
+        signal.addEventListener("abort", abort, { once: true });
+        this.views.add(view);
+        view.changed(this);
+      });
+      if (connected && !signal.aborted) await this.client.flush();
+    }
   }
   async closeNative() {
     const native = this.native;

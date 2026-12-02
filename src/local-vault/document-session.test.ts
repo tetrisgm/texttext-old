@@ -55,6 +55,20 @@ describe.each(["web", "native"])("%s editor detach", kind => {
     expect(await saved).toBe(true);
   });
 
+  it("waits for an authoritative read before releasing pending edits", async () => {
+    const { session, client } = detachedSession(true);
+    client.flush.mockResolvedValueOnce(false);
+    let saved = false;
+    const result = session.save().then(value => { saved = value; });
+    await vi.waitFor(() => expect(client.flush).toHaveBeenCalledOnce());
+    expect(saved).toBe(false);
+    session.status = "ready";
+    Reflect.get(session, "emit").call(session);
+    await result;
+    expect(saved).toBe(true);
+    expect(client.flush).toHaveBeenCalledTimes(2);
+  });
+
   it("closes offline after the local commit without trying a remote upload", async () => {
     const { session, client } = detachedSession(false);
     expect(client.setActive).toHaveBeenCalledWith(false, "offline");
