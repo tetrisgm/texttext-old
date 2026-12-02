@@ -513,15 +513,34 @@ final class NativeStressRunner {
             if request["homeReplay"] as? Bool == true {
                 guard !opened else { throw NativeStressActor.Failure("Duplicate hello.") }
                 _ = try requireActorAccount()
-                controller.present()
+                let hidden = request["holdHomeHidden"] as? Bool == true
+                if !hidden { controller.present() }
                 try await until("Workspace Home did not become ready without selecting the fixture.") {
-                    try await self.evaluate(Self.homeReady) == "true"
+                    guard self.controller.stressReplayConnectionReady else { return false }
+                    return try await self.evaluate(Self.homeReady) == "true"
+                }
+                if hidden {
+                    guard controller.window?.isVisible == false,
+                          try await evaluate("document.visibilityState === 'hidden' && !document.hasFocus()") == "true" else {
+                        throw NativeStressActor.Failure("Workspace Home is active before the visibility-resume check.")
+                    }
                 }
                 opened = true
                 return ["type": "home-ready", "round": round, "adapter": adapterName]
             }
             try await open()
             return try attestation(includeIdentity: request["identitySchema"] as? Int == 1)
+        case "show-home":
+            _ = try requireActorAccount()
+            guard opened, controller.window?.isVisible == false,
+                  try await evaluate(Self.homeReady) == "true" else {
+                throw NativeStressActor.Failure("Visibility check requires a hidden Workspace Home.")
+            }
+            controller.present()
+            try await until("Workspace Home did not become active.") {
+                try await self.evaluate(Self.homeReady + " && (document.visibilityState === 'visible' || document.hasFocus())") == "true"
+            }
+            return ["type": "home-visible", "round": round]
         case "observe-home":
             _ = try requireActorAccount()
             guard opened, try await evaluate(Self.homeReady) == "true" else {

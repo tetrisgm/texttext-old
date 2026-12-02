@@ -128,6 +128,7 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
 #if TEXTTEXT_STRESS_ACTOR
     // The private six-client actor can isolate only its own collaboration bridge.
     // Local TextPack and recovery-journal writes continue while this is set.
+    var stressReplayConnectionReady: Bool { connection?.status["accountId"] as? String != nil }
     private var stressCollaborationOffline = false
     func setStressCollaborationOffline(_ offline: Bool) { stressCollaborationOffline = offline }
     func stressVerifiedAccount(expectedRoot: URL? = nil) throws -> LocalVaultAccountCredential {
