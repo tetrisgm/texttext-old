@@ -47,7 +47,7 @@ export type VaultEditorProps = {
   onOpenReference?: (id: string) => void;
   referenceChoices?: readonly import("@/lib/presentation/workspace-reference-choices").WorkspaceReferenceChoice[];
   registerHostedPagePromotion?: (prepare: () => Promise<HostedPagePromotionBase | null>) => () => void;
-  readOnly?: boolean; initial: VaultFile; root: string; onChanged: () => void; onRemoved: () => void; onTitleChange?: (path: string, title: string) => void; registerFlush: (flush: (navigation?: boolean) => Promise<boolean>, currentFile: () => VaultFile, publishFlush: () => Promise<string | false>, saveStoryDetails: (details: StoryDetails) => Promise<string | false>, durabilityResult?: () => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>, mode?: "local-file", idleAfterRefusedOpen?: () => boolean) => void; startEditing?: boolean; focusNewNote?: boolean; focusNewNoteTitle?: boolean; focusNewNoteOrigin?: HTMLElement | null; focusNewNoteSelection?: { anchor: number; head: number; direction?: "forward" | "backward" | "none" } | null; onNewNoteFocusHandled?: () => void };
+  readOnly?: boolean; initial: VaultFile; root: string; onChanged: () => void; onRemoved: () => void; onTitleChange?: (path: string, title: string) => void; registerFlush: (flush: (navigation?: boolean, refreshAfterSave?: boolean) => Promise<boolean>, currentFile: () => VaultFile, publishFlush: () => Promise<string | false>, saveStoryDetails: (details: StoryDetails) => Promise<string | false>, durabilityResult?: () => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>, mode?: "local-file", idleAfterRefusedOpen?: () => boolean) => void; startEditing?: boolean; focusNewNote?: boolean; focusNewNoteTitle?: boolean; focusNewNoteOrigin?: HTMLElement | null; focusNewNoteSelection?: { anchor: number; head: number; direction?: "forward" | "backward" | "none" } | null; onNewNoteFocusHandled?: () => void };
 function substitute<T>(value: T, assets: Map<string, string>): T {
   if (typeof value === "string") {
     let text = value as string;
@@ -243,16 +243,17 @@ export function CollaborativeVaultEditor({ registerFileRename, onFocusedElsewher
       void handle.release();
     };
   }, [config.namespace, config.workspaceId, config.itemId, config.accountId, config.localFiles, root, generation, onTitleChange, bind]);
-  const flush = useCallback(async (navigation = false) => {
+  const flush = useCallback(async (navigation = false, refreshAfterSave = true) => {
     const shared = clientRef.current;
     if (!shared) return Boolean(navigation && idleAfterRefusedOpen() ||
       config.localFiles && waitingForExternalSync && !nativeSessionRef.current && detachedSaveRef.current.matches(file.current));
-    if (navigation && !config.localFiles) return flushForNavigation(shared, onChanged);
+    const afterSave = refreshAfterSave ? onChanged : () => {};
+    if (navigation && !config.localFiles) return flushForNavigation(shared, afterSave);
     if (navigation && config.localFiles) {
       // Closing or changing files only requires the durable local TextPack and
       // journal. Remote upload remains queued; a slow connection must not keep
       // a locally saved editor open behind the native close dialog.
-      return flushNativeForNavigation(shared, onChanged);
+      return flushNativeForNavigation(shared, afterSave);
     }
     if (config.localFiles) {
       if (navigator.onLine && shared.hasPendingChanges) await shared.flush();

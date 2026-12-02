@@ -1111,7 +1111,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         : { folder, folderId });
     } catch { /* Browsing still works when local storage is disabled. */ }
   }, [destinationFolder, listing?.root, listing?.folderIdentities, locationReadyRoot, selected]);
-  const flushRef = useRef<(navigation?: boolean) => Promise<boolean>>(async () => true);
+  const flushRef = useRef<(navigation?: boolean, refreshAfterSave?: boolean) => Promise<boolean>>(async () => true);
   const durabilityResultRef = useRef<() => Promise<import("@/sync/engine/client").FileCollaborationDurabilityResult | null>>(async () => null);
   const localFileModeRef = useRef(false);
   const idleAfterRefusedOpenRef = useRef<(() => boolean) | undefined>(undefined);
@@ -1127,7 +1127,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
         setError("Save or cancel the capture before closing TextText.");
         return "capture" as const;
       }
-      const refusal = !await flushRef.current(true) ? "selected-note"
+      // Exit only needs the save. Refreshing the listing can remount the editor mid-check.
+      const refusal = !await flushRef.current(true, false) ? "selected-note"
         : !await flushDocumentSessions() ? "document-sessions"
         : !nativeCaptureHandoff.current.mayClose() ? "capture" : undefined;
       if (refusal) setError(nativeCloseSaveError);
