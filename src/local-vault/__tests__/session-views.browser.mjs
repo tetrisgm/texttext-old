@@ -137,7 +137,21 @@ window.recoverHidden=async()=>{
  await page.waitForFunction(()=>document.querySelector('[data-view="b"] [aria-label="Document body"]').textContent.includes('Ori置換alREMOTE'));
  assert.ok(!(await body('b').innerText()).includes('Original'));
  assert.equal(await body('b').getAttribute('data-continuity'),'kept');
- const expected=await body('b').innerText();assert.ok(expected.includes('first view second view'));
+ const beforeCorrection=await body('b').innerText();assert.ok(beforeCorrection.includes('first view second view'));
+ const handled=await body('b').evaluate(el=>{
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node;
+  while(node=walker.nextNode()){
+   const from=node.textContent.indexOf('second view');if(from<0)continue;
+   getSelection().collapse(node,from+11);
+   const range=new StaticRange({startContainer:node,startOffset:from,endContainer:node,endOffset:from+11});
+   return !el.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,
+    inputType:'insertReplacementText',data:'second draft',targetRanges:[range]}));
+  }
+  return false;
+ });
+ assert.equal(handled,true,'Browser replacement must use the supplied span when the caret is collapsed');
+ const expected=beforeCorrection.replace('second view','second draft');
+ await page.waitForFunction(text=>document.querySelector('[data-view="b"] [aria-label="Document body"]').textContent===text,expected);
  await page.evaluate(()=>window.render([]));await page.waitForFunction(()=>!document.querySelector('[data-view]'));
  // Reacquire immediately, including while the old IDB drain may still run.
  await page.evaluate(()=>window.render(['c']));await body('c').waitFor();

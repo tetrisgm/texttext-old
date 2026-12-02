@@ -522,28 +522,29 @@ export function MarkdownSurface({
     if (!root || !selection || selection.rangeCount === 0) return null;
     const { anchorNode, focusNode, anchorOffset, focusOffset } = selection;
     if (!anchorNode || !focusNode || !root.contains(anchorNode) || !root.contains(focusNode)) return null;
-    const at = (node: Node, nodeOffset: number): number => {
-      if (node === root) {
-        let total = 0;
-        for (let i = 0; i < nodeOffset && i < root.childNodes.length; i += 1) {
-          total += root.childNodes[i].textContent?.length ?? 0;
-        }
-        return prefixRef.current.length + total;
-      }
-      const wrapper = wrapperOf(node);
-      if (wrapper) {
-        const line = winRef.current.start + wrapper.slot;
-        return (
-          (lineStartsRef.current[line] ?? 0) +
-          offsetWithin(wrapper.el, node, nodeOffset)
-        );
-      }
-      return prefixRef.current.length + offsetWithin(root, node, nodeOffset);
-    };
     return {
-      anchor: at(anchorNode, anchorOffset),
-      head: at(focusNode, focusOffset),
+      anchor: documentOffset(root, anchorNode, anchorOffset),
+      head: documentOffset(root, focusNode, focusOffset),
     };
+  };
+
+  const documentOffset = (root: HTMLElement, node: Node, nodeOffset: number): number => {
+    if (node === root) {
+      let total = 0;
+      for (let i = 0; i < nodeOffset && i < root.childNodes.length; i += 1) {
+        total += root.childNodes[i].textContent?.length ?? 0;
+      }
+      return prefixRef.current.length + total;
+    }
+    const wrapper = wrapperOf(node);
+    if (wrapper) {
+      const line = winRef.current.start + wrapper.slot;
+      return (
+        (lineStartsRef.current[line] ?? 0) +
+        offsetWithin(wrapper.el, node, nodeOffset)
+      );
+    }
+    return prefixRef.current.length + offsetWithin(root, node, nodeOffset);
   };
 
   /**
@@ -690,12 +691,30 @@ export function MarkdownSurface({
   };
 
   const onBeforeInput = (native: InputEvent) => {
-    if (composingRef.current || native.isComposing) return;
+    if (composingRef.current || native.isComposing || native.defaultPrevented) return;
+    const type = native.inputType;
+    if (type === "insertReplacementText") {
+      const ranges = native.getTargetRanges?.() ?? [];
+      // Spelling corrections can target a word while the caret is collapsed.
+      // If the browser supplies a range, it is the only valid source of offsets.
+      if (ranges.length) {
+        const root = ref.current;
+        const [range] = ranges;
+        const data = native.data ?? native.dataTransfer?.getData("text/plain");
+        if (!native.cancelable || !data || ranges.length !== 1 || !root ||
+            !root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
+        const from = documentOffset(root, range.startContainer, range.startOffset);
+        const to = documentOffset(root, range.endContainer, range.endOffset);
+        if (from < 0 || to <= from || to > value.length) return;
+        native.preventDefault();
+        replaceRange(from, to, data.replace(/\r\n?/g, "\n"));
+        return;
+      }
+    }
     const at = selectionOffsets();
     if (!at) return;
     const from = Math.min(at.anchor, at.head);
     const to = Math.max(at.anchor, at.head);
-    const type = native.inputType;
     if (type === "historyUndo" || type === "historyRedo") {
       // The browser's own undo would rewrite DOM that React re-renders from
       // the source string a moment later, so it can only corrupt this
