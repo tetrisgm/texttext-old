@@ -62,15 +62,11 @@ export class VaultDocumentSession {
     const external = readDocument(fresh);
     if (this.native?.capabilities?.includes("external-body-replacement") && baseline.content.body !== external.content.body) {
       if (this.observedReplacement) return this.observedReplacement.hash === fresh.hash && this.observedReplacement.pending;
-      // Whole-body import requires a clean journal. Merge against the file
-      // baseline when the active editor already owns unsaved changes.
-      if (!this.shared.hasPendingChanges) {
-        if (JSON.stringify({ ...baseline, content: { ...baseline.content, body: external.content.body } }) !== JSON.stringify(external)) return false;
-        const operationId = crypto.randomUUID();
-        const pending = this.shared.replaceObservedBody(operationId, external.content.body, fresh.path, fresh.hash, () => this.replaceFile(fresh));
-        this.observedReplacement = { hash: fresh.hash, pending };
-        try { return await pending; } finally { this.observedReplacement = null; }
-      }
+      if (JSON.stringify({ ...baseline, content: { ...baseline.content, body: external.content.body } }) !== JSON.stringify(external)) return false;
+      const operationId = crypto.randomUUID();
+      const pending = this.shared.replaceObservedBody(operationId, external.content.body, fresh.path, fresh.hash, () => this.replaceFile(fresh));
+      this.observedReplacement = { hash: fresh.hash, pending };
+      try { return await pending; } finally { this.observedReplacement = null; }
     }
     if (!this.shared.reconcileExternalDocument(baseline, external)) return false;
     this.replaceFile(fresh);
