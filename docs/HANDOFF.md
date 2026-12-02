@@ -2,10 +2,11 @@
 
 ## Current work
 
-Build 1372 is installed. A fresh edit to the disposable CLI fixture survived normal Cmd-Q, restart, and an independent hosted read. The native dialog log recorded no refusal during that replay.
+Build 1375 is installed. On 1372, a fresh edit to the disposable CLI fixture survived normal Cmd-Q, restart, and an independent hosted read. The native dialog log recorded no refusal during that replay.
 
 - `df94e147` fixes the false **Keep editing** prompt while a clean note restores. The packaged renderer replay with a stalled collaboration read fails on 1371 and passes on 1372 without writing a checkpoint. Replay: `/private/tmp/texttext-1372-renderer-replay.cjs`.
-- `c7f82989` pairs blocking sheets with a privacy-safe diagnostic, and `c97587be` verifies overlap and lost acknowledgments in six sync-engine clients. The signed-app fault replay and physical multi-client convergence are pending.
+- `960fa9bd` lets Quit preserve an acknowledged capture draft. On signed 1375, immediate Quit after entering a disposable Unicode draft produced no refusal. After restart, File → Recover unfinished captures restored the exact draft. An isolated injected recovery-write failure still refused Quit and kept the form intact.
+- `c7f82989` pairs blocking sheets with a privacy-safe diagnostic, and `c97587be` verifies overlap and lost acknowledgments in six sync-engine clients. Physical multi-client convergence and additional signed-app fault replay remain pending.
 - The [Mac reliability plan](plans/mac-reliability.md) and [prior ledger](plans/private-mac-beta-acceptance.md) retain the earlier workflow context.
 
 ## Blockers and known gaps
