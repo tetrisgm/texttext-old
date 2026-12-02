@@ -1,6 +1,7 @@
 import AppKit
 import FileProvider
 import ImageIO
+import OSLog
 import WebKit
 import UniformTypeIdentifiers
 import TextTextCLICore
@@ -1554,7 +1555,15 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                 case .failure(let error):
                     let code = Self.collaborationErrorCode(error, method: method)
                     var detail: [String: Any] = ["code": code, "message": error.localizedDescription]
-                    if let kind = Self.checkpointFailureKind(error, method: method) { detail["checkpointFailureKind"] = kind }
+                    if let kind = Self.checkpointFailureKind(error, method: method) {
+                        detail["checkpointFailureKind"] = kind
+                        let epoch = params["epoch"] as? Int ?? -1
+                        let sequence = params["seq"] as? Int ?? -1
+                        let generation = params["journalGeneration"] as? Int ?? -1
+                        Logger(subsystem: "app.texttext.mac", category: "checkpoint").error(
+                            "Native checkpoint refused: kind=\(kind, privacy: .public) epoch=\(epoch) sequence=\(sequence) generation=\(generation)"
+                        )
+                    }
                     if let status = (error as? LocalVaultCollaborationError)?.status { detail["status"] = status }
                     if let path = (error as? LocalVaultCollaborationError)?.path { detail["path"] = path }
                     self?.emit("texttext:vault-reply", value: ["id": id, "error": detail])
