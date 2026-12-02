@@ -445,6 +445,7 @@ export function MarkdownSurface({
   const ref = surfaceRef ?? localRef;
   const composingRef = useRef(false);
   const compositionSelection = useRef<{ value: string; from: number; to: number } | null>(null);
+  const nativeReplacement = useRef<typeof compositionSelection.current>(null);
   const draggingRef = useRef(false);
   const rangeRef = useRef<{ anchor: number; head: number } | null>(null);
   useEffect(() => {
@@ -613,7 +614,7 @@ export function MarkdownSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSelection, ref]);
 
-  const publish = (composition = false) => {
+  const publish = (composition = false, inputType?: string) => {
     const root = ref.current;
     if (!root || composingRef.current) return;
     const at = selectionOffsets();
@@ -626,15 +627,15 @@ export function MarkdownSurface({
     const windowText = root.textContent ?? "";
     let text = prefixRef.current + windowText + suffixRef.current;
     let replacement: { from: number; to: number; insert: string } | undefined;
-    if (composition) {
-      const selection = compositionSelection.current;
-      compositionSelection.current = null;
-      if (selection && text !== selection.value) {
-        const { value: before, from, to } = selection;
-        const suffix = before.slice(to);
-        if (text.length >= from + suffix.length && text.startsWith(before.slice(0, from)) && text.endsWith(suffix)) {
-          replacement = { from, to, insert: text.slice(from, text.length - suffix.length) };
-        }
+    const selection = composition ? compositionSelection.current :
+      inputType === "insertReplacementText" ? nativeReplacement.current : null;
+    if (composition) compositionSelection.current = null;
+    nativeReplacement.current = null;
+    if (selection && text !== selection.value) {
+      const { value: before, from, to } = selection;
+      const suffix = before.slice(to);
+      if (text.length >= from + suffix.length && text.startsWith(before.slice(0, from)) && text.endsWith(suffix)) {
+        replacement = { from, to, insert: text.slice(from, text.length - suffix.length) };
       }
     }
     if (composition && onCompositionCommit) {
@@ -691,6 +692,7 @@ export function MarkdownSurface({
   };
 
   const onBeforeInput = (native: InputEvent) => {
+    nativeReplacement.current = null;
     if (composingRef.current || native.isComposing || native.defaultPrevented) return;
     const type = native.inputType;
     if (type === "insertReplacementText") {
@@ -701,11 +703,15 @@ export function MarkdownSurface({
         const root = ref.current;
         const [range] = ranges;
         const data = native.data ?? native.dataTransfer?.getData("text/plain");
-        if (!native.cancelable || !data || ranges.length !== 1 || !root ||
+        if (ranges.length !== 1 || !root ||
             !root.contains(range.startContainer) || !root.contains(range.endContainer)) return;
         const from = documentOffset(root, range.startContainer, range.startOffset);
         const to = documentOffset(root, range.endContainer, range.endOffset);
         if (from < 0 || to <= from || to > value.length) return;
+        if (!native.cancelable || !data) {
+          nativeReplacement.current = { value, from, to };
+          return;
+        }
         native.preventDefault();
         replaceRange(from, to, data.replace(/\r\n?/g, "\n"));
         return;
@@ -1732,7 +1738,7 @@ export function MarkdownSurface({
       aria-busy={disabled || undefined}
       suppressContentEditableWarning
       spellCheck={value.length < SPELLCHECK_LIMIT}
-      onInput={() => publish()}
+      onInput={(event) => publish(false, (event.nativeEvent as InputEvent).inputType)}
       onCopy={(event) => {
         copySelection(event);
       }}
