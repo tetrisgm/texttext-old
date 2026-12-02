@@ -710,9 +710,19 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
                     }
                     let previous = self.passageExitDecision
                     self.passageExitDecision = .afterSave(decision.acknowledged, remoteStopConfirmed: remoteStopConfirmed)
-                    if finish(decision.acknowledged) { self.lastFlushDurability = decision.durability }
-                    else { self.passageExitDecision = previous }
-                } catch { _ = finish(false) }
+                    let previousDurability = self.lastFlushDurability
+                    self.lastFlushDurability = decision.durability
+                    if !finish(decision.acknowledged) {
+                        self.lastFlushDurability = previousDurability
+                        self.passageExitDecision = previous
+                    }
+                } catch {
+                    if finish(false) {
+                        Logger(subsystem: "app.texttext.mac", category: "dialog").error(
+                            "Native close refused: renderer evaluation failed"
+                        )
+                    }
+                }
             }
         }, completion: { [weak self] saved in
             guard let self, saved else { completion(false); return }
