@@ -75,7 +75,7 @@ final class ActiveRenameBridgeTests: XCTestCase {
                 completedSyncPasses += 1
                 syncDiagnostics.append("pass \(completedSyncPasses): errors=\(report.errors), conflicts=\(report.conflicts), uploaded=\(report.uploaded), downloaded=\(report.downloaded), hasMore=\(report.hasMore)")
                 return report
-            }, observesFiles: false, connectsAutomatically: false, didCreateConnection: { attachedConnection = $0 }))
+            }, observesFiles: ProcessInfo.processInfo.environment["TEXTTEXT_RENAME_OBSERVE_FILES"] == "1", connectsAutomatically: false, didCreateConnection: { attachedConnection = $0 }))
         do {
             try await controller.waitForWorkspaceAttachment()
             let connection = try XCTUnwrap(attachedConnection)
