@@ -72,6 +72,7 @@ def validate(args):
     running = subprocess.run(["pgrep", "-x", "TextText"], capture_output=True, text=True)
     if running.stdout.strip():
         raise SystemExit("Close the normal TextText app first; preserve any pending edits.")
+    return config
 
 
 def minimal_env():
@@ -96,6 +97,17 @@ def write_request(session, seq, line):
 
 def actor_failed(session):
     return os.path.isfile(os.path.join(session, "actor.failed"))
+
+
+def actor_finished_cleanly(session, item_id):
+    try:
+        with open(os.path.join(session, "result.json"), encoding="utf-8") as handle:
+            result = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return (isinstance(result, dict) and result.get("ok") is True
+            and result.get("flushed") is True and result.get("error") is None
+            and isinstance(item_id, str) and result.get("itemId") == item_id)
 
 
 def read_request(buffer, deadline, process, session):
@@ -153,7 +165,7 @@ def main():
     parser.add_argument("--total-minutes", type=int, default=20, choices=range(1, 121), metavar="1..120")
     parser.add_argument("--reply-seconds", type=int, default=100, choices=range(5, 121), metavar="5..120")
     args = parser.parse_args()
-    validate(args)
+    config = validate(args)
     os.makedirs(args.session, mode=0o700)
     deadline = time.monotonic() + args.total_minutes * 60
     exit_code = 1
@@ -272,6 +284,9 @@ def main():
             err.write(f"Native runner exited with {process.returncode}. Inspect {mailbox}; journals are preserved.\n")
             exit_code = 1
         if actor_failed(mailbox):
+            exit_code = 1
+        if exit_code == 0 and not actor_finished_cleanly(mailbox, config["itemId"]):
+            err.write("Native runner did not write a successful final result for this fixture.\n")
             exit_code = 1
     finally:
         if stderr_log is not None:
