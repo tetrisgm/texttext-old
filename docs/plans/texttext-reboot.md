@@ -1,5 +1,7 @@
 # TextText reboot plan
 
+Superseded on December 3, 2026 by the [reboot brief](reboot-brief.md). Kept for history.
+
 ## Product
 
 TextText is a notes app where people and agents share project memory. Connect a supported agent to a TextText account once per provider or workspace. Projects acquire a notebook on their first meaningful save. A fresh agent can find what was decided, why, what superseded it, and what remains open. Humans can write personal notes, invite collaborators, watch a named agent edit a selected passage, and turn the same material into interactive pages.

@@ -2,6 +2,8 @@
 
 ## Current work
 
+The owner has decided on a from-scratch reboot: see the [reboot brief](plans/reboot-brief.md). The reliability work below is paused, not continued.
+
 
 Signed 1403 is installed. A real WebKit termination reopened the same disposable note with the archive unchanged and the expected diagnostic. The reopened editor then displayed a replacement-review warning that blocked navigation. The note’s 23 retained operations had completed before the crash and their files matched their manifests.
 
