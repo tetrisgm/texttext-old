@@ -339,8 +339,8 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
         // save sheet would cover the controls needed to resolve the draft.
         if captureFormRefusedExit { return }
         guard let window, window.attachedSheet == nil else { return }
-        let alert = NSAlert()
         if let pending = pendingCaptureLaunch, !pending.text.isEmpty {
+            let alert = NSAlert()
             alert.messageText = "Capture is still waiting"
             alert.informativeText = "The capture form has not received this text. Keep it open to try again, or cancel this pending capture. Canceling does not delete any saved document."
             alert.addButton(withTitle: "Keep capture")
@@ -352,10 +352,9 @@ final class LocalVaultWindowController: NSWindowController, WKScriptMessageHandl
             }
             return
         }
-        alert.messageText = "Keep editing"
-        alert.informativeText = "Return to the document and check its save status. If Save a recovery copy is available, use it before closing TextText."
-        alert.addButton(withTitle: "Return to Document")
-        BlockingErrorLog.showSheet(alert, on: window, operation: "close-workspace", reason: "save-not-confirmed")
+        // Keep the editor's recovery controls reachable when saving is refused.
+        BlockingErrorLog.record("close-workspace", reason: "save-not-confirmed")
+        emit("texttext:vault-close-save-refused", value: [:])
     }
     func windowWillClose(_ notification: Notification) { agent?.stop(); agent = nil }
     func shutdown() {

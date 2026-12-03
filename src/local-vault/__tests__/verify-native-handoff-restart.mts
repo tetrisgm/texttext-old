@@ -117,6 +117,9 @@ try {
   await page.getByRole("button", { name: "New note", exact: true }).click();
   const body = page.getByRole("textbox", { name: "Document body", exact: true }); await body.waitFor();
   assert.equal(await body.innerText(), "Hello");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("texttext:vault-close-save-refused")));
+  await page.getByRole("alert").filter({ hasText: "Some edits have not finished saving." }).waitFor();
+  assert.equal(await body.isEditable(), true, "A rejected native exit must leave the editor usable");
   ready = true;
   await page.evaluate(workspaceId => window.dispatchEvent(new CustomEvent("texttext:vault-sync-status", { detail: { connected: true, available: true, workspaceId } })), config.workspaceId);
   await until(() => opens === 1, "native open held");

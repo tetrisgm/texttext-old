@@ -1189,6 +1189,8 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
       texttextFlushForNativeClose?: (preserveCapture?: boolean) => Promise<{ ok: boolean; idle: boolean; refusal?: "selected-note" | "document-sessions" | "capture"; durability: import("@/sync/engine/client").FileCollaborationDurabilityResult | { outcome: "durable" | "pending" } | { outcome: "local-file-durable"; workspaceId: string; itemId: string; lifecycle: string; fileHash: string } | null }>;
     };
     const nativeWindow = window as Window & NativeFlushHooks;
+    const showCloseSaveRefusal = () => setError(current => current || nativeCloseSaveError);
+    nativeWindow.addEventListener("texttext:vault-close-save-refused", showCloseSaveRefusal);
     const applicationRefusal = async (preserveCapture = false) => {
       nativeExitChecks.current++;
       try { return await flushApplication(preserveCapture); }
@@ -1235,6 +1237,7 @@ export function VaultApp({ allowFolderPicker = true, accountMenu, templateIntent
     nativeWindow.texttextFlushForNativeClose = preserveCapture => flushSelected(() => applicationRefusal(preserveCapture === true));
     nativeWindow.texttextFlushForNativeExport = () => flushSelected(async () => await flushRef.current(true) ? undefined : "selected-note");
     return () => {
+      nativeWindow.removeEventListener("texttext:vault-close-save-refused", showCloseSaveRefusal);
       delete nativeWindow.texttextFlushForSignOut;
       delete nativeWindow.texttextFlushForNativeClose;
       delete nativeWindow.texttextFlushForNativeExport;
